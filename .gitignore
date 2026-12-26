@@ -1,0 +1,30 @@
+# ---------------- 运行时数据与密钥（切勿提交） ----------------
+environments.json
+settings.json
+sessions.json
+probe.json
+inspections.json
+changes.json
+upgrade_compare.json
+change_runs/
+inspection_runs/
+data/
+*.log
+*.bak
+
+# ---------------- Python ----------------
+__pycache__/
+*.py[cod]
+
+# ---------------- 构建产物（发布包 / 安装器，不进 Git，走 Release 附件） ----------------
+dist/
+*.exe
+*.zip
+*.tar.gz
+windows/.cache/
+
+# ---------------- 编辑器 / 系统 ----------------
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

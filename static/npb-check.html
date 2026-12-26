@@ -1,0 +1,845 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow · 分发链路诊断</title>
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+<style>
+  body { min-height: 100vh; }
+  .npb { max-width: 1500px; margin: 0 auto; padding: 0 28px 16px; min-height: 100vh; display: flex; flex-direction: column; position: relative; z-index: 1; }
+  .npb-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0 12px; border-bottom: 1px solid var(--line2); flex-wrap: wrap; }
+  .npb-brand { display: flex; align-items: center; gap: 14px; }
+  .npb-brand img { height: 30px; display: block; }
+  .npb-brand .logo-light { display: none; }
+  html[data-theme="light"] .npb-brand .logo-dark { display: none; }
+  html[data-theme="light"] .npb-brand .logo-light { display: block; }
+  .npb-brand .brand-home { display: inline-flex; align-items: center; text-decoration: none; cursor: pointer; }
+  .npb-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .npb-ctl select { background: var(--panel); color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 8px; font-family: var(--mono); font-size: 12px; }
+  .npb-btn { background: transparent; color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 10px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; }
+  .npb-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .npb-btn:disabled { opacity: .45; cursor: default; }
+  .npb-btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+  .npb-btn.primary:hover { filter: brightness(1.06); color: var(--on-accent); }
+  .npb-search { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 14px 0 4px; }
+  .npb-search-label { font-family: var(--mono); font-size: 11px; color: var(--dim); white-space: nowrap; }
+  .npb-policy-input { flex: 1; min-width: 300px; max-width: 620px; background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); height: 34px; padding: 0 10px; font-family: var(--mono); font-size: 12.5px; outline: none; }
+  .npb-policy-input:focus { border-color: var(--accent); }
+  #npbPolicySS { flex: 1; min-width: 300px; max-width: 620px; }
+  #npbPolicySS .ss-btn { width: 100%; height: 34px; font-size: 12.5px; }
+  #npbPolicySS .ss-pop { width: min(620px, 90vw); max-width: min(620px, 90vw); }
+  .npb-policy-meta { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .npb-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 8px 0 12px; }
+  .npb-empty { border: 1px dashed var(--line2); background: var(--panel); padding: 26px 18px; margin-bottom: 14px; font-family: var(--mono); color: var(--muted); }
+  .npb-empty b { display: block; color: var(--text); font-size: 13px; margin-bottom: 6px; font-weight: 600; }
+  .npb-empty .err { color: var(--red); margin-top: 8px; }
+  .npb-card { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; margin-bottom: 14px; }
+  .npb-card h3 { margin: 0 0 8px; font-size: 14px; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .npb-card h3::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
+  .npb-card h3 .hint { font-family: var(--mono); font-size: 10.5px; font-weight: 400; color: var(--dim); }
+  .npb-card h3 .clear-stage { margin-left: auto; }
+  .npb-summary { border: 1px solid var(--line); border-left: 3px solid var(--line2); background: var(--panel2); padding: 10px 12px; margin-bottom: 14px; }
+  .npb-summary.bad { border-left-color: var(--red); }
+  .npb-summary.warn { border-left-color: var(--amber); }
+  .npb-summary.unknown { border-left-color: var(--amber); }
+  .npb-summary.ok { border-left-color: var(--green); }
+  .npb-summary-head { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+  .npb-summary-head b { font-family: var(--mono); font-size: 11px; color: var(--dim); flex: none; }
+  .npb-summary-text { font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: var(--text); flex: 1; min-width: 260px; }
+  .npb-summary.bad .npb-summary-text { color: var(--text); }
+  .npb-summary-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .npb-summary-meta span { white-space: nowrap; }
+  .npb-count { border: 1px solid var(--line); padding: 1px 6px; font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
+  .npb-count.bad { color: var(--red); border-color: var(--red); }
+  .npb-count.warn { color: var(--amber); border-color: var(--amber); }
+  .npb-count.unknown { color: var(--amber); border-color: var(--line2); }
+  .npb-count.manual { color: var(--muted); }
+  .npb-count.ok { color: var(--green); border-color: var(--green); }
+  .npb-topo-wrap { overflow-x: auto; border: 1px solid var(--line); background: var(--panel2); padding: 4px 0; }
+  .npb-topo { display: block; width: 100%; min-width: 1200px; height: auto; }
+  .npb-topo.vertical { min-width: 0; }
+  .npb-topo .box { fill: var(--panel); stroke: var(--line2); stroke-width: 1; }
+  .npb-topo .bar { fill: var(--dim); }
+  .npb-topo .idx { font-family: var(--mono); font-size: 10px; fill: var(--dim); }
+  .npb-topo .title { font-family: var(--mono); font-size: 14px; font-weight: 600; fill: var(--text); }
+  .npb-topo .value { font-family: var(--mono); font-size: 11px; fill: var(--text); }
+  .npb-topo .sub { font-family: var(--mono); font-size: 9.5px; fill: var(--muted); }
+  .npb-topo .status { font-family: var(--mono); font-size: 10px; fill: var(--dim); }
+  .npb-topo .npb-node { cursor: pointer; }
+  .npb-topo .npb-node.ok .box { stroke: var(--green); }
+  .npb-topo .npb-node.ok .bar { fill: var(--green); }
+  .npb-topo .npb-node.ok .status { fill: var(--green); }
+  .npb-topo .npb-node.warn .box { stroke: var(--amber); }
+  .npb-topo .npb-node.warn .bar { fill: var(--amber); }
+  .npb-topo .npb-node.warn .status { fill: var(--amber); }
+  .npb-topo .npb-node.bad .box { stroke: var(--red); }
+  .npb-topo .npb-node.bad .bar { fill: var(--red); }
+  .npb-topo .npb-node.bad .status { fill: var(--red); font-weight: 700; }
+  .npb-topo .npb-node.unknown .box { stroke: var(--amber); }
+  .npb-topo .npb-node.unknown .bar { fill: var(--amber); }
+  .npb-topo .npb-node.unknown .status { fill: var(--amber); }
+  .npb-topo .npb-node.manual .box { stroke: var(--line2); }
+  .npb-topo .npb-node.manual .bar { fill: var(--muted); }
+  .npb-topo .npb-node.manual .status { fill: var(--muted); }
+  .npb-topo .npb-node.selected .box { stroke: var(--accent); stroke-width: 2; }
+  .npb-topo .npb-edge { stroke: var(--line2); stroke-width: 1.5; fill: none; }
+  .npb-topo .npb-edge.ok { stroke: var(--green); }
+  .npb-topo .npb-edge.warn { stroke: var(--amber); }
+  .npb-topo .npb-edge.bad { stroke: var(--red); }
+  .npb-topo .npb-edge.unknown { stroke: var(--amber); }
+  .npb-topo .npb-edge.manual { stroke: var(--line2); }
+  .npb-topo .npb-arrow { fill: var(--line2); }
+  .npb-topo .npb-arrow.ok { fill: var(--green); }
+  .npb-topo .npb-arrow.warn { fill: var(--amber); }
+  .npb-topo .npb-arrow.bad { fill: var(--red); }
+  .npb-topo .npb-arrow.unknown { fill: var(--amber); }
+  .npb-topo .npb-arrow.manual { fill: var(--line2); }
+  .npb-legend { display: flex; flex-wrap: wrap; gap: 10px 14px; margin: 8px 0 2px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .npb-legend .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin-right: 5px; vertical-align: 1px; }
+  .npb-legend .ok { color: var(--green); }
+  .npb-legend .warn { color: var(--amber); }
+  .npb-legend .bad { color: var(--red); }
+  .npb-legend .unknown { color: var(--amber); }
+  .npb-legend .manual { color: var(--muted); }
+  .npb-issues { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 10px; }
+  .npb-issue { border: 1px solid var(--line); border-left: 3px solid var(--line2); background: var(--panel2); padding: 9px 11px; min-width: 0; }
+  .npb-issue.bad { border-left-color: var(--red); }
+  .npb-issue.warn { border-left-color: var(--amber); }
+  .npb-issue.unknown { border-left-color: var(--amber); }
+  .npb-issue.manual { border-left-color: var(--line2); }
+  .npb-issue-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-family: var(--mono); }
+  .npb-issue-head b { font-size: 11.5px; color: var(--text); }
+  .npb-issue-stage { font-size: 10px; color: var(--dim); }
+  .npb-issue-detail { margin-top: 6px; font-family: var(--mono); font-size: 11px; line-height: 1.65; color: var(--muted); }
+  .npb-issue-action { margin-top: 6px; font-family: var(--mono); font-size: 10.5px; line-height: 1.6; color: var(--accent); }
+  .npb-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+  .npb-dot.ok { color: var(--green); }
+  .npb-dot.warn { color: var(--amber); }
+  .npb-dot.bad { color: var(--red); font-weight: 700; }
+  .npb-dot.unknown { color: var(--amber); }
+  .npb-dot.manual { color: var(--muted); }
+  .npb-st { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10.5px; white-space: nowrap; }
+  .npb-st.ok { color: var(--green); }
+  .npb-st.warn { color: var(--amber); }
+  .npb-st.bad { color: var(--red); font-weight: 700; }
+  .npb-st.unknown { color: var(--amber); }
+  .npb-st.manual { color: var(--muted); }
+  .npb-table-wrap { overflow-x: auto; }
+  .npb-table { width: 100%; min-width: 860px; border-collapse: collapse; font-family: var(--mono); font-size: 11.5px; }
+  .npb-table th { text-align: left; font-weight: 500; color: var(--dim); font-size: 10.5px; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .npb-table th.num { text-align: right; }
+  .npb-table td { padding: 6px 8px; border-bottom: 1px dashed var(--line); color: var(--muted); vertical-align: top; line-height: 1.55; }
+  .npb-table td.name { color: var(--text); }
+  .npb-table td.num { text-align: right; color: var(--accent); white-space: nowrap; }
+  .npb-table td.wrap { min-width: 240px; color: var(--text); word-break: break-word; }
+  .npb-table td.action { min-width: 260px; color: var(--dim); }
+  .npb-table td.stage { white-space: nowrap; color: var(--dim); width: 90px; }
+  .npb-table td.title { white-space: nowrap; color: var(--text); width: 150px; }
+  .npb-table td.status { white-space: nowrap; width: 90px; }
+  .npb-table td.detail { min-width: 320px; color: var(--text); }
+  .npb-table tr.hidden { display: none; }
+  .npb-table tr.is-stage { background: var(--panel2); }
+  .npb-subline { display: block; color: var(--dim); font-size: 9.5px; margin-top: 2px; }
+  .npb-kv { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 5px 12px; font-family: var(--mono); font-size: 11px; }
+  .npb-kv .k { color: var(--dim); }
+  .npb-kv .v { color: var(--text); word-break: break-word; }
+  .npb-filter-list { display: grid; gap: 6px; }
+  .npb-filter-row { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; font-family: var(--mono); font-size: 11px; border-bottom: 1px dashed var(--line); padding-bottom: 5px; }
+  .npb-filter-row .k { color: var(--dim); }
+  .npb-filter-row .v { color: var(--text); word-break: break-word; }
+  .npb-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .npb-note { font-family: var(--mono); font-size: 10.5px; color: var(--dim); line-height: 1.7; }
+  .npb-note ul { margin: 0; padding-left: 18px; }
+  .npb-note li { margin: 2px 0; }
+  .npb-res-issue { color: var(--amber); font-family: var(--mono); font-size: 11px; line-height: 1.65; margin: 4px 0; }
+  .npb-res-ok { color: var(--green); font-family: var(--mono); font-size: 11px; }
+  .npb-muted { color: var(--dim); font-family: var(--mono); font-size: 10.5px; }
+  .npb-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  @media (max-width: 900px) {
+    .npb-two { grid-template-columns: 1fr; }
+    .npb-kv { grid-template-columns: 110px minmax(0, 1fr); }
+  }
+  @media (max-width: 760px) {
+    .npb { padding: 0 14px 12px; }
+    .npb-search { align-items: stretch; }
+    .npb-policy-input { min-width: 0; width: 100%; max-width: none; flex: 1 1 220px; }
+    .npb-ctl { width: 100%; }
+    .npb-policy-row { width: 100%; }
+    .npb-issues { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="npb">
+  <div class="npb-head">
+    <div class="npb-brand">
+      <a class="brand-home" href="/" title="返回功能首页" aria-label="返回功能首页">
+        <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+      </a>
+      <div class="brand-head">
+        <nav class="crumb" aria-label="面包屑">
+          <a class="crumb-home" href="/" title="返回功能首页">首页</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+        </nav>
+        <h1 class="feature-title" data-feature-nav>分发链路诊断</h1>
+      </div>
+    </div>
+    <div class="npb-ctl">
+      <select id="envSel" title="切换环境"></select>
+      <div class="time-picker" id="timePicker">
+        <button type="button" class="tp-trigger" id="timeTrigger" aria-haspopup="dialog" aria-expanded="false">
+          <span class="tp-ico">◷</span><span id="timeLabel">最近 1 小时</span><span class="tp-caret">▾</span>
+        </button>
+        <div class="tp-pop" id="timePop" hidden>
+          <div class="tp-form">
+            <label class="tp-field"><span class="tp-lb">开始时间</span>
+              <input type="datetime-local" id="startInput" aria-label="开始时间">
+              <span class="tp-fmt">YYYY-MM-DD HH:mm:ss</span></label>
+            <label class="tp-field"><span class="tp-lb">结束时间</span>
+              <input type="datetime-local" id="endInput" aria-label="结束时间">
+              <span class="tp-fmt">YYYY-MM-DD HH:mm:ss</span></label>
+            <button type="button" id="applyRange" class="tp-apply">应用时间</button>
+          </div>
+          <div class="tp-quick">
+            <div class="tp-h">快捷方式</div>
+            <div class="tp-list" id="rangeBtns">
+              <button type="button" data-min="5">5m</button>
+              <button type="button" data-min="15">15m</button>
+              <button type="button" data-min="30">30m</button>
+              <button type="button" data-min="60" class="active">1h</button>
+              <button type="button" data-min="180">3h</button>
+              <button type="button" data-min="360">6h</button>
+              <button type="button" data-min="720">12h</button>
+              <button type="button" data-min="1440">1d</button>
+              <button type="button" data-min="10080">7d</button>
+              <button type="button" data-min="43200">30d</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <button id="readmeBtn" type="button" class="npb-btn" title="帮助手册">帮助手册</button>
+      <button type="button" data-logout class="npb-btn" title="退出登录">退出</button>
+    </div>
+  </div>
+
+  <div class="npb-search">
+    <label class="npb-search-label" for="npbPolicy">分发策略</label>
+    <select class="npb-policy-input" id="npbPolicy" aria-label="分发策略">
+      <option value="">正在加载分发策略…</option>
+    </select>
+    <button type="button" class="npb-btn primary" id="npbRun">开始自检</button>
+    <span class="npb-policy-meta" id="npbPolicyMeta"></span>
+  </div>
+  <div class="npb-sub" id="npbSub">选择分发策略，自动检查「策略过滤 → 业务流量 → 采集器采集 → 分发发送 → 分发点 → 消费方接收」全链路。</div>
+
+  <div class="npb-empty" id="npbEmpty">
+    <b id="npbEmptyTitle">还没有开始自检</b>
+    <div id="npbEmptyText">请手动选择分发策略，再点击「开始自检」。页面进入时不会自动开始。当前环境没有策略时，可在 DeepFlow「流量分发」页面确认。</div>
+    <div class="err" id="npbEmptyErr"></div>
+  </div>
+
+  <div id="npbResults" hidden>
+    <div class="npb-summary" id="npbSummary">
+      <div class="npb-summary-head">
+        <b>自检结论</b>
+        <span class="npb-summary-text" id="npbSummaryText"></span>
+      </div>
+      <div class="npb-summary-meta" id="npbSummaryMeta"></div>
+    </div>
+
+    <div class="npb-card">
+      <h3>分发链路拓扑 <span class="hint">点击节点查看该阶段检查项</span></h3>
+      <div class="npb-topo-wrap"><div id="npbTopo"></div></div>
+      <div class="npb-legend">
+        <span class="ok"><i class="dot"></i>正常</span>
+        <span class="warn"><i class="dot"></i>风险</span>
+        <span class="bad"><i class="dot"></i>异常</span>
+        <span class="unknown"><i class="dot"></i>未知</span>
+        <span class="manual"><i class="dot"></i>需人工</span>
+      </div>
+    </div>
+
+    <div class="npb-card" id="npbIssuesCard">
+      <h3>问题定位 <span class="hint" id="npbIssuesHint">按严重度列出异常 / 风险 / 无法检查项</span></h3>
+      <div class="npb-issues" id="npbIssues"></div>
+    </div>
+
+    <div class="npb-card" id="npbPolicyCard">
+      <h3>策略配置与过滤规则</h3>
+      <div class="npb-two">
+        <div id="npbPolicyInfo"></div>
+        <div id="npbFilterInfo"></div>
+      </div>
+      <div id="npbResourceIssues" style="margin-top:12px"></div>
+    </div>
+
+    <div class="npb-card" id="npbMappingCard" hidden>
+      <h3>采集器定位路径 <span class="hint">工作负载 → POD → 容器节点 → 采集器</span><span class="hint" id="npbMappingCount"></span></h3>
+      <div class="npb-table-wrap" id="npbMapping"></div>
+    </div>
+
+    <div class="npb-card" id="npbAgentsCard">
+      <h3>采集器明细 <span class="hint" id="npbAgentCount"></span></h3>
+      <div class="npb-table-wrap" id="npbAgents"></div>
+    </div>
+
+    <div class="npb-card" id="npbChecksCard">
+      <h3>检查项 <span class="hint" id="npbChecksHint"></span></h3>
+      <div class="npb-table-wrap" id="npbChecks"></div>
+    </div>
+
+  </div>
+
+  <div class="npb-foot">DeepFlow · 分发链路诊断 · <span class="js-app-version"></span></div>
+</div>
+
+<div class="nav-toast" id="npbToast" hidden role="status" aria-live="polite">
+  <div class="nt-card">
+    <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
+    <div class="nt-texts">
+      <div class="nt-title" id="npbToastText">正在进行分发链路诊断…</div>
+      <div class="nt-sub">正在读取策略、采集器、分发点与 agent 指标，请稍候…</div>
+    </div>
+    <div class="nt-bar"><i></i></div>
+  </div>
+</div>
+
+<script src="/static/search-select.js"></script>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+  const fmt = (n, d) => {
+    if (n == null || n === "") return "--";
+    const x = Number(n);
+    if (!isFinite(x)) return "--";
+    return d == null ? x.toLocaleString("en-US", { maximumFractionDigits: 0 }) : x.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+  };
+  const pct = (n, d) => (n == null || !isFinite(Number(n)) ? "--" : (Number(n) * 100).toFixed(d == null ? 1 : d) + "%");
+  const bytes = (n) => {
+    if (n == null || !isFinite(Number(n))) return "--";
+    let x = Number(n);
+    const u = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0;
+    while (x >= 1024 && i < u.length - 1) { x /= 1024; i++; }
+    return x.toFixed(i ? 1 : 0) + " " + u[i];
+  };
+  const trunc = (s, n) => {
+    s = String(s == null ? "" : s);
+    return s.length > n ? s.slice(0, n - 1) + "…" : s;
+  };
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const toLocalInput = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+  const fromLocalInput = (v) => { const t = new Date(v).getTime(); return Number.isNaN(t) ? null : t; };
+  const fmtTs = (ts) => { if (!ts) return "--"; const d = new Date(ts * 1000); return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+  const compactRangeTxt = (m) => {
+    if (m >= 1440 && m % 1440 === 0) return (m / 1440) + " 天";
+    if (m >= 60 && m % 60 === 0) return (m / 60) + " 小时";
+    return m + " 分钟";
+  };
+  const STATUS = { ok: "正常", warn: "风险", bad: "异常", unknown: "未知", manual: "需人工" };
+  const STAGE = { traffic: "业务流量", filter: "策略过滤", agent: "采集器", sender: "分发发送", tunnel: "分发点", receiver: "消费方接收" };
+  const ORDER = { bad: 4, warn: 3, unknown: 2, manual: 1, ok: 0 };
+
+  const state = {
+    envId: "", minutes: 60, custom: null, policy: "", policies: [],
+    data: null, loading: false, reqSeq: 0, stageFilter: null,
+  };
+
+  function syncTimeInputs() {
+    const now = Date.now();
+    if (state.custom) {
+      $("startInput").value = toLocalInput(state.custom.start);
+      $("endInput").value = toLocalInput(state.custom.end);
+    } else {
+      $("endInput").value = toLocalInput(now);
+      $("startInput").value = toLocalInput(now - state.minutes * 60000);
+    }
+    syncTimeLabel();
+  }
+  function syncTimeLabel() {
+    if (state.custom) {
+      const a = new Date(state.custom.start), b = new Date(state.custom.end);
+      $("timeLabel").textContent = "自定义 " + pad2(a.getMonth() + 1) + "-" + pad2(a.getDate()) + " " + pad2(a.getHours()) + ":" + pad2(a.getMinutes()) + " → " + pad2(b.getHours()) + ":" + pad2(b.getMinutes());
+    } else {
+      $("timeLabel").textContent = "最近 " + compactRangeTxt(state.minutes);
+    }
+  }
+  function closeTimePop() { $("timePop").hidden = true; $("timeTrigger").setAttribute("aria-expanded", "false"); }
+
+  function showEmpty(title, text, err) {
+    $("npbResults").hidden = true;
+    $("npbEmpty").hidden = false;
+    $("npbEmptyTitle").textContent = title || "还没有开始自检";
+    $("npbEmptyText").textContent = text || "";
+    $("npbEmptyErr").textContent = err ? "错误：" + err : "";
+  }
+  function showStartPrompt() {
+    const selected = ($("npbPolicy").value || "").trim();
+    if (selected) {
+      showEmpty("等待开始自检", "已选择分发策略。点击「开始自检」后才会开始检查，页面不会自动执行。");
+    } else {
+      showEmpty("请选择分发策略", "请手动选择分发策略，再点击「开始自检」。页面进入时不会自动开始。");
+    }
+  }
+  function showLoading(on) {
+    state.loading = on;
+    $("npbRun").disabled = on;
+    $("npbToast").hidden = !on;
+    if (on) $("npbToastText").textContent = "正在进行分发链路诊断…";
+  }
+
+  function renderPolicyMeta() {
+    const p = state.policies.find((x) => String(x.id || "") === state.policy);
+    if (!p) { $("npbPolicyMeta").textContent = ""; return; }
+    $("npbPolicyMeta").textContent = (p.enabled ? "已启用" : "已禁用") + " · " + (p.valid === 1 ? "有效" : "无效") + " · " + (p.distribute === 1 ? "分发" : "丢弃") + (p.tunnel_name ? " · 分发点 " + p.tunnel_name : "");
+  }
+  function fillPolicyList() {
+    const opts = state.policies.map((p) => {
+      const flag = (p.enabled ? "已启用" : "已禁用") + " · " + (p.valid === 1 ? "有效" : "无效") + " · " + (p.distribute === 1 ? "分发" : "丢弃");
+      return `<option value="${esc(String(p.id))}">${esc(p.name || "")}（${esc(flag)}）</option>`;
+    }).join("");
+    $("npbPolicy").innerHTML = `<option value="">${state.policies.length ? "请选择分发策略" : "当前环境没有分发策略"}</option>` + opts;
+    const ids = new Set(state.policies.map((p) => String(p.id || "")));
+    if (state.policy && !ids.has(state.policy)) {
+      const byName = state.policies.find((p) => String(p.name || "") === state.policy);
+      state.policy = byName ? String(byName.id || "") : "";
+    }
+    $("npbPolicy").value = state.policy;
+    renderPolicyMeta();
+  }
+  async function loadPolicies() {
+    state.policies = [];
+    try {
+      const r = await fetch(`/api/npb-policies?env=${encodeURIComponent(state.envId || "")}`, { cache: "no-store" });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      state.policies = d.policies || [];
+      fillPolicyList();
+      if (!state.policies.length) {
+        showEmpty("当前环境没有流量分发策略", "请在 DeepFlow 的「流量分发」页面确认是否已创建分发策略；或切换其他环境。");
+      }
+    } catch (e) {
+      state.policies = [];
+      $("npbPolicy").innerHTML = '<option value="">策略加载失败</option>';
+      $("npbPolicyMeta").textContent = "";
+      showEmpty("策略列表加载失败", "无法读取当前环境的流量分发策略。", e.message);
+    }
+  }
+
+  async function load() {
+    const policyId = ($("npbPolicy").value || "").trim();
+    if (!policyId) {
+      showEmpty("请选择分发策略", "先选择环境与时间范围，再选择分发策略并点击「开始自检」。");
+      $("npbPolicy").focus();
+      return;
+    }
+    state.policy = policyId;
+    try { localStorage.setItem("df_npb_policy_id", policyId); } catch (e) {}
+    const seq = ++state.reqSeq;
+    showLoading(true);
+    $("npbEmptyErr").textContent = "";
+    let url = `/api/npb-check?env=${encodeURIComponent(state.envId || "")}&policy_id=${encodeURIComponent(policyId)}&minutes=${state.minutes}`;
+    if (state.custom) url += `&start=${Math.floor(state.custom.start / 1000)}&end=${Math.floor(state.custom.end / 1000)}`;
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      const d = await r.json();
+      if (seq !== state.reqSeq) return;
+      if (d.error) throw new Error(d.error);
+      state.data = d;
+      $("npbEmpty").hidden = true;
+      $("npbResults").hidden = false;
+      render(d);
+    } catch (e) {
+      if (seq !== state.reqSeq) return;
+      state.data = null;
+      showEmpty("自检失败", "未能完成本次分发链路检查。", e.message);
+    } finally {
+      if (seq === state.reqSeq) showLoading(false);
+    }
+  }
+
+  function statusChip(st, text) {
+    return `<span class="npb-st ${esc(st)}"><i class="npb-dot ${esc(st)}"></i>${esc(text || STATUS[st] || st)}</span>`;
+  }
+  function renderSummary(d) {
+    const s = d.summary || {};
+    const el = $("npbSummary");
+    el.className = "npb-summary " + (s.level || "unknown");
+    $("npbSummaryText").textContent = s.text || "";
+    const c = s.counts || {};
+    const order = ["bad", "warn", "unknown", "manual", "ok"];
+    const labels = { bad: "异常", warn: "风险", unknown: "未知", manual: "需人工", ok: "正常" };
+    const chips = order.filter((k) => (c[k] || 0) > 0).map((k) => `<span class="npb-count ${k}">${labels[k]} ${fmt(c[k])}</span>`).join("");
+    const w = d.window || {};
+    const p = d.policy || {};
+    const m = d.metrics || {};
+    const envName = (d.env && d.env.name) || "";
+    $("npbSummaryMeta").innerHTML = [
+      `<span>环境 ${esc(envName)}</span>`,
+      `<span>策略 ${esc(p.name || "")}</span>`,
+      `<span>窗口 ${esc(fmtTs(w.start))} → ${esc(fmtTs(w.end))}</span>`,
+      `<span>业务流量 ${esc(fmt(m.business_packets))} 包</span>`,
+      `<span>策略匹配 ${esc(fmt(m.matched_packets))} 包</span>`,
+      `<span>采集器 ${esc(String(p.agent_online || 0))} / ${esc(String(p.agent_selected || 0))} 在线</span>`,
+      chips,
+    ].join("");
+    $("npbSub").textContent = `环境 ${envName} · 策略 ${p.name || ""} · 检查窗口 ${fmtTs(w.start)} → ${fmtTs(w.end)} · 数据来自 DeepFlow 策略 / 资源 / agent 指标。`;
+  }
+
+  function renderTopology() {
+    const d = state.data;
+    if (!d) { $("npbTopo").innerHTML = ""; return; }
+    const nodes = d.topology || [];
+    if (window.innerWidth <= 760) {
+      const W = 500, H = 94, GAP = 22, X = 12, Y0 = 10;
+      const width = W + X * 2;
+      const height = Y0 + nodes.length * H + Math.max(0, nodes.length - 1) * GAP + 16;
+      let svg = `<svg class="npb-topo vertical" viewBox="0 0 ${width} ${height}" role="img" aria-label="流量分发链路拓扑">`;
+      nodes.forEach((n, i) => {
+        const x = X, y = Y0 + i * (H + GAP);
+        const st = n.status || "unknown";
+        const selected = state.stageFilter === n.stage ? " selected" : "";
+        const label = STATUS[st] || st;
+        const tip = `${n.title || ""}：${n.value || ""}${n.sub ? "；" + n.sub : ""}；状态：${label}`;
+        svg += `<g class="npb-node ${esc(st)}${selected}" data-stage="${esc(n.stage || n.key || "")}">` +
+          `<title>${esc(tip)}</title>` +
+          `<rect class="box" x="${x}" y="${y}" width="${W}" height="${H}"></rect>` +
+          `<rect class="bar" x="${x}" y="${y}" width="${W}" height="4"></rect>` +
+          `<text class="idx" x="${x + 12}" y="${y + 20}">${pad2(i + 1)}</text>` +
+          `<text class="title" x="${x + 12}" y="${y + 41}">${esc(trunc(n.title || "", 18))}</text>` +
+          `<text class="value" x="${x + 12}" y="${y + 60}">${esc(trunc(n.value || "", 42))}</text>` +
+          `<text class="sub" x="${x + 12}" y="${y + 77}">${esc(trunc(n.sub || "", 60))}</text>` +
+          `<text class="status" x="${x + 12}" y="${y + 91}">${esc(label)}</text>` +
+          `</g>`;
+        if (i < nodes.length - 1) {
+          const cx = x + W / 2, y1 = y + H, y2 = y + H + GAP - 8, y3 = y + H + GAP - 2;
+          svg += `<line class="npb-edge ${esc(st)}" x1="${cx}" y1="${y1}" x2="${cx}" y2="${y2}"></line>` +
+            `<polygon class="npb-arrow ${esc(st)}" points="${cx - 4},${y2 - 3} ${cx},${y3} ${cx + 4},${y2 - 3}"></polygon>`;
+        }
+      });
+      svg += `</svg>`;
+      $("npbTopo").innerHTML = svg;
+      return;
+    }
+    const W = 180, H = 124, Y = 34, GAP = 32, X0 = 18;
+    const width = Math.max(320, X0 * 2 + nodes.length * W + Math.max(0, nodes.length - 1) * GAP);
+    const height = Y + H + 24;
+    let svg = `<svg class="npb-topo" viewBox="0 0 ${width} ${height}" role="img" aria-label="流量分发链路拓扑">`;
+    nodes.forEach((n, i) => {
+      const x = X0 + i * (W + GAP);
+      const st = n.status || "unknown";
+      const selected = state.stageFilter === n.stage ? " selected" : "";
+      const label = STATUS[st] || st;
+      const tip = `${n.title || ""}：${n.value || ""}${n.sub ? "；" + n.sub : ""}；状态：${label}`;
+      svg += `<g class="npb-node ${esc(st)}${selected}" data-stage="${esc(n.stage || n.key || "")}">` +
+        `<title>${esc(tip)}</title>` +
+        `<rect class="box" x="${x}" y="${Y}" width="${W}" height="${H}"></rect>` +
+        `<rect class="bar" x="${x}" y="${Y}" width="${W}" height="4"></rect>` +
+        `<text class="idx" x="${x + 12}" y="${Y + 22}">${pad2(i + 1)}</text>` +
+        `<text class="title" x="${x + 12}" y="${Y + 45}">${esc(trunc(n.title || "", 10))}</text>` +
+        `<text class="value" x="${x + 12}" y="${Y + 68}">${esc(trunc(n.value || "", 17))}</text>` +
+        `<text class="sub" x="${x + 12}" y="${Y + 86}">${esc(trunc(n.sub || "", 24))}</text>` +
+        `<text class="status" x="${x + 12}" y="${Y + 108}">${esc(label)}</text>` +
+        `</g>`;
+      if (i < nodes.length - 1) {
+        const y = Y + H / 2;
+        const x1 = x + W;
+        const x2 = x1 + GAP - 10;
+        const x3 = x1 + GAP - 2;
+        svg += `<line class="npb-edge ${esc(st)}" x1="${x1}" y1="${y}" x2="${x2}" y2="${y}"></line>` +
+          `<polygon class="npb-arrow ${esc(st)}" points="${x2 - 3},${y - 4} ${x3},${y} ${x2 - 3},${y + 4}"></polygon>`;
+      }
+    });
+    svg += `</svg>`;
+    $("npbTopo").innerHTML = svg;
+  }
+
+  function checkSort(a, b) {
+    const sa = ORDER[a.status] || 0, sb = ORDER[b.status] || 0;
+    if (sa !== sb) return sb - sa;
+    return 0;
+  }
+  function renderIssues() {
+    const d = state.data;
+    if (!d) return;
+    const all = (d.checks || []).filter((c) => c.status !== "ok");
+    const filtered = state.stageFilter ? all.filter((c) => c.stage === state.stageFilter) : all;
+    $("npbIssuesHint").textContent = state.stageFilter
+      ? "当前阶段：" + (STAGE[state.stageFilter] || state.stageFilter)
+      : "按严重度列出异常 / 风险 / 无法检查项";
+    let html = `<button type="button" class="npb-btn clear-stage" data-clear-stage ${state.stageFilter ? "" : "hidden"} style="margin-bottom:8px">显示全部阶段</button>`;
+    if (!filtered.length) {
+      html += `<div class="npb-res-ok">${state.stageFilter ? "该阶段未发现异常项。" : "未发现异常 / 风险项。"}</div>`;
+    } else {
+      const sorted = filtered.slice().sort(checkSort);
+      html += sorted.map((c) => `<div class="npb-issue ${esc(c.status)}">` +
+        `<div class="npb-issue-head">${statusChip(c.status, STATUS[c.status] || c.status)}<b>${esc(c.title || "")}</b><span class="npb-issue-stage">${esc(STAGE[c.stage] || c.stage || "")}</span></div>` +
+        `<div class="npb-issue-detail">${esc(c.detail || "")}</div>` +
+        (c.action ? `<div class="npb-issue-action">→ ${esc(c.action)}</div>` : "") +
+        `</div>`).join("");
+    }
+    $("npbIssues").innerHTML = html;
+  }
+
+  function renderChecks() {
+    const d = state.data;
+    if (!d) return;
+    const all = d.checks || [];
+    const filtered = state.stageFilter ? all.filter((c) => c.stage === state.stageFilter) : all;
+    const rows = filtered.map((c) => `<tr data-stage="${esc(c.stage || "")}" class="${state.stageFilter ? "is-stage" : ""}">` +
+      `<td class="stage">${esc(STAGE[c.stage] || c.stage || "")}</td>` +
+      `<td class="title">${esc(c.title || "")}</td>` +
+      `<td class="status">${statusChip(c.status, STATUS[c.status] || c.status)}</td>` +
+      `<td class="detail">${esc(c.detail || "")}</td>` +
+      `<td class="action">${esc(c.action || "")}</td>` +
+      `</tr>`).join("");
+    $("npbChecksHint").textContent = state.stageFilter
+      ? "当前阶段：" + (STAGE[state.stageFilter] || state.stageFilter) + "（点击拓扑节点切换）"
+      : "点击拓扑节点可只看该阶段";
+    $("npbChecks").innerHTML = rows
+      ? `<table class="npb-table"><thead><tr><th>阶段</th><th>检查项</th><th>状态</th><th>依据</th><th>建议</th></tr></thead><tbody>${rows}</tbody></table>`
+      : `<div class="npb-muted">没有可显示的检查项</div>`;
+  }
+
+  function renderPolicy(d) {
+    const p = d.policy || {};
+    const t = p.tunnel;
+    const rows = [
+      ["策略", `${p.name || ""}${p.id != null ? "（ID " + p.id + "）" : ""}`],
+      ["状态", `${p.state_text || p.state || "--"}`],
+      ["配置有效性", `${p.valid_text || p.valid || "--"}${p.invalid_description ? "：" + p.invalid_description : ""}`],
+      ["流量处理", `${p.distribute_text || p.distribute || "--"}`],
+      ["流量方向", p.direction === 1 ? "双方向" : p.direction === 2 ? "采集点 → 对端" : (p.direction == null ? "--" : String(p.direction))],
+      ["流量标签", p.vni == null ? "未设置" : String(p.vni)],
+      ["团队", p.team_id == null ? "--" : String(p.team_id)],
+      ["分发点", t ? `${t.name || ""}（${t.type_text || ""} → ${t.ip || "--"}）` : (p.tunnel_id != null ? "未找到 #" + p.tunnel_id : "--")],
+      ["采集器范围", `${p.agent_scope || "--"} · 选中 ${p.agent_selected == null ? "--" : p.agent_selected} 个 · 在线 ${p.agent_online == null ? "--" : p.agent_online} 个`],
+      ["更新时间", p.updated_at || "--"],
+    ];
+    $("npbPolicyInfo").innerHTML = `<div class="npb-kv">${rows.map(([k, v]) => `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join("")}</div>`;
+    const lines = d.filter_lines || [];
+    $("npbFilterInfo").innerHTML = `<div class="npb-filter-list">${lines.map((x) => `<div class="npb-filter-row"><div class="k">${esc(x.label || "")}</div><div class="v">${esc(x.text || "")}</div></div>`).join("")}</div>`;
+
+    const r = d.resources || {};
+    let html = "";
+    if (!r.checked) {
+      html = `<div class="npb-muted">本策略没有引用 POD / 云主机等资源清单过滤条件，未执行资源同步检查。</div>`;
+    } else if (!r.available) {
+      html = `<div class="npb-res-issue">部分过滤资源未取到，无法完整判断资源同步。</div>`;
+    } else {
+      const bits = [];
+      if (r.target_pods) bits.push(`目标 POD ${r.target_pods} 个`);
+      if (r.source_pods) bits.push(`采集点 POD ${r.source_pods} 个`);
+      if (r.host_network_pods) bits.push(`其中 HostNetwork ${r.host_network_pods} 个（仍需有 IP / MAC）`);
+      if (r.missing_mac && r.missing_mac.length) bits.push(`未同步 MAC ${r.missing_mac.length} 个：${r.missing_mac.slice(0, 6).join("、")}`);
+      if (r.missing_ip && r.missing_ip.length) bits.push(`未同步 IP ${r.missing_ip.length} 个：${r.missing_ip.slice(0, 6).join("、")}`);
+      if (r.no_agent && r.no_agent.length) bits.push(`未关联采集器 ${r.no_agent.length} 个：${r.no_agent.slice(0, 6).join("、")}`);
+      if (r.unknown_agent && r.unknown_agent.length) bits.push(`所在采集器未在采集器清单中找到 ${r.unknown_agent.length} 个：${r.unknown_agent.slice(0, 6).join("、")}`);
+      if (r.unselected_agent && r.unselected_agent.length) bits.push(`POD 所在采集器不在策略范围 ${r.unselected_agent.length} 个：${r.unselected_agent.slice(0, 6).join("、")}`);
+      if (r.agent_not_running && r.agent_not_running.length) bits.push(`POD 所在采集器未运行 ${r.agent_not_running.length} 个：${r.agent_not_running.slice(0, 6).join("、")}`);
+      if (r.groups_without_pods && r.groups_without_pods.length) bits.push(`无运行中 POD 的 POD 组：${r.groups_without_pods.slice(0, 6).join("、")}`);
+      if (r.missing_refs && r.missing_refs.length) bits.push(`不存在或已删除的过滤资源：${r.missing_refs.slice(0, 6).map((x) => `${x.kind} ${x.name || x.id}`).join("、")}`);
+      html = (bits.length ? `<div class="npb-res-issue">${esc(bits.join("；"))}</div>` : `<div class="npb-res-ok">过滤引用的资源均已同步。</div>`);
+    }
+    $("npbResourceIssues").innerHTML = html;
+  }
+
+  function renderMapping(d) {
+    const r = d.resources || {};
+    const rows = r.pod_mapping || [];
+    const card = $("npbMappingCard");
+    if (!rows.length) { card.hidden = true; $("npbMapping").innerHTML = ""; return; }
+    card.hidden = false;
+    $("npbMappingCount").textContent = r.pod_mapping_truncated
+      ? `共 ${r.pod_mapping_total || rows.length} 个 POD，仅显示前 ${rows.length} 个`
+      : `共 ${r.pod_mapping_total || rows.length} 个 POD`;
+    const tr = rows.map((x) => {
+      const agentNote = x.in_scope ? "" : `<span class="npb-subline">${x.agent_found ? "不在策略范围" : "采集器未找到"}</span>`;
+      return `<tr>` +
+        `<td class="name">${esc(x.workload || "")}</td>` +
+        `<td>${esc(x.pod || "")}</td>` +
+        `<td>${esc((x.ips || []).join("、"))}</td>` +
+        `<td>${esc(x.node || "")}</td>` +
+        `<td class="name">${esc(x.agent || "—")}${agentNote}</td>` +
+        `<td>${esc(x.side || "")}</td>` +
+        `</tr>`;
+    }).join("");
+    $("npbMapping").innerHTML = `<table class="npb-table"><thead><tr>` +
+      `<th>工作负载</th><th>POD</th><th>POD IP</th><th>容器节点</th><th>采集器</th><th>侧</th>` +
+      `</tr></thead><tbody>${tr}</tbody></table>`;
+  }
+
+  function renderAgents(d) {
+    const list = d.agents || [];
+    const total = d.agent_total || list.length;
+    $("npbAgentCount").textContent = d.agent_truncated
+      ? `共 ${total} 个采集器，按问题优先显示前 ${list.length} 个`
+      : `共 ${total} 个采集器`;
+    if (!list.length) {
+      const noAgent = d.metrics && d.metrics.traffic_no_agent;
+      $("npbAgents").innerHTML = `<div class="npb-muted">${noAgent ? "业务流量未匹配到采集器，采集器采集 / 分发发送阶段无法检查" : "策略范围内没有采集器"}</div>`;
+      return;
+    }
+    const rows = list.map((a) => {
+      const issues = (a.issues || []).map((x) => x.text).join("；");
+      const stateCls = a.state === "ok" ? "ok" : (a.state === "unknown" ? "unknown" : "bad");
+      const load = a.load1 == null ? "--" : `${Number(a.load1).toFixed(2)} / ${a.cpu_cores == null ? "?" : a.cpu_cores} 核${a.load_ratio == null ? "" : "（" + pct(a.load_ratio, 0) + "）"}`;
+      const q = a.queue_percent == null ? "--" : Number(a.queue_percent).toFixed(0) + "%";
+      return `<tr>` +
+        `<td class="name">${esc(a.name || "")}${a.ip ? `<span class="npb-subline">${esc(a.ip)}</span>` : ""}</td>` +
+        `<td>${statusChip(stateCls, a.state_label || a.state || "--")}</td>` +
+        `<td>${a.restarted ? `<span class="npb-st warn"><i class="npb-dot warn"></i>${esc(a.boot_at || "重启")}</span>` : "--"}</td>` +
+        `<td class="num">${esc(fmt(a.matched_packets))}</td>` +
+        `<td class="num">${esc(fmt(a.rx_packets))} / ${esc(fmt(a.kernel_drops))}</td>` +
+        `<td class="num">${esc(fmt(a.tx_packets))} / ${esc(fmt(a.tx_dropped))}</td>` +
+        `<td class="num">${esc(load)}</td>` +
+        `<td class="num">${esc(q)}<span class="npb-subline">覆盖 ${esc(fmt(a.queue_overwritten))} · 熔断 ${esc(fmt(a.fuse_count))}</span></td>` +
+        `<td class="num">监听 ${esc(fmt(a.resource_list_errors))}<span class="npb-subline">日志 错 ${esc(fmt(a.log_errors))} / 警 ${esc(fmt(a.log_warnings))}</span></td>` +
+        `<td class="wrap">${issues ? esc(issues) : "—"}</td>` +
+        `</tr>`;
+    }).join("");
+    $("npbAgents").innerHTML = `<table class="npb-table"><thead><tr>` +
+      `<th>采集器</th><th>状态</th><th>重启</th><th class="num">策略匹配包</th>` +
+      `<th class="num">采集包 / 内核丢包</th><th class="num">分发发送包 / 发送失败计数</th>` +
+      `<th class="num">系统负载</th><th class="num">队列</th>` +
+      `<th class="num">资源 / 日志</th><th>问题</th>` +
+      `</tr></thead><tbody>${rows}</tbody></table>`;
+  }
+
+  function render(d) {
+    state.stageFilter = null;
+    renderSummary(d);
+    renderTopology();
+    renderIssues();
+    renderPolicy(d);
+    renderMapping(d);
+    renderAgents(d);
+    renderChecks();
+  }
+
+  $("npbTopo").addEventListener("click", (e) => {
+    const g = e.target.closest("g[data-stage]");
+    if (!g) return;
+    const st = g.getAttribute("data-stage");
+    state.stageFilter = state.stageFilter === st ? null : st;
+    renderTopology();
+    renderIssues();
+    renderChecks();
+    const card = $("npbChecksCard");
+    if (card && state.stageFilter) card.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-clear-stage]");
+    if (!b) return;
+    state.stageFilter = null;
+    renderTopology();
+    renderIssues();
+    renderChecks();
+  });
+
+  $("npbRun").addEventListener("click", load);
+  let topoResizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(topoResizeTimer);
+    topoResizeTimer = setTimeout(() => { if (state.data) renderTopology(); }, 180);
+  });
+  $("npbPolicy").addEventListener("change", () => {
+    state.policy = ($("npbPolicy").value || "").trim();
+    state.data = null;
+    renderPolicyMeta();
+    showStartPrompt();
+  });
+
+  $("rangeBtns").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    [...$("rangeBtns").children].forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    state.minutes = Number(b.dataset.min);
+    state.custom = null;
+    syncTimeInputs();
+    closeTimePop();
+  });
+  $("timeTrigger").addEventListener("click", () => {
+    const pop = $("timePop");
+    if (pop.hidden) { syncTimeInputs(); pop.hidden = false; }
+    else pop.hidden = true;
+    $("timeTrigger").setAttribute("aria-expanded", String(!pop.hidden));
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest("#timePicker")) closeTimePop(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeTimePop(); });
+  $("timePop").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") $("applyRange").click(); });
+  $("applyRange").addEventListener("click", () => {
+    const s = fromLocalInput($("startInput").value);
+    const en = fromLocalInput($("endInput").value);
+    if (!s || !en) { alert("请填写开始时间和结束时间"); return; }
+    if (s >= en) { alert("开始时间必须早于结束时间"); return; }
+    if (en - s > 30 * 24 * 3600 * 1000) { alert("时间范围不能超过 30 天"); return; }
+    state.custom = { start: s, end: en };
+    state.minutes = Math.max(1, Math.round((en - s) / 60000));
+    [...$("rangeBtns").children].forEach((x) => x.classList.remove("active"));
+    syncTimeInputs();
+    closeTimePop();
+  });
+
+  async function init() {
+    const params = new URLSearchParams(location.search);
+    try {
+      const j = await (await fetch("/api/envs", { cache: "no-store" })).json();
+      const sel = $("envSel");
+      sel.innerHTML = (j.envs || []).map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("");
+      let eid = params.get("env") || "";
+      if (!eid) { try { eid = localStorage.getItem("df_env_id") || ""; } catch (e) {} }
+      if (!eid || !(j.envs || []).some((e) => e.id === eid)) eid = j.active || (j.envs || [])[0]?.id || "";
+      state.envId = eid;
+      sel.value = eid;
+      sel.addEventListener("change", async () => {
+        state.envId = sel.value;
+        state.stageFilter = null;
+        state.policy = "";
+        state.data = null;
+        try { localStorage.setItem("df_env_id", sel.value); } catch (e) {}
+        await loadPolicies();
+        if (state.policies.length) showStartPrompt();
+      });
+      if (params.get("minutes")) {
+        const m = Number(params.get("minutes"));
+        if (isFinite(m) && m > 0) {
+          state.minutes = Math.min(43200, Math.max(5, m));
+          [...$("rangeBtns").children].forEach((x) => x.classList.toggle("active", Number(x.dataset.min) === state.minutes));
+        }
+      }
+    } catch (e) {
+      showEmpty("环境加载失败", "无法读取已配置的 DeepFlow 环境。", e.message);
+      return;
+    }
+    syncTimeInputs();
+    await loadPolicies();
+    if (state.policies.length) showStartPrompt();
+  }
+
+  if (window.dfMakeSearchSelect) dfMakeSearchSelect($("npbPolicy"), { placeholder: "搜索分发策略…" });
+  syncTimeInputs();
+  init();
+})();
+</script>
+<script src="/static/logout.js"></script>
+<script src="/static/presence.js"></script>
+<script src="/static/feature-nav.js"></script>
+<script src="/static/help.js"></script>
+<script src="/static/version.js"></script>
+</body>
+</html>

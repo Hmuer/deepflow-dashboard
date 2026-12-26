@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow · 业务健康看板</title>
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<div class="shell">
+  <div class="top-sticky">
+  <header>
+    <div class="brand">
+      <a class="brand-home" href="/" title="返回功能首页" aria-label="返回功能首页">
+        <img class="brand-logo logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="brand-logo logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+      </a>
+      <div class="brand-txt brand-head">
+        <nav class="crumb" aria-label="面包屑">
+          <a class="crumb-home" href="/" title="返回功能首页">首页</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+        </nav>
+        <h1 class="feature-title" data-feature-nav>业务健康看板</h1>
+      </div>
+    </div>
+    <div class="header-center">
+      <div class="clockbox"><span id="clock">--</span></div>
+    </div>
+
+    <div class="header-right">
+      <div class="env-picker">
+        <select id="envSelect" title="切换环境"></select>
+        <select id="bizSelect" title="按业务系统筛选" hidden></select>
+        <select id="svcSelect" title="按服务筛选" hidden></select>
+        <button id="envBtn" class="settings-btn" title="系统设置">系统设置</button>
+        <button id="readmeBtn" class="settings-btn" title="帮助手册">帮助手册</button>
+        <button type="button" data-logout class="settings-btn" title="退出登录">退出</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="status-row">
+    <div class="health">
+      <div class="ring">
+        <svg viewBox="0 0 58 58" width="58" height="58">
+          <circle cx="29" cy="29" r="25" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="4"/>
+          <circle id="ringFg" cx="29" cy="29" r="25" fill="none" stroke="url(#g1)" stroke-width="4"
+                  stroke-linecap="round" stroke-dasharray="157" stroke-dashoffset="40"/>
+          <defs>
+            <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#34d399"/>
+              <stop offset="100%" stop-color="#38bdf8"/>
+            </linearGradient>
+          </defs>
+        </svg>
+        <div class="score" id="healthScore">--</div>
+      </div>
+      <div class="meta">
+        <div class="grade" id="healthGrade">计算中</div>
+        <div class="sub" id="healthSub">等待数据</div>
+      </div>
+    </div>
+
+    <div class="summary-strip" id="summaryStrip"><span class="sd"></span><span>正在分析当前环境…</span></div>
+    <div class="status-actions">
+      <div class="range-row">
+        <div class="tb-group" id="compareBtns">
+          <span class="tb-label">对比</span>
+          <button type="button" data-cmp="" class="active">不对比</button>
+          <button type="button" data-cmp="day">前一天</button>
+          <button type="button" data-cmp="week">上周同一天</button>
+        </div>
+        <div class="time-picker" id="timePicker">
+          <button type="button" class="tp-trigger" id="timeTrigger" aria-haspopup="dialog" aria-expanded="false">
+            <span class="tp-ico">◷</span><span id="timeLabel">最近 1 小时</span><span class="tp-caret">▾</span>
+          </button>
+          <div class="tp-pop" id="timePop" hidden>
+            <div class="tp-form">
+              <label class="tp-field"><span class="tp-lb">开始时间</span>
+                <input type="datetime-local" id="startInput" aria-label="开始时间">
+                <span class="tp-fmt">YYYY-MM-DD HH:mm:ss</span></label>
+              <label class="tp-field"><span class="tp-lb">结束时间</span>
+                <input type="datetime-local" id="endInput" aria-label="结束时间">
+                <span class="tp-fmt">YYYY-MM-DD HH:mm:ss</span></label>
+              <button type="button" id="applyRange" class="tp-apply">应用时间</button>
+            </div>
+            <div class="tp-quick">
+              <div class="tp-h">快捷方式</div>
+              <div class="tp-list" id="rangeBtns">
+                <button type="button" data-min="5">5m</button>
+                <button type="button" data-min="15">15m</button>
+                <button type="button" data-min="30">30m</button>
+                <button type="button" data-min="60" class="active">1h</button>
+                <button type="button" data-min="180">3h</button>
+                <button type="button" data-min="360">6h</button>
+                <button type="button" data-min="720">12h</button>
+                <button type="button" data-min="1440">1d</button>
+                <button type="button" data-min="10080">7d</button>
+                <button type="button" data-min="43200">30d</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="refresh">
+          <span class="dot"></span><span id="refreshText">300s 后刷新</span>
+          <button id="refreshBtn" type="button" title="立即刷新" aria-label="立即刷新">↻</button>
+        </div>
+      </div>
+      <div class="load-timing" id="loadTiming" hidden></div>
+    </div>
+  </div>
+
+  </div>
+
+  <section class="kpis" id="kpis"></section>
+
+  <section class="grid">
+    <div class="card span8">
+      <h3>请求量与错误率</h3>
+      <div class="hint" id="trafficHint">请求量（面积）与错误率（线），虚线为窗口内错误率中位数，阴影为异常事件时段</div>
+      <div class="chart-wrap tall" id="trafficChart"></div>
+      <div class="legend" id="trafficLegend"></div>
+    </div>
+
+    <div class="card span4">
+      <h3>异常事件 <span class="count-badge" id="issueCount"></span></h3>
+      <div class="hint">所选时间窗口内扫描到的异常段（含已恢复），按严重程度排序</div>
+      <div class="issues" id="issueList"></div>
+    </div>
+
+    <div class="card span6">
+      <h3>P95 时延</h3>
+      <div class="hint" id="latencyHint">用户体感的长尾时延，虚线为窗口内中位数，阴影为异常事件时段</div>
+      <div class="chart-wrap" id="latencyChart"></div>
+    </div>
+
+    <div class="card span6">
+      <h3>网络质量</h3>
+      <div class="hint" id="netHint">TCP 重传率与零窗口比例，阴影为异常事件时段</div>
+      <div class="chart-wrap" id="netChart"></div>
+      <div class="legend" id="netLegend"></div>
+    </div>
+
+    <div class="card span8">
+      <h3 id="svcTitle">服务健康 Top</h3>
+      <div class="hint" id="svcHint">按请求量排序，右侧为近 30 分钟请求量走势（requests/min）</div>
+      <table>
+        <thead>
+          <tr>
+            <th id="svcColName">服务</th><th class="num">请求/分</th><th class="num">错误率</th>
+            <th class="num">时延</th><th class="num">超时</th><th>请求走势</th>
+          </tr>
+        </thead>
+        <tbody id="servicesBody"></tbody>
+      </table>
+    </div>
+
+    <div class="card span4">
+      <h3>应用协议构成</h3>
+      <div class="hint">按请求量占比 · 右侧列依次为请求/分、错误率、时延与近 30 分钟请求量走势</div>
+      <div class="proto-hero"><div class="donut" id="protocolDonut"></div></div>
+      <div class="proto-head"><span>协议</span><span>占比</span><span>请求/分</span><span>错误率</span><span>时延</span><span>请求走势</span></div>
+      <div class="proto-list" id="protocolList"></div>
+    </div>
+
+    <details class="card span12 resource-card" id="httpResCard">
+      <summary class="res-summary">
+        <h3>HTTP 请求资源</h3>
+        <span class="res-toggle"><span class="res-open-label">点击展开查询</span><span class="res-close-label">点击收起</span><span class="res-caret">▸</span></span>
+      </summary>
+      <div class="hint" id="httpHint">按 HTTP 响应码（升序）/ 响应时延（从大到小）分布；点击扇区或图例查看对应的 Top 接口（当前环境 · 当前时间范围 · 当前业务/服务筛选）</div>
+      <div class="http-grid">
+        <div class="http-block">
+          <div class="http-title">5xx 异常 Top <span class="http-sub">按响应码（升序）</span></div>
+          <div class="http-split">
+            <div class="http-half">
+              <div class="http-subhead">总量 · 异常 · 正常</div>
+              <div class="http-body">
+                <div class="http-pie" id="httpTotalPie"></div>
+                <div class="http-legend" id="httpTotalLegend"></div>
+              </div>
+            </div>
+            <div class="http-half">
+              <div class="http-body">
+                <div class="http-pie" id="http5xxPie"></div>
+                <div class="http-legend" id="http5xxLegend"></div>
+              </div>
+            </div>
+          </div>
+          <div class="http-list" id="http5xxList"></div>
+        </div>
+        <div class="http-block">
+          <div class="http-title">响应时延 Top <span class="http-sub">按时延（从大到小）</span></div>
+          <div class="http-body">
+            <div class="http-pie" id="httpLatencyPie"></div>
+            <div class="http-legend" id="httpLatencyLegend"></div>
+          </div>
+          <div class="http-list" id="httpLatencyList"></div>
+        </div>
+      </div>
+    </details>
+
+    <details class="card span12 resource-card" id="mysqlResCard">
+      <summary class="res-summary">
+        <h3>MySQL 请求资源</h3>
+        <span class="res-toggle"><span class="res-open-label">点击展开查询</span><span class="res-close-label">点击收起</span><span class="res-caret">▸</span></span>
+      </summary>
+      <div class="hint" id="mysqlHint">按 MySQL 错误响应码 / 响应时延区间分布；点击扇区或图例查看对应的 Top SQL（当前环境 · 当前时间范围 · 当前业务/服务筛选）</div>
+      <div class="http-grid">
+        <div class="http-block">
+          <div class="http-title">异常响应 Top <span class="http-sub">按错误响应码（升序）</span></div>
+          <div class="http-split">
+            <div class="http-half">
+              <div class="http-subhead">总量 · 异常 · 正常</div>
+              <div class="http-body">
+                <div class="http-pie" id="mysqlTotalPie"></div>
+                <div class="http-legend" id="mysqlTotalLegend"></div>
+              </div>
+            </div>
+            <div class="http-half">
+              <div class="http-body">
+                <div class="http-pie" id="mysqlStatusPie"></div>
+                <div class="http-legend" id="mysqlStatusLegend"></div>
+              </div>
+            </div>
+          </div>
+          <div class="http-list" id="mysqlStatusList"></div>
+        </div>
+        <div class="http-block">
+          <div class="http-title">响应时延 Top <span class="http-sub">按时延（从大到小）</span></div>
+          <div class="http-body">
+            <div class="http-pie" id="mysqlLatencyPie"></div>
+            <div class="http-legend" id="mysqlLatencyLegend"></div>
+          </div>
+          <div class="http-list" id="mysqlLatencyList"></div>
+        </div>
+      </div>
+    </details>
+  </section>
+
+  <footer>
+    <span id="footLeft">数据来源：DeepFlow flow_metrics · 每分钟聚合 · <span class="js-app-version"></span></span>
+    <span id="footRight">更新于 --</span>
+  </footer>
+</div>
+
+<div class="modal-mask" id="envModal" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h2>系统设置</h2>
+      <button class="x" id="envClose">×</button>
+    </div>
+    <div class="settings-tabs" id="settingsTabs">
+      <button type="button" class="active" data-tab="thresholds">异常阈值</button>
+      <button type="button" data-tab="refresh">自动刷新</button>
+      <button type="button" data-tab="filter">资源过滤</button>
+    </div>
+
+    <div class="tab-pane" data-pane="thresholds">
+    <h3>异常阈值设置（全局生效）</h3>
+    <div class="th-grid" id="thFields"></div>
+    <div class="form-actions">
+      <span id="thMsg"></span>
+      <button type="button" id="thReset" class="ghost">恢复默认</button>
+      <button type="button" id="thSave" class="primary">保存阈值</button>
+    </div>
+
+    </div>
+
+    <div class="tab-pane" data-pane="theme" hidden>
+    <h3>页面颜色</h3>
+    <div class="form-actions theme-actions">
+      <span class="theme-radios">
+        <label><input type="radio" name="themeOpt" value="auto"> 自动（跟随系统）</label>
+        <label><input type="radio" name="themeOpt" value="light"> 浅色</label>
+        <label><input type="radio" name="themeOpt" value="dark"> 深色</label>
+      </span>
+      <span id="themeMsg"></span>
+      <button type="button" id="themeSave" class="primary">保存颜色</button>
+    </div>
+
+    </div>
+
+    <div class="tab-pane" data-pane="refresh" hidden>
+    <h3>自动刷新</h3>
+    <div class="form-actions refresh-actions">
+      <span class="theme-radios">
+        <label><input type="radio" name="refreshOpt" value="on"> 开启</label>
+        <label><input type="radio" name="refreshOpt" value="off"> 关闭</label>
+      </span>
+      <label class="refresh-sec-label">间隔 <input type="number" id="refreshSec" min="5" max="3600" step="1" value="300"> 秒</label>
+      <span id="refreshMsg"></span>
+      <button type="button" id="refreshSave" class="primary">保存刷新设置</button>
+    </div>
+
+    </div>
+
+    <div class="tab-pane" data-pane="filter" hidden>
+    <h3>资源过滤（全局生效）</h3>
+    <p class="modal-tip">按 <code>auto_service</code> 名称做通配符匹配（不区分大小写）：命中的服务会从「服务健康 Top」、业务聚合（含按业务检测）与异常事件里排除。每行一条，支持 <code>*</code> / <code>?</code>，例：<code>kube*</code>、<code>*dns*</code>。</p>
+    <textarea id="filterServices" class="filter-textarea" rows="8" spellcheck="false" placeholder="kube*&#10;*dns*"></textarea>
+    <div class="form-actions">
+      <span id="filterMsg" class="mono-msg"></span>
+      <button type="button" id="filterSave" class="primary">保存过滤规则</button>
+    </div>
+    </div>
+
+    <div class="tab-pane" data-pane="env" hidden>
+    <h3>环境管理</h3>
+    <p class="modal-tip">服务器会保存这些连接信息到本地 <code>environments.json</code>；密码/Key 不会回显到页面。</p>
+    <p class="modal-tip">V6 / V7 均支持多组织。使用 API Key 认证时，一个 Key 只对应一个组织，多组织请添加多个环境并在页面顶部切换；用户名密码登录一般无需按组织拆分。</p>
+    <div class="env-list" id="envList"></div>
+
+    <h3 id="envFormTitle">添加环境</h3>
+    <form id="envForm" autocomplete="off">
+      <div class="row2">
+        <label>名称<input id="fName" placeholder="生产 / 测试 / 客户A" required></label>
+        <label>认证方式
+          <select id="fAuth">
+            <option value="password">账号密码</option>
+            <option value="apikey">API Key</option>
+          </select>
+        </label>
+        <label>版本
+          <select id="fVersion" title="DeepFlow 版本：v6.6.9 走 demo 模式，v7.x 走 cloud 模式">
+            <option value="v7">V7.x.x</option>
+            <option value="v6">V6.6.9</option>
+          </select>
+        </label>
+      </div>
+      <div class="row3">
+        <label>协议
+          <select id="fScheme"><option value="https">https</option><option value="http">http</option></select>
+        </label>
+        <label class="grow">主机 / 域名 / IP<input id="fHost" placeholder="demo.deepflow.yunshan.net" required></label>
+        <label style="width:110px">端口<input id="fPort" placeholder="默认"></label>
+      </div>
+      <div class="row2" id="rowPassword">
+        <label>用户名<input id="fUser" placeholder="邮箱或用户名"></label>
+        <label>密码<input id="fPass" type="password" placeholder="登录密码"></label>
+      </div>
+      <div class="row1" id="rowApiKey" hidden>
+        <label>API Key<input id="fKey" type="password" placeholder="X-API-Key"></label>
+      </div>
+      <div class="form-actions">
+        <span id="fMsg"></span>
+        <button type="button" id="fCancel" class="ghost">取消</button>
+        <button type="submit" id="fSave" class="primary">保存并测试</button>
+      </div>
+    </form>
+    </div>
+  </div>
+</div>
+<div class="nav-toast" id="navToast" hidden role="status" aria-live="polite">
+  <div class="nt-card">
+    <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
+    <div class="nt-texts">
+      <div class="nt-title" id="navToastText">正在加载…</div>
+      <div class="nt-sub">正在从 DeepFlow 获取指标并计算，请稍候…</div>
+    </div>
+    <div class="nt-bar"><i></i></div>
+  </div>
+</div>
+<script src="/static/app.js"></script>
+<script src="/static/help.js"></script>
+<script src="/static/logout.js"></script>
+<script src="/static/presence.js"></script>
+<script src="/static/feature-nav.js"></script>
+<script src="/static/version.js"></script>
+</body>
+</html>

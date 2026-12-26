@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow · 平台运行状态</title>
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+<style>
+  body { min-height: 100vh; }
+  .ev { max-width: 1500px; margin: 0 auto; padding: 0 28px 16px; min-height: 100vh; display: flex; flex-direction: column; position: relative; z-index: 1; }
+  .ev-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0 12px; border-bottom: 1px solid var(--line2); flex-wrap: wrap; }
+  .ev-brand { display: flex; align-items: center; gap: 14px; }
+  .ev-brand img { height: 30px; display: block; }
+  .ev-brand .logo-light { display: none; }
+  html[data-theme="light"] .ev-brand .logo-dark { display: none; }
+  html[data-theme="light"] .ev-brand .logo-light { display: block; }
+  .ev-brand .brand-home { display: inline-flex; align-items: center; text-decoration: none; cursor: pointer; }
+  .ev-ctl { display: flex; align-items: center; gap: 8px; }
+  .ev-ctl select { background: var(--panel); color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 8px; font-family: var(--mono); font-size: 12px; }
+  .ev-range button { background: transparent; color: var(--muted); border: 1px solid var(--line2); height: 30px; padding: 0 9px; font-family: var(--mono); font-size: 11px; cursor: pointer; margin-left: 2px; }
+  .ev-range button.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .ev-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 10px 0 12px; }
+  .ev-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .ev-kpi { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; }
+  .ev-kpi .k { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .ev-kpi .v { margin-top: 4px; font-size: 26px; font-weight: 700; color: var(--text); }
+  .ev-kpi .s { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin-top: 2px; }
+  .ev-card { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px 12px; margin-bottom: 14px; }
+  .ev-card h3 { margin: 0 0 6px; font-size: 14px; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; }
+  .ev-card h3::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
+  .ev-card .desc { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin-bottom: 8px; }
+  .ev-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 11.5px; }
+  .ev-table th { text-align: left; font-weight: 500; color: var(--dim); font-size: 10.5px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+  .ev-table td { padding: 4px 8px; border-bottom: 1px dashed var(--line); color: var(--muted); }
+  .ev-table td.name { color: var(--text); }
+  .ev-table td.num { text-align: right; color: var(--accent); }
+  .ev-table th.num { text-align: right; }
+  .ev-alert-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .ev-alert h4 { margin: 0 0 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); font-weight: 500; }
+  .ev-alert-row { display: flex; gap: 8px; font-family: var(--mono); font-size: 11px; padding: 2px 0; border-bottom: 1px dashed var(--line); color: var(--dim); }
+  .ev-alert-row .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ev-alert-row .h { flex: none; font-size: 10px; color: var(--dim); white-space: nowrap; }
+  .ev-alert-row .v { flex: none; color: var(--dim); }
+  .ev-alert-row.bad .h { color: var(--muted); }
+  .ev-alert-row.bad { color: var(--text); }
+  .ev-alert-row.bad .v { color: var(--red); font-weight: 700; }
+  .ev-empty { font-family: var(--mono); font-size: 11px; color: var(--dim); padding: 8px 0; }
+  .ev-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .ev-toolbar input { background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); height: 28px; padding: 0 8px; font-family: var(--mono); font-size: 11.5px; width: 260px; outline: none; }
+  .ev-toolbar input:focus { border-color: var(--accent); }
+  .ev-count { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .ev-sort { background: transparent; border: 0; color: var(--dim); font-family: var(--mono); font-size: 10.5px; cursor: pointer; padding: 0; }
+  .ev-sort:hover { color: var(--accent); }
+  .ev-sort.on { color: var(--accent); }
+  .ev-pager { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11px; color: var(--dim); margin-top: 6px; }
+  .ev-pager button { background: transparent; color: var(--muted); border: 1px solid var(--line2); height: 24px; padding: 0 8px; font-family: var(--mono); font-size: 10.5px; cursor: pointer; }
+  .ev-pager button:disabled { opacity: .4; cursor: default; }
+  .ev-find { font-family: var(--mono); font-size: 11.5px; padding: 3px 0; }
+  .ev-find.risk { color: var(--red); }
+  .ev-find.warn { color: var(--amber); }
+  .ev-ins-concl { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1px solid var(--line); border-left: 3px solid var(--green); background: var(--panel2); padding: 8px 10px; margin-bottom: 10px; font-family: var(--mono); }
+  .ev-ins-concl.bad { border-left-color: var(--red); }
+  .ev-ins-concl.warn { border-left-color: var(--amber); }
+  .ev-ins-concl.manual { border-left-color: var(--line2); }
+  .ev-ins-concl .txt { flex: 1; min-width: 220px; font-size: 12px; color: var(--text); }
+  .ev-ins-concl.bad .txt { color: var(--red); }
+  .ev-ins-counts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ev-ins-count { border: 1px solid var(--line); padding: 1px 6px; font-size: 10px; color: var(--dim); white-space: nowrap; }
+  .ev-ins-count.bad { color: var(--red); border-color: var(--red); }
+  .ev-ins-count.warn { color: var(--amber); border-color: var(--amber); }
+  .ev-ins-count.unknown { color: var(--amber); }
+  .ev-ins-count.manual { color: var(--muted); }
+  .ev-ins-count.ok { color: var(--green); }
+  .ev-ins-wrap { overflow-x: auto; }
+  .ev-insp-table { width: 100%; min-width: 880px; border-collapse: collapse; font-family: var(--mono); font-size: 11.5px; }
+  .ev-insp-table th { text-align: left; font-weight: 500; color: var(--dim); font-size: 10.5px; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .ev-insp-table td { padding: 6px 8px; border-bottom: 1px dashed var(--line); color: var(--muted); vertical-align: top; line-height: 1.6; }
+  .ev-insp-table td.kind { color: var(--dim); white-space: nowrap; width: 56px; }
+  .ev-insp-table td.name { color: var(--text); white-space: nowrap; width: 200px; }
+  .ev-insp-table td.status { white-space: nowrap; width: 96px; }
+  .ev-insp-table td.detail { min-width: 320px; color: var(--text); }
+  .ev-insp-table td.action { min-width: 240px; color: var(--dim); }
+  .ev-insp-table td.num, .ev-insp-table th.num { text-align: right; }
+  .ev-st { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; white-space: nowrap; }
+  .ev-st i { display: block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+  .ev-st.ok { color: var(--green); }
+  .ev-st.warn { color: var(--amber); }
+  .ev-st.bad { color: var(--red); font-weight: 700; }
+  .ev-st.manual { color: var(--muted); }
+  .ev-st.unknown { color: var(--amber); }
+  .ev-st.na { color: var(--dim); }
+  .ev-cloud-sum { font-family: var(--mono); font-size: 11px; color: var(--dim); margin-bottom: 8px; }
+  .ev-cloud-err { color: var(--amber); white-space: normal; word-break: break-word; }
+  .ev-lic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px 14px; margin-bottom: 10px; }
+  .ev-lic-item { border: 1px solid var(--line); padding: 8px 10px; min-width: 0; }
+  .ev-lic-item .k { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .ev-lic-item .v { font-family: var(--mono); font-size: 12px; color: var(--text); margin-top: 4px; word-break: break-word; }
+  .ev-lic-caps { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ev-cap { font-family: var(--mono); font-size: 10px; padding: 2px 7px; border: 1px solid var(--line); color: var(--dim); }
+  .ev-cap.ok { color: var(--green); border-color: var(--green); }
+  .ev-cap.bad { color: var(--red); border-color: var(--red); }
+  .ev-cap.manual { color: var(--muted); }
+  .ev-exp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .ev-exp-item { border: 1px solid var(--line); border-left: 3px solid var(--line2); background: var(--panel2); padding: 12px 14px; }
+  .ev-exp-item.ok { border-left-color: var(--green); }
+  .ev-exp-item.warn { border-left-color: var(--amber); }
+  .ev-exp-item.bad { border-left-color: var(--red); }
+  .ev-exp-item.manual { border-left-color: var(--line2); }
+  .ev-exp-item.unknown { border-left-color: var(--amber); }
+  .ev-exp-item .k { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .ev-exp-big { font-size: 26px; font-weight: 700; margin-top: 4px; color: var(--text); }
+  .ev-exp-big.ok { color: var(--green); }
+  .ev-exp-big.warn { color: var(--amber); }
+  .ev-exp-big.bad { color: var(--red); }
+  .ev-exp-big.manual { color: var(--muted); }
+  .ev-exp-big.unknown { color: var(--amber); }
+  .ev-exp-d { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .ev-exp-note { font-family: var(--mono); font-size: 10px; color: var(--dim); margin-top: 2px; }
+  #srvTable, #agTable { overflow-x: auto; }
+  .ev-agent-table { min-width: 1320px; }
+  .ev-agent-table td { vertical-align: top; }
+  .ev-agent-table .sub { font-size: 10px; color: var(--dim); margin-top: 2px; line-height: 1.4; }
+  .ev-agent-table .ev-quota { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .ev-badge { display: inline-block; font-family: var(--mono); font-size: 10px; padding: 0 5px; border: 1px solid var(--line2); color: var(--muted); margin: 0 4px 2px 0; }
+  .ev-badge.bad { color: var(--red); border-color: var(--red); }
+  .ev-badge.amber { color: var(--amber); border-color: var(--amber); }
+  .ev-badge.green { color: var(--green); border-color: var(--green); }
+  .ev-bad { color: var(--red); }
+  .ev-warn { color: var(--amber); }
+  .ev-ok { color: var(--green); }
+  .ev-dim { color: var(--dim); }
+  @media (max-width: 760px) {
+    .ev-ins-concl { align-items: flex-start; }
+    .ev-kpis { grid-template-columns: repeat(2, 1fr); }
+    .ev-alert-cols { grid-template-columns: 1fr; }
+    .ev-exp-grid { grid-template-columns: 1fr; }
+  }
+  .ev-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .ev-logout-btn { background: transparent; color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 10px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; }
+  .ev-logout-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .ev-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+  .ev-card-head h3 { margin: 0; }
+  .ev-card-head .ev-logout-btn { height: 28px; padding: 0 9px; }
+  .ev-ins-meta { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin: 0 0 8px; min-height: 14px; line-height: 1.6; }
+  .ev-ins-meta b { color: var(--text); font-weight: 500; }
+  .ev-modal-msg { margin-right: auto; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+</style>
+</head>
+<body>
+<div class="ev">
+  <div class="ev-head">
+    <div class="ev-brand">
+      <a class="brand-home" href="/" title="返回功能首页" aria-label="返回功能首页">
+        <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+      </a>
+      <div class="brand-head">
+        <nav class="crumb" aria-label="面包屑">
+          <a class="crumb-home" href="/" title="返回功能首页">首页</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+        </nav>
+        <h1 class="feature-title" data-feature-nav>平台运行状态</h1>
+      </div>
+    </div>
+    <div class="ev-ctl">
+      <select id="envSel" title="切换环境"></select>
+      <div class="time-picker" id="timePicker">
+        <button type="button" class="tp-trigger" id="timeTrigger" aria-haspopup="dialog" aria-expanded="false">
+          <span class="tp-ico">◷</span><span id="timeLabel">最近 1 小时</span><span class="tp-caret">▾</span>
+        </button>
+        <div class="tp-pop" id="timePop" hidden>
+          <div class="tp-form">
+            <label class="tp-field"><span class="tp-lb">开始时间</span>
+              <input type="datetime-local" id="startInput" aria-label="开始时间">
+              <span class="tp-fmt">YYYY-MM-DD HH:mm:ss</span></label>
+            <label class="tp-field"><span class="tp-lb">结束时间</span>
+              <input type="datetime-local" id="endInput" aria-label="结束时间">
+              <span class="tp-fmt">YYYY-MM-DD HH:mm:ss</span></label>
+            <button type="button" id="applyRange" class="tp-apply">应用时间</button>
+          </div>
+          <div class="tp-quick">
+            <div class="tp-h">快捷方式</div>
+            <div class="tp-list" id="rangeBtns">
+              <button type="button" data-min="5">5m</button>
+              <button type="button" data-min="15">15m</button>
+              <button type="button" data-min="30">30m</button>
+              <button type="button" data-min="60" class="active">1h</button>
+              <button type="button" data-min="180">3h</button>
+              <button type="button" data-min="360">6h</button>
+              <button type="button" data-min="720">12h</button>
+              <button type="button" data-min="1440">1d</button>
+              <button type="button" data-min="10080">7d</button>
+              <button type="button" data-min="43200">30d</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <button type="button" id="readmeBtn" class="ev-logout-btn" title="帮助手册">帮助手册</button>
+      <button type="button" data-logout class="ev-logout-btn" title="退出登录">退出</button>
+    </div>
+  </div>
+
+  <div class="ev-sub" id="evSub">正在加载运行环境数据…</div>
+
+  <div class="ev-kpis" id="evKpis"></div>
+
+  <div class="ev-card" id="evFindCard">
+    <h3>瓶颈提示</h3>
+    <div class="desc">自动识别：进程 CPU ≥60% 提醒、≥80% 风险；主机 load1 按节点实际 CPU 核数折算（≥0.5/核提醒、≥1.0/核风险；取不到核数时按 8 核的 4/8）；任一告警分析指标非零 → 风险</div>
+    <div id="evFindings"></div>
+  </div>
+
+  <div class="ev-card">
+    <h3>控制器 / 数据节点监控</h3>
+    <div class="desc">deepflow_server_monitor · 进程 CPU% / RSS 是 server 自身占用；主机 load1 / 磁盘是节点整体；主机可用内存% 为窗口均值，来自同机 agent 的 sys_available_memory（无 agent 显示 --）；DeepFlow 内置监控没有主机整体 CPU% 指标</div>
+    <div id="srvTable"></div>
+  </div>
+
+  <div class="ev-card">
+    <h3>采集器运行健康</h3>
+    <div class="desc">deepflow_agent_monitor / agent_net / agent_system / agent_free_disk / v1/vtaps · 进程 CPU / 内存与增长 / 重启 / 内核 / 采集网卡 / 流量 / 丢包 / Agent 配额 / 异常。Agent 配额是 Agent 进程自身占用 ÷ max_millicpus（CPU）、max_memory（内存）的<b>窗口内峰值</b>（默认 1 核 / 768MiB，不是主机 CPU / 内存）；CPU 配额 ≥100% 可能限流，内存配额连续两次 ≥100% 会保护性重启。异常列单独显示 v1/vtaps 当前异常位（CB / 内存 / 线程等）。采集网卡数 = <code>deepflow_agent_net</code> 的 <code>tag.name</code> 去重（含 lo、veth、cali 等虚拟接口，不是物理网卡数）；RX/TX 为窗口内各接口 <code>rx_bytes</code> / <code>tx_bytes</code> 字节增量求和 ÷ 窗口秒 × 8 / 1e9（Gbps，窗口平均）；虚拟接口可能重复计数。采集丢包看 <code>deepflow_agent_net</code> 的 drop_in / drop_out；数据丢包看告警分析-Agent 的丢弃类指标（drop / lost / invalid / overwritten / throttle / over-limit / write_failed），两者分开统计。</div>
+    <div class="ev-toolbar">
+      <input id="agSearch" type="search" placeholder="搜索主机 / IP…" autocomplete="off">
+      <span id="agCount" class="ev-count"></span>
+    </div>
+    <div id="agTable"></div>
+    <div id="agPager" class="ev-pager"></div>
+  </div>
+
+  <div class="ev-card">
+    <h3>告警分析</h3>
+    <div class="desc">deepflow_server_ingester_* / deepflow_agent_* 的异常指标（模板：告警分析 - Server / Agent）；非零项标红；每项右侧显示窗口内该指标 &gt; 0 的主机数（server 台 / agent 个）</div>
+    <div class="ev-alert-cols">
+      <div class="ev-alert"><h4>Server</h4><div id="alertServer"></div></div>
+      <div class="ev-alert"><h4>Agent</h4><div id="alertAgent"></div></div>
+    </div>
+  </div>
+
+  <div class="ev-card">
+    <h3>云平台同步</h3>
+    <div class="desc">DeepFlow v2/domains · 启用中的云平台 / Kubernetes 同步源；STATE=1 为正常，ERROR_MSG 非空即异常；不含「采集器自同步」。</div>
+    <div id="evCloud"></div>
+  </div>
+
+  <div class="ev-card" id="evExpiryCard">
+    <h3>授权 / 维保到期</h3>
+    <div class="desc">授权到期来自 DeepFlow License（V6 本地 License，V7 / Cloud 无本地 License 时显示未获取）；维保到期来自 DeepFlow 授权管理的独立维保授权文件（<code>/api/warrant/maintenance</code>）。提前 30 天提醒，7 天内或已过期标异常。</div>
+    <div id="evExpiry"></div>
+  </div>
+
+  <div class="ev-card">
+    <h3>授权信息</h3>
+    <div class="desc">DeepFlow warrant/license · 客户、版本、激活 / 到期时间与 License 能力校验；DeepFlow Cloud 或未导入 License 时显示「未获取到」。</div>
+    <div id="evLicense"></div>
+  </div>
+
+  <div class="ev-foot" id="evFoot">
+    <span id="evFootText">DeepFlow · 平台运行状态</span>
+    <span class="js-app-version"></span>
+  </div>
+</div>
+
+<div class="nav-toast" id="envToast" hidden role="status" aria-live="polite">
+  <div class="nt-card">
+    <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
+    <div class="nt-texts">
+      <div class="nt-title" id="envToastText">正在加载运行环境数据…</div>
+      <div class="nt-sub">正在从 DeepFlow 获取环境指标并计算，请稍候…</div>
+    </div>
+    <div class="nt-bar"><i></i></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const state = { envId: "", minutes: 60, custom: null, agents: [], agQuery: "", agSort: { key: "cpu", dir: -1 }, agPage: 0,
+    };
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+  const fmt = (n, d) => (n == null ? "--" : (d == null ? Number(n).toLocaleString("en-US") : Number(n).toFixed(d)));
+
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const toLocalInput = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+  const fromLocalInput = (v) => { const t = new Date(v).getTime(); return Number.isNaN(t) ? null : t; };
+  function compactRangeTxt(m) {
+    if (m >= 1440 && m % 1440 === 0) return (m / 1440) + " 天";
+    if (m >= 60 && m % 60 === 0) return (m / 60) + " 小时";
+    return m + " 分钟";
+  }
+  function syncTimeInputs() {
+    const now = Date.now();
+    if (state.custom) { $("startInput").value = toLocalInput(state.custom.start); $("endInput").value = toLocalInput(state.custom.end); }
+    else { $("endInput").value = toLocalInput(now); $("startInput").value = toLocalInput(now - state.minutes * 60000); }
+    syncTimeLabel();
+  }
+  function syncTimeLabel() {
+    if (state.custom) {
+      const a = new Date(state.custom.start), b = new Date(state.custom.end);
+      $("timeLabel").textContent = "自定义 " + pad2(a.getMonth() + 1) + "-" + pad2(a.getDate()) + " " + pad2(a.getHours()) + ":" + pad2(a.getMinutes()) + " → " + pad2(b.getHours()) + ":" + pad2(b.getMinutes());
+    } else $("timeLabel").textContent = "最近 " + compactRangeTxt(state.minutes);
+  }
+  function closeTimePop() { const pop = $("timePop"); if (!pop) return; pop.hidden = true; $("timeTrigger").setAttribute("aria-expanded", "false"); }
+
+  function showLoading() { $("evSub").textContent = "正在加载运行环境数据…"; }
+
+  function fmtUptime(sec) {
+    if (sec == null || !Number.isFinite(Number(sec))) return "--";
+    let s = Math.max(0, Math.floor(Number(sec)));
+    const d = Math.floor(s / 86400); s %= 86400;
+    const h = Math.floor(s / 3600); s %= 3600;
+    const m = Math.floor(s / 60);
+    if (d) return `${d}天${h}小时`;
+    if (h) return `${h}小时${m}分`;
+    return `${m}分钟`;
+  }
+  function fmtShortTime(ms) {
+    if (!ms) return "--";
+    const d = new Date(Number(ms));
+    if (Number.isNaN(d.getTime())) return "--";
+    return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+  function fmtSigned(v, d) {
+    if (v == null || !Number.isFinite(Number(v))) return "--";
+    const n = Number(v);
+    return `${n > 0 ? "+" : ""}${n.toFixed(d == null ? 2 : d)}`;
+  }
+
+  function renderCloud(c) {
+    const el = $("evCloud");
+    if (!c) { el.innerHTML = '<div class="ev-empty">未返回云平台数据</div>'; return; }
+    if (c.error) { el.innerHTML = `<div class="ev-empty">无法获取云平台列表：${esc(c.error)}</div>`; return; }
+    const rows = c.domains || [];
+    if (!rows.length) { el.innerHTML = '<div class="ev-empty">未配置云平台同步</div>'; return; }
+    const sum = `已启用 ${fmt(c.enabled || 0)} 个 · 正常 ${fmt(c.normal || 0)} · 异常 ${fmt(c.abnormal || 0)}` + (c.disabled ? ` · 已禁用 ${fmt(c.disabled)}` : "");
+    const tr = rows.map((d) => `<tr><td class="name">${esc(d.name || "-")}</td><td><span class="ev-st ${d.normal ? "ok" : "bad"}"><i></i>${d.normal ? "正常" : "异常"}</span></td><td>${esc(d.synced_at || "--")}</td><td class="ev-cloud-err">${esc(d.error || (d.normal ? "" : "STATE=" + (d.state == null ? "-" : d.state)))}</td></tr>`).join("");
+    el.innerHTML = `<div class="ev-cloud-sum">${esc(sum)}</div><div class="ev-ins-wrap"><table class="ev-insp-table" style="min-width:760px"><thead><tr><th>云平台</th><th>状态</th><th>最近同步</th><th>错误信息</th></tr></thead><tbody>${tr}</tbody></table></div>`;
+  }
+
+  function renderLicense(l) {
+    const el = $("evLicense");
+    if (!l) { el.innerHTML = '<div class="ev-empty">未返回 License 数据</div>'; return; }
+    if (!l.available) {
+      el.innerHTML = `<div class="ev-empty">${esc(l.error || "未获取到 License 数据")}</div>`;
+      return;
+    }
+    const hosts = l.actual_hosts || [];
+    const hostTxt = hosts.length ? (hosts.slice(0, 4).join("、") + (hosts.length > 4 ? ` 等 ${hosts.length} 台` : "")) : "未上报";
+    const cells = [
+      ["客户", l.customer || "未上报"],
+      ["产品版本", l.product_version || "未上报"],
+      ["激活时间", l.activation_time || "未上报"],
+      ["到期", l.expiration || "未上报"],
+      ["License 文件", l.license_name || "未上报"],
+      ["实际校验主机", hostTxt],
+    ].map(([k, v]) => `<div class="ev-lic-item"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
+    const caps = (l.capabilities || []).map((x) => {
+      const cls = x.granted === true ? "ok" : x.granted === false ? "bad" : "manual";
+      const txt = x.granted === true ? "通过" : x.granted === false ? "未通过" : "未返回";
+      return `<span class="ev-cap ${cls}">${esc(x.label || x.key)} · ${txt}</span>`;
+    }).join("");
+    el.innerHTML = `<div class="ev-lic-grid">${cells}</div><div class="ev-lic-caps">${caps}</div>` + (l.check_error ? `<div class="ev-empty">能力校验：${esc(l.check_error)}</div>` : "");
+  }
+
+  function renderExpiry(l) {
+    const el = $("evExpiry");
+    if (!l) { el.innerHTML = '<div class="ev-empty">未返回授权 / 维保到期数据</div>'; return; }
+    const expState = l.expiration_status || "manual";
+    const expDate = l.expiration_date || "";
+    const expDays = l.expiration_days_left;
+    let expBig = "未获取";
+    if (l.available) {
+      if (expDate && expDays != null) {
+        expBig = expDays < 0 ? `过期 ${fmt(Math.abs(expDays), 0)} 天` : `${fmt(expDays, 0)} 天`;
+      } else if (expDate) {
+        expBig = "待确认";
+      } else if (expState === "ok") {
+        expBig = "长期";
+      } else if (expState === "manual") {
+        expBig = "需确认";
+      }
+    }
+    const war = l.warranty || {};
+    const warState = war.status || "manual";
+    let warBig = "未上传";
+    if (war.configured) {
+      warBig = war.days_left != null
+        ? (war.days_left < 0 ? `过期 ${fmt(Math.abs(war.days_left), 0)} 天` : `${fmt(war.days_left, 0)} 天`)
+        : "待确认";
+    } else if (warState === "ok") {
+      warBig = "长期";
+    } else if (warState === "unknown") {
+      warBig = "无法检查";
+    } else if (war.file_count) {
+      warBig = "待确认";
+    }
+    const item = (title, big, state, date, note) =>
+      `<div class="ev-exp-item ${state}"><div class="k">${esc(title)}</div>` +
+      `<div class="ev-exp-big ${state}">${esc(big)}</div>` +
+      (date ? `<div class="ev-exp-d">到期日 ${esc(date)}</div>` : "") +
+      (note ? `<div class="ev-exp-note">${esc(note)}</div>` : "") + `</div>`;
+    el.innerHTML = `<div class="ev-exp-grid">` +
+      item("授权到期", expBig, expState, expDate, l.expiration_note || "") +
+      item("维保到期", warBig, warState, war.configured ? war.date : "", war.note || "") +
+      `</div>`;
+  }
+
+  function render(d) {
+    const s = d.summary || {};
+    $("evKpis").innerHTML = [
+      ["控制器 / 数据节点", fmt(s.servers), "台 server"],
+      ["采集器", fmt(s.agents), "个 agent"],
+      ["告警项（非零）", fmt(s.alerts_nonzero) + " / " + fmt(s.alerts_total), "异常指标 / 总指标"],
+      ["最高进程 CPU", s.max_cpu == null ? "--" : fmt(s.max_cpu, 1) + "%", s.max_cpu_host || ""],
+    ].map(([k, v, sub]) => `<div class="ev-kpi"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="s">${esc(sub)}</div></div>`).join("");
+    renderCloud(d.cloud);
+    renderLicense(d.license);
+    renderExpiry(d.license);
+    const finds = d.findings || [];
+    $("evFindings").innerHTML = finds.length ? finds.map((x) => `<div class="ev-find ${x.level === "risk" ? "risk" : "warn"}">${x.level === "risk" ? "●" : "▲"} ${esc(x.text)}</div>`).join("") : '<div class="ev-empty">未发现明显瓶颈</div>';
+    const srv = d.servers || [];
+    $("srvTable").innerHTML = srv.length ? `<table class="ev-table"><tr><th>主机</th><th>IP</th><th class="num">进程 CPU%</th><th class="num">进程 RSS (GB)</th><th class="num">主机 load1</th><th class="num">核数</th><th class="num">load/核</th><th class="num">主机磁盘 (GB)</th><th class="num">磁盘使用率%</th><th class="num">主机可用内存%</th></tr>` +
+      srv.map((x) => `<tr><td class="name">${esc(x.host || "-")}</td><td>${esc(x.ip || "")}</td><td class="num">${fmt(x.cpu, 2)}</td><td class="num">${fmt(x.mem_gb, 2)}</td><td class="num">${fmt(x.load1, 2)}</td><td class="num">${fmt(x.cpu_cores, 0)}</td><td class="num">${fmt(x.load_per_core, 2)}</td><td class="num">${fmt(x.disk_gb, 2)}</td><td class="num">${fmt(x.disk_pct, 1)}</td><td class="num">${fmt(x.host_mem_avail_pct, 1)}</td></tr>`).join("") + `</table>` : '<div class="ev-empty">暂无数据</div>';
+    state.agents = d.agents || []; state.agQuery = ""; state.agSort = { key: "cpu", dir: -1 }; state.agPage = 0;
+    if ($("agSearch").value) $("agSearch").value = "";
+    renderAgents();
+    const rows = (arr, kind) => (arr || []).map((x) => `<div class="ev-alert-row ${x.nonzero ? "bad" : ""}"><span class="n" title="${esc(x.name)}">${esc(x.name)}</span><span class="h" title="窗口内该指标 &gt; 0 的主机数">${fmt(x.hosts == null ? 0 : x.hosts)} ${kind === "server" ? "台 server" : "个 agent"}</span><span class="v">${x.nonzero ? fmt(x.value) : "0"}</span></div>`).join("") || '<div class="ev-empty">暂无数据</div>';
+    $("alertServer").innerHTML = rows((d.alerts || {}).server, "server");
+    $("alertAgent").innerHTML = rows((d.alerts || {}).agent, "agent");
+    const at = new Date(d.generated_at || Date.now()).toLocaleString();
+    $("evSub").textContent = `环境：${(d.environment || {}).name || ""} · ${$("timeLabel").textContent} · 生成于 ${at}`;
+    $("evFootText").textContent = "DeepFlow · 平台运行状态 · 数据源 deepflow_admin / deepflow_tenant（server_monitor / server_monitor_disk / agent_monitor / agent_net / agent_system / agent_free_disk / *_ingester_* / *_agent_* / v1 controllers·analyzers·vtaps / v2 domains·pods / warrant license）";
+  }
+
+  async function load() {
+    showLoading();
+    $("envToastText").textContent = "正在加载运行环境数据…";
+    $("envToast").hidden = false;
+    try {
+      let url = `/api/env-overview?env=${encodeURIComponent(state.envId || "")}&minutes=${state.minutes}`;
+      if (state.custom) url += `&start=${Math.floor(state.custom.start / 1000)}&end=${Math.floor(state.custom.end / 1000)}`;
+      const r = await fetch(url, { cache: "no-store" });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      render(d);
+    } catch (e) {
+      $("evSub").textContent = "加载失败：" + e.message;
+      $("evKpis").innerHTML = ""; $("srvTable").innerHTML = ""; $("agTable").innerHTML = ""; $("alertServer").innerHTML = ""; $("alertAgent").innerHTML = ""; $("evFindings").innerHTML = ""; $("agCount").textContent = ""; $("agPager").innerHTML = "";
+      $("evCloud").innerHTML = ""; $("evLicense").innerHTML = ""; $("evExpiry").innerHTML = "";
+    } finally {
+      $("envToast").hidden = true;
+    }
+  }
+
+  async function init() {
+    try {
+      const j = await (await fetch("/api/envs", { cache: "no-store" })).json();
+      const sel = $("envSel");
+      sel.innerHTML = (j.envs || []).map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("");
+      let eid = "";
+      try { eid = localStorage.getItem("df_env_id") || ""; } catch (e) {}
+      if (!eid || !(j.envs || []).some((e) => e.id === eid)) eid = j.active || (j.envs || [])[0]?.id || "";
+      state.envId = eid; sel.value = eid;
+      sel.addEventListener("change", () => { state.envId = sel.value; try { localStorage.setItem("df_env_id", sel.value); } catch (e) {} load(); });
+    } catch (e) {}
+    load();
+  }
+
+  const AG_PAGE_SIZE = 10;
+  function renderAgents() {
+    const all = state.agents || [];
+    const q = (state.agQuery || "").trim().toLowerCase();
+    const filtered = q ? all.filter((x) => ((x.host || "") + " " + (x.ip || "")).toLowerCase().includes(q)) : all.slice();
+    const sk = state.agSort.key, sdir = state.agSort.dir;
+    filtered.sort((a, b) => {
+      const av = a[sk], bv = b[sk];
+      const an = av == null, bn = bv == null;
+      if (an && bn) return 0;
+      if (an) return 1;
+      if (bn) return -1;
+      return (av - bv) * sdir;
+    });
+    const pages = Math.max(1, Math.ceil(filtered.length / AG_PAGE_SIZE));
+    if (state.agPage >= pages) state.agPage = pages - 1;
+    if (state.agPage < 0) state.agPage = 0;
+    const shown = filtered.slice(state.agPage * AG_PAGE_SIZE, (state.agPage + 1) * AG_PAGE_SIZE);
+    const arrow = (k) => state.agSort.key === k ? (state.agSort.dir < 0 ? " ▼" : " ▲") : "";
+    const sortTh = (k, label, num, title) => `<th${num ? ' class="num"' : ""}><button type="button" class="ev-sort ${sk === k ? "on" : ""}" data-sort="${k}"${title ? ` title="${esc(title)}"` : ""}>${label}${arrow(k)}</button></th>`;
+    const rows = shown.map((x) => {
+      const exc = x.exception_labels || [];
+      const excHtml = exc.length
+        ? exc.slice(0, 2).map((s) => `<span class="ev-badge amber">${esc(s)}</span>`).join("") +
+          (exc.length > 2 ? `<span class="ev-dim"> +${exc.length - 2}</span>` : "")
+        : "";
+      const lim = [];
+      if (x.cpu_limit_ratio != null) lim.push(`CPU 配额 ${fmt(x.cpu_limit_ratio * 100, 0)}%`);
+      if (x.mem_limit_ratio != null) lim.push(`内存配额 ${fmt(x.mem_limit_ratio * 100, 0)}%`);
+      const quotaHtml = lim.length ? `<div class="ev-quota">${esc(lim.join(" · "))}</div>` : "—";
+      const excTitle = [exc.join("；"), x.exception_description || ""].filter(Boolean).join(" · ");
+      const excCell = excHtml || "—";
+      const nicDrop = x.nic_drop_total || 0;
+      const internalDrops = x.internal_drops || [];
+      const internal = x.internal_drop_count != null ? x.internal_drop_count : internalDrops.length;
+      const internalNames = internalDrops.map((d) => d.name).filter(Boolean);
+      const nicDropHtml = nicDrop ? `<span class="ev-bad">${fmt(nicDrop, 0)} 包</span>` : "—";
+      const dataDropHtml = internal
+        ? `<span class="ev-bad">${fmt(internal, 0)} 项</span>` +
+          (internalNames.length ? `<div class="sub" title="${esc(internalNames.join("、"))}">${esc(internalNames[0])}${internal > 1 ? " 等" : ""}</div>` : "")
+        : "—";
+      const link = x.nic_count == null ? "—" : `${fmt(x.nic_count, 0)} 采集网卡`;
+      const flow = (x.rx_gbps != null || x.tx_gbps != null)
+        ? `RX ${fmt(x.rx_gbps, 2)} / TX ${fmt(x.tx_gbps, 2)} Gbps` : "";
+      const up = x.uptime_sec != null ? fmtUptime(x.uptime_sec) : "--";
+      let restartHtml;
+      if (x.restarted) {
+        restartHtml = `<span class="ev-bad">重启</span> ${esc(fmtShortTime(x.create_time_ms))}` +
+          `<div class="sub">当前运行 ${esc(up)}</div>` +
+          `<div class="sub" title="${esc(x.restart_reason || "")}">${esc(x.restart_reason || "原因未上报")}</div>`;
+      } else {
+        restartHtml = `运行 ${esc(up)}` +
+          (x.create_time_ms ? `<div class="sub">自 ${esc(fmtShortTime(x.create_time_ms))}</div>` : "");
+      }
+      const kcb = (x.exceptions || []).includes(8388608);
+      const kernelHtml = `<span class="${x.kernel_version ? "" : "ev-warn"}">${esc(x.kernel_version || "未上报")}</span>` +
+        (kcb ? ' <span class="ev-badge bad">内核熔断</span>' : "") +
+        `<div class="sub">${esc(x.os || "")}${x.agent_type_label ? " · " + esc(x.agent_type_label) : ""}</div>`;
+      const d = x.mem_delta_gb, p = x.mem_delta_pct;
+      const growth = d == null ? "—" :
+        `<span class="${d > 0 ? "ev-warn" : d < 0 ? "ev-ok" : "ev-dim"}">${fmtSigned(d, 2)} GB</span>` +
+        (p == null ? "" : `<div class="sub">${fmtSigned(p, 1)}%</div>`);
+      const memHtml = fmt(x.mem_gb, 2) +
+        (d == null ? "" : (d > 0 ? ' <span class="ev-warn">↑</span>' :
+          d < 0 ? ' <span class="ev-ok">↓</span>' : ""));
+      return `<tr>
+        <td class="name">${esc(x.host || "-")}</td>
+        <td>${esc(x.ip || "")}</td>
+        <td class="num">${fmt(x.cpu, 2)}</td>
+        <td class="num">${memHtml}</td>
+        <td class="num">${growth}</td>
+        <td>${kernelHtml}</td>
+        <td>${restartHtml}</td>
+        <td class="num">${link}${flow ? `<div class="sub">${esc(flow)}</div>` : ""}</td>
+        <td>${nicDropHtml}</td>
+        <td>${dataDropHtml}</td>
+        <td>${quotaHtml}</td>
+        <td title="${esc(excTitle)}">${excCell}</td>
+      </tr>`;
+    }).join("");
+    $("agTable").innerHTML = shown.length
+      ? `<table class="ev-table ev-agent-table"><thead><tr>
+          <th>主机</th><th>IP</th>
+          ${sortTh("cpu", "CPU%", true)}
+          ${sortTh("mem_gb", "内存 (GB)", true)}
+          ${sortTh("mem_delta_gb", "内存增长", true)}
+          <th>内核 / OS</th>
+          ${sortTh("create_time_ms", "运行 / 重启", false)}
+          ${sortTh("rx_gbps", "采集网卡 / 流量", true, "采集网卡数 = deepflow_agent_net 的 tag.name 去重（含 lo / veth / cali 等虚拟接口，不是物理网卡数）；RX/TX = 窗口内各接口 rx_bytes / tx_bytes 之和 ÷ 窗口秒 × 8 / 1e9（Gbps，窗口平均）")}
+          ${sortTh("nic_drop_total", "采集丢包", true)}
+          ${sortTh("internal_drop_count", "数据丢包", true)}
+          ${sortTh("mem_limit_ratio", "Agent 配额", false, "Agent 进程自身占用 ÷ max_millicpus（CPU）/ max_memory（内存）的窗口内峰值（不是主机 CPU / 内存）；CPU 配额 ≥100% 可能限流，内存配额连续两次 ≥100% 会保护性重启")}
+          ${sortTh("exception_count", "异常", false, "v1/vtaps 当前异常位（CB / 内存 / 线程等）；异常列显示异常徽标")}
+        </tr></thead><tbody>${rows}</tbody></table>`
+      : '<div class="ev-empty">' + (q ? "无匹配的采集器" : "暂无数据") + '</div>';
+    $("agCount").textContent = `共 ${all.length} 个采集器` + (q ? ` · 匹配 ${filtered.length} 个` : "") + ` · 第 ${state.agPage + 1} / ${pages} 页`;
+    $("agPager").innerHTML = pages > 1 ? `<button type="button" data-pg="prev" ${state.agPage === 0 ? "disabled" : ""}>上一页</button><span>第 ${state.agPage + 1} / ${pages} 页（每页 ${AG_PAGE_SIZE} 条）</span><button type="button" data-pg="next" ${state.agPage >= pages - 1 ? "disabled" : ""}>下一页</button>` : "";
+  }
+  $("agSearch").addEventListener("input", (e) => { state.agQuery = e.target.value; state.agPage = 0; renderAgents(); });
+  $("agTable").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-sort]");
+    if (!b) return;
+    const k = b.dataset.sort;
+    if (state.agSort.key === k) state.agSort.dir = -state.agSort.dir;
+    else state.agSort = { key: k, dir: -1 };
+    renderAgents();
+  });
+  $("agPager").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-pg]");
+    if (!b || b.disabled) return;
+    state.agPage += b.dataset.pg === "next" ? 1 : -1;
+    renderAgents();
+  });
+
+  $("rangeBtns").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    [...$("rangeBtns").children].forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    state.minutes = Number(b.dataset.min);
+    state.custom = null;
+    syncTimeInputs();
+    closeTimePop();
+    load();
+  });
+  $("timeTrigger").addEventListener("click", () => {
+    const pop = $("timePop");
+    if (pop.hidden) { syncTimeInputs(); pop.hidden = false; }
+    else pop.hidden = true;
+    $("timeTrigger").setAttribute("aria-expanded", String(!pop.hidden));
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest("#timePicker")) closeTimePop(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeTimePop(); });
+  $("timePop").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") $("applyRange").click(); });
+  $("applyRange").addEventListener("click", () => {
+    const s = fromLocalInput($("startInput").value);
+    const en = fromLocalInput($("endInput").value);
+    if (!s || !en) { alert("请填写开始时间和结束时间"); return; }
+    if (s >= en) { alert("开始时间必须早于结束时间"); return; }
+    if (en - s > 30 * 24 * 3600 * 1000) { alert("时间范围不能超过 30 天"); return; }
+    state.custom = { start: s, end: en };
+    state.minutes = Math.max(1, Math.round((en - s) / 60000));
+    [...$("rangeBtns").children].forEach((x) => x.classList.remove("active"));
+    syncTimeInputs();
+    closeTimePop();
+    load();
+  });
+
+  syncTimeInputs();
+  init();
+})();
+</script>
+<script src="/static/logout.js"></script>
+<script src="/static/presence.js"></script>
+<script src="/static/feature-nav.js"></script>
+<script src="/static/help.js"></script>
+<script src="/static/version.js"></script>
+</body>
+</html>

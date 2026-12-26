@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow · 服务墙</title>
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+<style>
+  body { min-height: 100vh; }
+  .bw { max-width: 1600px; margin: 0 auto; padding: 0 28px 16px; min-height: 100vh; display: flex; flex-direction: column; position: relative; z-index: 1; }
+  .bw-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0 12px; border-bottom: 1px solid var(--line2); flex-wrap: wrap; }
+  .bw-brand { display: flex; align-items: center; gap: 14px; }
+  .bw-brand img { height: 30px; display: block; }
+  .bw-brand .logo-light { display: none; }
+  html[data-theme="light"] .bw-brand .logo-dark { display: none; }
+  html[data-theme="light"] .bw-brand .logo-light { display: block; }
+  .bw-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .bw-ctl select { background: var(--panel); color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 8px; font-family: var(--mono); font-size: 12px; }
+  .bw-btn { background: transparent; color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 10px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+  .bw-btn:hover { border-color: var(--accent); color: var(--accent); }
+  a.bw-btn { display: inline-flex; align-items: center; text-decoration: none; }
+  .bw-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 10px 0 12px; }
+  .bw-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .bw-kpi { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; min-height: 82px; }
+  .bw-kpi .k { font-family: var(--mono); font-size: 10.5px; color: var(--dim); letter-spacing: .04em; }
+  .bw-kpi .v { margin-top: 4px; font-family: var(--mono); font-size: 26px; font-weight: 700; color: var(--text); line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .bw-kpi .s { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin-top: 2px; }
+  .bw-kpi.good .v { color: var(--green); }
+  .bw-kpi.warn .v { color: var(--amber); }
+  .bw-kpi.bad .v { color: var(--red); }
+  .bw-kpi.dim .v { color: var(--muted); }
+  .bw-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .bw-filter { display: flex; flex-wrap: wrap; gap: 4px; }
+  .bw-filter button { background: transparent; border: 1px solid var(--line2); color: var(--muted); height: 28px; padding: 0 9px; font-family: var(--mono); font-size: 10.5px; cursor: pointer; }
+  .bw-filter button:hover { border-color: var(--accent); color: var(--accent); }
+  .bw-filter button.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 700; }
+  .bw-filter button span { margin-left: 4px; opacity: .82; }
+  #bwSearch { background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); height: 28px; padding: 0 8px; font-family: var(--mono); font-size: 11.5px; width: 220px; outline: none; }
+  #bwSearch:focus { border-color: var(--accent); }
+  .bw-sort { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .bw-sort select { background: var(--panel); color: var(--text); border: 1px solid var(--line2); height: 28px; padding: 0 6px; font-family: var(--mono); font-size: 11px; }
+  .bw-count { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .bw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; align-content: start; }
+  .bw-tile { display: flex; flex-direction: column; gap: 9px; border: 1px solid var(--line); border-left: 3px solid var(--line2); background: var(--panel); padding: 14px 14px 12px; color: inherit; text-decoration: none; position: relative; min-height: 218px; transition: border-color .15s, transform .15s, box-shadow .15s; }
+  a.bw-tile:hover { border-color: var(--accent); border-left-color: var(--accent); transform: translateY(-2px); box-shadow: 0 14px 34px var(--shadow); }
+  a.bw-tile:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .bw-tile.is-normal { border-left-color: var(--green); }
+  .bw-tile.is-warning { border-left-color: var(--amber); }
+  .bw-tile.is-risk { border-left-color: var(--red); }
+  .bw-tile.is-nodata { border-left-color: var(--line2); }
+  .bw-tile.kind-unassigned { background: var(--panel2); border-style: dashed; border-left-style: solid; }
+  .bw-tile-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .bw-tile-name { font-size: 14px; font-weight: 600; color: var(--text); letter-spacing: .02em; line-height: 1.35; word-break: break-word; }
+  .bw-badge { flex: none; font-family: var(--mono); font-size: 10px; padding: 2px 7px; border: 1px solid currentColor; letter-spacing: .04em; white-space: nowrap; }
+  .bw-badge.normal { color: var(--green); }
+  .bw-badge.warning { color: var(--amber); }
+  .bw-badge.risk { color: var(--red); }
+  .bw-badge.nodata { color: var(--dim); }
+  .bw-tag { display: inline-block; margin-left: 6px; padding: 0 5px; border: 1px solid var(--line2); font-family: var(--mono); font-size: 9px; color: var(--dim); font-weight: 400; vertical-align: 1px; }
+  .bw-tile-meta { font-family: var(--mono); font-size: 10.5px; color: var(--dim); line-height: 1.5; }
+  .bw-kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .bw-k { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .bw-k .k { font-family: var(--mono); font-size: 9.5px; color: var(--dim); letter-spacing: .04em; white-space: nowrap; }
+  .bw-k .v { font-family: var(--mono); font-size: 14px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .bw-spark { height: 36px; color: var(--accent); }
+  .bw-spark svg { display: block; width: 100%; height: 36px; }
+  .bw-tile.is-normal .bw-spark { color: var(--green); }
+  .bw-tile.is-warning .bw-spark { color: var(--amber); }
+  .bw-tile.is-risk .bw-spark { color: var(--red); }
+  .bw-tile.is-nodata .bw-spark { color: var(--dim); }
+  .bw-spark-empty { font-family: var(--mono); font-size: 10px; color: var(--dim); display: flex; align-items: center; height: 36px; }
+  .bw-issues { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); min-height: 16px; }
+  .bw-issue-dot { width: 6px; height: 6px; flex: none; background: var(--dim); }
+  .bw-issue-dot.critical { background: var(--red); }
+  .bw-issue-dot.warning { background: var(--amber); }
+  .bw-issue-dot.info { background: var(--accent); }
+  .bw-issue-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bw-issue-empty { font-family: var(--mono); font-size: 10.5px; color: var(--dim); min-height: 16px; }
+  .bw-tile-cta { margin-top: auto; padding-top: 2px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  a.bw-tile:hover .bw-tile-cta { color: var(--accent); }
+  .bw-meta-issues { display: none; }
+  .bw-empty { grid-column: 1 / -1; border: 1px dashed var(--line2); padding: 30px 16px; text-align: center; font-family: var(--mono); font-size: 12px; color: var(--dim); }
+  .bw-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+  /* 密度：业务多时把卡片压成紧凑/密集两种尺寸，尽量一屏看到全部业务 */
+  body[data-bw-density="compact"] .bw-grid { grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap: 8px; }
+  body[data-bw-density="compact"] .bw-tile { padding: 9px 10px 8px; gap: 5px; min-height: 0; }
+  body[data-bw-density="compact"] .bw-tile-name { font-size: 12.5px; flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body[data-bw-density="compact"] .bw-badge { font-size: 9px; padding: 1px 5px; }
+  body[data-bw-density="compact"] .bw-tile-meta { font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body[data-bw-density="compact"] .bw-k .k { font-size: 8.5px; }
+  body[data-bw-density="compact"] .bw-k .v { font-size: 12px; }
+  body[data-bw-density="compact"] .bw-spark,
+  body[data-bw-density="compact"] .bw-spark svg { height: 22px; }
+  body[data-bw-density="compact"] .bw-spark-empty { height: 22px; font-size: 9px; }
+  body[data-bw-density="compact"] .bw-issues,
+  body[data-bw-density="compact"] .bw-issue-empty,
+  body[data-bw-density="compact"] .bw-tile-cta { display: none; }
+  body[data-bw-density="compact"] .bw-meta-issues { display: inline; }
+  body[data-bw-density="compact"] .bw-kpi { min-height: 70px; padding: 9px 12px; }
+  body[data-bw-density="compact"] .bw-kpi .v { font-size: 22px; }
+
+  body[data-bw-density="dense"] .bw-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; }
+  body[data-bw-density="dense"] .bw-tile { padding: 7px 9px 6px; gap: 4px; min-height: 0; }
+  body[data-bw-density="dense"] .bw-tile-name { font-size: 11.5px; flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body[data-bw-density="dense"] .bw-badge { font-size: 8.5px; padding: 1px 4px; }
+  body[data-bw-density="dense"] .bw-tile-meta { font-size: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body[data-bw-density="dense"] .bw-k .k { font-size: 8px; }
+  body[data-bw-density="dense"] .bw-k .v { font-size: 11px; }
+  body[data-bw-density="dense"] .bw-spark,
+  body[data-bw-density="dense"] .bw-spark-empty,
+  body[data-bw-density="dense"] .bw-issues,
+  body[data-bw-density="dense"] .bw-issue-empty,
+  body[data-bw-density="dense"] .bw-tile-cta { display: none; }
+  body[data-bw-density="dense"] .bw-meta-issues { display: inline; }
+  body[data-bw-density="dense"] .bw-kpi { min-height: 62px; padding: 7px 10px; }
+  body[data-bw-density="dense"] .bw-kpi .v { font-size: 19px; }
+  body[data-bw-density="dense"] .bw-kpi .s { font-size: 9.5px; }
+  body[data-bw-density="compact"] .bw-head,
+  body[data-bw-density="dense"] .bw-head { padding: 10px 0 8px; }
+  body[data-bw-density="compact"] .bw-sub,
+  body[data-bw-density="dense"] .bw-sub { margin: 6px 0 8px; }
+  body[data-bw-density="compact"] .bw-kpis,
+  body[data-bw-density="dense"] .bw-kpis { gap: 8px; margin-bottom: 10px; }
+  body[data-bw-density="compact"] .bw-toolbar,
+  body[data-bw-density="dense"] .bw-toolbar { gap: 8px; margin-bottom: 8px; }
+  body[data-bw-density="compact"] .bw-foot,
+  body[data-bw-density="dense"] .bw-foot { padding-top: 8px; }
+  body[data-bw-density="dense"] .bw-foot { padding-top: 4px; }
+
+  @media (max-width: 900px) {
+    .bw { padding: 0 16px 14px; }
+    .bw-head { align-items: flex-start; }
+    .bw-ctl { justify-content: flex-start; }
+    .bw-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+    .bw-k .v { font-size: 13px; }
+    #bwSearch { width: 190px; }
+  }
+  @media (max-width: 560px) {
+    .bw-grid { grid-template-columns: 1fr; }
+    body[data-bw-density="compact"] .bw-grid,
+    body[data-bw-density="dense"] .bw-grid { grid-template-columns: 1fr; }
+    #bwSearch { width: 100%; flex: 1 1 160px; }
+    .bw-count { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="bw">
+  <div class="bw-head">
+    <div class="bw-brand">
+      <a class="brand-home" href="/" title="返回功能首页" aria-label="返回功能首页">
+        <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+      </a>
+      <div class="brand-head">
+        <nav class="crumb" aria-label="面包屑">
+          <a class="crumb-home" href="/" title="返回功能首页">首页</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+          <a class="crumb-home" id="swBizCrumb" href="/business-wall.html" title="返回业务全景状态">业务全景状态</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+        </nav>
+        <h1 class="feature-title">服务墙</h1>
+      </div>
+    </div>
+    <div class="bw-ctl">
+      <a id="swBackBtn" class="bw-btn" href="/business-wall.html" title="返回业务全景状态">← 业务全景状态</a>
+      <select id="envSel" title="切换环境"></select>
+      <div class="time-picker" id="timePicker">
+        <button type="button" class="tp-trigger" id="timeTrigger" aria-haspopup="dialog" aria-expanded="false">
+          <span class="tp-ico">◷</span><span id="timeLabel">最近 1 小时</span><span class="tp-caret">▾</span>
+        </button>
+        <div class="tp-pop" id="timePop" hidden>
+          <div class="tp-form">
+            <label class="tp-field"><span class="tp-lb">开始时间</span>
+              <input type="datetime-local" id="startInput" aria-label="开始时间">
+              <span class="tp-fmt">YYYY-MM-DD HH:mm:ss</span></label>
+            <label class="tp-field"><span class="tp-lb">结束时间</span>
+              <input type="datetime-local" id="endInput" aria-label="结束时间">
+              <span class="tp-fmt">YYYY-MM-DD HH:mm:ss</span></label>
+            <button type="button" id="applyRange" class="tp-apply">应用时间</button>
+          </div>
+          <div class="tp-quick">
+            <div class="tp-h">快捷方式</div>
+            <div class="tp-list" id="rangeBtns">
+              <button type="button" data-min="5">5m</button>
+              <button type="button" data-min="15">15m</button>
+              <button type="button" data-min="30">30m</button>
+              <button type="button" data-min="60" class="active">1h</button>
+              <button type="button" data-min="180">3h</button>
+              <button type="button" data-min="360">6h</button>
+              <button type="button" data-min="720">12h</button>
+              <button type="button" data-min="1440">1d</button>
+              <button type="button" data-min="10080">7d</button>
+              <button type="button" data-min="43200">30d</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="refresh">
+        <span class="dot"></span><span id="refreshText">300s 后刷新</span>
+        <button id="refreshBtn" type="button" title="立即刷新" aria-label="立即刷新">↻</button>
+      </div>
+      <button id="bwFullBtn" type="button" class="bw-btn" title="全屏展示">全屏</button>
+      <button id="readmeBtn" type="button" class="bw-btn" title="帮助手册">帮助手册</button>
+      <button type="button" data-logout class="bw-btn" title="退出登录">退出</button>
+    </div>
+  </div>
+
+  <div class="bw-sub" id="bwSub">正在加载服务状态…</div>
+  <div class="bw-kpis" id="bwKpis"></div>
+
+  <div class="bw-toolbar">
+    <div class="bw-filter" id="bwFilter" role="group" aria-label="按状态筛选"></div>
+    <input id="bwSearch" type="search" placeholder="搜索服务名称…" autocomplete="off" aria-label="搜索服务名称">
+    <label class="bw-sort">排序
+      <select id="bwSort" aria-label="排序方式">
+        <option value="status">状态优先</option>
+        <option value="score">健康分从低到高</option>
+        <option value="requests">请求量从高到低</option>
+        <option value="error">错误率从高到低</option>
+        <option value="name">名称</option>
+      </select>
+    </label>
+    <label class="bw-sort">密度
+      <select id="bwDensity" aria-label="卡片密度">
+        <option value="auto">自动</option>
+        <option value="comfy">详细</option>
+        <option value="compact">紧凑</option>
+        <option value="dense">密集</option>
+      </select>
+    </label>
+    <span class="bw-count" id="bwCount"></span>
+  </div>
+
+  <div class="bw-grid" id="bwGrid"></div>
+
+  <div class="bw-foot">
+    <span id="bwFootText">DeepFlow · 服务墙 · 状态=窗口内异常事件（critical 风险 / warning 需关注）· 健康分同业务健康看板 · 点击服务进入业务健康看板</span>
+    <span class="js-app-version"></span>
+  </div>
+</div>
+
+<div class="nav-toast" id="wallToast" hidden role="status" aria-live="polite">
+  <div class="nt-card">
+    <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
+    <div class="nt-texts">
+      <div class="nt-title" id="wallToastText">正在加载服务墙数据…</div>
+      <div class="nt-sub">正在从 DeepFlow 获取全部服务指标并计算，请稍候…</div>
+    </div>
+    <div class="nt-bar"><i></i></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const fmt = (n, d) => {
+    if (n === null || n === undefined || isNaN(Number(n))) return "--";
+    const v = Number(n), a = Math.abs(v);
+    if (a >= 1e9) return (v / 1e9).toFixed(1) + "B";
+    if (a >= 1e6) return (v / 1e6).toFixed(1) + "M";
+    if (a >= 1e3) return (v / 1e3).toFixed(a >= 1e4 ? 0 : 1) + "K";
+    return v.toFixed(d == null ? 0 : d);
+  };
+  const fmtPct = (v) => (v === null || v === undefined || isNaN(Number(v)) ? "--" : Number(v).toFixed(1) + "%");
+  const fmtMs = (us) => {
+    if (us === null || us === undefined || isNaN(Number(us))) return "--";
+    const v = Number(us);
+    if (v >= 1e6) return (v / 1e6).toFixed(1) + " s";
+    return (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + " ms";
+  };
+  const STATUS_LABEL = { normal: "正常", warning: "需关注", risk: "风险", nodata: "无数据" };
+  const STATUS_RANK = { risk: 0, warning: 1, normal: 2, nodata: 3 };
+
+  const REFRESH_KEY = "df_refresh";
+  const REFRESH_DEFAULT_SEC = 300;
+  function refreshCfg() {
+    try {
+      const j = JSON.parse(localStorage.getItem(REFRESH_KEY) || "null");
+      if (j && typeof j === "object") {
+        const sec = parseInt(j.sec, 10);
+        if (sec >= 5 && sec <= 3600) {
+          const migrated = (j.ver !== 2 && sec === 60) ? REFRESH_DEFAULT_SEC : sec;
+          return { on: j.on !== false, sec: migrated };
+        }
+        return { on: j.on !== false, sec: REFRESH_DEFAULT_SEC };
+      }
+    } catch (e) {}
+    return { on: true, sec: REFRESH_DEFAULT_SEC };
+  }
+
+  const state = {
+    envId: "", bizId: "", bizName: "", minutes: 60, custom: null, data: null, loading: false, loadSeq: 0,
+    filter: "all", query: "", sort: "status", density: "auto",
+    refreshOn: true, refreshSec: REFRESH_DEFAULT_SEC, timer: REFRESH_DEFAULT_SEC, lastLoadAt: 0,
+  };
+
+  const DENSITY_KEY = "df_wall_density";
+  function readDensity() {
+    let v = "auto";
+    try { v = localStorage.getItem(DENSITY_KEY) || "auto"; } catch (e) {}
+    return (v === "comfy" || v === "compact" || v === "dense") ? v : "auto";
+  }
+  // 按卡片数量、可用宽度 / 高度估算能一屏放下的最舒适密度。
+  function estimateDensity(count) {
+    const grid = $("bwGrid");
+    const w = grid ? grid.clientWidth : Math.max(240, (window.innerWidth || 1200) - 56);
+    const h = window.innerHeight || 900;
+    const top = grid ? (grid.getBoundingClientRect().top + window.scrollY) : 260;
+    const avail = Math.max(160, h - top - 36);
+    const gap = 8;
+    const cols = (minW) => Math.max(1, Math.floor((w + gap) / (minW + gap)));
+    const fits = (minW, tileH) => {
+      const rows = Math.max(1, Math.ceil(count / cols(minW)));
+      return rows * tileH + Math.max(0, rows - 1) * gap <= avail;
+    };
+    if (count <= 12 && fits(300, 220)) return "comfy";
+    if (fits(205, 112)) return "compact";
+    return "dense";
+  }
+  function resolvedDensity(d) {
+    if (state.density !== "auto") return state.density;
+    return estimateDensity(((d && d.services) || []).length);
+  }
+  function applyDensity(d) {
+    const mode = resolvedDensity(d);
+    document.body.setAttribute("data-bw-density", mode);
+  }
+
+  function compactRangeTxt(m) {
+    if (m >= 1440 && m % 1440 === 0) return (m / 1440) + " 天";
+    if (m >= 60 && m % 60 === 0) return (m / 60) + " 小时";
+    return m + " 分钟";
+  }
+  const toLocalInput = (ms) => {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  };
+  const fromLocalInput = (v) => { const t = new Date(v).getTime(); return Number.isNaN(t) ? null : t; };
+  function syncTimeInputs() {
+    const now = Date.now();
+    if (state.custom) {
+      $("startInput").value = toLocalInput(state.custom.start);
+      $("endInput").value = toLocalInput(state.custom.end);
+    } else {
+      $("endInput").value = toLocalInput(now);
+      $("startInput").value = toLocalInput(now - state.minutes * 60000);
+    }
+    syncTimeLabel();
+  }
+  function syncTimeLabel() {
+    if (state.custom) {
+      const a = new Date(state.custom.start), b = new Date(state.custom.end);
+      $("timeLabel").textContent = "自定义 " + pad2(a.getMonth() + 1) + "-" + pad2(a.getDate()) + " " +
+        pad2(a.getHours()) + ":" + pad2(a.getMinutes()) + " → " + pad2(b.getHours()) + ":" + pad2(b.getMinutes());
+    } else {
+      $("timeLabel").textContent = "最近 " + compactRangeTxt(state.minutes);
+    }
+  }
+  function closeTimePop() {
+    const pop = $("timePop"); if (!pop) return;
+    pop.hidden = true;
+    $("timeTrigger").setAttribute("aria-expanded", "false");
+  }
+
+  function showToast(text) {
+    $("wallToastText").textContent = text || "正在加载服务墙数据…";
+    $("wallToast").hidden = false;
+  }
+  function hideToast() { $("wallToast").hidden = true; }
+  function updateRefreshText() {
+    const el = $("refreshText"); if (!el) return;
+    if (state.loading) { el.textContent = "刷新中…"; return; }
+    el.textContent = state.refreshOn ? (state.timer + "s 后刷新") : "自动刷新已关";
+  }
+
+  function sparkline(values) {
+    if (!values || values.length < 2) return '<div class="bw-spark-empty">暂无请求走势</div>';
+    const w = 100, h = 36, padX = 1, padY = 3;
+    const raw = values.slice(-30).map((v) => Number(v) || 0);
+    const sorted = raw.slice().sort((a, b) => a - b);
+    let cap = sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)];
+    if (!(cap > 0)) cap = Math.max.apply(null, raw);
+    const data = raw.map((v) => Math.min(v, cap));
+    const min = Math.min.apply(null, data), max = Math.max.apply(null, data);
+    const span = max - min || 1;
+    const step = (w - padX * 2) / (data.length - 1);
+    let d = "";
+    data.forEach((v, i) => {
+      const x = padX + i * step;
+      const y = h - padY - ((v - min) / span) * (h - padY * 2);
+      d += (i ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1) + " ";
+    });
+    const area = d + "L" + (padX + (data.length - 1) * step).toFixed(1) + " " + (h - padY) +
+      " L" + padX.toFixed(1) + " " + (h - padY) + " Z";
+    return '<svg viewBox="0 0 ' + w + " " + h + '" preserveAspectRatio="none" aria-hidden="true">' +
+      '<path d="' + area + '" fill="currentColor" fill-opacity=".14"/>' +
+      '<path d="' + d + '" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>' +
+      "</svg>";
+  }
+
+  function renderKpis(d) {
+    const s = d.summary || {};
+    const biz = d.business || {};
+    const bizName = biz.name || state.bizName || "当前业务";
+    const overall = s.overall_score;
+    const grade = s.overall_grade || "";
+    const cls = grade === "风险" ? "bad" : (grade === "需关注" ? "warn" : (grade ? "good" : ""));
+    const overallSub = grade
+      ? grade + " · 异常 " + fmt(s.issues_total) + " 项" +
+        (s.issues_ongoing ? "（进行中 " + fmt(s.issues_ongoing) + "）" : "")
+      : "暂无健康分";
+    const totalSub = "业务：" + bizName;
+    const items = [
+      ["业务健康分", overall == null ? "--" : fmt(overall), overallSub, cls],
+      ["服务总数", fmt(s.total), totalSub, ""],
+      ["正常", fmt(s.normal), "窗口内未发现异常", "good"],
+      ["需关注", fmt(s.warning), "窗口内存在 warning 异常", "warn"],
+      ["风险", fmt(s.risk), "窗口内存在 critical 异常", "bad"],
+      ["无数据", fmt(s.nodata), "窗口内无流量", "dim"],
+    ];
+    $("bwKpis").innerHTML = items.map(([k, v, sub, cl]) =>
+      `<div class="bw-kpi ${cl}"><div class="k">${esc(k)}</div><div class="v">${esc(String(v))}</div><div class="s">${esc(sub)}</div></div>`).join("");
+  }
+
+  function renderFilter() {
+    const s = (state.data && state.data.summary) || {};
+    const defs = [
+      ["all", "全部", s.total],
+      ["normal", "正常", s.normal],
+      ["warning", "需关注", s.warning],
+      ["risk", "风险", s.risk],
+      ["nodata", "无数据", s.nodata],
+    ];
+    $("bwFilter").innerHTML = defs.map(([key, label, n]) =>
+      `<button type="button" data-status="${key}" class="${state.filter === key ? "active" : ""}">` +
+      `${esc(label)}<span>${fmt(n == null ? 0 : n)}</span></button>`).join("");
+  }
+
+  function statusOf(t) {
+    return ((t && t.health && t.health.status) || "nodata");
+  }
+
+  function sortTiles(list) {
+    const q = (state.query || "").trim().toLowerCase();
+    let arr = (list || []).filter((t) => {
+      if (state.filter !== "all" && statusOf(t) !== state.filter) return false;
+      if (q && !String(t.name || "").toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (state.sort === "name") {
+      arr.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "zh-CN"));
+    } else if (state.sort === "requests") {
+      arr.sort((a, b) => Number(b.requests || 0) - Number(a.requests || 0));
+    } else if (state.sort === "error") {
+      arr.sort((a, b) => Number(b.error_ratio || 0) - Number(a.error_ratio || 0));
+    } else if (state.sort === "score") {
+      arr.sort((a, b) => {
+        const sa = ((a.health || {}).score == null ? 999 : (a.health || {}).score);
+        const sb = ((b.health || {}).score == null ? 999 : (b.health || {}).score);
+        return sa - sb || Number(b.requests || 0) - Number(a.requests || 0);
+      });
+    } else {
+      arr.sort((a, b) => {
+        const ra = STATUS_RANK[statusOf(a)] == null ? 9 : STATUS_RANK[statusOf(a)];
+        const rb = STATUS_RANK[statusOf(b)] == null ? 9 : STATUS_RANK[statusOf(b)];
+        return ra - rb || Number(b.requests || 0) - Number(a.requests || 0) ||
+          String(a.name || "").localeCompare(String(b.name || ""), "zh-CN");
+      });
+    }
+    return arr;
+  }
+
+  function renderGrid() {
+    const d = state.data;
+    if (!d) { $("bwGrid").innerHTML = '<div class="bw-empty">正在加载…</div>'; $("bwCount").textContent = ""; return; }
+    const all = d.services || [];
+    const list = sortTiles(all);
+    $("bwCount").textContent = "显示 " + fmt(list.length) + " / " + fmt(all.length) + " 个服务";
+    if (!list.length) {
+      $("bwGrid").innerHTML = '<div class="bw-empty">' +
+        (all.length ? "没有符合筛选条件的服务"
+          : (d.empty_reason || "当前业务下没有可展示的服务")) + "</div>";
+      return;
+    }
+    $("bwGrid").innerHTML = list.map((t) => {
+      const st = statusOf(t);
+      const hp = t.health || {};
+      const has = !!t.has_data;
+      const cls = "bw-tile is-" + st;
+      const href = t.name
+        ? ' href="/dashboard.html?env=' + encodeURIComponent(state.envId || "") +
+          "&biz=" + encodeURIComponent(state.bizId || "") +
+          "&service=" + encodeURIComponent(t.name) + '"'
+        : "";
+      const tag = t.name ? "a" : "div";
+      const first = (t.issues_preview || [])[0];
+      let tipText = "状态按窗口内异常事件判定（critical=风险、warning=需关注）；健康分与业务健康看板同口径。";
+      if (first) tipText += "首条异常：" + (first.title || "") +
+        (first.detail ? "（" + first.detail + "）" : "") + "。";
+      tipText += t.name ? "点击进入业务健康看板（仅看该服务）" : "未获取到服务名，无法下钻";
+      const tip = ' title="' + esc(tipText) + '"';
+      const name = esc(t.name || "-");
+      const metaBase = has ? "健康分 " + fmt(hp.score) : "窗口内无流量";
+      const meta = esc(metaBase) +
+        (has && (hp.issues || 0) > 0
+          ? '<span class="bw-meta-issues"> · 异常 ' + esc(fmt(hp.issues)) + "</span>"
+          : "");
+      const kpi = (label, val) =>
+        `<div class="bw-k"><span class="k">${esc(label)}</span><span class="v">${esc(val)}</span></div>`;
+      const kpis = kpi("请求", has ? fmt(t.requests) : "--") +
+        kpi("错误率", has ? fmtPct(t.error_ratio) : "--") +
+        kpi("时延", has ? fmtMs(t.rrt) : "--") +
+        kpi("超时", has ? fmt(t.timeouts) : "--");
+      let issueHtml;
+      if (!has) {
+        issueHtml = '<div class="bw-issue-empty">窗口内没有流量数据</div>';
+      } else if ((hp.issues || 0) > 0) {
+        const sev = first ? (first.severity || "info") : "info";
+        const text = "异常 " + fmt(hp.issues) + " 项" +
+          (hp.issues_ongoing ? " · 进行中 " + fmt(hp.issues_ongoing) : "") +
+          (first ? " · " + esc(first.title || "") : "");
+        issueHtml = '<div class="bw-issues" title="' + esc((first && first.detail) || "") + '">' +
+          '<span class="bw-issue-dot ' + esc(sev) + '"></span>' +
+          '<span class="bw-issue-text">' + text + "</span></div>";
+      } else {
+        issueHtml = '<div class="bw-issue-empty">窗口内未发现异常</div>';
+      }
+      return `<${tag} class="${cls}"${href}${tip} data-name="${esc(t.name || "")}">
+        <div class="bw-tile-head">
+          <div class="bw-tile-name">${name}</div>
+          <span class="bw-badge ${st}">${STATUS_LABEL[st] || st}</span>
+        </div>
+        <div class="bw-tile-meta">${meta}</div>
+        <div class="bw-kpi-row">${kpis}</div>
+        <div class="bw-spark">${has ? sparkline(t.spark) : '<div class="bw-spark-empty">暂无请求走势</div>'}</div>
+        ${issueHtml}
+        <div class="bw-tile-cta">${t.name ? "查看业务健康看板 →" : ""}</div>
+      </${tag}>`;
+    }).join("");
+  }
+
+  function render(d) {
+    state.data = d;
+    applyDensity(d);
+    const en = d.environment || {};
+    const biz = d.business || {};
+    if (biz.id) state.bizId = biz.id;
+    if (biz.name) state.bizName = biz.name;
+    const at = d.generated_at ? new Date(d.generated_at).toLocaleString() : "";
+    let sub = "业务：" + (biz.name || state.bizId || "-") +
+      " · 环境：" + (en.name || state.envId || "-") + " · " + $("timeLabel").textContent;
+    if (at) sub += " · 生成于 " + at;
+    if (d.empty_reason) sub += " · " + d.empty_reason;
+    $("bwSub").textContent = sub;
+    if (biz.name) document.title = "DeepFlow · 服务墙 · " + biz.name;
+    const backHref = "/business-wall.html?env=" + encodeURIComponent(state.envId || "");
+    const crumb = $("swBizCrumb");
+    if (crumb) crumb.setAttribute("href", backHref);
+    const back = $("swBackBtn");
+    if (back) back.setAttribute("href", backHref);
+    renderKpis(d);
+    renderFilter();
+    renderGrid();
+  }
+
+  function renderError(msg, keepData) {
+    const text = "加载失败：" + msg + (keepData ? "（保留上次数据）" : "");
+    $("bwSub").textContent = text;
+    if (!keepData) {
+      $("bwKpis").innerHTML = "";
+      $("bwFilter").innerHTML = "";
+      $("bwGrid").innerHTML = '<div class="bw-empty">' + esc(text) + "</div>";
+      $("bwCount").textContent = "";
+    }
+  }
+
+  async function load(opts) {
+    opts = opts || {};
+    if (!state.bizId) {
+      renderError("缺少业务参数，请从业务全景状态选择业务", false);
+      return;
+    }
+    const seq = ++state.loadSeq;
+    state.loading = true;
+    updateRefreshText();
+    if (!opts.silent) showToast("正在加载服务墙数据…");
+    try {
+      let url = "/api/service-wall?env=" + encodeURIComponent(state.envId || "") +
+        "&biz=" + encodeURIComponent(state.bizId) +
+        "&minutes=" + state.minutes;
+      if (state.custom) {
+        url += "&start=" + Math.floor(state.custom.start / 1000) +
+          "&end=" + Math.floor(state.custom.end / 1000);
+      }
+      const r = await fetch(url, { cache: "no-store" });
+      const d = await r.json();
+      if (!r.ok || d.error) throw new Error(d.error || ("HTTP " + r.status));
+      if (seq !== state.loadSeq) return;
+      render(d);
+    } catch (e) {
+      if (seq !== state.loadSeq) return;
+      renderError(e.message, !!state.data);
+    } finally {
+      if (seq === state.loadSeq) {
+        state.loading = false;
+        state.lastLoadAt = Date.now();
+        state.timer = state.refreshSec;
+        updateRefreshText();
+        hideToast();
+      }
+    }
+  }
+
+  function tick() {
+    if (!state.refreshOn || state.loading || document.hidden) return;
+    state.timer -= 1;
+    if (state.timer <= 0) {
+      state.timer = state.refreshSec;
+      load({ silent: true });
+      return;
+    }
+    updateRefreshText();
+  }
+
+  function switchEnv(id) {
+    try { localStorage.setItem("df_env_id", id); } catch (e) {}
+    location.href = "/business-wall.html?env=" + encodeURIComponent(id);
+  }
+
+  async function init() {
+    try { state.bizId = new URLSearchParams(location.search).get("biz") || ""; } catch (e) {}
+    const rc = refreshCfg();
+    state.refreshOn = rc.on; state.refreshSec = rc.sec; state.timer = rc.sec;
+    state.density = readDensity();
+    $("bwDensity").value = state.density;
+    if (state.density !== "auto") applyDensity(null);
+    updateRefreshText();
+    syncTimeInputs();
+    try {
+      const j = await (await fetch("/api/envs", { cache: "no-store" })).json();
+      const sel = $("envSel");
+      const envs = j.envs || [];
+      sel.innerHTML = envs.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("");
+      let eid = "";
+      try { eid = new URLSearchParams(location.search).get("env") || ""; } catch (e) {}
+      if (!eid || !envs.some((e) => e.id === eid)) {
+        try { eid = localStorage.getItem("df_env_id") || ""; } catch (e) {}
+      }
+      if (!eid || !envs.some((e) => e.id === eid)) eid = j.active || (envs[0] && envs[0].id) || "";
+      state.envId = eid;
+      sel.value = eid;
+      sel.addEventListener("change", () => switchEnv(sel.value));
+      if (eid) {
+        const backHref = "/business-wall.html?env=" + encodeURIComponent(eid);
+        const crumb = $("swBizCrumb");
+        if (crumb) crumb.setAttribute("href", backHref);
+        const back = $("swBackBtn");
+        if (back) back.setAttribute("href", backHref);
+      }
+    } catch (e) {
+      $("bwSub").textContent = "加载环境列表失败：" + e.message;
+    }
+    load();
+  }
+
+  $("bwFilter").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-status]");
+    if (!b) return;
+    state.filter = b.dataset.status;
+    renderFilter();
+    renderGrid();
+  });
+  $("bwSearch").addEventListener("input", (e) => {
+    state.query = e.target.value;
+    renderGrid();
+  });
+  $("bwSort").addEventListener("change", (e) => {
+    state.sort = e.target.value;
+    renderGrid();
+  });
+  $("bwDensity").addEventListener("change", (e) => {
+    state.density = e.target.value;
+    try { localStorage.setItem(DENSITY_KEY, state.density); } catch (err) {}
+    applyDensity(state.data);
+  });
+
+  $("refreshBtn").addEventListener("click", () => load());
+  $("bwFullBtn").addEventListener("click", () => {
+    if (document.fullscreenElement) {
+      if (document.exitFullscreen) document.exitFullscreen();
+    } else if (document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+  });
+  document.addEventListener("fullscreenchange", () => {
+    $("bwFullBtn").textContent = document.fullscreenElement ? "退出全屏" : "全屏";
+  });
+
+  $("rangeBtns").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    [...$("rangeBtns").children].forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    state.minutes = Number(b.dataset.min);
+    state.custom = null;
+    syncTimeInputs();
+    closeTimePop();
+    load();
+  });
+  $("timeTrigger").addEventListener("click", () => {
+    const pop = $("timePop");
+    if (pop.hidden) { syncTimeInputs(); pop.hidden = false; }
+    else pop.hidden = true;
+    $("timeTrigger").setAttribute("aria-expanded", String(!pop.hidden));
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest("#timePicker")) closeTimePop(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeTimePop(); });
+  $("timePop").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.tagName === "INPUT") $("applyRange").click();
+  });
+  $("applyRange").addEventListener("click", () => {
+    const s = fromLocalInput($("startInput").value);
+    const en = fromLocalInput($("endInput").value);
+    if (!s || !en) { alert("请填写开始时间和结束时间"); return; }
+    if (s >= en) { alert("开始时间必须早于结束时间"); return; }
+    if (en - s > 30 * 24 * 3600 * 1000) { alert("时间范围不能超过 30 天"); return; }
+    state.custom = { start: s, end: en };
+    state.minutes = Math.max(1, Math.round((en - s) / 60000));
+    [...$("rangeBtns").children].forEach((x) => x.classList.remove("active"));
+    syncTimeInputs();
+    closeTimePop();
+    load();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !state.refreshOn || state.loading) return;
+    if (state.lastLoadAt && Date.now() - state.lastLoadAt >= state.refreshSec * 1000) {
+      state.timer = state.refreshSec;
+      load({ silent: true });
+    }
+  });
+
+  let wallResizeTimer = null;
+  window.addEventListener("resize", () => {
+    if (state.density !== "auto" || !state.data) return;
+    clearTimeout(wallResizeTimer);
+    wallResizeTimer = setTimeout(() => applyDensity(state.data), 150);
+  });
+
+  setInterval(tick, 1000);
+  init();
+})();
+</script>
+<script src="/static/help.js"></script>
+<script src="/static/logout.js"></script>
+<script src="/static/presence.js"></script>
+<script src="/static/version.js"></script>
+</body>
+</html>

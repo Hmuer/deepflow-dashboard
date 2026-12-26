@@ -1,0 +1,1736 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow · 链路主动拨测</title>
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+<style>
+  body { min-height: 100vh; }
+  .pb { max-width: 1600px; margin: 0 auto; padding: 0 28px 16px; min-height: 100vh; display: flex; flex-direction: column; position: relative; z-index: 1; }
+  .pb-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0 12px; border-bottom: 1px solid var(--line2); flex-wrap: wrap; }
+  .pb-brand { display: flex; align-items: center; gap: 14px; }
+  .pb-brand img { height: 30px; display: block; }
+  .pb-brand .logo-light { display: none; }
+  html[data-theme="light"] .pb-brand .logo-dark { display: none; }
+  html[data-theme="light"] .pb-brand .logo-light { display: block; }
+  .pb-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .pb-ctl select { background: var(--panel); color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 8px; font-family: var(--mono); font-size: 12px; }
+  .pb-btn { background: transparent; color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 10px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+  .pb-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .pb-btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 700; }
+  .pb-btn.primary:hover { background: var(--accent-hover); color: var(--on-accent); }
+  .pb-btn.danger { background: var(--red); border-color: var(--red); color: #fff; font-weight: 700; }
+  .pb-btn.danger:hover { background: color-mix(in srgb, var(--red) 86%, #000); border-color: color-mix(in srgb, var(--red) 86%, #000); }
+  .pb-btn:disabled { opacity: .5; cursor: progress; }
+  .pb-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 10px 0 12px; line-height: 1.6; }
+  .pb-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .pb-kpi { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; min-height: 80px; }
+  .pb-kpi .k { font-family: var(--mono); font-size: 10.5px; color: var(--dim); letter-spacing: .04em; }
+  .pb-kpi .v { margin-top: 4px; font-family: var(--mono); font-size: 22px; font-weight: 700; color: var(--text); line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pb-kpi .s { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin-top: 2px; }
+  .pb-kpi.good .v { color: var(--green); }
+  .pb-kpi.warn .v { color: var(--amber); }
+  .pb-kpi.bad .v { color: var(--red); }
+  .pb-kpi.dim .v { color: var(--muted); }
+  .pb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .pb-filter { display: flex; flex-wrap: wrap; gap: 4px; }
+  .pb-filter button { background: transparent; border: 1px solid var(--line2); color: var(--muted); height: 28px; padding: 0 9px; font-family: var(--mono); font-size: 10.5px; cursor: pointer; }
+  .pb-filter button:hover { border-color: var(--accent); color: var(--accent); }
+  .pb-filter button.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 700; }
+  .pb-filter button span { margin-left: 4px; opacity: .82; }
+  #pbSearch { background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); height: 28px; padding: 0 8px; font-family: var(--mono); font-size: 11.5px; width: 230px; outline: none; }
+  #pbSearch:focus { border-color: var(--accent); }
+  .pb-sort { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .pb-sort select { background: var(--panel); color: var(--text); border: 1px solid var(--line2); height: 28px; padding: 0 6px; font-family: var(--mono); font-size: 11px; }
+  .pb-count { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .pb-table-wrap { overflow-x: auto; border: 1px solid var(--line); background: var(--panel); }
+  .pb-table { width: 100%; border-collapse: collapse; min-width: 1280px; }
+  .pb-table th { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line2); font-family: var(--mono); font-size: 10px; font-weight: 500; color: var(--dim); letter-spacing: .04em; white-space: nowrap; }
+  .pb-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 12px; color: var(--text); }
+  .pb-table tr:nth-child(even) td { background: var(--soft-fill); }
+  .pb-table tr:hover td { background: var(--accent-soft); }
+  .pb-table td.num, .pb-table th.num { text-align: right; }
+  .pb-name { font-weight: 600; color: var(--text); word-break: break-word; }
+  .pb-target { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin-top: 2px; word-break: break-all; }
+  .pb-col-last { white-space: nowrap; }
+  .pb-col-env { white-space: nowrap; }
+  .pb-col-cert { white-space: nowrap; }
+  .pb-nowrap { white-space: nowrap; }
+  .pb-tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+  .pb-tag { display: inline-flex; align-items: center; gap: 5px; border: 0; padding: 1px 0; color: var(--muted); font-family: var(--mono); font-size: 9px; white-space: nowrap; }
+  .pb-tag::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--dim); flex: 0 0 auto; }
+  .pb-tag.run::before { background: var(--accent); }
+  .pb-tag.off::before { background: var(--amber); }
+  .pb-status { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 2px 0; color: var(--text); font-family: var(--mono); font-size: 10px; font-weight: 600; white-space: nowrap; }
+  .pb-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dim); flex: 0 0 auto; }
+  .pb-status.normal::before { background: var(--green); }
+  .pb-status.warning::before { background: var(--amber); }
+  .pb-status.critical::before { background: var(--red); }
+  .pb-status.nodata::before { background: var(--dim); }
+  .pb-num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pb-num.good { color: var(--green); }
+  .pb-num.warn { color: var(--amber); }
+  .pb-num.bad { color: var(--red); }
+  .pb-muted { color: var(--dim); font-family: var(--mono); font-size: 10.5px; }
+  .pb-text { color: var(--text); font-family: var(--mono); font-size: 10.5px; }
+  .pb-actions { display: flex; align-items: center; gap: 4px; min-width: 64px; }
+  .pb-act { background: transparent; border: 1px solid var(--line2); color: var(--muted); height: 24px; padding: 0 6px; font-family: var(--mono); font-size: 9.5px; cursor: pointer; white-space: nowrap; }
+  .pb-act:hover { color: var(--accent); border-color: var(--accent); }
+  .pb-act.danger:hover { color: var(--red); border-color: var(--red); }
+  .pb-act:disabled { opacity: .5; cursor: progress; }
+  .pb-act-more::after { content: "▾"; margin-left: 4px; font-size: 8px; }
+  .pb-act-menu { position: fixed; z-index: 120; min-width: 132px; background: var(--panel); border: 1px solid var(--line2); box-shadow: 0 10px 28px rgba(0, 0, 0, .28); padding: 4px; }
+  .pb-act-menu button { display: block; width: 100%; background: transparent; border: 0; color: var(--text); height: 28px; padding: 0 9px; text-align: left; font-family: var(--mono); font-size: 10.5px; cursor: pointer; white-space: nowrap; }
+  .pb-act-menu button:hover, .pb-act-menu button:focus-visible { background: var(--accent-soft); color: var(--accent); outline: none; }
+  .pb-act-menu button.danger:hover, .pb-act-menu button.danger:focus-visible { color: var(--red); }
+  .pb-act-menu button:disabled { opacity: .5; cursor: progress; }
+  .pb-act-menu .pb-act-sep { height: 1px; background: var(--line); margin: 3px 4px; }
+  .pb-empty { border: 1px dashed var(--line2); padding: 34px 16px; text-align: center; font-family: var(--mono); font-size: 12px; color: var(--dim); }
+  .pb-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  /* form */
+  #pbForm textarea { width: 100%; margin-top: 5px; background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); border-radius: 0; padding: 7px 9px; font-family: var(--mono); font-size: 11px; outline: none; resize: vertical; min-height: 48px; }
+  #pbForm textarea:focus { border-color: var(--accent); }
+  #pbForm .pb-check { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 11px; color: var(--text); margin-top: 24px; }
+  #pbForm .pb-check input { width: 14px; height: 14px; margin: 0; flex: none; accent-color: var(--accent); }
+  #pbForm .row2, #pbForm .row3 { align-items: flex-end; }
+  #pbForm .row2 label, #pbForm .row3 label.grow { min-width: 0; }
+  #pbForm h3 { margin: 14px 0 6px; }
+  #pbForm .pb-agent-box { border: 1px solid var(--line2); background: var(--panel2); padding: 8px 10px; margin: 6px 0 8px; }
+  #pbForm .pb-agent-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-family: var(--mono); font-size: 11px; color: var(--text); margin-bottom: 6px; }
+  #pbForm .pb-agent-head .pb-grow { margin-right: auto; }
+  #pbForm .pb-agent-all { display: flex; align-items: center; gap: 5px; margin: 0; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  #pbForm .pb-agent-all input { width: 13px; height: 13px; margin: 0; flex: none; accent-color: var(--accent); }
+  #pbForm .pb-mini { background: transparent; border: 1px solid var(--line2); color: var(--muted); height: 24px; padding: 0 7px; font-family: var(--mono); font-size: 10px; cursor: pointer; }
+  #pbForm .pb-mini:hover { color: var(--accent); border-color: var(--accent); }
+  #pbForm #pbFAgentSearch { margin: 0 0 6px; }
+  #pbForm .pb-agent-list { max-height: 220px; overflow-y: auto; border: 1px solid var(--line); background: var(--panel); }
+  #pbForm .pb-agent-row { display: flex; align-items: center; gap: 7px; margin: 0; padding: 5px 7px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 11px; color: var(--text); }
+  #pbForm .pb-agent-row:last-child { border-bottom: 0; }
+  #pbForm .pb-agent-row input { width: 13px; height: 13px; margin: 0; flex: none; accent-color: var(--accent); }
+  #pbForm .pb-agent-row .pb-agent-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #pbForm .pb-agent-row .pb-agent-meta { margin-left: auto; color: var(--dim); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 48%; }
+  #pbForm .pb-agent-note { font-family: var(--mono); font-size: 10px; color: var(--dim); margin-top: 5px; line-height: 1.55; }
+  #pbForm .pb-agent-empty { font-family: var(--mono); font-size: 10.5px; color: var(--dim); padding: 10px; }
+  .pb-tag.warn::before { background: var(--amber); }
+  .pb-tag.bad::before { background: var(--red); }
+  /* detail */
+  .pb-detail-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .pb-detail-name { font-size: 16px; font-weight: 600; color: var(--text); }
+  .pb-detail-meta { font-family: var(--mono); font-size: 10.5px; color: var(--dim); line-height: 1.7; word-break: break-all; }
+  .pb-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 10px 0; }
+  .pb-dcell { border: 1px solid var(--line); background: var(--panel2); padding: 8px 10px; }
+  .pb-dcell .k { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .pb-dcell .v { font-family: var(--mono); font-size: 18px; font-weight: 700; margin-top: 2px; }
+  .pb-dcell .s { font-family: var(--mono); font-size: 10px; color: var(--dim); margin-top: 2px; }
+  .pb-dactions { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 10px; }
+  .pb-runwrap { max-height: 300px; overflow-y: auto; border: 1px solid var(--line); margin-top: 6px; }
+  .pb-runwrap table { min-width: 620px; }
+  #pbRunOut { background: var(--input-bg); border: 1px solid var(--line2); padding: 10px; font-family: var(--mono); font-size: 11px; line-height: 1.55; color: var(--text); white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; margin: 8px 0 0; }
+  .pb-reasons { font-family: var(--mono); font-size: 11px; color: var(--muted); margin: 4px 0 8px; padding-left: 18px; }
+  .pb-spark { color: var(--accent); margin: 8px 0; }
+  .pb-spark svg { display: block; width: 100%; height: 70px; }
+  .pb-spark-empty { font-family: var(--mono); font-size: 10.5px; color: var(--dim); padding: 10px 0; }
+  .pb-trend { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 10px; color: var(--dim); flex-wrap: wrap; }
+  .pb-trend i { display: inline-block; width: 8px; height: 8px; background: currentColor; margin-right: 3px; }
+  @media (max-width: 1180px) {
+    .pb-col-p95, .pb-col-cycle { display: none; }
+  }
+  @media (max-width: 900px) {
+    .pb-col-proto, .pb-col-loss { display: none; }
+  }
+  @media (max-width: 760px) {
+    .pb { padding: 0 14px 14px; }
+    .pb-brand img { height: 26px; }
+    .pb-head { align-items: flex-start; }
+    .pb-ctl { width: 100%; justify-content: flex-start; }
+    .pb-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pb-kpi { min-height: 68px; padding: 9px 11px; }
+    .pb-kpi .v { font-size: 21px; }
+    #pbSearch { width: 100%; flex: 1 1 160px; }
+    .pb-count { margin-left: 0; }
+  .pb-detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pb-actions { min-width: 0; }
+  }
+  #pbNoticeModal { z-index: 100; align-items: center; padding: 24px; }
+  #pbNoticeModal .modal { width: 440px; padding: 18px 20px 16px; }
+  .pb-notice-body { display: flex; align-items: flex-start; gap: 12px; margin: 14px 0 18px; }
+  .pb-notice-icon { flex: none; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--soft-fill); color: var(--dim); font-family: var(--mono); font-size: 15px; font-weight: 700; }
+  .pb-notice-icon.success { color: var(--green); background: color-mix(in srgb, var(--green) 15%, transparent); }
+  .pb-notice-icon.error { color: var(--red); background: color-mix(in srgb, var(--red) 15%, transparent); }
+  .pb-notice-icon.warn { color: var(--amber); background: color-mix(in srgb, var(--amber) 15%, transparent); }
+  .pb-notice-icon.info { color: var(--accent); background: var(--accent-soft); }
+  .pb-notice-msg { min-width: 0; color: var(--text); font-size: 12px; line-height: 1.7; word-break: break-word; white-space: pre-wrap; }
+  .pb-notice-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  @media (max-width: 520px) {
+    #pbNoticeModal { padding: 16px; }
+    #pbNoticeModal .modal { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="pb">
+  <div class="pb-head">
+    <div class="pb-brand">
+      <a class="brand-home" href="/" title="返回功能首页" aria-label="返回功能首页">
+        <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+      </a>
+      <div class="brand-head">
+        <nav class="crumb" aria-label="面包屑">
+          <a class="crumb-home" href="/" title="返回功能首页">首页</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+        </nav>
+        <h1 class="feature-title" data-feature-nav>链路主动拨测</h1>
+      </div>
+    </div>
+    <div class="pb-ctl">
+      <div class="time-picker" id="timePicker">
+        <button type="button" class="tp-trigger" id="timeTrigger" aria-haspopup="dialog" aria-expanded="false">
+          <span class="tp-ico">◷</span><span id="timeLabel">最近 1 小时</span><span class="tp-caret">▾</span>
+        </button>
+        <div class="tp-pop" id="timePop" hidden>
+          <div class="tp-form">
+            <label class="tp-field"><span class="tp-lb">开始时间</span>
+              <input type="datetime-local" id="startInput" aria-label="开始时间">
+              <span class="tp-fmt">YYYY-MM-DD HH:mm:ss</span></label>
+            <label class="tp-field"><span class="tp-lb">结束时间</span>
+              <input type="datetime-local" id="endInput" aria-label="结束时间">
+              <span class="tp-fmt">YYYY-MM-DD HH:mm:ss</span></label>
+            <button type="button" id="applyRange" class="tp-apply">应用时间</button>
+          </div>
+          <div class="tp-quick">
+            <div class="tp-h">快捷方式</div>
+            <div class="tp-list" id="rangeBtns">
+              <button type="button" data-min="5">5m</button>
+              <button type="button" data-min="15">15m</button>
+              <button type="button" data-min="30">30m</button>
+              <button type="button" data-min="60" class="active">1h</button>
+              <button type="button" data-min="180">3h</button>
+              <button type="button" data-min="360">6h</button>
+              <button type="button" data-min="720">12h</button>
+              <button type="button" data-min="1440">1d</button>
+              <button type="button" data-min="10080">7d</button>
+              <button type="button" data-min="43200">30d</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="refresh">
+        <span class="dot"></span><span id="refreshText">300s 后刷新</span>
+        <button id="refreshBtn" type="button" title="立即刷新" aria-label="立即刷新">↻</button>
+      </div>
+      <button id="pbNewBtn" type="button" class="pb-btn primary">+ 新建任务</button>
+      <button id="pbReportBtn" type="button" class="pb-btn">生成报告</button>
+      <button id="readmeBtn" type="button" class="pb-btn" title="帮助手册">帮助手册</button>
+      <button type="button" data-logout class="pb-btn" title="退出登录">退出</button>
+    </div>
+  </div>
+
+  <div class="pb-sub" id="pbSub">正在加载拨测任务…</div>
+  <div class="pb-kpis" id="pbKpis"></div>
+
+  <div class="pb-toolbar">
+    <label class="pb-sort">环境
+      <select id="pbEnvFilter" aria-label="按环境过滤"></select>
+    </label>
+    <div class="pb-filter" id="pbFilter" role="group" aria-label="按质量状态筛选"></div>
+    <input id="pbSearch" type="search" placeholder="搜索任务 / 目标 / 节点…" autocomplete="off" aria-label="搜索拨测任务">
+    <label class="pb-sort">排序
+      <select id="pbSort" aria-label="排序方式">
+        <option value="status">状态优先</option>
+        <option value="avail">目标可用率从低到高</option>
+        <option value="latency">P95 时延从高到低</option>
+        <option value="last">最近拨测优先</option>
+        <option value="name">名称</option>
+      </select>
+    </label>
+    <span class="pb-count" id="pbCount"></span>
+  </div>
+
+  <div class="pb-table-wrap">
+    <table class="pb-table" id="pbTable">
+      <thead>
+        <tr>
+          <th>状态</th>
+          <th class="pb-col-env">环境</th>
+          <th>任务 / 目标</th>
+          <th class="pb-col-proto">协议</th>
+          <th class="pb-col-agent">节点数量</th>
+          <th class="pb-col-cycle">周期</th>
+          <th class="num">拨测次数</th>
+          <th class="num">目标可用率</th>
+          <th class="num">平均时延</th>
+          <th class="num pb-col-p95">P95</th>
+          <th class="num pb-col-loss">丢包</th>
+          <th class="pb-col-cert" title="仅 HTTPS 任务；由平台服务器直接读取目标证书有效期，不经过节点">证书有效期</th>
+          <th>最近拨测</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="pbBody"></tbody>
+    </table>
+  </div>
+  <div class="pb-act-menu" id="pbActMenu" role="menu" aria-label="任务操作" hidden></div>
+
+  <div class="pb-foot">
+    <span>DeepFlow · 链路主动拨测 · 数据源：DeepFlow 实时拨测（平台定时下发并本地保存记录）</span>
+    <span class="js-app-version"></span>
+  </div>
+</div>
+
+<div class="nav-toast" id="pbToast" hidden role="status" aria-live="polite">
+  <div class="nt-card">
+    <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
+    <div class="nt-texts">
+      <div class="nt-title" id="pbToastText">正在加载拨测数据…</div>
+      <div class="nt-sub">正在读取平台保存的拨测记录与质量指标，请稍候…</div>
+    </div>
+    <div class="nt-bar"><i></i></div>
+  </div>
+</div>
+
+<div class="modal-mask" id="pbDetailModal" hidden>
+  <div class="modal" style="width:900px">
+    <div class="modal-head">
+      <h2 id="pbDetailTitle">拨测详情</h2>
+      <button class="x" id="pbDetailClose" type="button">×</button>
+    </div>
+    <div id="pbDetailBody"></div>
+  </div>
+</div>
+
+<div class="modal-mask" id="pbFormModal" hidden>
+  <div class="modal" style="width:720px">
+    <div class="modal-head">
+      <h2 id="pbFormTitle">新建拨测任务</h2>
+      <button class="x" id="pbFormClose" type="button">×</button>
+    </div>
+    <form id="pbForm" autocomplete="off">
+      <input type="hidden" id="pbFEditId" value="">
+      <div class="row2">
+        <label>任务名称<input id="pbFName" type="text" maxlength="120" placeholder="例如：官网首页可用性" required></label>
+        <label>环境<select id="pbFEnv" required></select></label>
+      </div>
+      <div class="row2">
+        <label>节点范围<select id="pbFAgentMode" required>
+          <option value="explicit">指定节点（单个 / 多个 / 全选当前筛选）</option>
+          <option value="all">全部节点（动态）</option>
+          <option value="group">按节点组（动态）</option>
+        </select></label>
+        <label>拨测协议<select id="pbFCmd" required>
+          <option value="ping">Ping（ICMP）</option>
+          <option value="tcping">TCP Ping</option>
+          <option value="curl">HTTP(S)</option>
+          <option value="dig">DNS</option>
+          <option value="traceroute">Traceroute</option>
+        </select></label>
+      </div>
+      <div class="modal-tip" id="pbAgentTip">节点来自当前环境；Windows 节点、失联 / 禁用 / 未注册的节点不会显示。部分节点可能因拨测授权或连接问题无法执行；保存时会尝试其他候选节点获取命令定义，执行时失败的节点会写入失败记录并参与质量统计。指定节点可单选 / 多选 / 全选当前筛选；「全部节点」和「按节点组」是动态范围，只纳入运行中的节点，后续新增的节点和入组节点会自动纳入。修改环境、节点范围、协议或参数会清空该任务的历史拨测记录。</div>
+      <div class="modal-tip" id="pbAgentError" style="color:var(--red)"></div>
+      <div class="pb-agent-box" id="pbAgentBox">
+        <div id="pbAgentExplicit">
+          <div class="pb-agent-head">
+            <span class="pb-grow">指定节点</span>
+            <label class="pb-agent-all"><input id="pbFAgentAll" type="checkbox"> <span id="pbFAgentAllText">全选当前筛选</span></label>
+            <button type="button" class="pb-mini" id="pbFAgentClear">清空</button>
+          </div>
+          <input id="pbFAgentSearch" type="search" placeholder="搜索节点 / 节点组 / IP…" autocomplete="off">
+          <div id="pbFAgentList" class="pb-agent-list"></div>
+          <div class="pb-agent-note" id="pbFAgentCount"></div>
+        </div>
+        <div id="pbAgentGroupBox" hidden>
+          <div class="pb-agent-head">
+            <span class="pb-grow">按节点组</span>
+            <label class="pb-agent-all"><input id="pbFGroupAll" type="checkbox"> <span id="pbFGroupAllText">全选组</span></label>
+          </div>
+          <div id="pbFGroupList" class="pb-agent-list"></div>
+          <div class="pb-agent-note" id="pbFGroupCount"></div>
+        </div>
+        <div id="pbAgentAllBox" hidden>
+          <div class="pb-agent-note" id="pbFAllNote"></div>
+        </div>
+      </div>
+      <div class="modal-tip" id="pbFormTip" style="color:var(--amber)"></div>
+      <div id="pbParams"></div>
+      <div class="row2">
+        <label>执行间隔（秒）<input id="pbFInterval" type="number" min="30" max="86400" step="1" value="60" required></label>
+        <label class="pb-check"><input id="pbFEnabled" type="checkbox" checked> 启用链路主动拨测</label>
+      </div>
+      <h3>质量阈值</h3>
+      <div class="row3">
+        <label class="grow">可用率下限（%）<input id="pbFThrAvail" type="number" step="0.1" min="0" max="100" value="95"></label>
+        <label class="grow">P95 时延上限（ms，0 不检查）<input id="pbFThrLat" type="number" step="1" min="0" value="300"></label>
+        <label class="grow">平均丢包上限（%，0 不检查）<input id="pbFThrLoss" type="number" step="0.1" min="0" max="100" value="5"></label>
+      </div>
+      <div class="form-actions">
+        <span class="mono-msg" id="pbFormMsg"></span>
+        <button type="button" class="ghost" id="pbFormCancel">取消</button>
+        <button type="submit" class="primary" id="pbFormSave">保存</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-mask" id="pbNoticeModal" hidden role="dialog" aria-modal="true" aria-labelledby="pbNoticeTitle">
+  <div class="modal" style="width:440px">
+    <div class="modal-head">
+      <h2 id="pbNoticeTitle">提示</h2>
+      <button class="x" id="pbNoticeClose" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="pb-notice-body">
+      <div class="pb-notice-icon info" id="pbNoticeIcon" aria-hidden="true">i</div>
+      <div class="pb-notice-msg" id="pbNoticeMsg"></div>
+    </div>
+    <div class="pb-notice-actions">
+      <button type="button" class="pb-btn" id="pbNoticeCancel" hidden>取消</button>
+      <button type="button" class="pb-btn primary" id="pbNoticeOk">知道了</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const fmtInt = (n) => {
+    if (n === null || n === undefined || isNaN(Number(n))) return "--";
+    return Number(n).toLocaleString("en-US");
+  };
+  const fmtPct = (v) => (v === null || v === undefined || isNaN(Number(v)) ? "--" : Number(v).toFixed(1) + "%");
+  const fmtLat = (v) => {
+    if (v === null || v === undefined || isNaN(Number(v))) return "--";
+    const x = Number(v);
+    if (x >= 1000) return (x / 1000).toFixed(2) + " s";
+    if (x >= 10) return x.toFixed(1) + " ms";
+    return x.toFixed(2) + " ms";
+  };
+  const fmtTime = (ts, full) => {
+    if (!ts) return "--";
+    const d = new Date(Number(ts) * 1000);
+    if (isNaN(d.getTime())) return "--";
+    if (full) return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " +
+      pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+    const now = new Date();
+    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    return sameDay ? pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds())
+      : pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+  };
+  const CERT_WARN_DAYS = 30;
+  function certDaysInfo(expireTs) {
+    const ts = Number(expireTs) * 1000;
+    if (!isFinite(ts)) return null;
+    const left = ts - Date.now();
+    const day = 86400000;
+    if (left < 0) return { cls: "bad", sub: "已过期 " + Math.max(1, Math.ceil(-left / day)) + " 天" };
+    if (left < day) return { cls: "warn", sub: "今天到期" };
+    const days = Math.ceil(left / day);
+    return { cls: days <= CERT_WARN_DAYS ? "warn" : "", sub: "剩余 " + days + " 天" };
+  }
+  function certDateText(expireTs) {
+    const d = new Date(Number(expireTs) * 1000);
+    if (isNaN(d.getTime())) return "--";
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+  }
+  function certCellHtml(t) {
+    if (!t || !t.cert_https) return '<span class="pb-muted">—</span>';
+    if (t.cert_expire != null) {
+      const info = certDaysInfo(t.cert_expire);
+      const sub = info ? info.sub : "";
+      const title = "证书到期时间：" + fmtTime(t.cert_expire, true) + (sub ? "（" + sub + "）" : "");
+      return '<span class="pb-num ' + (info ? info.cls : "") + '" title="' + esc(title) + '">' +
+        esc(certDateText(t.cert_expire)) + '</span>' +
+        (sub ? '<div class="pb-target" title="' + esc(title) + '">' + esc(sub) + "</div>" : "");
+    }
+    if (t.cert_error) {
+      return '<span class="pb-text" style="color:var(--amber)" title="' + esc(t.cert_error) + '">检测失败</span>';
+    }
+    return '<span class="pb-muted" title="等待下一次 HTTPS 拨测结果">待检测</span>';
+  }
+  function certSummaryText(t) {
+    if (!t || !t.cert_https) return "";
+    if (t.cert_expire != null) {
+      const info = certDaysInfo(t.cert_expire);
+      return "证书有效期：" + certDateText(t.cert_expire) + (info ? "（" + info.sub + "）" : "");
+    }
+    if (t.cert_error) return "证书检测失败：" + t.cert_error;
+    return "证书有效期：待检测";
+  }
+  const STATUS_LABEL = { normal: "正常", warning: "需关注", critical: "严重", nodata: "无数据" };
+  const STATUS_RANK = { critical: 0, warning: 1, normal: 2, nodata: 3 };
+  const CMD_LABEL = { ping: "Ping", tcping: "TCP Ping", curl: "HTTP(S)", dig: "DNS", traceroute: "Traceroute" };
+  const CMD_ORDER = ["ping", "tcping", "curl", "dig", "traceroute"];
+  const CMD_LAT_DEFAULT = { ping: 300, tcping: 300, curl: 1000, dig: 800, traceroute: 0 };
+
+  const REFRESH_KEY = "df_refresh";
+  const REFRESH_DEFAULT_SEC = 300;
+  function refreshCfg() {
+    try {
+      const j = JSON.parse(localStorage.getItem(REFRESH_KEY) || "null");
+      if (j && typeof j === "object") {
+        const sec = parseInt(j.sec, 10);
+        if (sec >= 5 && sec <= 3600) {
+          const migrated = (j.ver !== 2 && sec === 60) ? REFRESH_DEFAULT_SEC : sec;
+          return { on: j.on !== false, sec: migrated };
+        }
+        return { on: j.on !== false, sec: REFRESH_DEFAULT_SEC };
+      }
+    } catch (e) {}
+    return { on: true, sec: REFRESH_DEFAULT_SEC };
+  }
+
+  const state = {
+    envId: "", envs: [], envFilter: "all", minutes: 60, custom: null, data: null,
+    loading: false, loadSeq: 0, filter: "all", query: "", sort: "status",
+    refreshOn: true, refreshSec: REFRESH_DEFAULT_SEC, timer: REFRESH_DEFAULT_SEC, lastLoadAt: 0,
+    editing: null, editingEnv: "", commands: {}, agents: [], agentGroups: [],
+    agentMode: "explicit", selectedAgents: new Set(), selectedGroups: new Set(),
+    agentSearch: "", cmdAgent: "", cmdSeq: 0, runPoll: null, submitting: false,
+    reloadTimer: null,
+    detailId: null, detailData: null, detailRuns: [],
+    actMenuId: null, actMenuTimer: null,
+  };
+
+  const toLocalInput = (ms) => {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  };
+  const fromLocalInput = (v) => { const t = new Date(v).getTime(); return Number.isNaN(t) ? null : t; };
+  function compactRangeTxt(m) {
+    if (m >= 1440 && m % 1440 === 0) return (m / 1440) + " 天";
+    if (m >= 60 && m % 60 === 0) return (m / 60) + " 小时";
+    return m + " 分钟";
+  }
+  function syncTimeInputs() {
+    const now = Date.now();
+    if (state.custom) {
+      $("startInput").value = toLocalInput(state.custom.start);
+      $("endInput").value = toLocalInput(state.custom.end);
+    } else {
+      $("endInput").value = toLocalInput(now);
+      $("startInput").value = toLocalInput(now - state.minutes * 60000);
+    }
+    syncTimeLabel();
+  }
+  function syncTimeLabel() {
+    if (state.custom) {
+      const a = new Date(state.custom.start), b = new Date(state.custom.end);
+      $("timeLabel").textContent = "自定义 " + pad2(a.getMonth() + 1) + "-" + pad2(a.getDate()) + " " +
+        pad2(a.getHours()) + ":" + pad2(a.getMinutes()) + " → " + pad2(b.getHours()) + ":" + pad2(b.getMinutes());
+    } else {
+      $("timeLabel").textContent = "最近 " + compactRangeTxt(state.minutes);
+    }
+  }
+  function closeTimePop() {
+    const pop = $("timePop"); if (!pop) return;
+    pop.hidden = true;
+    $("timeTrigger").setAttribute("aria-expanded", "false");
+  }
+  function showToast(text) {
+    $("pbToastText").textContent = text || "正在加载拨测数据…";
+    $("pbToast").hidden = false;
+  }
+  function hideToast() { $("pbToast").hidden = true; }
+  let noticeResolve = null;
+  function openNotice(title, message, kind, confirmMode, okLabel) {
+    $("pbNoticeTitle").textContent = title || "提示";
+    $("pbNoticeMsg").textContent = message || "";
+    const icon = $("pbNoticeIcon");
+    const k = kind || "info";
+    icon.className = "pb-notice-icon " + k;
+    icon.textContent = k === "success" ? "✓" : (k === "warn" || k === "error" ? "!" : "i");
+    $("pbNoticeCancel").hidden = !confirmMode;
+    const ok = $("pbNoticeOk");
+    ok.textContent = confirmMode ? (okLabel || "确认") : "知道了";
+    ok.className = "pb-btn " + (confirmMode ? "danger" : "primary");
+    $("pbNoticeModal").hidden = false;
+    setTimeout(() => {
+      try { (confirmMode ? $("pbNoticeCancel") : ok).focus(); } catch (e) {}
+    }, 0);
+  }
+  function closeNotice(ok) {
+    const el = $("pbNoticeModal");
+    if (el.hidden) return;
+    el.hidden = true;
+    const r = noticeResolve;
+    noticeResolve = null;
+    if (r) r(!!ok);
+  }
+  function showNotice(title, message, kind) {
+    if (noticeResolve) { const r = noticeResolve; noticeResolve = null; r(false); }
+    openNotice(title, message, kind, false);
+  }
+  function showConfirm(title, message, okLabel) {
+    if (noticeResolve) { const r = noticeResolve; noticeResolve = null; r(false); }
+    return new Promise((resolve) => {
+      noticeResolve = resolve;
+      openNotice(title, message, "warn", true, okLabel);
+    });
+  }
+  function updateRefreshText() {
+    const el = $("refreshText"); if (!el) return;
+    if (state.loading) { el.textContent = "刷新中…"; return; }
+    el.textContent = state.refreshOn ? (state.timer + "s 后刷新") : "自动刷新已关";
+  }
+
+  function windowQuery() {
+    let q = "env=" + encodeURIComponent(state.envFilter || "all") + "&minutes=" + state.minutes;
+    if (state.custom) {
+      q += "&start=" + Math.floor(state.custom.start / 1000) + "&end=" + Math.floor(state.custom.end / 1000);
+    }
+    return q;
+  }
+  function reportUrl(taskId) {
+    let u = "/api/probe/report.html?" + windowQuery();
+    if (taskId) u += "&task=" + encodeURIComponent(taskId);
+    return u;
+  }
+
+  function sparkline(series) {
+    const pts = (series || []).filter((p) => p && p.n > 0 && p.lat != null);
+    if (!pts.length) return '<div class="pb-spark-empty">窗口内暂无成功时延数据</div>';
+    const w = 500, h = 70, padX = 6, padY = 8;
+    const vals = pts.map((p) => Number(p.lat));
+    let max = Math.max.apply(null, vals);
+    if (!(max > 0)) max = 1;
+    const min = Math.min.apply(null, vals);
+    const span = max - min || 1;
+    const step = (w - padX * 2) / Math.max(1, pts.length - 1);
+    let d = "";
+    pts.forEach((p, i) => {
+      const x = padX + i * step;
+      const y = h - padY - ((Number(p.lat) - min) / span) * (h - padY * 2);
+      d += (i ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1) + " ";
+    });
+    const singleDot = pts.length === 1
+      ? '<circle cx="' + padX.toFixed(1) + '" cy="' + (h - padY - ((Number(pts[0].lat) - min) / span) * (h - padY * 2)).toFixed(1) +
+        '" r="3" fill="currentColor"/>'
+      : "";
+    const fails = (series || []).filter((p) => p && p.n > 0 && p.ok < p.n);
+    const dots = fails.map((p) => {
+      const i = pts.findIndex((q) => q.t === p.t);
+      if (i < 0) return "";
+      const x = padX + i * step;
+      const y = h - padY;
+      return '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="2.4" fill="var(--red)" stroke="var(--panel)" stroke-width="1"/>';
+    }).join("");
+    return '<div class="pb-trend"><span><i style="background:var(--accent)"></i>成功时延</span>' +
+      '<span><i style="background:var(--red)"></i>该桶有失败</span><span>最低 ' + fmtLat(min) + ' · 最高 ' + fmtLat(max) + '</span></div>' +
+      '<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" aria-hidden="true">' +
+      '<path d="' + d + '" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>' +
+      singleDot + dots + '</svg>';
+  }
+
+  function renderKpis(d) {
+    const s = d.summary || {};
+    const items = [
+      ["任务总数", fmtInt(s.tasks), "启用 " + fmtInt(s.enabled), ""],
+      ["正常", fmtInt(s.normal), "目标质量正常且无启动失败", "good"],
+      ["需关注", fmtInt(s.warning), "目标异常或出现启动失败", "warn"],
+      ["严重", fmtInt(s.critical), "目标显著不达标或连续启动失败", "bad"],
+      ["无数据", fmtInt(s.nodata), "窗口内没有目标拨测记录", "dim"],
+      ["目标可用率", fmtPct(s.availability), "成功 " + fmtInt(s.ok_runs) + " / 已执行 " + fmtInt(s.exec_runs) + " 次", ""],
+      ["平均时延", fmtLat(s.avg_latency), "仅成功且有时延的记录", ""],
+      ["拨测次数", fmtInt(s.runs), "目标失败 " + fmtInt(s.fail_runs) + " 次 · 启动失败 " + fmtInt(s.start_fail_runs) + " 次", ""],
+      ["启动失败", fmtInt(s.start_failed) + " 个节点", fmtInt(s.start_fail_runs) + " 次 · 未拿到目标观测", (s.start_failed || 0) > 0 ? "bad" : ""],
+    ];
+    $("pbKpis").innerHTML = items.map(([k, v, sub, cl]) =>
+      `<div class="pb-kpi ${cl}"><div class="k">${esc(k)}</div><div class="v">${esc(String(v))}</div><div class="s">${esc(sub)}</div></div>`).join("");
+  }
+
+  function renderFilter() {
+    const s = (state.data && state.data.summary) || {};
+    const defs = [
+      ["all", "全部", s.tasks],
+      ["normal", "正常", s.normal],
+      ["warning", "需关注", s.warning],
+      ["critical", "严重", s.critical],
+      ["nodata", "无数据", s.nodata],
+    ];
+    $("pbFilter").innerHTML = defs.map(([key, label, n]) =>
+      `<button type="button" data-status="${key}" class="${state.filter === key ? "active" : ""}">` +
+      `${esc(label)}<span>${fmtInt(n == null ? 0 : n)}</span></button>`).join("");
+  }
+
+  function statusOf(t) { return (t && t.status) || "nodata"; }
+  function agentText(t) {
+    let label = t.agent_label || (t.agents && t.agents.length === 1 ? t.agents[0] : "") || t.agent || "未选择节点";
+    if ((t.agent_mode === "all" || t.agent_mode === "group") && t.agent_count) {
+      return label + " · " + t.agent_count + " 个";
+    }
+    return label;
+  }
+  function qof(t) {
+    return [t.name, t.target, t.env_name, t.agent, t.agent_label, t.agents, t.agent_groups,
+            t.agent_count, t.cmd, t.cmd_label].join(" ").toLowerCase();
+  }
+  function sortTasks(list) {
+    const q = (state.query || "").trim().toLowerCase();
+    let arr = (list || []).filter((t) => {
+      if (state.filter !== "all" && statusOf(t) !== state.filter) return false;
+      if (q && !qof(t).includes(q)) return false;
+      return true;
+    });
+    if (state.sort === "name") {
+      arr.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "zh-CN"));
+    } else if (state.sort === "avail") {
+      arr.sort((a, b) => (a.availability == null ? 101 : a.availability) - (b.availability == null ? 101 : b.availability) ||
+        String(a.name || "").localeCompare(String(b.name || ""), "zh-CN"));
+    } else if (state.sort === "latency") {
+      arr.sort((a, b) => (b.p95_latency || -1) - (a.p95_latency || -1) ||
+        String(a.name || "").localeCompare(String(b.name || ""), "zh-CN"));
+    } else if (state.sort === "last") {
+      arr.sort((a, b) => ((b.last && b.last.ts) || 0) - ((a.last && a.last.ts) || 0));
+    } else {
+      arr.sort((a, b) => (STATUS_RANK[statusOf(a)] == null ? 9 : STATUS_RANK[statusOf(a)]) -
+        (STATUS_RANK[statusOf(b)] == null ? 9 : STATUS_RANK[statusOf(b)]) ||
+        String(a.name || "").localeCompare(String(b.name || ""), "zh-CN"));
+    }
+    return arr;
+  }
+
+  function closeActionMenu() {
+    const el = $("pbActMenu");
+    if (state.actMenuTimer) { clearTimeout(state.actMenuTimer); state.actMenuTimer = null; }
+    if (el) { el.hidden = true; el.innerHTML = ""; }
+    if (state.actMenuId) {
+      document.querySelectorAll('#pbBody button[data-act="more"]').forEach((b) => {
+        if (b.dataset.id === state.actMenuId) b.setAttribute("aria-expanded", "false");
+      });
+    }
+    state.actMenuId = null;
+  }
+  function scheduleCloseActionMenu() {
+    if (state.actMenuTimer) clearTimeout(state.actMenuTimer);
+    state.actMenuTimer = setTimeout(() => { state.actMenuTimer = null; closeActionMenu(); }, 180);
+  }
+  function fillActionMenu(id) {
+    const t = findTask(id);
+    const el = $("pbActMenu");
+    if (!t || !el) { closeActionMenu(); return false; }
+    const items = [
+      ["detail", "详情", "", false],
+      ["run", t.running ? "拨测中…" : "立即拨测", "", !!t.running],
+      ["edit", "编辑", "", false],
+      ["toggle", t.enabled ? "停用" : "启用", "", false],
+      ["delete", "删除", "danger", false],
+    ];
+    el.innerHTML = items.map(([act, label, cls, disabled]) =>
+      (act === "delete" ? '<div class="pb-act-sep"></div>' : "") +
+      `<button type="button" role="menuitem" data-menu-act="${act}"${cls ? ' class="' + cls + '"' : ""}${disabled ? " disabled" : ""}>${esc(label)}</button>`
+    ).join("");
+    state.actMenuId = id;
+    return true;
+  }
+  function positionActionMenu(trigger) {
+    const el = $("pbActMenu");
+    if (!el || !trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const mw = el.offsetWidth || 132;
+    const mh = el.offsetHeight || 150;
+    let left = Math.min(rect.right - mw, window.innerWidth - mw - 8);
+    left = Math.max(8, left);
+    let top = rect.bottom + 4;
+    if (top + mh > window.innerHeight - 8) top = Math.max(8, rect.top - mh - 4);
+    el.style.left = left + "px";
+    el.style.top = top + "px";
+  }
+  function openActionMenu(trigger, focusFirst) {
+    if (!trigger) return;
+    const id = trigger.dataset.id;
+    if (!fillActionMenu(id)) return;
+    const el = $("pbActMenu");
+    el.hidden = false;
+    positionActionMenu(trigger);
+    document.querySelectorAll('#pbBody button[data-act="more"]').forEach((b) => {
+      b.setAttribute("aria-expanded", b === trigger ? "true" : "false");
+    });
+    if (focusFirst) {
+      const first = el.querySelector("button:not(:disabled)");
+      if (first) { try { first.focus(); } catch (e) {} }
+    }
+  }
+  function syncActionMenu() {
+    if (!state.actMenuId) return;
+    const trigger = [...$("pbBody").querySelectorAll('button[data-act="more"]')]
+      .find((b) => b.dataset.id === state.actMenuId);
+    if (!trigger || !fillActionMenu(state.actMenuId)) { closeActionMenu(); return; }
+    $("pbActMenu").hidden = false;
+    positionActionMenu(trigger);
+    trigger.setAttribute("aria-expanded", "true");
+  }
+
+  function renderTable() {
+    const d = state.data;
+    if (!d) { closeActionMenu(); $("pbBody").innerHTML = '<tr><td colspan="14"><div class="pb-empty">正在加载…</div></td></tr>'; $("pbCount").textContent = ""; return; }
+    const all = d.tasks || [];
+    const list = sortTasks(all);
+    $("pbCount").textContent = "显示 " + fmtInt(list.length) + " / " + fmtInt(all.length) + " 个任务";
+    if (!list.length) {
+      const msg = all.length ? "没有符合筛选条件的拨测任务" :
+        "还没有链路主动拨测任务。点击右上角「+ 新建任务」，选择节点和目标后平台会按周期自动下发。";
+      closeActionMenu();
+      $("pbBody").innerHTML = '<tr><td colspan="14"><div class="pb-empty">' + esc(msg) + "</div></td></tr>";
+      return;
+    }
+    $("pbBody").innerHTML = list.map((t) => {
+      const st = statusOf(t);
+      const last = t.last || null;
+      const lastTxt = last ? fmtTime(last.ts) : "--";
+      const nameTxt = String(t.name || "").trim();
+      const targetTxt = String(t.target || "").trim();
+      const showTarget = !!(targetTxt && targetTxt.toLowerCase() !== nameTxt.toLowerCase());
+      const availCls = t.availability == null ? "" : (t.availability < (t.thresholds || {}).availability ? "bad" : "good");
+      const latCls = t.p95_latency != null && (t.thresholds || {}).latency > 0 && t.p95_latency > (t.thresholds || {}).latency ? "bad" : "";
+      const lossCls = t.avg_loss != null && (t.thresholds || {}).loss > 0 && t.avg_loss > (t.thresholds || {}).loss ? "bad" : "";
+      const tags = [];
+      if (!t.enabled) tags.push('<span class="pb-tag off">已停用</span>');
+      if (t.running) tags.push('<span class="pb-tag run">拨测中…</span>');
+      const asum = t.agent_stats_summary || {};
+      const abn = (asum.warning || 0) + (asum.critical || 0);
+      if (asum.critical) {
+        tags.push('<span class="pb-tag bad" title="拨测观测（按节点）：正常 ' + (asum.normal || 0) + ' / 需关注 ' + (asum.warning || 0) + ' / 严重 ' + (asum.critical || 0) + ' / 无数据 ' + (asum.nodata || 0) + '">拨测严重 ' + asum.critical + ' 个节点</span>');
+      } else if (abn) {
+        tags.push('<span class="pb-tag warn" title="拨测观测（按节点）：正常 ' + (asum.normal || 0) + ' / 需关注 ' + (asum.warning || 0) + ' / 严重 0 / 无数据 ' + (asum.nodata || 0) + '">拨测需关注 ' + abn + ' 个节点</span>');
+      }
+      if (asum.start_failed) {
+        tags.push('<span class="pb-tag bad" title="拨测启动失败（未拿到目标观测）：' + (asum.start_failed || 0) + ' 个节点 / ' + (asum.start_fail_runs || 0) + ' 次">启动失败 ' + asum.start_failed + ' 个节点</span>');
+      }
+      const reasonTitle = (t.reasons || []).join("；");
+      return `<tr>
+        <td><span class="pb-status ${st}" title="${esc(reasonTitle)}">${esc(STATUS_LABEL[st] || st)}</span></td>
+        <td class="pb-col-env"><span class="pb-text" title="${esc(t.env_name || "")}">${esc(t.env_name || "-")}</span></td>
+        <td>
+          <div class="pb-name">${esc(nameTxt || "-")}</div>
+          ${showTarget ? '<div class="pb-target">' + esc(targetTxt) + "</div>" : ""}
+          ${tags.length ? '<div class="pb-tags">' + tags.join("") + "</div>" : ""}
+        </td>
+        <td class="pb-col-proto">${esc(t.cmd_label || CMD_LABEL[t.cmd] || t.cmd || "-")}</td>
+        <td class="pb-col-agent"><span class="pb-num">${t.agent_error ? "—" : (fmtInt(t.agent_count || 0) + " 个")}</span></td>
+        <td class="pb-col-cycle"><span class="pb-text">${esc(String(t.interval || "-"))}s</span></td>
+        <td class="num"><span class="pb-num" title="目标拨测（不含启动失败）：成功 ${fmtInt(t.ok_runs)} / 目标失败 ${fmtInt(t.fail_runs)}；启动失败 ${fmtInt(t.start_fail_runs)} 次">成功 ${fmtInt(t.ok_runs)} / 失败 <span class="${(t.fail_runs || 0) > 0 ? "pb-num bad" : "pb-num"}">${fmtInt(t.fail_runs)}</span></span></td>
+        <td class="num"><span class="pb-num ${availCls}">${fmtPct(t.availability)}</span></td>
+        <td class="num"><span class="pb-num">${fmtLat(t.avg_latency)}</span></td>
+        <td class="num pb-col-p95"><span class="pb-num ${latCls}">${fmtLat(t.p95_latency)}</span></td>
+        <td class="num pb-col-loss"><span class="pb-num ${lossCls}">${fmtPct(t.avg_loss)}</span></td>
+        <td class="pb-col-cert">${certCellHtml(t)}</td>
+        <td class="pb-col-last"><span class="pb-text" title="${last ? esc(fmtTime(last.ts, true)) : ""}">${last ? esc(lastTxt + " " + (last.failure_kind === "start" ? "启动失败" : (last.ok ? "成功" : "失败"))) : "--"}</span></td>
+        <td><div class="pb-actions">
+          <button type="button" class="pb-act pb-act-more" data-act="more" data-id="${esc(t.id)}" aria-haspopup="menu" aria-expanded="false" title="点击或悬停查看操作">操作</button>
+        </div></td>
+      </tr>`;
+    }).join("");
+    syncActionMenu();
+  }
+
+  function render(d) {
+    state.data = d;
+    const en = d.environment || {};
+    const at = d.generated_at ? new Date(d.generated_at).toLocaleString() : "";
+    const sch = d.scheduler || {};
+    let sub = "环境：" + (en.name || (state.envFilter === "all" ? "全部环境" : (state.envFilter || "-"))) + " · " + $("timeLabel").textContent + " · 生成于 " + at;
+    sub += " · 自动调度：" + (sch.running ? "运行中（每 " + (sch.tick_seconds || 5) + " 秒检查）" : "未启动");
+    if (sch.running_tasks) sub += " · 正在执行 " + sch.running_tasks + " 个任务";
+    if ((d.errors || []).length) sub += " · 节点列表获取失败";
+    $("pbSub").textContent = sub;
+    renderKpis(d);
+    renderFilter();
+    renderTable();
+    ensureRunningPoll();
+    if (state.detailId && !$("pbDetailModal").hidden) openDetail(state.detailId, true);
+  }
+
+  function ensureRunningPoll() {
+    const any = !!(state.data && (state.data.tasks || []).some((t) => t.running));
+    if (any && !state.runPoll) {
+      state.runPoll = setInterval(() => {
+        const still = !!(state.data && (state.data.tasks || []).some((t) => t.running));
+        if (!still) {
+          clearInterval(state.runPoll);
+          state.runPoll = null;
+          return;
+        }
+        if (!document.hidden && !state.loading) load({ silent: true });
+      }, 3000);
+    } else if (!any && state.runPoll) {
+      clearInterval(state.runPoll);
+      state.runPoll = null;
+    }
+  }
+
+  function scheduleReload(ms) {
+    if (state.reloadTimer) clearTimeout(state.reloadTimer);
+    state.reloadTimer = setTimeout(() => {
+      state.reloadTimer = null;
+      if (!$("pbFormModal").hidden) return;
+      load({ silent: true });
+    }, ms || 6500);
+  }
+
+  function renderError(msg, keepData) {
+    const text = "加载失败：" + msg + (keepData ? "（保留上次数据）" : "");
+    $("pbSub").textContent = text;
+    if (!keepData) {
+      closeActionMenu();
+      $("pbKpis").innerHTML = "";
+      $("pbFilter").innerHTML = "";
+      $("pbBody").innerHTML = '<tr><td colspan="14"><div class="pb-empty">' + esc(text) + "</div></td></tr>";
+      $("pbCount").textContent = "";
+    }
+  }
+
+  async function load(opts) {
+    opts = opts || {};
+    const seq = ++state.loadSeq;
+    state.loading = true;
+    updateRefreshText();
+    if (!opts.silent) showToast("正在加载拨测数据…");
+    try {
+      const r = await fetch("/api/probe/overview?" + windowQuery(), { cache: "no-store" });
+      const d = await r.json();
+      if (!r.ok || d.error) throw new Error(d.error || ("HTTP " + r.status));
+      if (seq !== state.loadSeq) return;
+      render(d);
+    } catch (e) {
+      if (seq !== state.loadSeq) return;
+      renderError(e.message, !!state.data);
+    } finally {
+      if (seq === state.loadSeq) {
+        state.loading = false;
+        state.lastLoadAt = Date.now();
+        state.timer = state.refreshSec;
+        updateRefreshText();
+        hideToast();
+      }
+    }
+  }
+
+  function tick() {
+    if (!state.refreshOn || state.loading || document.hidden) return;
+    state.timer -= 1;
+    if (state.timer <= 0) {
+      state.timer = state.refreshSec;
+      load({ silent: true });
+      return;
+    }
+    updateRefreshText();
+  }
+
+  function switchEnvFilter(id) {
+    if (!$("pbDetailModal").hidden) closeDetail();
+    closeActionMenu();
+    state.envFilter = id || "all";
+    if (state.envFilter !== "all") state.envId = state.envFilter;
+    state.data = null;
+    $("pbKpis").innerHTML = "";
+    $("pbFilter").innerHTML = "";
+    $("pbBody").innerHTML = '<tr><td colspan="14"><div class="pb-empty">正在加载…</div></td></tr>';
+    $("pbCount").textContent = "";
+    $("pbSub").textContent = "正在加载拨测任务…";
+    load();
+  }
+
+  // ---------- 新建 / 编辑任务
+  function fieldLabel(text, inputHtml, req) {
+    return `<label>${esc(text)}${req ? "" : ""}${inputHtml}</label>`;
+  }
+  function txt(id, param, placeholder, required, type) {
+    return `<input id="${id}" data-param="${param}" type="${type || "text"}" placeholder="${esc(placeholder || "")}"${required ? " required" : ""}>`;
+  }
+  function paramsHtml(cmd) {
+    if (cmd === "ping") {
+      return '<div class="row2">' +
+        fieldLabel("目标主机 / IP", txt("pbP_host", "host", "10.0.0.1 或 example.com", true)) +
+        fieldLabel("次数 count", txt("pbP_count", "count", "默认 4", false, "number")) + '</div>' +
+        '<div class="row3">' +
+        '<label class="grow">包大小 size（字节）' + txt("pbP_size", "size", "默认 56", false, "number") + '</label>' +
+        '<label class="grow">间隔 interval（秒）' + txt("pbP_interval", "interval", "默认 1", false, "number") + '</label>' +
+        '<label class="grow">超时 timeout（秒）' + txt("pbP_timeout", "timeout", "默认 1", false, "number") + '</label></div>';
+    }
+    if (cmd === "tcping") {
+      return '<div class="row2">' +
+        fieldLabel("目标主机 / IP", txt("pbP_host", "host", "10.0.0.1", true)) +
+        fieldLabel("目标端口", txt("pbP_port", "port", "例如 80 / 443", true, "number")) + '</div>' +
+        '<div class="row3">' +
+        '<label class="grow">次数 count' + txt("pbP_count", "count", "默认 4", false, "number") + '</label>' +
+        '<label class="grow">间隔 interval（秒）' + txt("pbP_interval", "interval", "默认 1", false, "number") + '</label>' +
+        '<label class="grow">超时 timeout（秒）' + txt("pbP_timeout", "timeout", "默认 1", false, "number") + '</label></div>';
+    }
+    if (cmd === "curl") {
+      return '<label>URL' + txt("pbP_url", "url", "https://example.com/health", true) + '</label>' +
+        '<div class="row2">' +
+        '<label>请求方法 method' + txt("pbP_method", "method", "GET", false) + '</label>' +
+        '<label>跟随重定向 location<select id="pbP_location" data-param="location">' +
+        '<option value="">默认（false）</option><option value="true">true</option><option value="false">false</option></select></label></div>' +
+        '<label>请求头 headers（每行一个，如 Host: example.com）<textarea id="pbP_headers" data-param="headers" rows="2" placeholder="Authorization: Bearer ...&#10;User-Agent: deepflow-probe"></textarea></label>' +
+        '<label>请求体 body<textarea id="pbP_body" data-param="body" rows="2" placeholder="POST 请求体，可留空"></textarea></label>' +
+        '<div class="modal-tip">平台会为 HTTP(S) 自动开启 verbose 以读取 HTTP 状态码；DeepFlow 出于安全策略不会返回响应正文，只返回长度等元信息。URL 为 https:// 时，平台还会额外做一次 TLS 握手检测证书有效期（平台侧检测，不经过节点；平台无法访问目标时任务列表显示「检测失败」）。</div>';
+    }
+    if (cmd === "dig") {
+      return '<div class="row3">' +
+        '<label class="grow">域名 domain' + txt("pbP_domain", "domain", "example.com", true) + '</label>' +
+        '<label class="grow">DNS 服务器（可选）' + txt("pbP_server", "server", "默认 8.8.8.8", false) + '</label>' +
+        '<label class="grow">查询类型' + txt("pbP_query_type", "query_type", "A", false) + '</label></div>';
+    }
+    if (cmd === "traceroute") {
+      return '<div class="row2">' +
+        fieldLabel("目标主机 / IP", txt("pbP_host", "host", "10.0.0.1", true)) +
+        fieldLabel("最大跳数 max_hops", txt("pbP_max_hops", "max_hops", "默认 30", false, "number")) + '</div>';
+    }
+    return "";
+  }
+  function renderParams(cmd, values) {
+    $("pbParams").innerHTML = paramsHtml(cmd);
+    if (values) {
+      document.querySelectorAll("#pbParams [data-param]").forEach((el) => {
+        const k = el.dataset.param;
+        if (Object.prototype.hasOwnProperty.call(values, k)) el.value = String(values[k]);
+      });
+    }
+  }
+  function setFormMsg(text, cls) {
+    const el = $("pbFormMsg");
+    el.textContent = text || "";
+    el.className = "mono-msg " + (cls || "");
+  }
+  function setFormTip(text) {
+    const el = $("pbFormTip");
+    el.textContent = text || "";
+  }
+  function setCmdOptions() {
+    const sel = $("pbFCmd");
+    const cur = sel.value;
+    const opts = CMD_ORDER.filter((c) => !state.commands || !Object.keys(state.commands).length || state.commands[c]);
+    sel.innerHTML = CMD_ORDER.map((c) => {
+      const ok = !state.commands || !Object.keys(state.commands).length || !!state.commands[c];
+      return `<option value="${c}"${ok ? "" : " disabled"}>${esc(CMD_LABEL[c] || c)}${ok ? "" : "（当前节点不支持）"}</option>`;
+    }).join("");
+    if (opts.includes(cur)) sel.value = cur;
+    else if (opts.length) sel.value = opts[0];
+    else sel.value = "";
+  }
+  function setAgentError(text) {
+    $("pbAgentError").textContent = text || "";
+  }
+  function agentGroupsFromAgents(agents) {
+    const counts = {};
+    (agents || []).forEach((a) => {
+      const g = a.group || "";
+      if (g) counts[g] = (counts[g] || 0) + 1;
+    });
+    return Object.keys(counts).sort((a, b) => a.localeCompare(b, "zh-CN")).map((k) => ({ name: k, count: counts[k] }));
+  }
+  async function loadAgentsForForm(envId, reset) {
+    if (reset) {
+      state.selectedAgents.clear();
+      state.selectedGroups.clear();
+      state.agentSearch = "";
+      if ($("pbFAgentSearch")) $("pbFAgentSearch").value = "";
+      state.cmdAgent = "";
+      state.commands = {};
+      state.cmdSeq++;
+    }
+    setAgentError("");
+    state.agents = [];
+    state.agentGroups = [];
+    $("pbFAgentList").innerHTML = '<div class="pb-agent-empty">加载节点…</div>';
+    $("pbFGroupList").innerHTML = '<div class="pb-agent-empty">加载节点…</div>';
+    try {
+      const r = await fetch("/api/probe/agents?env=" + encodeURIComponent(envId), { cache: "no-store" });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || ("HTTP " + r.status));
+      state.agents = j.agents || [];
+      state.agentGroups = (j.groups && j.groups.length) ? j.groups : agentGroupsFromAgents(state.agents);
+      if (!state.agents.length) {
+        setAgentError("该环境没有运行中的 Linux 节点；请确认当前环境中有已启用、非 Windows 且状态为运行的节点，并且当前账号有查看权限。");
+      }
+    } catch (e) {
+      setAgentError("加载节点失败：" + e.message);
+    }
+  }
+  function getFilteredAgents() {
+    const q = (state.agentSearch || "").trim().toLowerCase();
+    if (!q) return state.agents.slice();
+    return state.agents.filter((a) =>
+      [a.name, a.group, a.host, a.os, a.state_label].join(" ").toLowerCase().includes(q));
+  }
+  function getCommandCandidates() {
+    const all = state.agents.map((a) => a.name).filter(Boolean);
+    let selected = [];
+    if (state.agentMode === "explicit") {
+      selected = [...state.selectedAgents].filter((n) => state.agents.some((a) => a.name === n)).sort();
+    } else if (state.agentMode === "group") {
+      selected = state.agents.filter((a) => state.selectedGroups.has(a.group)).map((a) => a.name).sort();
+    } else {
+      selected = all.slice();
+    }
+    const out = [];
+    const seen = new Set();
+    [...selected, ...all].forEach((n) => {
+      if (n && !seen.has(n)) { seen.add(n); out.push(n); }
+    });
+    return out;
+  }
+  function agentSelectionPayload() {
+    if (state.agentMode === "explicit") {
+      return { agent_mode: "explicit", agents: [...state.selectedAgents].sort(), agent_groups: [] };
+    }
+    if (state.agentMode === "group") {
+      return { agent_mode: "group", agents: [], agent_groups: [...state.selectedGroups].sort() };
+    }
+    return { agent_mode: "all", agents: [], agent_groups: [] };
+  }
+  function renderAgentPicker() {
+    const mode = state.agentMode || "explicit";
+    $("pbFAgentMode").value = mode;
+    $("pbAgentExplicit").hidden = mode !== "explicit";
+    $("pbAgentGroupBox").hidden = mode !== "group";
+    $("pbAgentAllBox").hidden = mode !== "all";
+    if (mode === "explicit") {
+      const filtered = getFilteredAgents();
+      const maxShow = 300;
+      const shown = filtered.slice(0, maxShow);
+      const listEl = $("pbFAgentList");
+      const sc = listEl.scrollTop;
+      if (!state.agents.length) {
+        listEl.innerHTML = '<div class="pb-agent-empty">没有可用节点</div>';
+      } else if (!shown.length) {
+        listEl.innerHTML = '<div class="pb-agent-empty">没有匹配的节点</div>';
+      } else {
+        listEl.innerHTML = shown.map((a) =>
+          '<label class="pb-agent-row"><input type="checkbox" data-agent="' + esc(a.name) + '"' +
+          (state.selectedAgents.has(a.name) ? " checked" : "") + '>' +
+          '<span class="pb-agent-name">' + esc(a.name) + '</span>' +
+          '<span class="pb-agent-meta">' + esc([a.group || "未分组", a.host || "", a.state_label || ""].filter(Boolean).join(" · ")) + '</span></label>'
+        ).join("");
+      }
+      listEl.scrollTop = sc;
+      const total = state.agents.length;
+      const known = new Set(state.agents.map((a) => a.name));
+      const missing = [...state.selectedAgents].filter((n) => !known.has(n));
+      const allSel = filtered.length > 0 && filtered.every((a) => state.selectedAgents.has(a.name));
+      const someSel = filtered.some((a) => state.selectedAgents.has(a.name));
+      const chk = $("pbFAgentAll");
+      chk.checked = allSel;
+      chk.indeterminate = !allSel && someSel;
+      $("pbFAgentAllText").textContent = "全选当前筛选（" + fmtInt(filtered.length) + "）";
+      let note = "已选 " + fmtInt(state.selectedAgents.size) + " 个 · 当前筛选 " + fmtInt(filtered.length) + " / 共 " + fmtInt(total) + " 个";
+      if (filtered.length > maxShow) note += " · 仅显示前 " + maxShow + " 个，请用搜索缩小范围";
+      if (missing.length) note += " · 已选中有 " + missing.length + " 个当前不可用";
+      if (total > 500 && state.selectedAgents.size > 500) note += " · 节点很多，建议改用「全部节点」动态模式";
+      $("pbFAgentCount").textContent = note;
+    } else if (mode === "group") {
+      const groups = state.agentGroups || [];
+      const listEl = $("pbFGroupList");
+      const sc = listEl.scrollTop;
+      if (!groups.length) {
+        listEl.innerHTML = '<div class="pb-agent-empty">没有可用的节点组</div>';
+      } else {
+        listEl.innerHTML = groups.map((g) =>
+          '<label class="pb-agent-row"><input type="checkbox" data-group="' + esc(g.name) + '"' +
+          (state.selectedGroups.has(g.name) ? " checked" : "") + '>' +
+          '<span class="pb-agent-name">' + esc(g.name) + '</span>' +
+          '<span class="pb-agent-meta">' + esc(String(g.count || 0)) + ' 个节点</span></label>'
+        ).join("");
+      }
+      listEl.scrollTop = sc;
+      const allSel = groups.length > 0 && groups.every((g) => state.selectedGroups.has(g.name));
+      const someSel = groups.some((g) => state.selectedGroups.has(g.name));
+      const chk = $("pbFGroupAll");
+      chk.checked = allSel;
+      chk.indeterminate = !allSel && someSel;
+      $("pbFGroupAllText").textContent = "全选组（" + fmtInt(groups.length) + "）";
+      const selectedAgentCount = state.agents.filter((a) => state.selectedGroups.has(a.group)).length;
+      $("pbFGroupCount").textContent = "已选 " + fmtInt(state.selectedGroups.size) + " 个组 · 当前覆盖 " +
+        fmtInt(selectedAgentCount) + " 个节点；后续入组节点会自动纳入。";
+    } else {
+      $("pbFAllNote").textContent = "当前环境有 " + fmtInt(state.agents.length) +
+        " 个运行中的 Linux 节点；后续新增的运行中节点会自动纳入该任务。";
+    }
+  }
+  async function loadCommandsForScope(envId, candidates, seq) {
+    const mySeq = seq == null ? ++state.cmdSeq : seq;
+    state.commands = {};
+    setFormTip("");
+    if (!envId || !candidates || !candidates.length) { setCmdOptions(); return false; }
+    const oldCmd = $("pbFCmd").value;
+    let lastErr = "";
+    for (const agent of candidates.slice(0, 8)) {
+      if (mySeq !== state.cmdSeq) return false;
+      try {
+        const r = await fetch("/api/probe/commands?env=" + encodeURIComponent(envId) + "&agent=" + encodeURIComponent(agent), { cache: "no-store" });
+        const j = await r.json();
+        if (mySeq !== state.cmdSeq) return false;
+        if (!r.ok || j.error) throw new Error(j.error || ("HTTP " + r.status));
+        state.commands = j.commands || {};
+        state.cmdAgent = agent;
+        setCmdOptions();
+        if ($("pbFCmd").value !== oldCmd) renderParams($("pbFCmd").value || "ping");
+        return true;
+      } catch (e) {
+        lastErr = e.message || "加载拨测命令失败";
+      }
+    }
+    if (mySeq !== state.cmdSeq) return false;
+    state.cmdAgent = "";
+    setFormTip("加载拨测命令失败：" + lastErr);
+    setCmdOptions();
+    return false;
+  }
+  async function refreshCommandAgent(force) {
+    const env = $("pbFEnv").value;
+    const candidates = getCommandCandidates();
+    if (!candidates.length) {
+      state.cmdAgent = "";
+      state.commands = {};
+      setCmdOptions();
+      return;
+    }
+    if (!force && Object.keys(state.commands).length) return;
+    if (!force && state.cmdAgent && candidates.includes(state.cmdAgent)) return;
+    const seq = ++state.cmdSeq;
+    $("pbFCmd").disabled = true;
+    await loadCommandsForScope(env, candidates, seq);
+    if (seq === state.cmdSeq) $("pbFCmd").disabled = false;
+  }
+  function updateDefaultLatThreshold(cmd) {
+    const v = CMD_LAT_DEFAULT[cmd];
+    if (v != null) $("pbFThrLat").value = String(v);
+  }
+  async function openForm(task) {
+    state.editing = task || null;
+    $("pbFEditId").value = task && task.id ? String(task.id) : "";
+    $("pbFormSave").textContent = task ? "保存修改" : "创建任务";
+    state.commands = {};
+    state.cmdAgent = "";
+    state.cmdSeq++;
+    setFormMsg(""); setFormTip(""); setAgentError("");
+    $("pbFormTitle").textContent = task ? "编辑拨测任务" : "新建拨测任务";
+    $("pbFName").value = task ? (task.name || "") : "";
+    $("pbFEnv").innerHTML = state.envs.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("");
+    $("pbFEnv").value = task ? task.env : (state.envFilter !== "all" ? state.envFilter : (state.envId || (state.envs[0] && state.envs[0].id) || ""));
+    if (!$("pbFEnv").value && state.envs.length) $("pbFEnv").value = state.envs[0].id;
+    state.editingEnv = $("pbFEnv").value;
+    $("pbFEnabled").checked = task ? task.enabled !== false : true;
+    $("pbFInterval").value = task ? (task.interval || 60) : 60;
+    $("pbFThrAvail").value = task ? ((task.thresholds || {}).availability ?? 95) : 95;
+    $("pbFThrLoss").value = task ? ((task.thresholds || {}).loss ?? 5) : 5;
+    state.agentMode = task ? (task.agent_mode || ((task.agent_groups && task.agent_groups.length) ? "group" : "explicit")) : "explicit";
+    state.selectedAgents = new Set(task ? (task.agents || (task.agent ? [task.agent] : [])) : []);
+    state.selectedGroups = new Set(task ? (task.agent_groups || []) : []);
+    state.agentSearch = "";
+    $("pbFAgentSearch").value = "";
+    $("pbFAgentMode").value = state.agentMode;
+    $("pbFCmd").disabled = true;
+    await loadAgentsForForm(state.editingEnv, false);
+    if (!task && state.agentMode === "explicit" && state.selectedAgents.size === 0 && state.agents.length) {
+      state.selectedAgents.add(state.agents[0].name);
+    }
+    renderAgentPicker();
+    state.cmdAgent = "";
+    const seq = ++state.cmdSeq;
+    await loadCommandsForScope(state.editingEnv, getCommandCandidates(), seq);
+    if (seq === state.cmdSeq) $("pbFCmd").disabled = false;
+    if (task) {
+      const opts = [...$("pbFCmd").options].filter((o) => !o.disabled).map((o) => o.value);
+      $("pbFCmd").value = opts.includes(task.cmd) ? task.cmd : (opts[0] || "ping");
+      renderParams($("pbFCmd").value, task.params || {});
+      $("pbFThrLat").value = String((task.thresholds || {}).latency ?? CMD_LAT_DEFAULT[task.cmd] ?? 300);
+    } else {
+      const opts = [...$("pbFCmd").options].filter((o) => !o.disabled).map((o) => o.value);
+      $("pbFCmd").value = opts.includes("ping") ? "ping" : (opts[0] || "ping");
+      renderParams($("pbFCmd").value || "ping");
+      updateDefaultLatThreshold($("pbFCmd").value || "ping");
+    }
+    $("pbFormModal").hidden = false;
+    $("pbFName").focus();
+  }
+  function closeForm() { $("pbFormModal").hidden = true; state.editing = null; $("pbFEditId").value = ""; }
+  async function submitForm(ev) {
+    ev.preventDefault();
+    if ($("pbFormModal").hidden || state.submitting) return;
+    const isEdit = $("pbFormTitle").textContent.indexOf("编辑") === 0;
+    const editId = ($("pbFEditId").value || (state.editing && state.editing.id) || "").trim();
+    if (isEdit && !editId) {
+      setFormMsg("缺少任务 ID，无法保存修改；请关闭后重新点击编辑", "err-text");
+      return;
+    }
+    const env = $("pbFEnv").value;
+    const payload = agentSelectionPayload();
+    if (payload.agent_mode === "explicit" && !payload.agents.length) {
+      setFormMsg("请至少选择一个节点", "err-text");
+      return;
+    }
+    if (payload.agent_mode === "group" && !payload.agent_groups.length) {
+      setFormMsg("请至少选择一个节点组", "err-text");
+      return;
+    }
+    if (payload.agent_mode === "all" && !state.agents.length) {
+      setFormMsg("当前环境没有运行中的 Linux 节点", "err-text");
+      return;
+    }
+    setFormMsg("正在保存…", "");
+    const cmd = $("pbFCmd").value;
+    if (!cmd) { setFormMsg("请选择拨测协议", "err-text"); return; }
+    const params = {};
+    document.querySelectorAll("#pbParams [data-param]").forEach((el) => {
+      if (el.value !== "" && el.value != null) params[el.dataset.param] = el.value;
+    });
+    const body = {
+      id: editId || undefined,
+      name: $("pbFName").value.trim(),
+      env, cmd, params,
+      agent_mode: payload.agent_mode,
+      agents: payload.agents,
+      agent_groups: payload.agent_groups,
+      agent: payload.agent_mode === "explicit" && payload.agents.length ? payload.agents[0] : "",
+      interval: Number($("pbFInterval").value),
+      thresholds: {
+        availability: Number($("pbFThrAvail").value),
+        latency: Number($("pbFThrLat").value),
+        loss: Number($("pbFThrLoss").value),
+      },
+      enabled: $("pbFEnabled").checked,
+    };
+    if (!body.name) { setFormMsg("任务名称必填", "err-text"); return; }
+    state.submitting = true;
+    $("pbFormSave").disabled = true;
+    try {
+      // 编辑走 update 接口（服务端强制要求 id），新建才走 create；避免编辑态丢失 id 时误创建
+      const url = isEdit ? "/api/probe/tasks/update" : "/api/probe/tasks";
+      const r = await fetch(url, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || ("HTTP " + r.status));
+      closeForm();
+      const historyReset = !!j.history_reset;
+      if (body.env) {
+        state.envId = body.env;
+        if (state.envFilter !== "all" && body.env !== state.envFilter) {
+          state.envFilter = body.env;
+          if ($("pbEnvFilter")) $("pbEnvFilter").value = body.env;
+        }
+      }
+      await load();
+      scheduleReload(6500);
+      if (historyReset) showNotice("保存成功", "已保存；由于修改了目标、节点范围、协议或参数，该任务的历史拨测记录已清空。", "success");
+    } catch (e) {
+      setFormMsg(e.message || "保存失败", "err-text");
+    } finally {
+      state.submitting = false;
+      $("pbFormSave").disabled = false;
+    }
+  }
+
+  // ---------- 立即拨测 / 启停 / 删除
+  async function runTask(id, btn) {
+    if (btn) { btn.disabled = true; btn.textContent = "拨测中…"; }
+    showToast("正在下发拨测命令，等待节点返回…");
+    try {
+      const r = await fetch("/api/probe/run", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }),
+      });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || ("HTTP " + r.status));
+      await load();
+    } catch (e) {
+      hideToast();
+      showNotice("拨测失败", e.message || "未知错误", "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "立即拨测"; }
+      hideToast();
+    }
+  }
+  async function toggleTask(t) {
+    try {
+      const r = await fetch("/api/probe/tasks", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: t.id, name: t.name, env: t.env, cmd: t.cmd,
+          agent_mode: t.agent_mode || "explicit",
+          agents: t.agents || [],
+          agent_groups: t.agent_groups || [],
+          agent: t.agent || "",
+          params: t.params || {}, interval: t.interval, thresholds: t.thresholds || {},
+          enabled: !t.enabled,
+        }),
+      });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || ("HTTP " + r.status));
+      await load();
+      scheduleReload(6500);
+    } catch (e) {
+      showNotice("操作失败", e.message || "未知错误", "error");
+    }
+  }
+  async function deleteTask(t) {
+    if (!(await showConfirm("删除拨测任务", "确认删除拨测任务「" + (t.name || "") + "」？历史记录也会一起删除。", "删除"))) return;
+    try {
+      const r = await fetch("/api/probe/tasks/delete", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: t.id }),
+      });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || ("HTTP " + r.status));
+      if (state.detailId === t.id) closeDetail();
+      await load();
+    } catch (e) {
+      showNotice("删除失败", e.message || "未知错误", "error");
+    }
+  }
+
+  // ---------- 详情
+  function findTask(id) { return ((state.data && state.data.tasks) || []).find((t) => t.id === id) || null; }
+  async function openDetail(id, silent) {
+    state.detailId = id;
+    $("pbDetailModal").hidden = false;
+    if (!silent) { $("pbDetailTitle").textContent = "拨测详情"; $("pbDetailBody").innerHTML = '<div class="pb-empty">正在加载拨测详情…</div>'; }
+    try {
+      const r = await fetch("/api/probe/runs?" + windowQuery() + "&id=" + encodeURIComponent(id) + "&limit=50", { cache: "no-store" });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || ("HTTP " + r.status));
+      if (state.detailId !== id) return;
+      state.detailData = j;
+      state.detailRuns = j.runs || [];
+      const t = findTask(id) || j.task || {};
+      renderDetail(t, j);
+    } catch (e) {
+      if (state.detailId !== id) return;
+      $("pbDetailBody").innerHTML = '<div class="pb-empty">加载详情失败：' + esc(e.message) + "</div>";
+    }
+  }
+  function closeDetail() { $("pbDetailModal").hidden = true; state.detailId = null; state.detailRuns = []; }
+  function renderDetail(t, j) {
+    const st = t.status || "nodata";
+    const reasons = (t.reasons || []).map((x) => `<li>${esc(x)}</li>`).join("");
+    const runs = state.detailRuns || [];
+    const last = t.last || {};
+    const thr = t.thresholds || {};
+    $("pbDetailTitle").textContent = "拨测详情 · " + (t.name || "");
+    let html = '<div class="pb-detail-top"><span class="pb-status ' + esc(st) + '">' + esc(STATUS_LABEL[st] || st) + "</span>" +
+      '<span class="pb-detail-name">' + esc(t.name || "-") + "</span>" +
+      (t.enabled ? "" : '<span class="pb-tag off">已停用</span>') +
+      (t.running ? '<span class="pb-tag run">拨测中…</span>' : "") + "</div>";
+    const certTxt = certSummaryText(t);
+    html += '<div class="pb-detail-meta">目标：' + esc(t.target || "-") + " · 协议：" + esc(t.cmd_label || CMD_LABEL[t.cmd] || t.cmd) +
+      " · 节点范围：" + esc(agentText(t)) + " · 周期：" + esc(String(t.interval || "-")) + " 秒" +
+      " · 阈值：目标可用率 ≥ " + esc(String(thr.availability ?? "-")) + "% / P95 ≤ " + esc(fmtLat(thr.latency)) + " / 丢包 ≤ " + esc(String(thr.loss ?? "-")) + "%" +
+      (certTxt ? " · " + esc(certTxt) : "") + "</div>";
+    if (t.agent_error) html += '<div class="pb-detail-meta" style="color:var(--red)">节点范围解析失败：' + esc(t.agent_error) + "</div>";
+    if (reasons) html += '<ul class="pb-reasons">' + reasons + "</ul>";
+    html += '<div class="pb-detail-grid">' +
+      cell("目标可用率", fmtPct(t.availability), "成功 " + fmtInt(t.ok_runs) + " / 已执行 " + fmtInt(t.exec_runs)) +
+      cell("启动失败", fmtInt(t.start_fail_runs), "未拿到目标观测") +
+      cell("平均时延", fmtLat(t.avg_latency), "P95 " + fmtLat(t.p95_latency)) +
+      cell("最大时延", fmtLat(t.max_latency), "最大丢包 " + fmtPct(t.max_loss)) +
+      cell("平均丢包", fmtPct(t.avg_loss), "最近一次 " + (t.last ? (last.failure_kind === "start" ? "启动失败" : (last.ok ? "成功" : "失败")) : "--")) +
+      cell("最近拨测", t.last ? fmtTime(last.ts, false) : "--", t.last ? ((last.failure_kind === "start" ? "启动失败 · " : (last.ok ? "成功 · " : "失败 · ")) + fmtTime(last.ts, true)) : "") + "</div>";
+    html += '<div class="pb-dactions">' +
+      '<button type="button" class="pb-btn primary" id="pbDetailRun"' + (t.running ? " disabled" : "") + ">" + (t.running ? "拨测中…" : "立即拨测") + "</button>" +
+      '<button type="button" class="pb-btn" id="pbDetailReport">生成该任务报告</button>' +
+      '<button type="button" class="pb-btn" id="pbDetailEdit">编辑任务</button>' + "</div>";
+    const ast = (j && j.agent_stats) || t.agent_stats || [];
+    if (ast.length > 1 || ((t.agent_mode === "all" || t.agent_mode === "group") && ast.length)) {
+      html += "<h3>节点质量（按节点；任务状态取最差节点）</h3>";
+      html += '<div class="pb-runwrap"><table class="pb-table" style="min-width:760px"><thead><tr>' +
+        '<th>节点</th><th>状态</th><th class="num">目标可用率</th><th class="num">平均时延</th>' +
+        '<th class="num">P95</th><th class="num">丢包</th><th class="num">成功 / 已执行</th><th class="num">启动失败</th><th>判定原因</th></tr></thead><tbody>';
+      ast.forEach((a) => {
+        const astt = a.status || "nodata";
+        html += "<tr>" +
+          '<td><span class="pb-name">' + esc(a.agent || "任务级") + "</span></td>" +
+          '<td><span class="pb-status ' + esc(astt) + '">' + esc(STATUS_LABEL[astt] || astt) + "</span></td>" +
+          '<td class="num">' + esc(fmtPct(a.availability)) + "</td>" +
+          '<td class="num">' + esc(fmtLat(a.avg_latency)) + "</td>" +
+          '<td class="num">' + esc(fmtLat(a.p95_latency)) + "</td>" +
+          '<td class="num">' + esc(fmtPct(a.avg_loss)) + "</td>" +
+          '<td class="num">' + esc(fmtInt(a.ok_runs) + " / " + fmtInt(a.exec_runs)) + "</td>" +
+          '<td class="num">' + esc(fmtInt(a.start_fail_runs)) + "</td>" +
+          "<td>" + esc((a.reasons || []).join("；")) + "</td>" +
+          "</tr>";
+      });
+      html += "</tbody></table></div>";
+      if (j && j.agent_stats_total && j.agent_stats_total > ast.length) {
+        html += '<div class="pb-muted">仅列出前 ' + fmtInt(ast.length) + " 个节点（共 " + fmtInt(j.agent_stats_total) + " 个），按问题严重程度排序。</div>";
+      }
+    }
+    html += '<div class="pb-spark">' + sparkline(t.series || []) + "</div>";
+    html += "<h3>最近拨测记录（最近 " + fmtInt(runs.length) + " 条）</h3>";
+    if (!runs.length) {
+      html += '<div class="pb-empty">还没有拨测记录。点击「立即拨测」或等待自动调度。</div>';
+    } else {
+      html += '<div class="pb-runwrap"><table class="pb-table"><thead><tr><th>时间</th><th>节点</th><th class="pb-nowrap">结果</th><th class="num">时延</th><th class="num">丢包</th><th>状态 / 错误</th><th>输出</th></tr></thead><tbody>';
+      runs.slice().reverse().forEach((r, idx) => {
+        const ok = !!r.ok;
+        const code = r.code;
+        const codeTxt = code == null ? "" : (typeof code === "number" ? ("HTTP " + code) : String(code));
+        const msg = codeTxt || r.err || "--";
+        html += "<tr>" +
+          "<td>" + esc(fmtTime(r.ts, true)) + "</td>" +
+          "<td>" + esc(r.agent || "任务级") + "</td>" +
+          '<td class="pb-nowrap ' + (ok ? "ok" : "bad") + '">' + (r.failure_kind === "start" ? "启动失败" : (ok ? "成功" : "失败")) + "</td>" +
+          '<td class="num">' + esc(fmtLat(r.lat)) + "</td>" +
+          '<td class="num">' + esc(fmtPct(r.loss)) + "</td>" +
+          "<td>" + esc(msg) + "</td>" +
+          '<td>' + (r.out ? '<button type="button" class="pb-act" data-run-idx="' + (runs.length - 1 - idx) + '">查看输出</button>' : '<span class="pb-muted">--</span>') + "</td>" +
+          "</tr>";
+      });
+      html += "</tbody></table></div><pre id=\"pbRunOut\" hidden></pre>";
+    }
+    $("pbDetailBody").innerHTML = html;
+    const rb = $("pbDetailRun");
+    if (rb) rb.addEventListener("click", () => runTask(t.id || state.detailId, rb));
+    const rr = $("pbDetailReport");
+    if (rr) rr.addEventListener("click", () => window.open(reportUrl(t.id || state.detailId), "_blank"));
+    const re = $("pbDetailEdit");
+    if (re) re.addEventListener("click", () => openForm(t));
+    $("pbDetailBody").querySelectorAll("button[data-run-idx]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const idx = Number(b.dataset.runIdx);
+        const rec = runs[idx];
+        const pre = $("pbRunOut");
+        if (!pre) return;
+        pre.hidden = false;
+        pre.textContent = rec && rec.out ? rec.out : "该条记录没有保存输出（只保留最近 100 条输出）。";
+      });
+    });
+  }
+  function cell(k, v, s) {
+    return '<div class="pb-dcell"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v) + '</div><div class="s">' + esc(s) + "</div></div>";
+  }
+
+  // ---------- 事件
+  $("pbFilter").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-status]");
+    if (!b) return;
+    state.filter = b.dataset.status;
+    renderFilter();
+    renderTable();
+  });
+  $("pbSearch").addEventListener("input", (e) => { state.query = e.target.value; renderTable(); });
+  $("pbSort").addEventListener("change", (e) => { state.sort = e.target.value; renderTable(); });
+  function taskAction(act, id, t, btn) {
+    if (act === "detail") openDetail(id);
+    else if (act === "run") runTask(id, btn);
+    else if (act === "edit") openForm(t);
+    else if (act === "toggle") toggleTask(t);
+    else if (act === "delete") deleteTask(t);
+  }
+  $("pbBody").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-act]");
+    if (!b) return;
+    const id = b.dataset.id;
+    const act = b.dataset.act;
+    if (act === "more") { e.preventDefault(); openActionMenu(b, e.detail === 0); return; }
+    const t = findTask(id);
+    if (t) taskAction(act, id, t, b);
+  });
+  $("pbBody").addEventListener("mouseover", (e) => {
+    const b = e.target.closest('button[data-act="more"]');
+    if (!b) return;
+    if (state.actMenuTimer) { clearTimeout(state.actMenuTimer); state.actMenuTimer = null; }
+    if (state.actMenuId !== b.dataset.id) openActionMenu(b, false);
+  });
+  $("pbBody").addEventListener("mouseout", (e) => {
+    const b = e.target.closest('button[data-act="more"]');
+    if (!b) return;
+    const to = e.relatedTarget;
+    if (to && to.closest && (to.closest("#pbActMenu") || to.closest('button[data-act="more"]') === b)) return;
+    scheduleCloseActionMenu();
+  });
+  $("pbActMenu").addEventListener("mouseenter", () => {
+    if (state.actMenuTimer) { clearTimeout(state.actMenuTimer); state.actMenuTimer = null; }
+  });
+  $("pbActMenu").addEventListener("mouseleave", () => scheduleCloseActionMenu());
+  $("pbActMenu").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-menu-act]");
+    if (!b) return;
+    const id = state.actMenuId;
+    const act = b.dataset.menuAct;
+    const t = id ? findTask(id) : null;
+    closeActionMenu();
+    if (t) taskAction(act, id, t, b);
+  });
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("#pbActMenu") || e.target.closest('#pbBody button[data-act="more"]')) return;
+    if (state.actMenuId) closeActionMenu();
+  });
+  window.addEventListener("resize", closeActionMenu);
+  window.addEventListener("scroll", () => { if (state.actMenuId) closeActionMenu(); }, true);
+  $("pbNewBtn").addEventListener("click", () => openForm(null));
+  $("pbReportBtn").addEventListener("click", () => window.open(reportUrl(), "_blank"));
+  $("pbFormClose").addEventListener("click", closeForm);
+  $("pbFormCancel").addEventListener("click", closeForm);
+  $("pbForm").addEventListener("submit", submitForm);
+  $("pbFEnv").addEventListener("change", async () => {
+    state.editingEnv = $("pbFEnv").value;
+    await loadAgentsForForm(state.editingEnv, true);
+    if (state.agentMode === "explicit" && state.selectedAgents.size === 0 && state.agents.length) {
+      state.selectedAgents.add(state.agents[0].name);
+    }
+    renderAgentPicker();
+    await refreshCommandAgent(true);
+  });
+  $("pbFAgentMode").addEventListener("change", () => {
+    state.agentMode = $("pbFAgentMode").value;
+    if (state.agentMode === "explicit" && state.selectedAgents.size === 0 && state.agents.length) {
+      state.selectedAgents.add(state.agents[0].name);
+    }
+    renderAgentPicker();
+    refreshCommandAgent(false);
+  });
+  $("pbFAgentSearch").addEventListener("input", (e) => {
+    state.agentSearch = e.target.value;
+    renderAgentPicker();
+  });
+  $("pbFAgentAll").addEventListener("change", (e) => {
+    const filtered = getFilteredAgents();
+    filtered.forEach((a) => {
+      if (e.target.checked) state.selectedAgents.add(a.name);
+      else state.selectedAgents.delete(a.name);
+    });
+    renderAgentPicker();
+    refreshCommandAgent(false);
+  });
+  $("pbFAgentClear").addEventListener("click", () => {
+    state.selectedAgents.clear();
+    renderAgentPicker();
+    refreshCommandAgent(false);
+  });
+  $("pbFAgentList").addEventListener("change", (e) => {
+    const cb = e.target.closest("input[data-agent]");
+    if (!cb) return;
+    if (cb.checked) state.selectedAgents.add(cb.dataset.agent);
+    else state.selectedAgents.delete(cb.dataset.agent);
+    renderAgentPicker();
+    refreshCommandAgent(false);
+  });
+  $("pbFGroupAll").addEventListener("change", (e) => {
+    (state.agentGroups || []).forEach((g) => {
+      if (e.target.checked) state.selectedGroups.add(g.name);
+      else state.selectedGroups.delete(g.name);
+    });
+    renderAgentPicker();
+    refreshCommandAgent(false);
+  });
+  $("pbFGroupList").addEventListener("change", (e) => {
+    const cb = e.target.closest("input[data-group]");
+    if (!cb) return;
+    if (cb.checked) state.selectedGroups.add(cb.dataset.group);
+    else state.selectedGroups.delete(cb.dataset.group);
+    renderAgentPicker();
+    refreshCommandAgent(false);
+  });
+  $("pbFCmd").addEventListener("change", () => {
+    renderParams($("pbFCmd").value);
+    updateDefaultLatThreshold($("pbFCmd").value);
+  });
+  $("pbDetailClose").addEventListener("click", closeDetail);
+  $("pbDetailModal").addEventListener("click", (e) => { if (e.target === $("pbDetailModal")) closeDetail(); });
+  $("pbFormModal").addEventListener("click", (e) => { if (e.target === $("pbFormModal")) closeForm(); });
+  $("pbNoticeOk").addEventListener("click", () => closeNotice(true));
+  $("pbNoticeCancel").addEventListener("click", () => closeNotice(false));
+  $("pbNoticeClose").addEventListener("click", () => closeNotice(false));
+  $("pbNoticeModal").addEventListener("click", (e) => { if (e.target === $("pbNoticeModal")) closeNotice(false); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!$("pbNoticeModal").hidden) closeNotice(false);
+      else if (!$("pbFormModal").hidden) closeForm();
+      else if (!$("pbDetailModal").hidden) closeDetail();
+      else if (state.actMenuId) closeActionMenu();
+    }
+  });
+  $("refreshBtn").addEventListener("click", () => load());
+  $("rangeBtns").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    [...$("rangeBtns").children].forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    state.minutes = Number(b.dataset.min);
+    state.custom = null;
+    syncTimeInputs();
+    closeTimePop();
+    load();
+  });
+  $("timeTrigger").addEventListener("click", () => {
+    const pop = $("timePop");
+    if (pop.hidden) { syncTimeInputs(); pop.hidden = false; }
+    else pop.hidden = true;
+    $("timeTrigger").setAttribute("aria-expanded", String(!pop.hidden));
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest("#timePicker")) closeTimePop(); });
+  $("timePop").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.tagName === "INPUT") $("applyRange").click();
+  });
+  $("applyRange").addEventListener("click", () => {
+    const s = fromLocalInput($("startInput").value);
+    const en = fromLocalInput($("endInput").value);
+    if (!s || !en) { showNotice("时间范围", "请填写开始时间和结束时间", "warn"); return; }
+    if (s >= en) { showNotice("时间范围", "开始时间必须早于结束时间", "warn"); return; }
+    if (en - s > 30 * 24 * 3600 * 1000) { showNotice("时间范围", "时间范围不能超过 30 天", "warn"); return; }
+    state.custom = { start: s, end: en };
+    state.minutes = Math.max(1, Math.round((en - s) / 60000));
+    [...$("rangeBtns").children].forEach((x) => x.classList.remove("active"));
+    syncTimeInputs();
+    closeTimePop();
+    load();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !state.refreshOn || state.loading) return;
+    if (state.lastLoadAt && Date.now() - state.lastLoadAt >= state.refreshSec * 1000) {
+      state.timer = state.refreshSec;
+      load({ silent: true });
+    }
+  });
+
+  async function init() {
+    const rc = refreshCfg();
+    state.refreshOn = rc.on; state.refreshSec = rc.sec; state.timer = rc.sec;
+    updateRefreshText();
+    syncTimeInputs();
+    try {
+      const j = await (await fetch("/api/envs", { cache: "no-store" })).json();
+      const envs = j.envs || [];
+      state.envs = envs;
+      let filter = "all";
+      try {
+        const u = new URLSearchParams(location.search).get("env") || "";
+        if (u === "all" || envs.some((e) => e.id === u)) filter = u;
+      } catch (e) {}
+      state.envFilter = filter;
+      let defaultId = filter !== "all" ? filter : (j.active || (envs[0] && envs[0].id) || "");
+      if (!envs.some((e) => e.id === defaultId)) defaultId = (envs[0] && envs[0].id) || "";
+      state.envId = defaultId;
+      const ef = $("pbEnvFilter");
+      ef.innerHTML = '<option value="all">全部环境</option>' + envs.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("");
+      ef.value = filter;
+      ef.addEventListener("change", () => switchEnvFilter(ef.value));
+    } catch (e) {
+      $("pbSub").textContent = "加载环境列表失败：" + e.message;
+    }
+    load();
+  }
+
+  setInterval(tick, 1000);
+  init();
+})();
+</script>
+<script src="/static/help.js"></script>
+<script src="/static/logout.js"></script>
+<script src="/static/presence.js"></script>
+<script src="/static/feature-nav.js"></script>
+<script src="/static/version.js"></script>
+</body>
+</html>

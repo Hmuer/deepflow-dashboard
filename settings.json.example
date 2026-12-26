@@ -1,0 +1,55 @@
+{
+  "thresholds": {
+    "err_ratio": 1.5,
+    "err_z": 3.5,
+    "err_delta_pp": 0.5,
+    "p95_ratio": 1.6,
+    "p95_min_ms": 100.0,
+    "p95_delta_ms": 50.0,
+    "req_min_base": 1000.0,
+    "req_low": 0.5,
+    "req_high": 1.6,
+    "tout_ratio": 2.2,
+    "tout_min": 10.0,
+    "tout_delta": 10.0,
+    "retr_ratio": 1.8,
+    "retr_min_pct": 0.5
+  },
+  "exclude_services": [
+    "kube*",
+    "*dns*"
+  ],
+  "auth": {
+    "username": "admin",
+    "password": "Yunshan@3302"
+  },
+  "alert_push": {
+    "smtp": {
+      "host": "",
+      "port": 465,
+      "security": "ssl",
+      "username": "",
+      "password": "",
+      "from": "",
+      "fromName": "",
+      "subjectPrefix": "[DeepFlow 告警]"
+    },
+    "recipients": []
+  },
+  "report_mail": {
+    "enabled": false,
+    "weekday": 0,
+    "time": "09:00",
+    "minutes": 60,
+    "env": "",
+    "recipient_ids": []
+  },
+  "inspection": {
+    "enabled": false,
+    "schedule_mode": "interval",
+    "interval_minutes": 60,
+    "weekday": 0,
+    "time": "09:00",
+    "window_minutes": 60
+  }
+}

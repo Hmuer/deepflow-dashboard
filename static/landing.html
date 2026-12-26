@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow 工作台</title>
+<meta name="description" content="DeepFlow 工作台：业务健康、运营数据与运行环境观测平台，支持多环境管理、异常与瓶颈分析、报表推送、Linux / Windows 安装包下载。" />
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+  document.documentElement.classList.add("lp-js");
+  // 兜底：即使后续脚本出错 / 观察器未触发，也让内容在 2.5 秒内可见
+  window.setTimeout(function () {
+    try {
+      document.querySelectorAll(".lp-card,.lp-reveal").forEach(function (el) { el.classList.add("in"); });
+    } catch (e) {}
+  }, 2500);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+<style>
+  body { min-height: 100vh; overflow-x: hidden; }
+  .lp { position: relative; z-index: 1; }
+  .lp-wrap { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+
+  /* ---- nav ---- */
+  .lp-nav { position: sticky; top: 0; z-index: 50; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .lp-nav-in { max-width: 1180px; margin: 0 auto; padding: 0 28px; height: 66px; display: flex; align-items: center; gap: 18px; }
+  .lp-brand { display: flex; align-items: center; gap: 16px; min-width: 0; color: var(--text); text-decoration: none; }
+  .lp-brand img { height: 30px; display: block; }
+  .lp-brand .logo-light { display: none; }
+  html[data-theme="light"] .lp-brand .logo-dark { display: none; }
+  html[data-theme="light"] .lp-brand .logo-light { display: block; }
+  .lp-brand-name { font-family: var(--display); font-size: var(--brand-title-size); font-weight: 500; line-height: 1; letter-spacing: .04em; color: var(--text); white-space: nowrap; }
+  .lp-nav-links { margin-left: auto; display: flex; align-items: center; gap: 22px; }
+  .lp-nav-links > a:not(.lp-btn) { color: var(--muted); text-decoration: none; font-family: var(--mono); font-size: 11px; letter-spacing: .05em; }
+  .lp-nav-links > a:not(.lp-btn):hover { color: var(--accent); }
+
+  /* ---- buttons ---- */
+  .lp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 18px; border: 1px solid var(--line2); background: transparent; color: var(--text); font-family: var(--mono); font-size: 12px; letter-spacing: .03em; cursor: pointer; text-decoration: none; transition: border-color .18s, color .18s, background .18s, transform .18s; }
+  .lp-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .lp-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .lp-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
+  .lp-btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+  .lp-btn.sm { height: 32px; padding: 0 12px; font-size: 10.5px; }
+  .lp-btn.wide { width: 100%; }
+  .lp-btn svg { width: 14px; height: 14px; flex: none; }
+  .lp-btn.is-off { border-color: var(--line); color: var(--dim); opacity: .55; pointer-events: none; }
+  .lp-btn:disabled { opacity: .6; cursor: default; }
+  .lp-link { font-family: var(--mono); font-size: 10.5px; color: var(--accent); text-decoration: none; }
+  .lp-link:hover { text-decoration: underline; }
+  .lp-link.is-off { color: var(--dim); pointer-events: none; }
+
+  /* ---- hero ---- */
+  .lp-hero {
+    position: relative; padding: 74px 0 66px;
+    background: radial-gradient(720px 430px at 80% 6%, var(--accent-soft), transparent 70%);
+  }
+  .lp-hero-grid { display: grid; grid-template-columns: minmax(0, 1.03fr) minmax(0, .97fr); gap: 52px; align-items: center; }
+  .lp-hero-copy > * { animation: lpUp .6s ease both; }
+  .lp-hero-copy > *:nth-child(1) { animation-delay: .04s; }
+  .lp-hero-copy > *:nth-child(2) { animation-delay: .1s; }
+  .lp-hero-copy > *:nth-child(3) { animation-delay: .16s; }
+  .lp-hero-copy > *:nth-child(4) { animation-delay: .22s; }
+  .lp-hero-copy > *:nth-child(5) { animation-delay: .28s; }
+  .lp-hero-copy > *:nth-child(6) { animation-delay: .34s; }
+  .lp-hero-copy > *:nth-child(7) { animation-delay: .4s; }
+  .lp-eyebrow { display: inline-flex; align-items: center; gap: 9px; padding: 5px 10px; border: 1px solid var(--line2); background: var(--soft-fill); font-family: var(--mono); font-size: 10px; color: var(--muted); letter-spacing: .06em; }
+  .lp-dot { width: 6px; height: 6px; background: var(--green); box-shadow: 0 0 10px var(--green); animation: lpPulse 1.8s infinite; }
+  .lp-hero h1 { margin: 22px 0 16px; font-family: var(--display); font-size: clamp(32px, 4.4vw, 52px); line-height: 1.16; letter-spacing: .02em; font-weight: 600; color: var(--text); }
+  .lp-hero h1 em { font-style: normal; color: var(--accent); }
+  .lp-rotator-line { font-family: var(--mono); font-size: 11.5px; color: var(--dim); margin-bottom: 14px; letter-spacing: .03em; }
+  #lpRotator { display: inline-block; min-width: 5.6em; color: var(--accent); transition: opacity .18s ease, transform .18s ease; }
+  .lp-hero-desc { max-width: 560px; margin: 0 0 28px; color: var(--muted); font-size: 14px; line-height: 1.9; }
+  .lp-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .lp-hero-note { margin-top: 16px; font-family: var(--mono); font-size: 10px; color: var(--dim); letter-spacing: .02em; }
+  .lp-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin-top: 34px; border: 1px solid var(--line); background: var(--line); }
+  .lp-stat { background: var(--bg); padding: 14px 12px; }
+  .lp-stat b { display: block; font-family: var(--display); font-size: 26px; line-height: 1.05; color: var(--text); }
+  .lp-stat b small { font-size: 12px; color: var(--accent); }
+  .lp-stat span { font-family: var(--mono); font-size: 9.5px; color: var(--dim); letter-spacing: .04em; }
+
+  /* ---- console mock ---- */
+  .lp-console-wrap { position: relative; }
+  .lp-console-wrap::before { content: ""; position: absolute; inset: 26px -18px -22px 18px; background: radial-gradient(closest-side, var(--accent-soft), transparent 72%); filter: blur(18px); pointer-events: none; }
+  .lp-console { position: relative; border: 1px solid var(--line2); background: var(--panel); box-shadow: 0 30px 80px var(--shadow); animation: lpFloat 8s ease-in-out infinite; }
+  .lp-console-bar { display: flex; align-items: center; gap: 9px; padding: 10px 14px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 9.5px; color: var(--dim); letter-spacing: .05em; }
+  .lp-lights { display: inline-flex; gap: 4px; }
+  .lp-lights i { width: 5px; height: 5px; border-radius: 50%; background: var(--line2); display: block; }
+  .lp-lights i:first-child { background: var(--green); }
+  .lp-console-bar .spacer { margin-left: auto; }
+  .lp-kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px; background: var(--line); }
+  .lp-kpi { background: var(--panel); padding: 12px 14px; }
+  .lp-kpi label { display: block; font-family: var(--mono); font-size: 9px; color: var(--dim); letter-spacing: .05em; margin-bottom: 6px; }
+  .lp-kpi b { display: block; font-family: var(--display); font-size: 20px; font-weight: 600; color: var(--text); line-height: 1.1; }
+  .lp-kpi b span { font-family: var(--mono); font-size: 9px; color: var(--dim); font-weight: normal; }
+  .lp-kpi em { display: inline-block; margin-top: 5px; font-family: var(--mono); font-size: 9px; font-style: normal; color: var(--accent); }
+  .lp-kpi em.ok { color: var(--green); }
+  .lp-kpi em.warn { color: var(--amber); }
+  .lp-chart { position: relative; padding: 12px 14px 8px; overflow: hidden; border-top: 1px solid var(--line); }
+  .lp-chart-head { display: flex; align-items: center; justify-content: space-between; font-family: var(--mono); font-size: 9px; color: var(--dim); margin-bottom: 4px; }
+  .lp-chart-head span i { display: inline-block; width: 12px; height: 1px; background: var(--accent); vertical-align: middle; margin-right: 5px; }
+  .lp-chart svg { display: block; width: 100%; height: auto; }
+  .lp-chart-line { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 1100; stroke-dashoffset: 1100; animation: lpDraw 2.4s ease-out .35s forwards; }
+  .lp-chart-area { opacity: 0; animation: lpFade 1.1s ease .9s forwards; }
+  .lp-scan { position: absolute; top: 38px; bottom: 8px; left: 0; width: 1px; background: linear-gradient(to bottom, transparent, var(--accent), transparent); opacity: .35; animation: lpScan 5.5s linear infinite; pointer-events: none; }
+  .lp-console-foot { display: flex; flex-wrap: wrap; gap: 7px; padding: 11px 14px 13px; border-top: 1px solid var(--line); }
+  .lp-chip { font-family: var(--mono); font-size: 9px; padding: 3px 7px; border: 1px solid var(--line); color: var(--muted); letter-spacing: .02em; }
+  .lp-chip.warn { color: var(--amber); border-color: var(--amber); }
+  .lp-chip.ok { color: var(--green); border-color: var(--green); }
+
+  /* ---- sections ---- */
+  .lp-section { padding: 74px 0; border-top: 1px solid var(--line); }
+  .lp-sec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 30px; flex-wrap: wrap; margin-bottom: 28px; }
+  .lp-kicker { font-family: var(--mono); font-size: 9.5px; letter-spacing: .16em; color: var(--accent); }
+  .lp-sec-head h2 { margin: 8px 0 0; font-family: var(--display); font-size: 30px; font-weight: 600; letter-spacing: .02em; color: var(--text); }
+  .lp-sec-head p { max-width: 500px; margin: 0 0 4px; color: var(--dim); font-size: 12px; line-height: 1.85; }
+  .lp-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 20px; }
+  .lp-filter button { height: 30px; padding: 0 12px; border: 1px solid var(--line2); background: transparent; color: var(--muted); font-family: var(--mono); font-size: 10.5px; cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
+  .lp-filter button:hover { color: var(--text); border-color: var(--accent-line); }
+  .lp-filter button.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
+  .lp-filter-count { margin-left: auto; font-family: var(--mono); font-size: 9.5px; color: var(--dim); }
+
+  /* ---- feature cards ---- */
+  .lp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 14px; }
+  .lp-js .lp-card, .lp-js .lp-reveal { opacity: 0; transform: translateY(14px); transition: opacity .45s ease, transform .45s ease, border-color .18s, box-shadow .18s; }
+  .lp-js .lp-card.in, .lp-js .lp-reveal.in { opacity: 1; transform: none; }
+  .lp-card { display: flex; flex-direction: column; padding: 18px 18px 16px; border: 1px solid var(--line); background: var(--panel); }
+  .lp-card:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: 0 14px 34px var(--shadow); }
+  .lp-js .lp-card.in:hover { transform: translateY(-2px); }
+  .lp-card-top { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .lp-ico { width: 34px; height: 34px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line2); background: var(--soft-fill); color: var(--accent); }
+  .lp-ico svg { width: 17px; height: 17px; }
+  .lp-card-group { margin-left: auto; font-family: var(--mono); font-size: 9px; color: var(--dim); letter-spacing: .05em; }
+  .lp-card h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; color: var(--text); letter-spacing: .01em; }
+  .lp-card p { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.75; }
+  .lp-card ul { margin: 0 0 14px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .lp-card li { position: relative; padding-left: 13px; font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.55; }
+  .lp-card li::before { content: ""; position: absolute; left: 0; top: .55em; width: 4px; height: 4px; background: var(--accent); }
+  .lp-tags { margin-top: auto; display: flex; flex-wrap: wrap; gap: 6px; }
+  .lp-tag { font-family: var(--mono); font-size: 9px; padding: 2px 6px; border: 1px solid var(--line); color: var(--muted); }
+  .lp-card:hover .lp-tag { border-color: var(--accent-line); color: var(--accent); }
+
+  /* ---- flow ---- */
+  .lp-flow { padding: 64px 0; border-top: 1px solid var(--line); }
+  .lp-flow-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .lp-step { position: relative; border: 1px solid var(--line); background: var(--panel); padding: 22px 20px 20px; overflow: hidden; }
+  .lp-step::before { content: ""; position: absolute; left: 0; top: 0; height: 1px; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform .9s ease .15s; }
+  .lp-step.in::before { transform: scaleX(1); }
+  .lp-step-no { font-family: var(--mono); font-size: 9.5px; color: var(--accent); letter-spacing: .14em; }
+  .lp-step h3 { margin: 12px 0 8px; font-size: 16px; font-weight: 600; color: var(--text); }
+  .lp-step p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.85; }
+
+  /* ---- download ---- */
+  .lp-download { padding: 74px 0; border-top: 1px solid var(--line); }
+  .lp-dl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .lp-dl-card { position: relative; display: flex; flex-direction: column; padding: 24px; border: 1px solid var(--line2); background: var(--panel); overflow: hidden; }
+  .lp-dl-card::after { content: ""; position: absolute; top: 0; right: 0; width: 190px; height: 130px; background: radial-gradient(circle at top right, var(--accent-soft), transparent 70%); pointer-events: none; }
+  .lp-dl-os { font-family: var(--mono); font-size: 9.5px; letter-spacing: .12em; color: var(--accent); }
+  .lp-dl-card h3 { margin: 10px 0 8px; font-family: var(--display); font-size: 21px; font-weight: 600; color: var(--text); }
+  .lp-dl-card p { margin: 0 0 14px; color: var(--muted); font-size: 12px; line-height: 1.8; }
+  .lp-dl-card ul { margin: 0 0 18px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .lp-dl-card li { position: relative; padding-left: 13px; font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.55; }
+  .lp-dl-card li::before { content: ""; position: absolute; left: 0; top: .55em; width: 4px; height: 4px; background: var(--accent); }
+  .lp-dl-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: auto; padding: 12px 0 0; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 9.5px; color: var(--dim); }
+  .lp-dl-meta b { color: var(--muted); font-weight: normal; word-break: break-all; }
+  .lp-hash { margin: 8px 0 14px; font-family: var(--mono); font-size: 9px; color: var(--dim); }
+  .lp-hash summary { cursor: pointer; color: var(--muted); font-size: 9.5px; user-select: none; }
+  .lp-hash summary:hover { color: var(--accent); }
+  .lp-hash code { display: block; margin-top: 6px; word-break: break-all; line-height: 1.65; color: var(--dim); }
+  .lp-dl-extra { margin-top: 8px; }
+
+  /* ---- cta ---- */
+  .lp-cta { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 26px; flex-wrap: wrap; margin: 10px 0 70px; padding: 34px 32px; border: 1px solid var(--line2); background: linear-gradient(120deg, var(--panel), var(--panel2)); overflow: hidden; }
+  .lp-cta::before { content: ""; position: absolute; right: -80px; top: -120px; width: 320px; height: 320px; background: radial-gradient(circle, var(--accent-soft), transparent 68%); pointer-events: none; }
+  .lp-cta h2 { margin: 8px 0 8px; font-family: var(--display); font-size: 26px; font-weight: 600; color: var(--text); }
+  .lp-cta p { margin: 0; max-width: 620px; color: var(--muted); font-size: 12px; line-height: 1.85; }
+  .lp-cta-actions { display: flex; flex-wrap: wrap; gap: 12px; position: relative; }
+
+  /* ---- footer ---- */
+  .lp-foot { border-top: 1px solid var(--line); padding: 26px 0 36px; }
+  .lp-foot-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); letter-spacing: .02em; }
+  .lp-foot-in a { color: var(--muted); text-decoration: none; }
+  .lp-foot-in a:hover { color: var(--accent); }
+
+  /* ---- login modal ---- */
+  .lp-mask { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--modal-mask); backdrop-filter: blur(3px); }
+  .lp-modal { position: relative; width: 400px; max-width: 96vw; padding: 26px 24px 20px; border: 1px solid var(--line2); background: var(--panel); box-shadow: 0 30px 80px var(--shadow); animation: lpModalIn .2s ease-out; }
+  .lp-modal-x { position: absolute; top: 10px; right: 10px; width: 28px; height: 28px; border: 1px solid transparent; background: transparent; color: var(--dim); font-size: 18px; line-height: 1; cursor: pointer; }
+  .lp-modal-x:hover { color: var(--accent); border-color: var(--line2); }
+  .lp-modal-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .lp-modal-brand img { height: 24px; display: block; }
+  .lp-modal-brand .logo-light { display: none; }
+  html[data-theme="light"] .lp-modal-brand .logo-dark { display: none; }
+  html[data-theme="light"] .lp-modal-brand .logo-light { display: block; }
+  .lp-modal h2 { margin: 0 0 4px; font-size: 19px; font-weight: 600; letter-spacing: .03em; color: var(--text); }
+  .lp-modal-sub { margin: 0 0 18px; font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .lp-field { display: block; margin-bottom: 13px; font-family: var(--mono); font-size: 10px; color: var(--muted); letter-spacing: .03em; }
+  .lp-field input { display: block; width: 100%; height: 36px; margin-top: 6px; padding: 0 10px; background: var(--input-bg); border: 1px solid var(--line2); color: var(--text); font-family: var(--mono); font-size: 12.5px; outline: none; }
+  .lp-field input:focus { border-color: var(--accent); }
+  .lp-msg { min-height: 16px; margin: 2px 0 10px; font-family: var(--mono); font-size: 10px; color: var(--red); }
+  .lp-msg.ok { color: var(--green); }
+  .lp-modal-foot { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); }
+  .lp-modal-foot a { color: var(--accent); text-decoration: none; }
+  .lp-modal-foot a:hover { text-decoration: underline; }
+
+  @keyframes lpPulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  @keyframes lpDraw { to { stroke-dashoffset: 0; } }
+  @keyframes lpFade { to { opacity: 1; } }
+  @keyframes lpFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+  @keyframes lpScan { 0% { left: 0; } 100% { left: 100%; } }
+  @keyframes lpUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+  @keyframes lpModalIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+  @media (max-width: 980px) {
+    .lp-hero-grid { grid-template-columns: 1fr; gap: 40px; }
+    .lp-console-wrap { max-width: 640px; }
+    .lp-flow-grid { grid-template-columns: 1fr; }
+    .lp-dl-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 760px) {
+    .lp-wrap, .lp-nav-in { padding-left: 18px; padding-right: 18px; }
+    .lp-nav-links > a.lp-nav-link { display: none; }
+    .lp-brand { gap: 10px; }
+    .lp-brand img { height: 24px; }
+    .lp-brand-name { font-size: 19px; letter-spacing: .03em; }
+    .lp-hero { padding: 48px 0 46px; }
+    .lp-stats { grid-template-columns: repeat(2, 1fr); }
+    .lp-section, .lp-download { padding: 54px 0; }
+    .lp-sec-head h2 { font-size: 25px; }
+    .lp-filter-count { margin-left: 0; width: 100%; }
+    .lp-grid { grid-template-columns: 1fr; }
+    .lp-cta { padding: 26px 20px; margin-bottom: 50px; }
+    .lp-cta h2 { font-size: 22px; }
+  }
+  @media (max-width: 400px) {
+    .lp-nav-in { gap: 10px; padding-left: 12px; padding-right: 12px; }
+    .lp-brand-name { font-size: 16px; letter-spacing: .02em; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+    .lp-chart-line { stroke-dashoffset: 0; }
+    .lp-chart-area { opacity: 1; }
+    .lp-js .lp-card, .lp-js .lp-reveal { opacity: 1; transform: none; }
+  }
+</style>
+</head>
+<body>
+<div class="lp">
+  <div class="lp-nav">
+    <div class="lp-nav-in">
+      <a class="lp-brand" href="/" aria-label="DeepFlow 工作台">
+        <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+        <span class="lp-brand-name">工作台</span>
+      </a>
+      <div class="lp-nav-links">
+        <a class="lp-nav-link" href="#features">功能全景</a>
+        <a class="lp-nav-link" href="#workflow">工作流程</a>
+        <a class="lp-nav-link" href="#download">部署下载</a>
+        <a class="lp-btn sm primary" href="/?login=1" data-login>登录平台</a>
+      </div>
+    </div>
+  </div>
+
+  <main>
+    <section class="lp-hero">
+      <div class="lp-wrap">
+        <div class="lp-hero-grid">
+          <div class="lp-hero-copy">
+            <span class="lp-eyebrow"><span class="lp-dot"></span> DEEPFLOW OBSERVABILITY · <span class="js-lp-version">—</span></span>
+            <h1>让 DeepFlow 的数据<br><em>变成可行动的观测结论</em></h1>
+            <div class="lp-rotator-line">实时看见 <span id="lpRotator">业务健康</span></div>
+            <p class="lp-hero-desc">业务健康、运营统计与运行环境三大总览，覆盖从指标查询、异常识别、瓶颈定位到报表推送与安装部署的完整链路。所有观测数据在登录后访问。</p>
+            <div class="lp-hero-actions">
+              <a class="lp-btn primary" href="/?login=1" data-login>登录平台</a>
+              <a class="lp-btn" href="#download">下载安装包
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </a>
+              <a class="lp-link" href="#features">查看全部功能 ↓</a>
+            </div>
+            <div class="lp-hero-note">支持 Linux / Windows 部署 · 当前版本 <span class="js-lp-version">—</span></div>
+            <div class="lp-stats">
+              <div class="lp-stat"><b>6</b><span>大观测总览</span></div>
+              <div class="lp-stat"><b id="lpStatFeatures">25</b><span>项平台能力</span></div>
+              <div class="lp-stat"><b>10</b><span>档时间窗口</span></div>
+              <div class="lp-stat"><b>2</b><span>类部署平台</span></div>
+            </div>
+          </div>
+
+          <div class="lp-console-wrap" aria-hidden="true">
+            <div class="lp-console">
+              <div class="lp-console-bar">
+                <span class="lp-lights"><i></i><i></i><i></i></span>
+                LIVE · 业务健康看板
+                <span class="spacer"></span>
+                <span class="js-lp-version">—</span>
+              </div>
+              <div class="lp-kpis">
+                <div class="lp-kpi"><label>健康分</label><b>92<span> / 100</span></b><em class="ok">优秀</em></div>
+                <div class="lp-kpi"><label>请求量</label><b>4,286<span> /min</span></b><em>▲ 3.2%</em></div>
+                <div class="lp-kpi"><label>错误率</label><b>0.31<span>%</span></b><em class="ok">▼ 0.12 pp</em></div>
+                <div class="lp-kpi"><label>P95 时延</label><b>128<span> ms</span></b><em class="warn">▲ 12%</em></div>
+              </div>
+              <div class="lp-chart">
+                <div class="lp-chart-head"><span><i></i>请求量 / 错误率</span><span>最近 1 小时</span></div>
+                <svg viewBox="0 0 520 150" role="img" aria-label="请求量趋势示意">
+                  <defs>
+                    <linearGradient id="lpArea" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0" style="stop-color:var(--accent);stop-opacity:.32" />
+                      <stop offset="1" style="stop-color:var(--accent);stop-opacity:0" />
+                    </linearGradient>
+                  </defs>
+                  <line x1="0" y1="28" x2="520" y2="28" style="stroke:var(--line)" />
+                  <line x1="0" y1="64" x2="520" y2="64" style="stroke:var(--line)" />
+                  <line x1="0" y1="100" x2="520" y2="100" style="stroke:var(--line)" />
+                  <line x1="0" y1="136" x2="520" y2="136" style="stroke:var(--line)" />
+                  <path class="lp-chart-area" fill="url(#lpArea)" d="M0,120 L26,112 L52,118 L78,92 L104,102 L130,78 L156,88 L182,60 L208,70 L234,42 L260,58 L286,48 L312,66 L338,38 L364,52 L390,34 L416,46 L442,24 L468,38 L494,20 L520,30 L520,150 L0,150 Z" />
+                  <path class="lp-chart-line" d="M0,120 L26,112 L52,118 L78,92 L104,102 L130,78 L156,88 L182,60 L208,70 L234,42 L260,58 L286,48 L312,66 L338,38 L364,52 L390,34 L416,46 L442,24 L468,38 L494,20 L520,30" />
+                  <circle cx="494" cy="20" r="3" style="fill:var(--accent)" />
+                </svg>
+                <div class="lp-scan"></div>
+              </div>
+              <div class="lp-console-foot">
+                <span class="lp-chip warn">异常事件 2</span>
+                <span class="lp-chip">HTTP 资源 Top 3</span>
+                <span class="lp-chip ok">缓存命中</span>
+                <span class="lp-chip">自动刷新 300s</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-section" id="features">
+      <div class="lp-wrap">
+        <div class="lp-sec-head lp-reveal">
+          <div>
+            <div class="lp-kicker">FEATURES</div>
+            <h2>项目功能全景</h2>
+          </div>
+          <p>从业务健康、主动拨测、运营洞察、运行环境、资源清单到部署交付，覆盖平台已上线的全部能力。按分组筛选，逐项查看每项功能的关键细节。</p>
+        </div>
+        <div class="lp-filter" id="lpFilter" role="group" aria-label="功能分组"></div>
+        <div class="lp-grid" id="lpFeatures"></div>
+        <noscript><p class="lp-sec-head" style="margin-top:16px">功能清单与登录需要启用 JavaScript。可以在 <a class="lp-link" href="#download">部署与下载</a> 获取安装包。</p></noscript>
+      </div>
+    </section>
+
+    <section class="lp-flow" id="workflow">
+      <div class="lp-wrap">
+        <div class="lp-sec-head lp-reveal">
+          <div>
+            <div class="lp-kicker">WORKFLOW</div>
+            <h2>一次刷新，完成三层观测</h2>
+          </div>
+          <p>数据从 DeepFlow API 进入服务端聚合，计算完成后一次性返回页面所需的结构化结果，同时复用于定时报表。</p>
+        </div>
+        <div class="lp-flow-grid">
+          <div class="lp-step lp-reveal">
+            <div class="lp-step-no">01 / 连接</div>
+            <h3>直连 DeepFlow API</h3>
+            <p>同时兼容 V6.6.9 与 V7.x.x，使用账号密码或 API Key 连接一个或多个环境；长窗口查询按切片执行并缓存结果，避免反复压垮数据源。</p>
+          </div>
+          <div class="lp-step lp-reveal">
+            <div class="lp-step-no">02 / 计算</div>
+            <h3>聚合与判定</h3>
+            <p>服务端计算 KPI、基线与异常事件、健康分、运营口径与环境瓶颈；异常阈值、排除服务和报表配置都持久化在本地配置文件中。</p>
+          </div>
+          <div class="lp-step lp-reveal">
+            <div class="lp-step-no">03 / 交付</div>
+            <h3>页面、邮件与安装包</h3>
+            <p>登录后查看、按周定时推送 HTML 报表邮件；Linux 一键脚本与 Windows 安装器 / 便携版同版本发布，下载页提供 SHA256 便于核对。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-download" id="download">
+      <div class="lp-wrap">
+        <div class="lp-sec-head lp-reveal">
+          <div>
+            <div class="lp-kicker">DEPLOY</div>
+            <h2>部署与下载</h2>
+          </div>
+          <p>当前版本 <span class="js-lp-version">—</span>。安装包由本服务器直接提供，下载无需登录；登录后也可以在功能首页随时下载。</p>
+        </div>
+        <div class="lp-dl-grid">
+          <div class="lp-dl-card lp-reveal">
+            <div class="lp-dl-os">LINUX · TAR.GZ</div>
+            <h3>Linux 一键安装包</h3>
+            <p>内置 install.sh 与 systemd 服务单元，适合内网服务器部署；首次安装生成脱敏配置模板，已有配置不会被覆盖。</p>
+            <ul>
+              <li>install.sh + systemd 自启动</li>
+              <li>APP_DIR / PORT / HOST / PYTHON_BIN 可配置</li>
+              <li>仅依赖 Python 3.6+ 标准库（建议 3.10+）</li>
+            </ul>
+            <div class="lp-dl-meta">
+              <span>文件 <b id="lpLinuxFile">—</b></span>
+              <span>大小 <b id="lpLinuxSize">—</b></span>
+              <span>更新 <b id="lpLinuxTime">—</b></span>
+            </div>
+            <details class="lp-hash" id="lpLinuxHash">
+              <summary>SHA256</summary>
+              <code id="lpLinuxSha">—</code>
+            </details>
+            <a class="lp-btn primary wide" id="btnDownloadLinux" href="/api/download-package?platform=linux" download>下载 Linux 安装包</a>
+          </div>
+
+          <div class="lp-dl-card lp-reveal">
+            <div class="lp-dl-os">WINDOWS · SETUP / PORTABLE / ZIP</div>
+            <h3>Windows 安装器 / 便携版</h3>
+            <p>Setup.exe 内置 Python 与 WinSW 服务，提供桌面 / 开始菜单入口、托盘助手与页面内服务管理；需要免安装时使用单文件便携 exe（首次运行解压到用户目录，双击即用）或便携 zip。</p>
+            <ul>
+              <li>服务安装、启停、重启与监听端口修改</li>
+              <li>数据默认保存到 ProgramData，升级卸载保留</li>
+              <li>托盘可打开页面、数据目录与日志目录</li>
+            </ul>
+            <div class="lp-dl-meta">
+              <span>文件 <b id="lpWinFile">—</b></span>
+              <span>大小 <b id="lpWinSize">—</b></span>
+              <span>更新 <b id="lpWinTime">—</b></span>
+            </div>
+            <details class="lp-hash" id="lpWinHash">
+              <summary>SHA256</summary>
+              <code id="lpWinSha">—</code>
+            </details>
+            <a class="lp-btn primary wide" id="btnDownloadWin" href="/api/download-package?platform=windows" download>下载 Windows 安装器</a>
+            <div class="lp-dl-extra"><a class="lp-btn wide" id="btnDownloadWinPortable" href="/api/download-package?platform=windows-portable" download>下载 Windows 便携版（EXE） <span id="lpWinPortableSize">—</span></a></div>
+            <div class="lp-dl-extra"><a class="lp-btn wide" id="btnDownloadWinZip" href="/api/download-package?platform=windows-zip" download>下载 Windows 便携包（ZIP） <span id="lpWinZipSize">—</span></a></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="lp-wrap">
+      <div class="lp-cta lp-reveal">
+        <div>
+          <div class="lp-kicker">GET STARTED</div>
+          <h2>登录后开始观测</h2>
+          <p>登录后可访问业务健康看板、业务全景状态、平台运营分析、平台运行状态，以及系统设置、报表推送与安装包下载。首次部署完成后，请在首页「系统设置 → 登录密码」修改初始密码。</p>
+        </div>
+        <div class="lp-cta-actions">
+          <a class="lp-btn primary" href="/?login=1" data-login>登录平台</a>
+          <a class="lp-btn" href="#download">下载安装包</a>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div class="lp-foot">
+    <div class="lp-wrap">
+      <div class="lp-foot-in">
+        <span>DeepFlow 工作台</span>
+        <span><span class="js-lp-version">—</span> · 仅限授权用户访问</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="lp-mask" id="lpLoginModal" hidden>
+  <div class="lp-modal" role="dialog" aria-modal="true" aria-labelledby="lpLoginTitle">
+    <button type="button" class="lp-modal-x" id="lpLoginClose" aria-label="关闭登录弹窗">×</button>
+    <div class="lp-modal-brand">
+      <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+      <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+    </div>
+    <h2 id="lpLoginTitle">登录平台</h2>
+    <p class="lp-modal-sub">使用 DeepFlow Dashboard 账号登录</p>
+    <form id="lpLoginForm" autocomplete="on">
+      <label class="lp-field">用户名<input id="lpLoginUser" name="username" autocomplete="username" required></label>
+      <label class="lp-field">密码<input id="lpLoginPass" name="password" type="password" autocomplete="current-password" required></label>
+      <div class="lp-msg" id="lpLoginMsg"></div>
+      <button type="submit" class="lp-btn primary wide" id="lpLoginBtn">登 录</button>
+    </form>
+    <div class="lp-modal-foot">
+      <span>仅限授权用户</span>
+      <span>登录后进入功能首页</span>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  var ICONS = {
+    activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+    grid: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
+    layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+    alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+    database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5"/><path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/>',
+    chart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+    users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    code: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+    globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+    mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22 6 12 13 2 6"/>',
+    server: '<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/>',
+    cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>',
+    search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+    route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
+    clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+    sun: '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>',
+    sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+    terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+    box: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
+    git: '<circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>'
+  };
+
+  var FEATURES = [
+    { g: "业务观测", i: "activity", t: "业务健康看板", d: "把请求量、错误率、P95、超时、吞吐、重传六项 KPI 与趋势曲线做成一页体检，带 vs 上一周期对比和健康分。", b: ["请求量 / 错误率 / P95 / 超时 / 吞吐 / TCP 重传", "异常时段在趋势曲线上高亮", "健康分 100 分制：优秀 / 良好 / 需关注 / 风险"], tags: ["KPI", "健康分", "上期对比"] },
+    { g: "业务观测", i: "grid", t: "业务全景状态", d: "把当前环境的全部业务系统排成状态卡片墙：一屏查看每个业务是正常、需关注、风险还是无数据；点击业务进入服务墙，再点击服务进入该服务的业务健康看板。", b: ["按窗口内异常事件标记 warning / critical", "业务全景状态 → 服务墙 → 业务健康看板逐级下钻", "支持状态筛选、名称搜索、排序、密度切换与全屏展示"], tags: ["全业务", "状态墙", "三级下钻"] },
+    { g: "业务观测", i: "layers", t: "业务 → 服务 → 实例下钻", d: "三级 Top 随筛选联动：选业务看服务，选服务看实例；协议构成、异常事件、资源分析同步过滤。", b: ["业务 / 服务搜索下拉，支持关键字过滤", "未归属业务单独成行（V6 / V7 双口径）", "只选服务也能按 auto_service 查看实例"], tags: ["下钻", "搜索", "未归属"] },
+    { g: "业务观测", i: "alert", t: "异常事件与健康评分", d: "14 项可调阈值自动识别异常段，按 critical / warning / info 严重度扣分，并给出起止时间、峰值与基线。", b: ["异常阈值可在系统设置中调整", "曲线阴影带标记异常时段", "事件带业务 / 服务标签，可点击下钻"], tags: ["14 项阈值", "异常事件", "异常分级"] },
+    { g: "业务观测", i: "database", t: "HTTP / MySQL 请求资源", d: "默认折叠、展开才查询，降低大屏开销；展开后给出总量·异常·正常、响应码、时延区间与 Top 接口 / SQL。", b: ["HTTP：l7_protocol 20/21，响应码饼图与时延桶", "MySQL：l7_protocol 60，错误码与 Top SQL", "按业务 / 服务过滤，查询按环境串行化"], tags: ["HTTP", "MySQL", "默认折叠"] },
+    { g: "业务观测", i: "activity", t: "链路主动拨测", d: "使用 DeepFlow 实时拨测能力，按任务周期自动下发 ping / tcping / curl / dig / traceroute，持续记录可用率、时延、丢包、HTTPS 证书有效期和失败原因。", b: ["支持 5 种拨测协议与单个 / 多个 / 全部 / 按采集器组范围", "可用率 / 平均时延 / P95 / 丢包质量评级，多采集器取最差状态", "HTTPS 证书有效期检测", "生成可下载、可打印的 HTML 拨测报告"], tags: ["实时拨测", "质量评级", "拨测报告"] },
+
+    { g: "运营洞察", i: "chart", t: "平台运营分析", d: "从 DeepFlow 管理侧监控统计平台使用情况：用户与团队活跃度、功能模块使用、API 调用 Top 以及数据输出监控。", b: ["用户 / 团队活跃度按 teamname / username 汇总", "功能使用覆盖 12 类 DeepFlow 功能模块", "KPI 带上一周期对比，支持 15m–30d 与自定义窗口"], tags: ["活跃度", "功能使用", "上期对比"] },
+    { g: "运营洞察", i: "users", t: "用户与团队活跃度", d: "按团队名 / 用户名统计活跃量，识别高频使用团队与核心用户，辅助推广与容量评估。", b: ["团队 / 用户活跃量分组查询", "KPI 展示活跃用户数与活跃团队数", "上期对比展示增长或回落"], tags: ["团队", "用户", "活跃度"] },
+    { g: "运营洞察", i: "code", t: "功能使用与 API 调用 Top", d: "按页面来源统计 12 个功能模块访问；API 调用按接口、功能、数据表组合 Top20，并区分未上报数据表。", b: ["功能模块：拓扑、仪表盘、追踪、日志、告警等", "API 维度：请求方法、地址、服务、库表", "无数据 / 查询失败 / 未上报分别展示，不混为 0"], tags: ["12 模块", "API Top", "口径透明"] },
+    { g: "运营洞察", i: "globe", t: "数据输出监控", d: "区分数据搜索输出（SQL API / PromQL API / Trace Completion API / MCP Server）与导出输出（OTel / Prometheus / Kafka）。", b: ["搜索四类 + 导出三类独立汇总", "导出队列 in / out / overwritten / pending", "无记录 ≠ 0；查询失败单独标记"], tags: ["SQL API", "MCP", "Exporter"] },
+    { g: "运营洞察", i: "mail", t: "报表推送与邮件告警", d: "按周定时把运营报表以 HTML 邮件正文发送给指定接收人；支持 SMTP SSL / STARTTLS / 无加密与测试发送。", b: ["每周、时间、数据范围与接收人可配", "邮件正文为 HTML，不依赖图片附件", "SMTP 测试与立即测试发送，保留上次错误"], tags: ["定时报表", "HTML 邮件", "SMTP"] },
+
+    { g: "运行环境", i: "server", t: "平台运行状态", d: "控制器 / 数据节点的进程 CPU、内存、load、磁盘，采集器资源占用以及 Server / Agent 告警分析，一屏看清运行环境。", b: ["server 与 agent 进程级 CPU / 内存", "节点 load、磁盘使用率与主机可用内存", "告警指标非零标红，瓶颈自动提示"], tags: ["Server", "Agent", "磁盘"] },
+    { g: "运行环境", i: "shield", t: "系统状态巡检", d: "按客户巡检模板汇总 23 项 DeepFlow 系统检查，支持手动 / 定时触发（按间隔或每周指定日期）、巡检历史与 HTML 报告导出；可配置服务器免密 SSH 执行巡检命令，以及 DeepFlow 集群 kubeconfig 用 kubectl 检查 K8S 节点与 Pod。", b: ["系统 / web / 监控三组，共 23 项检查", "采集丢包 / 数据丢包、内存增长、重启、eBPF、熔断与授权 / 维保", "手动 / 定时触发（按间隔或每周指定日期）；每次保存历史，便于导出报告", "服务器命令 + DeepFlow 集群 kubeconfig（kubectl）巡检"], tags: ["系统状态巡检", "报告", "SSH", "Kubeconfig"] },
+    { g: "运行环境", i: "cpu", t: "告警分析与瓶颈提示", d: "26 项 Server / Agent 告警指标按主机聚合，非零即标红；结合进程 CPU 与 load 规则给出 warn / risk 瓶颈提示。", b: ["server 5 项 + agent 21 项告警指标", "按指标统计涉及主机数", "进程 CPU ≥60 / ≥80、load 按核数折算给出风险"], tags: ["26 项指标", "瓶颈", "风险分级"] },
+    { g: "运行环境", i: "search", t: "采集器巡检", d: "面对上万采集器也能快速定位：按 host / IP 搜索、按 CPU 或内存排序、每页 10 条分页。", b: ["搜索不区分大小写，实时过滤", "CPU / 内存列点击切换排序", "显示匹配数量与当前页码"], tags: ["搜索", "排序", "分页"] },
+    { g: "运行环境", i: "route", t: "分发链路诊断", d: "输入流量分发策略名称，用拓扑图定位「策略过滤 → 业务流量 → 采集器采集 → 分发发送 → 分发点 → 消费方接收」哪一段有问题。", b: ["业务流量 / 策略匹配流量是否有流量、是否掉到 0", "采集器在线 / 重启、内核丢包、系统负载、队列覆盖与分发熔断", "资源同步：POD MAC / IP、云平台同步与采集器 K8s 资源监听"], tags: ["流量分发", "拓扑定位", "资源同步"] },
+    { g: "运行环境", i: "shield", t: "版本变更比对", d: "升级前记录一次环境基线，升级后再取一次快照并对比；无需填写变更单、测试环境或演练单。对比版本、采集器、资源对象、应用 / 网络 / L7 数据量、异常指标与自身监控，只标出相对基线新出现的问题。", b: ["一键记录升级前基线 / 升级后对比", "资源对象按 ID 对比，数据量用同长度窗口对比", "发现新异常、资源缺失或数据量明显下降才提示"], tags: ["升级前", "升级后", "数据对比"] },
+
+    { g: "资源观测", i: "layers", t: "资源资产清单", d: "使用 DeepFlow 云资源与 Kubernetes 资源清单，从资源构成、云平台、区域 / 可用区、集群、命名空间、工作负载和采集器覆盖多个维度查看当前环境资源。", b: ["资源构成环图 + 两列资源类型明细，悬停扇区 / 图例联动突出", "采集器覆盖堆叠条：运行 / 失联 / 禁用 / 未注册 / 未部署，失联统一标红", "维度表按 20 条分页，所有数量列表头支持升降序排序"], tags: ["云资源", "Kubernetes", "失联标红"] },
+    { g: "资源观测", i: "search", t: "资源清单检索", d: "把云平台、网络、计算、Kubernetes、运行时和采集器资源汇总成统一清单，支持按类型、名称、IP、集群、命名空间搜索与分页。", b: ["20+ 资源类型统一字段：云平台 / 区域 / 可用区 / IP / 集群 / 命名空间", "按类型筛选 + 关键字实时搜索 + 每页 50 条分页", "按类型懒加载并单独缓存，全部资产翻页只拉当前页覆盖的类型"], tags: ["统一清单", "懒加载", "分页"] },
+
+    { g: "平台能力", i: "route", t: "多环境管理", d: "在页面上增删、切换和测试 DeepFlow 环境；支持账号密码与 API Key，兼容 v6.6.9 与 v7.x.x 两种版本。", b: ["每个环境独立保存连接与认证信息", "保存前自动测试连接并返回耗时", "密码 / Key 不回显到页面"], tags: ["多环境", "API Key", "V6/V7"] },
+    { g: "平台能力", i: "clock", t: "时间范围与自动刷新", d: "快捷 5m / 15m / 30m / 1h / 3h / 6h / 12h / 1d / 7d / 30d 与自定义区间（≤30 天）；默认 300 秒自动刷新，后台标签页暂停。", b: ["支持前一天 / 上周同一天对比", "自定义起止时间，最长 30 天", "自动刷新间隔可调，回到前台自动补刷"], tags: ["30 天", "对比", "自动刷新"] },
+    { g: "平台能力", i: "shield", t: "登录安全与会话", d: "所有页面与接口默认需要登录；会话 Cookie HttpOnly / SameSite=Lax，修改密码后其他会话立即失效。", b: ["登录失败不泄露账号信息", "修改密码需验证原密码，至少 6 位", "服务管理接口仅允许本机直连（Windows 服务模式）"], tags: ["Cookie", "改密", "本机限制"] },
+    { g: "平台能力", i: "sun", t: "主题与帮助手册", d: "深色 / 浅色 / 跟随系统三档主题即时切换；每页内置帮助手册，自动生成左侧目录并随滚动高亮。", b: ["主题偏好保存在浏览器 localStorage", "帮助内容随功能同步更新", "全页面复用同一套视觉变量"], tags: ["主题", "帮助", "文档"] },
+    { g: "平台能力", i: "sliders", t: "系统设置中心", d: "一个设置入口管理异常阈值、排除服务通配符、环境、邮件推送与登录密码，保存即生效并写入配置文件。", b: ["阈值 14 项、排除服务支持通配符", "环境 / SMTP / 接收人集中管理", "配置写入 settings.json / environments.json"], tags: ["阈值", "排除规则", "配置持久化"] },
+
+    { g: "部署交付", i: "terminal", t: "Linux 一键部署", d: "安装包内置 install.sh 与 systemd 服务单元，一条命令完成安装；支持 APP_DIR / PORT / HOST / PYTHON_BIN 配置。", b: ["默认生成脱敏配置模板，已有配置不覆盖", "systemd 管理，异常退出自动拉起", "仅依赖 Python 3.6+ 标准库（建议 3.10+）"], tags: ["install.sh", "systemd", "标准库"] },
+    { g: "部署交付", i: "download", t: "Windows 安装器与便携版", d: "Setup.exe 内置 Python 与 WinSW 服务，提供桌面 / 开始菜单入口、托盘助手和页面内服务管理；另有免安装单文件便携 exe 与 zip 便携包。", b: ["支持服务启停、重启与监听端口修改", "数据默认写入 ProgramData，升级卸载保留", "便携 exe 首次运行解压到用户目录，双击即用"], tags: ["Setup.exe", "便携 exe", "Windows 服务"] },
+    { g: "部署交付", i: "box", t: "零依赖技术栈", d: "后端是单文件 Python 标准库服务，前端是原生 JS / SVG 静态页面；无需 Node、数据库、外部 CDN，内网环境也能部署。", b: ["无 pip / npm 构建步骤", "静态资源全部本地托管", "报表以 HTML 邮件正文渲染"], tags: ["单文件", "原生 JS", "内网可用"] },
+    { g: "部署交付", i: "git", t: "版本与安装包校验", d: "VERSION 文件是唯一版本号来源，页面与接口同步展示；下载页提供安装包大小与 SHA256，便于核对发布物。", b: ["/api/landing 返回版本与四个安装包元信息", "功能首页与登录后页面显示当前版本", "Linux 与 Windows 包同版本发布"], tags: ["VERSION", "SHA256", "发布"] }
+  ];
+
+  function svg(name) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || ICONS.activity) + "</svg>";
+  }
+
+  // ---------- feature catalog ----------
+  var groups = [];
+  FEATURES.forEach(function (f) { if (groups.indexOf(f.g) < 0) groups.push(f.g); });
+  var activeGroup = "全部";
+  var statFeatures = $("lpStatFeatures");
+  if (statFeatures) statFeatures.textContent = String(FEATURES.length);
+
+  function renderFilter() {
+    var box = $("lpFilter");
+    if (!box) return;
+    box.innerHTML = "";
+    ["全部"].concat(groups).forEach(function (g) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = g;
+      if (g === activeGroup) btn.className = "active";
+      btn.setAttribute("aria-pressed", g === activeGroup ? "true" : "false");
+      btn.addEventListener("click", function () {
+        if (activeGroup === g) return;
+        activeGroup = g;
+        renderFilter();
+        renderFeatures();
+      });
+      box.appendChild(btn);
+    });
+    var count = document.createElement("span");
+    count.className = "lp-filter-count";
+    count.id = "lpFilterCount";
+    box.appendChild(count);
+  }
+
+  function buildCard(f, index) {
+    var el = document.createElement("article");
+    el.className = "lp-card";
+    el.style.transitionDelay = reduced ? "0ms" : Math.min(index, 8) * 35 + "ms";
+    el.innerHTML =
+      '<div class="lp-card-top"><span class="lp-ico">' + svg(f.i) + '</span><span class="lp-card-group">' + f.g + "</span></div>" +
+      "<h3></h3>" +
+      "<p></p>" +
+      "<ul></ul>" +
+      '<div class="lp-tags"></div>';
+    el.querySelector("h3").textContent = f.t;
+    el.querySelector("p").textContent = f.d;
+    var ul = el.querySelector("ul");
+    f.b.forEach(function (line) {
+      var li = document.createElement("li");
+      li.textContent = line;
+      ul.appendChild(li);
+    });
+    var tags = el.querySelector(".lp-tags");
+    f.tags.forEach(function (tag) {
+      var sp = document.createElement("span");
+      sp.className = "lp-tag";
+      sp.textContent = tag;
+      tags.appendChild(sp);
+    });
+    return el;
+  }
+
+  var io = ("IntersectionObserver" in window) ? new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (entry.isIntersecting) {
+        reveal(entry.target);
+        io.unobserve(entry.target);
+      }
+    });
+  }, { threshold: 0.06, rootMargin: "0px 0px -6% 0px" }) : null;
+
+  function reveal(el) {
+    el.classList.add("in");
+    var delay = parseFloat(el.style.transitionDelay) || 0;
+    if (delay > 0) {
+      window.setTimeout(function () { el.style.transitionDelay = "0ms"; }, delay + 550);
+    }
+  }
+
+  function observe(el) {
+    if (io && !reduced) io.observe(el);
+    else reveal(el);
+  }
+
+  function renderFeatures() {
+    var box = $("lpFeatures");
+    if (!box) return;
+    var list = activeGroup === "全部" ? FEATURES : FEATURES.filter(function (f) { return f.g === activeGroup; });
+    box.innerHTML = "";
+    list.forEach(function (f, i) {
+      var card = buildCard(f, i);
+      box.appendChild(card);
+      observe(card);
+    });
+    var count = $("lpFilterCount");
+    if (count) count.textContent = "共 " + FEATURES.length + " 项能力 · 当前 " + list.length + " 项";
+  }
+
+  renderFilter();
+  renderFeatures();
+
+  // Reveal static blocks
+  document.querySelectorAll(".lp-reveal").forEach(observe);
+
+  // ---------- hero rotator ----------
+  (function () {
+    var el = $("lpRotator");
+    if (!el || reduced) return;
+    var words = ["业务健康", "运营效率", "运行环境", "数据输出"];
+    var idx = 0;
+    window.setInterval(function () {
+      el.style.opacity = "0";
+      el.style.transform = "translateY(4px)";
+      window.setTimeout(function () {
+        idx = (idx + 1) % words.length;
+        el.textContent = words[idx];
+        el.style.opacity = "1";
+        el.style.transform = "none";
+      }, reduced ? 0 : 190);
+    }, 2600);
+  })();
+
+  // ---------- public info (version + packages) ----------
+  function fmtBytes(n) {
+    if (!n || n < 0) return "—";
+    var units = ["B", "KB", "MB", "GB"];
+    var i = 0, v = n;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    return (i === 0 ? String(v) : v.toFixed(1)) + " " + units[i];
+  }
+  function setText(id, text) { var el = $(id); if (el) el.textContent = text; }
+  function packageMeta(prefix, pkg) {
+    var ok = !!(pkg && pkg.available);
+    setText(prefix + "File", ok ? (pkg.file || "—") : "暂未提供");
+    setText(prefix + "Size", ok ? fmtBytes(pkg.size) : "—");
+    setText(prefix + "Time", ok ? (pkg.updated || "—") : "—");
+    setText(prefix + "Sha", ok ? (pkg.sha256 || "—") : "—");
+    var btn = $(prefix === "lpLinux" ? "btnDownloadLinux" : "btnDownloadWin");
+    if (btn) {
+      if (ok) {
+        btn.classList.remove("is-off");
+        btn.href = pkg.url || btn.getAttribute("href");
+        btn.removeAttribute("aria-disabled");
+        btn.textContent = prefix === "lpLinux" ? "下载 Linux 安装包" : "下载 Windows 安装器";
+      } else {
+        btn.classList.add("is-off");
+        btn.setAttribute("href", "#download");
+        btn.setAttribute("aria-disabled", "true");
+        btn.textContent = "安装包暂未提供";
+      }
+    }
+  }
+  function applyLanding(info) {
+    if (!info) return;
+    var ver = info.version ? "v" + info.version : "";
+    if (ver) {
+      document.querySelectorAll(".js-lp-version").forEach(function (el) { el.textContent = ver; });
+    }
+    var pk = info.packages || {};
+    packageMeta("lpLinux", pk["linux"]);
+    packageMeta("lpWin", pk["windows"]);
+    var portable = pk["windows-portable"];
+    var portableLink = $("btnDownloadWinPortable");
+    if (portableLink) {
+      if (portable && portable.available) {
+        setText("lpWinPortableSize", "（" + fmtBytes(portable.size) + "）");
+        portableLink.classList.remove("is-off");
+        portableLink.setAttribute("href", portable.url || portableLink.getAttribute("href"));
+      } else {
+        setText("lpWinPortableSize", "（暂未提供）");
+        portableLink.classList.add("is-off");
+        portableLink.setAttribute("href", "#download");
+      }
+    }
+    var zip = pk["windows-zip"];
+    var zipLink = $("btnDownloadWinZip");
+    if (zipLink) {
+      if (zip && zip.available) {
+        setText("lpWinZipSize", "（" + fmtBytes(zip.size) + "）");
+        zipLink.classList.remove("is-off");
+        zipLink.setAttribute("href", zip.url || zipLink.getAttribute("href"));
+      } else {
+        setText("lpWinZipSize", "（暂未提供）");
+        zipLink.classList.add("is-off");
+        zipLink.setAttribute("href", "#download");
+      }
+    }
+  }
+  fetch("/api/landing", { cache: "no-store" })
+    .then(function (r) { return r.json(); })
+    .then(applyLanding)
+    .catch(function () {});
+
+  // ---------- login modal ----------
+  var modal = $("lpLoginModal");
+  var userInput = $("lpLoginUser");
+  var passInput = $("lpLoginPass");
+  var loginBtn = $("lpLoginBtn");
+  var loginMsg = $("lpLoginMsg");
+  var lastFocus = null;
+
+  function openLogin() {
+    if (!modal) return;
+    lastFocus = document.activeElement;
+    modal.hidden = false;
+    loginMsg.textContent = "";
+    loginMsg.className = "lp-msg";
+    loginBtn.disabled = false;
+    loginBtn.textContent = "登 录";
+    if (userInput) { try { userInput.focus(); userInput.select(); } catch (e) {} }
+  }
+  function closeLogin() {
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    if (/[?&]login=1(?:&|$)/.test(window.location.search)) {
+      try { window.history.replaceState(null, "", window.location.pathname + window.location.hash); } catch (e) {}
+    }
+    if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch (e) {} }
+  }
+
+  document.querySelectorAll("[data-login]").forEach(function (btn) {
+    btn.addEventListener("click", function (ev) {
+      if (ev) ev.preventDefault();
+      openLogin();
+    });
+  });
+  if ($("lpLoginClose")) $("lpLoginClose").addEventListener("click", closeLogin);
+  if (modal) {
+    modal.addEventListener("click", function (ev) {
+      if (ev.target === modal) closeLogin();
+    });
+  }
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && modal && !modal.hidden) closeLogin();
+  });
+  if (/[?&]login=1(?:&|$)/.test(window.location.search)) openLogin();
+  if ($("lpLoginForm")) {
+    $("lpLoginForm").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var username = (userInput && userInput.value || "").trim();
+      var password = (passInput && passInput.value) || "";
+      if (!username || !password) {
+        loginMsg.textContent = "请输入用户名和密码";
+        loginMsg.className = "lp-msg";
+        return;
+      }
+      loginBtn.disabled = true;
+      loginBtn.textContent = "登录中…";
+      loginMsg.textContent = "";
+      loginMsg.className = "lp-msg";
+      fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: username, password: password })
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (!r.ok || !j.ok) throw new Error(j.error || "用户名或密码错误");
+          return j;
+        });
+      }).then(function () {
+        loginMsg.textContent = "登录成功，正在进入…";
+        loginMsg.className = "lp-msg ok";
+        window.location.href = "/";
+      }).catch(function (err) {
+        loginMsg.textContent = "登录失败：" + (err && err.message ? err.message : "网络错误");
+        loginMsg.className = "lp-msg";
+        loginBtn.disabled = false;
+        loginBtn.textContent = "登 录";
+        if (passInput) { try { passInput.focus(); passInput.select(); } catch (e) {} }
+      });
+    });
+  }
+})();
+</script>
+<script src="/static/presence.js"></script>
+</body>
+</html>

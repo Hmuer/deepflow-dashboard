@@ -1,0 +1,1542 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow · 系统状态巡检</title>
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+<style>
+  body { min-height: 100vh; }
+  .ev { max-width: 1500px; margin: 0 auto; padding: 0 28px 16px; min-height: 100vh; display: flex; flex-direction: column; position: relative; z-index: 1; }
+  .ev-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0 12px; border-bottom: 1px solid var(--line2); flex-wrap: wrap; }
+  .ev-brand { display: flex; align-items: center; gap: 14px; }
+  .ev-brand img { height: 30px; display: block; }
+  .ev-brand .logo-light { display: none; }
+  html[data-theme="light"] .ev-brand .logo-dark { display: none; }
+  html[data-theme="light"] .ev-brand .logo-light { display: block; }
+  .ev-brand .brand-home { display: inline-flex; align-items: center; text-decoration: none; cursor: pointer; }
+  .ev-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ev-ctl select { background: var(--panel); color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 8px; font-family: var(--mono); font-size: 12px; }
+  .ev-range button { background: transparent; color: var(--muted); border: 1px solid var(--line2); height: 30px; padding: 0 9px; font-family: var(--mono); font-size: 11px; cursor: pointer; margin-left: 2px; }
+  .ev-range button.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .ev-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 10px 0 12px; }
+  .ev-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .ev-kpi { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; }
+  .ev-kpi .k { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .ev-kpi .v { margin-top: 4px; font-size: 26px; font-weight: 700; color: var(--text); }
+  .ev-kpi .s { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin-top: 2px; }
+  .ev-card { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px 12px; margin-bottom: 14px; }
+  .ev-card h3 { margin: 0 0 6px; font-size: 14px; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; }
+  .ev-card h3::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
+  .ev-card .desc { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin-bottom: 8px; }
+  .ev-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 11.5px; }
+  .ev-table th { text-align: left; font-weight: 500; color: var(--dim); font-size: 10.5px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+  .ev-table td { padding: 4px 8px; border-bottom: 1px dashed var(--line); color: var(--muted); }
+  .ev-table td.name { color: var(--text); }
+  .ev-table td.num { text-align: right; color: var(--accent); }
+  .ev-table th.num { text-align: right; }
+  .ev-alert-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .ev-alert h4 { margin: 0 0 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); font-weight: 500; }
+  .ev-alert-row { display: flex; gap: 8px; font-family: var(--mono); font-size: 11px; padding: 2px 0; border-bottom: 1px dashed var(--line); color: var(--dim); }
+  .ev-alert-row .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ev-alert-row .h { flex: none; font-size: 10px; color: var(--dim); white-space: nowrap; }
+  .ev-alert-row .v { flex: none; color: var(--dim); }
+  .ev-alert-row.bad .h { color: var(--muted); }
+  .ev-alert-row.bad { color: var(--text); }
+  .ev-alert-row.bad .v { color: var(--red); font-weight: 700; }
+  .ev-empty { font-family: var(--mono); font-size: 11px; color: var(--dim); padding: 8px 0; }
+  .ev-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .ev-toolbar input { background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); height: 28px; padding: 0 8px; font-family: var(--mono); font-size: 11.5px; width: 260px; outline: none; }
+  .ev-toolbar input:focus { border-color: var(--accent); }
+  .ev-count { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .ev-sort { background: transparent; border: 0; color: var(--dim); font-family: var(--mono); font-size: 10.5px; cursor: pointer; padding: 0; }
+  .ev-sort:hover { color: var(--accent); }
+  .ev-sort.on { color: var(--accent); }
+  .ev-pager { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11px; color: var(--dim); margin-top: 6px; }
+  .ev-pager button { background: transparent; color: var(--muted); border: 1px solid var(--line2); height: 24px; padding: 0 8px; font-family: var(--mono); font-size: 10.5px; cursor: pointer; }
+  .ev-pager button:disabled { opacity: .4; cursor: default; }
+  .ev-find { font-family: var(--mono); font-size: 11.5px; padding: 3px 0; }
+  .ev-find.risk { color: var(--red); }
+  .ev-find.warn { color: var(--amber); }
+  .ev-ins-concl { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border: 1px solid var(--line); border-left: 3px solid var(--green); background: var(--panel2); padding: 10px 12px; margin-bottom: 10px; }
+  .ev-ins-concl.bad { border-left-color: var(--red); }
+  .ev-ins-concl.warn { border-left-color: var(--amber); }
+  .ev-ins-concl.manual { border-left-color: var(--accent); }
+  .ev-ins-concl .txt { flex: 1; min-width: 220px; font-family: var(--sans); font-size: 13px; font-weight: 600; line-height: 1.55; color: var(--text); }
+  .ev-ins-concl.bad .txt { color: var(--red); }
+  .ev-ins-concl.warn .txt { color: var(--amber); }
+  .ev-ins-counts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .ev-ins-count { border: 1px solid var(--line); padding: 2px 7px; font-family: var(--mono); font-size: 10px; line-height: 1.5; color: var(--dim); white-space: nowrap; }
+  button.ev-ins-count { background: transparent; cursor: pointer; }
+  button.ev-ins-count:hover { border-color: var(--line2); color: var(--text); }
+  button.ev-ins-count.active { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+  .ev-ins-count.bad { color: var(--red); border-color: var(--red); }
+  .ev-ins-count.warn { color: var(--amber); border-color: var(--amber); }
+  .ev-ins-count.unknown { color: var(--amber); }
+  .ev-ins-count.manual { color: var(--accent); }
+  .ev-ins-count.ok { color: var(--green); }
+  .ev-ins-count.issues, .ev-ins-count.all { color: var(--text); border-color: var(--line2); }
+  .ev-ins-list { display: flex; flex-direction: column; gap: 10px; }
+  .ev-check-group { border: 1px solid var(--line); background: var(--panel2); }
+  .ev-check-group > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 9px 12px; user-select: none; }
+  .ev-check-group > summary::-webkit-details-marker { display: none; }
+  .ev-check-group[open] > summary { border-bottom: 1px solid var(--line); }
+  .ev-check-group > summary::after { content: "▾"; margin-left: 4px; color: var(--dim); font-size: 11px; transition: transform .15s; }
+  .ev-check-group:not([open]) > summary::after { transform: rotate(-90deg); }
+  .ev-group-head { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .ev-group-title { font-family: var(--display); font-size: 14px; letter-spacing: .04em; color: var(--text); }
+  .ev-group-desc { font-family: var(--sans); font-size: 11px; color: var(--dim); }
+  .ev-group-counts { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .ev-group-stat { font-family: var(--mono); font-size: 9.5px; padding: 1px 5px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+  .ev-group-stat.bad { color: var(--red); border-color: var(--red); }
+  .ev-group-stat.warn { color: var(--amber); border-color: var(--amber); }
+  .ev-group-stat.unknown { color: var(--amber); }
+  .ev-group-stat.ok { color: var(--green); }
+  .ev-group-stat.manual { color: var(--accent); }
+  .ev-check-row { display: grid; grid-template-columns: minmax(210px, 280px) minmax(0, 1fr); gap: 14px; padding: 12px 12px 12px 10px; border-bottom: 1px dashed var(--line); border-left: 2px solid transparent; }
+  .ev-check-row:last-child { border-bottom: 0; }
+  .ev-check-row.bad { border-left-color: var(--red); background: linear-gradient(90deg, rgba(255, 100, 112, .055), transparent 38%); }
+  .ev-check-row.warn { border-left-color: var(--amber); background: linear-gradient(90deg, rgba(255, 180, 92, .05), transparent 38%); }
+  .ev-check-row.unknown { border-left-color: var(--amber); }
+  .ev-check-row.manual { border-left-color: var(--accent); }
+  .ev-check-row.na { opacity: .78; }
+  .ev-check-side { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .ev-check-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ev-check-name { font-family: var(--sans); font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--text); word-break: break-word; }
+  .ev-check-sub { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .ev-check-sub .k { font-family: var(--mono); font-size: 9px; letter-spacing: .03em; color: var(--dim); }
+  .ev-check-body { min-width: 0; }
+  .ev-check-detail { font-family: var(--sans); font-size: 12.5px; line-height: 1.65; color: var(--text); white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+  .ev-check-row.ok .ev-check-detail, .ev-check-row.manual .ev-check-detail, .ev-check-row.na .ev-check-detail { color: var(--muted); }
+  .ev-check-detail.clamped { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ev-check-more { margin-top: 4px; border: 0; background: transparent; color: var(--accent); font-family: var(--mono); font-size: 10px; padding: 0; cursor: pointer; }
+  .ev-check-more:hover { text-decoration: underline; }
+  .ev-check-action { margin-top: 9px; padding: 8px 10px; border-left: 2px solid var(--line2); background: var(--soft-fill); font-family: var(--sans); font-size: 11.5px; line-height: 1.6; color: var(--muted); }
+  .ev-check-action .lb { display: block; font-family: var(--mono); font-size: 9px; letter-spacing: .06em; color: var(--dim); margin-bottom: 2px; }
+  .ev-check-row.bad .ev-check-action { border-left-color: var(--red); background: rgba(255, 100, 112, .055); }
+  .ev-check-row.warn .ev-check-action { border-left-color: var(--amber); background: rgba(255, 180, 92, .05); }
+  .ev-ins-empty { border: 1px dashed var(--line2); background: var(--panel2); padding: 26px 16px; text-align: center; }
+  .ev-ins-empty .t { font-family: var(--sans); font-size: 14px; font-weight: 600; color: var(--text); }
+  .ev-ins-empty .d { margin-top: 6px; font-family: var(--sans); font-size: 12px; line-height: 1.6; color: var(--dim); }
+  .ev-ins-empty button { margin-top: 12px; }
+  .ev-ov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .ev-ov-card { min-width: 0; min-height: 108px; display: flex; flex-direction: column; border: 1px solid var(--line); border-left: 3px solid var(--line2); background: var(--panel2); padding: 11px 13px; }
+  .ev-ov-card .k { font-family: var(--mono); font-size: 10px; letter-spacing: .04em; color: var(--dim); }
+  .ev-ov-card .v { margin-top: 6px; font-family: var(--display); font-size: 27px; font-weight: 600; line-height: 1.12; color: var(--text); white-space: nowrap; }
+  .ev-ov-card .v.text { font-size: 21px; line-height: 1.3; }
+  .ev-ov-card .u { margin-left: 3px; font-family: var(--mono); font-size: 10px; font-weight: 400; color: var(--dim); }
+  .ev-ov-card .s { margin-top: 6px; font-family: var(--sans); font-size: 11px; line-height: 1.5; color: var(--muted); }
+  .ev-ov-card.bad { border-left-color: var(--red); }
+  .ev-ov-card.warn, .ev-ov-card.unknown { border-left-color: var(--amber); }
+  .ev-ov-card.ok { border-left-color: var(--green); }
+  .ev-ov-card.good { border-left-color: var(--accent); }
+  .ev-ov-card.manual { border-left-color: var(--line2); }
+  .ev-ov-card.result.manual { border-left-color: var(--accent); }
+  .ev-ov-card.bad .v { color: var(--red); }
+  .ev-ov-card.warn .v, .ev-ov-card.unknown .v { color: var(--amber); }
+  .ev-ov-card.ok .v { color: var(--green); }
+  .ev-ov-card.good .v { color: var(--accent); }
+  .ev-ov-card.manual .v { color: var(--muted); }
+  .ev-ov-card.result.manual .v { color: var(--accent); }
+  .ev-ov-card.schedule.on { border-left-color: var(--green); }
+  .ev-ov-card.schedule.on .v { color: var(--green); }
+  .ev-ov-card.schedule:not(.on) .v { color: var(--muted); }
+  .ev-ov-bar { height: 4px; margin-top: 8px; background: var(--bar-bg); }
+  .ev-ov-bar i { display: block; height: 100%; background: var(--accent); }
+  .ev-ov-bar.ok i { background: var(--green); }
+  .ev-ov-bar.good i { background: var(--accent); }
+  .ev-ov-bar.warn i { background: var(--amber); }
+  .ev-ov-bar.bad i { background: var(--red); }
+  .ev-ov-states { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+  .ev-ov-state { display: inline-flex; align-items: baseline; justify-content: center; flex: 1 1 68px; gap: 4px; padding: 3px 5px; border: 1px solid var(--line); background: var(--soft-fill); font-family: var(--mono); font-size: 10px; line-height: 1.4; color: var(--muted); cursor: pointer; white-space: nowrap; }
+  .ev-ov-state .n { font-family: var(--display); font-size: 17px; font-weight: 600; line-height: 1; color: var(--text); }
+  .ev-ov-state .l { font-family: var(--sans); font-size: 10.5px; }
+  .ev-ov-state.bad { border-color: rgba(255, 100, 112, .38); background: rgba(255, 100, 112, .09); color: var(--red); }
+  .ev-ov-state.bad .n { color: var(--red); }
+  .ev-ov-state.warn, .ev-ov-state.unknown { border-color: rgba(255, 180, 92, .4); background: rgba(255, 180, 92, .1); color: var(--amber); }
+  .ev-ov-state.warn .n, .ev-ov-state.unknown .n { color: var(--amber); }
+  .ev-ov-state.manual { border-color: rgba(124, 196, 255, .38); background: rgba(124, 196, 255, .1); color: var(--accent); }
+  .ev-ov-state.manual .n { color: var(--accent); }
+  .ev-ov-state[disabled] { opacity: .42; cursor: default; }
+  .ev-ov-state:not([disabled]):hover { filter: brightness(1.1); }
+  .ev-detail-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  .ev-detail-hint { font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.5; }
+  .ev-ins-wrap { overflow-x: auto; }
+  .ev-insp-table { width: 100%; min-width: 880px; border-collapse: collapse; font-family: var(--mono); font-size: 11.5px; }
+  .ev-insp-table th { text-align: left; font-weight: 500; color: var(--dim); font-size: 10.5px; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .ev-insp-table td { padding: 6px 8px; border-bottom: 1px dashed var(--line); color: var(--muted); vertical-align: top; line-height: 1.6; }
+  .ev-insp-table td.kind { color: var(--dim); white-space: nowrap; width: 56px; }
+  .ev-insp-table td.name { color: var(--text); white-space: nowrap; width: 200px; }
+  .ev-insp-table td.method { white-space: nowrap; width: 116px; }
+  .ev-insp-table td.status { white-space: nowrap; width: 96px; }
+  .ev-insp-table td.detail { min-width: 320px; color: var(--text); }
+  .ev-insp-table td.action { min-width: 240px; color: var(--dim); }
+  .ev-insp-table td.num, .ev-insp-table th.num { text-align: right; }
+  .ev-st { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; white-space: nowrap; }
+  .ev-st i { display: block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+  .ev-st.ok { color: var(--green); }
+  .ev-st.warn { color: var(--amber); }
+  .ev-st.bad { color: var(--red); font-weight: 700; }
+  .ev-st.manual { color: var(--accent); }
+  .ev-st.unknown { color: var(--amber); }
+  .ev-st.na { color: var(--dim); }
+  .ev-cloud-sum { font-family: var(--mono); font-size: 11px; color: var(--dim); margin-bottom: 8px; }
+  .ev-cloud-err { color: var(--amber); white-space: normal; word-break: break-word; }
+  .ev-lic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px 14px; margin-bottom: 10px; }
+  .ev-lic-item { border: 1px solid var(--line); padding: 8px 10px; min-width: 0; }
+  .ev-lic-item .k { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .ev-lic-item .v { font-family: var(--mono); font-size: 12px; color: var(--text); margin-top: 4px; word-break: break-word; }
+  .ev-lic-caps { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ev-cap { font-family: var(--mono); font-size: 10px; padding: 2px 7px; border: 1px solid var(--line); color: var(--dim); }
+  .ev-cap.ok { color: var(--green); border-color: var(--green); }
+  .ev-cap.bad { color: var(--red); border-color: var(--red); }
+  .ev-cap.manual { color: var(--muted); }
+  .ev-exp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .ev-exp-item { border: 1px solid var(--line); border-left: 3px solid var(--line2); background: var(--panel2); padding: 12px 14px; }
+  .ev-exp-item.ok { border-left-color: var(--green); }
+  .ev-exp-item.warn { border-left-color: var(--amber); }
+  .ev-exp-item.bad { border-left-color: var(--red); }
+  .ev-exp-item.manual { border-left-color: var(--line2); }
+  .ev-exp-item .k { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .ev-exp-big { font-size: 26px; font-weight: 700; margin-top: 4px; color: var(--text); }
+  .ev-exp-big.ok { color: var(--green); }
+  .ev-exp-big.warn { color: var(--amber); }
+  .ev-exp-big.bad { color: var(--red); }
+  .ev-exp-big.manual { color: var(--muted); }
+  .ev-exp-d { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .ev-exp-note { font-family: var(--mono); font-size: 10px; color: var(--dim); margin-top: 2px; }
+  #srvTable, #agTable { overflow-x: auto; }
+  .ev-agent-table { min-width: 1320px; }
+  .ev-agent-table td { vertical-align: top; }
+  .ev-agent-table .sub { font-size: 10px; color: var(--dim); margin-top: 2px; line-height: 1.4; }
+  .ev-badge { display: inline-block; font-family: var(--mono); font-size: 10px; padding: 0 5px; border: 1px solid var(--line2); color: var(--muted); margin: 0 4px 2px 0; }
+  .ev-badge.bad { color: var(--red); border-color: var(--red); }
+  .ev-badge.amber { color: var(--amber); border-color: var(--amber); }
+  .ev-badge.green { color: var(--green); border-color: var(--green); }
+  .ev-bad { color: var(--red); }
+  .ev-warn { color: var(--amber); }
+  .ev-ok { color: var(--green); }
+  .ev-dim { color: var(--dim); }
+  @media (max-width: 1000px) {
+    .ev-check-row { grid-template-columns: 1fr; gap: 6px; }
+    .ev-group-counts { margin-left: 0; }
+    .ev-ins-concl { align-items: flex-start; }
+    .ev-ins-counts { justify-content: flex-start; }
+  }
+  @media (max-width: 760px) {
+    .ev-ins-concl { align-items: flex-start; }
+    .ev-check-row { padding: 10px 10px 10px 8px; }
+    .ev-ov-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ev-ov-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    .ev-kpis { grid-template-columns: repeat(2, 1fr); }
+    .ev-alert-cols { grid-template-columns: 1fr; }
+    .ev-exp-grid { grid-template-columns: 1fr; }
+  }
+  .ev-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .ev-logout-btn { background: transparent; color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 10px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; }
+  .ev-logout-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .ev-logout-btn:disabled { opacity: .4; cursor: default; }
+  .ev-btn-primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 700; }
+  .ev-btn-primary:hover { background: var(--accent-hover); color: var(--on-accent); border-color: var(--accent-hover); }
+  .ev-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+  .ev-card-head h3 { margin: 0; }
+  .ev-card-head .ev-logout-btn { height: 28px; padding: 0 9px; }
+  .ev-card-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ev-ins-search { display: block; }
+  .ev-ins-search input { width: 230px; max-width: 100%; background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); height: 28px; padding: 0 8px; font-family: var(--mono); font-size: 11px; outline: none; }
+  .ev-ins-search input:focus { border-color: var(--accent); }
+  .ev-ins-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin: 0 0 8px; min-height: 14px; line-height: 1.6; }
+  .ev-ins-meta b { color: var(--text); font-weight: 500; }
+  .ev-meta-kv { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+  .ev-meta-kv .k { font-size: 9.5px; color: var(--dim); }
+  .ev-meta-kv .state { color: var(--muted); }
+  .ev-meta-kv .state.on { color: var(--green); }
+  .ev-modal-msg { margin-right: auto; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .ev-method { display: inline-block; font-family: var(--mono); font-size: 10px; padding: 1px 6px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+  .ev-method.ssh { color: var(--accent); border-color: var(--accent); }
+  .ev-method.kubectl { color: var(--violet); border-color: var(--violet); }
+  .ev-method.manual { color: var(--muted); }
+  .ev-card.ev-fold-card { padding: 0; }
+  .ev-fold-card > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 12px 14px; user-select: none; }
+  .ev-fold-card > summary::-webkit-details-marker { display: none; }
+  .ev-fold-card[open] > summary { border-bottom: 1px solid var(--line); }
+  .ev-fold-title { display: flex; align-items: center; gap: 8px; font-family: var(--display); font-size: 14px; letter-spacing: .04em; color: var(--text); }
+  .ev-fold-title::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
+  .ev-fold-meta { margin-left: 4px; font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
+  .ev-fold-card > summary::after { content: "▾"; margin-left: auto; color: var(--dim); font-size: 11px; transition: transform .15s; }
+  .ev-fold-card:not([open]) > summary::after { transform: rotate(-90deg); }
+  .ev-fold-body { padding: 12px 14px; }
+</style>
+<style>
+  .ev-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ev-card-actions .ev-logout-btn { height: 28px; padding: 0 9px; }
+  .ev-server-host { border: 1px solid var(--line); background: var(--panel2); padding: 10px 12px; margin: 0 0 10px; }
+  .ev-server-host summary { cursor: pointer; font-family: var(--mono); font-size: 12px; color: var(--text); }
+  .ev-server-host .ev-server-meta { color: var(--dim); font-family: var(--mono); font-size: 10.5px; margin: 6px 0; }
+  .ev-server-cmd { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 8px; }
+  .ev-server-cmd .cn { font-family: var(--mono); font-size: 11.5px; color: var(--text); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .ev-server-cmd .cc { color: var(--dim); font-family: var(--mono); font-size: 10px; margin: 3px 0; word-break: break-all; }
+  .ev-server-cmd pre { margin: 4px 0 0; padding: 6px 8px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-family: var(--mono); font-size: 10.5px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
+  .ev-server-note { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 0 0 8px; line-height: 1.7; }
+  .ev-history .ev-insp-table { min-width: 1000px; }
+  .ev-history .ev-insp-table td.actions { white-space: nowrap; }
+  .ev-history .ev-insp-table tr.is-selected td { background: var(--accent-soft); }
+  .ev-history .ev-insp-table button { background: transparent; border: 1px solid var(--line2); color: var(--muted); padding: 3px 7px; font-family: var(--mono); font-size: 10px; cursor: pointer; }
+  .ev-history .ev-insp-table a { color: var(--accent); text-decoration: none; font-family: var(--mono); font-size: 10.5px; margin-left: 8px; }
+  .ev-history .ev-insp-table a:hover { text-decoration: underline; }
+  #sshCommands { width: 100%; min-height: 120px; margin-top: 5px; background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); padding: 7px 9px; font-family: var(--mono); font-size: 11px; outline: none; resize: vertical; }
+  #sshCommands:focus { border-color: var(--accent); }
+  .ev-modal-hint { font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.7; margin: 4px 0 10px; }
+  .ev-sched-info { margin: 4px 0 12px; padding: 9px 11px; border: 1px solid var(--line); border-left: 2px solid var(--line2); background: var(--panel2); font-family: var(--mono); font-size: 10.5px; line-height: 1.7; color: var(--muted); }
+  .ev-sched-info.on { border-left-color: var(--green); }
+  .ev-sched-info .next { color: var(--text); font-size: 11.5px; }
+  .ev-sched-info .next .k { color: var(--dim); font-size: 10px; margin-right: 4px; }
+  .ev-sched-info .next b { color: var(--accent); font-weight: 600; }
+  .ev-sched-info .hint { color: var(--dim); margin-top: 2px; }
+  .ev-kube-test { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 8px; }
+  .ev-kube-test .ev-logout-btn { height: 28px; padding: 0 9px; }
+  .ev-kube-msg { flex: 1; min-width: 220px; font-family: var(--mono); font-size: 10.5px; line-height: 1.6; color: var(--dim); white-space: pre-wrap; }
+  .ev-kube-msg.ok { color: var(--green); }
+  .ev-kube-msg.bad { color: var(--red); }
+  #inspectionModal .modal { max-height: calc(100vh - 120px); display: flex; flex-direction: column; }
+  #inspectionModal .ev-modal-env { margin: -2px 0 10px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  #inspectionModal .ev-modal-env b { color: var(--text); font-weight: 500; }
+  #inspectionForm { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+  #inspectionForm .ev-set-scroll { overflow-y: auto; min-height: 0; flex: 1; padding-right: 4px; }
+  #inspectionForm .form-actions { flex: 0 0 auto; padding-top: 8px; margin-top: 8px; border-top: 1px solid var(--line); }
+  .ev-set-tabs { position: sticky; top: 0; z-index: 2; display: flex; align-items: flex-end; gap: 0; border-bottom: 1px solid var(--line2); margin: 2px 0 12px; background: var(--panel); }
+  .ev-set-tab { background: transparent; border: 1px solid transparent; border-bottom: 0; color: var(--dim); padding: 7px 12px; font-family: var(--mono); font-size: 11px; cursor: pointer; }
+  .ev-set-tab:hover { color: var(--accent); }
+  .ev-set-tab.active { color: var(--text); border-color: var(--line2); background: var(--panel2); margin-bottom: -1px; }
+  .ev-set-pane[hidden] { display: none !important; }
+  .ev-st.skipped { color: var(--muted); }
+</style>
+
+</head>
+<body>
+<div class="ev">
+  <div class="ev-head">
+    <div class="ev-brand">
+      <a class="brand-home" href="/" title="返回功能首页" aria-label="返回功能首页">
+        <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+      </a>
+      <div class="brand-head">
+        <nav class="crumb" aria-label="面包屑">
+          <a class="crumb-home" href="/" title="返回功能首页">首页</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+        </nav>
+        <h1 class="feature-title" data-feature-nav>系统状态巡检</h1>
+      </div>
+    </div>
+    <div class="ev-ctl">
+      <select id="envSel" title="切换环境"></select>
+      <div class="time-picker" id="timePicker">
+        <button type="button" class="tp-trigger" id="timeTrigger" aria-haspopup="dialog" aria-expanded="false">
+          <span class="tp-ico">◷</span><span id="timeLabel">最近 7 天</span><span class="tp-caret">▾</span>
+        </button>
+        <div class="tp-pop" id="timePop" hidden>
+          <div class="tp-form">
+            <label class="tp-field"><span class="tp-lb">开始时间</span>
+              <input type="datetime-local" id="startInput" aria-label="开始时间">
+              <span class="tp-fmt">YYYY-MM-DD HH:mm:ss</span></label>
+            <label class="tp-field"><span class="tp-lb">结束时间</span>
+              <input type="datetime-local" id="endInput" aria-label="结束时间">
+              <span class="tp-fmt">YYYY-MM-DD HH:mm:ss</span></label>
+            <button type="button" id="applyRange" class="tp-apply">应用时间</button>
+          </div>
+          <div class="tp-quick">
+            <div class="tp-h">快捷方式</div>
+            <div class="tp-list" id="rangeBtns">
+              <button type="button" data-min="5">5m</button>
+              <button type="button" data-min="15">15m</button>
+              <button type="button" data-min="30">30m</button>
+              <button type="button" data-min="60">1h</button>
+              <button type="button" data-min="180">3h</button>
+              <button type="button" data-min="360">6h</button>
+              <button type="button" data-min="720">12h</button>
+              <button type="button" data-min="1440">1d</button>
+              <button type="button" data-min="10080" class="active">7d</button>
+              <button type="button" data-min="43200">30d</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <button type="button" id="scheduleCfgBtn" class="ev-logout-btn" title="定时巡检设置（全局，对所有环境生效）">定时巡检</button>
+      <button type="button" id="inspectionCfgBtn" class="ev-logout-btn" title="巡检设置（服务器命令 / DeepFlow 集群 kubeconfig）">巡检设置</button>
+      <button type="button" id="readmeBtn" class="ev-logout-btn" title="帮助手册">帮助手册</button>
+      <button type="button" data-logout class="ev-logout-btn" title="退出登录">退出</button>
+    </div>
+  </div>
+
+  <div class="ev-sub" id="evSub">正在加载巡检记录…</div>
+
+  <div class="ev-card" id="insOverviewCard">
+    <div class="ev-card-head">
+      <h3>巡检总览</h3>
+      <div class="ev-card-tools">
+        <button type="button" id="insDetailsBtn" class="ev-logout-btn" title="展开 / 收起巡检明细">查看明细</button>
+        <button type="button" id="insExportBtn" class="ev-logout-btn" title="导出当前巡检记录为 HTML 报告">导出报告</button>
+        <button type="button" id="insRunBtn" class="ev-logout-btn ev-btn-primary" title="按当前环境和当前时间范围立即巡检">立即巡检</button>
+      </div>
+    </div>
+    <div class="desc">巡检结果、健康度、巡检项目和巡检次数一览；点击「查看明细」展开 23 项检查、筛选与处理建议。</div>
+    <div class="ev-ov-grid" id="insOverview"></div>
+    <div class="ev-ins-meta" id="insMeta">正在加载巡检记录…</div>
+  </div>
+
+  <details class="ev-card ev-fold-card" id="evInspectionCard">
+    <summary>
+      <span class="ev-fold-title">巡检明细</span>
+      <span class="ev-fold-meta" id="insDetailsSummary">加载中…</span>
+    </summary>
+    <div class="ev-fold-body">
+      <div class="ev-detail-bar">
+        <label class="ev-ins-search"><input id="insSearch" type="search" placeholder="搜索检查项 / 结果 / 建议" aria-label="搜索巡检项"></label>
+        <span class="ev-detail-hint">默认只显示需处理项，可按状态筛选、按分组折叠</span>
+      </div>
+      <div class="ev-ins-concl" id="insConclusion"></div>
+      <div class="ev-ins-list" id="insTable"></div>
+    </div>
+  </details>
+
+  <details class="ev-card ev-fold-card" id="insServerCard">
+    <summary>
+      <span class="ev-fold-title">服务器命令巡检</span>
+      <span class="ev-fold-meta" id="insServerSummary">加载中…</span>
+    </summary>
+    <div class="ev-fold-body">
+      <div class="desc">通过免密 SSH 登录 DeepFlow 上报的 server 主机执行巡检命令；需提前在运行 Dashboard 的机器上配置当前运行用户的免密 SSH（BatchMode，不保存密码 / 私钥），未配置或连接失败会跳过，不影响 Web API 巡检。</div>
+      <div id="insServer"></div>
+    </div>
+  </details>
+
+  <details class="ev-card ev-fold-card" id="insHistoryCard">
+    <summary>
+      <span class="ev-fold-title">巡检历史</span>
+      <span class="ev-fold-meta" id="insHistorySummary">加载中…</span>
+    </summary>
+    <div class="ev-fold-body">
+      <div class="desc">每次手动 / 定时巡检都会保存记录；可选择历史记录查看，或导出 HTML 报告。</div>
+      <div class="ev-ins-wrap ev-history" id="insHistory"></div>
+    </div>
+  </details>
+
+  <div class="ev-foot" id="evFoot">
+    <span id="evFootText">DeepFlow 工作台 · 系统状态巡检</span>
+    <span class="js-app-version"></span>
+  </div>
+</div>
+
+<div class="modal-mask" id="scheduleModal" hidden>
+  <div class="modal" style="width:620px">
+    <div class="modal-head">
+      <h2>定时巡检</h2>
+      <button type="button" class="x" id="scheduleModalClose" aria-label="关闭">×</button>
+    </div>
+    <p class="modal-tip">定时巡检是全局配置，对所有已配置环境生效；支持按间隔执行或每周指定日期执行。服务器命令巡检与 DeepFlow 集群 kubeconfig 配置在顶部「巡检设置」中单独设置，不在此处维护。</p>
+    <form id="scheduleForm" autocomplete="off">
+      <div class="row2">
+        <label style="display:flex;align-items:center;gap:8px"><input id="insEnabled" type="checkbox" style="width:auto"> 启用定时巡检</label>
+        <label>巡检数据窗口
+          <select id="insWindow">
+            <option value="5">5 分钟</option>
+            <option value="15">15 分钟</option>
+            <option value="30">30 分钟</option>
+            <option value="60">1 小时</option>
+            <option value="180">3 小时</option>
+            <option value="360">6 小时</option>
+            <option value="720">12 小时</option>
+            <option value="1440">1 天</option>
+            <option value="10080">7 天</option>
+            <option value="20160">14 天</option>
+            <option value="43200">30 天</option>
+          </select>
+        </label>
+      </div>
+      <div class="row2">
+        <label>执行模式
+          <select id="insScheduleMode">
+            <option value="interval">按间隔执行</option>
+            <option value="weekly">每周指定日期</option>
+          </select>
+        </label>
+        <label id="insIntervalField">执行间隔
+          <select id="insInterval">
+            <option value="5">5 分钟</option>
+            <option value="15">15 分钟</option>
+            <option value="30">30 分钟</option>
+            <option value="60">1 小时</option>
+            <option value="180">3 小时</option>
+            <option value="360">6 小时</option>
+            <option value="720">12 小时</option>
+            <option value="1440">1 天</option>
+            <option value="10080">7 天</option>
+            <option value="20160">14 天</option>
+            <option value="43200">30 天（最长 1 月）</option>
+          </select>
+        </label>
+      </div>
+      <div class="row2" id="insWeeklyFields" hidden>
+        <label>每周
+          <select id="insWeekday">
+            <option value="0">周一</option>
+            <option value="1">周二</option>
+            <option value="2">周三</option>
+            <option value="3">周四</option>
+            <option value="4">周五</option>
+            <option value="5">周六</option>
+            <option value="6">周日</option>
+          </select>
+        </label>
+        <label>执行时间<input id="insTime" type="time"></label>
+      </div>
+      <div class="ev-sched-info" id="insScheduleInfo">
+        <div class="next"><span class="k" id="insNextRunLabel">下次执行</span> <b id="insNextRun">—</b></div>
+        <div class="hint" id="insScheduleHint"></div>
+      </div>
+      <div class="form-actions">
+        <span id="insScheduleMsg" class="ev-modal-msg"></span>
+        <button type="button" id="scheduleCancel" class="ghost">取消</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-mask" id="inspectionModal" hidden>
+  <div class="modal" style="width:760px">
+    <div class="modal-head">
+      <h2>巡检设置</h2>
+      <button type="button" class="x" id="inspectionModalClose" aria-label="关闭">×</button>
+    </div>
+    <p class="modal-tip">服务器命令巡检与 DeepFlow 集群 kubeconfig 均按当前环境保存；巡检命令为全局配置。定时巡检请在顶部「定时巡检」单独设置。服务器登录建议提前配置免密 SSH（不保存密码 / 私钥）。</p>
+    <p class="ev-modal-env">当前环境：<b id="insEnvLabel">-</b></p>
+    <form id="inspectionForm" autocomplete="off">
+      <div class="ev-set-scroll">
+      <div class="ev-set-tabs" role="tablist" aria-label="巡检设置分类">
+        <button type="button" class="ev-set-tab active" id="setTabServer" data-set-tab="server" role="tab" aria-selected="true" aria-controls="setServerPane">服务器命令巡检</button>
+        <button type="button" class="ev-set-tab" id="setTabKube" data-set-tab="kube" role="tab" aria-selected="false" aria-controls="setKubePane">DeepFlow 集群 kubeconfig</button>
+      </div>
+      <div class="ev-set-pane" id="setServerPane" role="tabpanel" aria-labelledby="setTabServer">
+      <h3>服务器命令巡检</h3>
+      <div class="row2">
+        <label style="display:flex;align-items:center;gap:8px"><input id="sshEnabled" type="checkbox" style="width:auto"> 启用服务器命令巡检</label>
+        <label>SSH 用户<input id="sshUser" placeholder="root"></label>
+        <label style="width:120px">端口<input id="sshPort" type="number" min="1" max="65535" placeholder="22"></label>
+      </div>
+      <div class="row1">
+        <label>额外主机（可选，逗号或换行分隔；默认使用 DeepFlow 上报的 server 主机）<input id="sshHosts" placeholder="10.0.0.1,10.0.0.2"></label>
+      </div>
+      <p class="ev-modal-hint">免密 SSH 要求：在运行 Dashboard 的机器上，用当前运行用户执行 <code>ssh root@目标IP true</code> 能直接成功（BatchMode，不需要输入密码）。未配置免密时页面会显示跳过原因；不保存密码 / 私钥。默认巡检目标为 controller / data node 的 server 主机。</p>
+      <h3>巡检命令（所有环境）</h3>
+      <div class="row1">
+        <label>每行一条，格式：<code>名称 | 命令</code>；命令退出码 0 视为通过，非 0 视为失败。默认命令覆盖时间同步 / 根分区 / 系统负载 / DeepFlow 服务 / 内核版本；MySQL 备份等按现场命令补充。
+          <textarea id="sshCommands" spellcheck="false"></textarea>
+        </label>
+      </div>
+      </div>
+      <div class="ev-set-pane" id="setKubePane" role="tabpanel" aria-labelledby="setTabKube" hidden>
+      <h3>DeepFlow 集群 kubeconfig</h3>
+      <div class="row2">
+        <label style="display:flex;align-items:center;gap:8px"><input id="insKubeEnabled" type="checkbox" style="width:auto"> 启用 DeepFlow 集群 kubectl 巡检</label>
+        <label>执行节点（IP / 主机名，复用当前环境 SSH 用户 / 端口）<input id="insKubeHost" placeholder="例如 10.1.21.70"></label>
+      </div>
+      <div class="row2">
+        <label>kubectl 路径<input id="insKubectlPath" placeholder="kubectl 或 /usr/local/bin/kubectl"></label>
+        <label>kubeconfig 路径（执行节点上的绝对路径）<input id="insKubeconfigPath" placeholder="/root/.kube/config"></label>
+      </div>
+      <div class="row1">
+        <label>Context（可选；kubeconfig 有多个 context 时填写）<input id="insKubeContext" placeholder="留空使用当前 context"></label>
+      </div>
+      <div class="ev-kube-test">
+        <button type="button" id="insKubeTestBtn" class="ev-logout-btn">测试 kubeconfig</button>
+        <span id="insKubeMsg" class="ev-kube-msg"></span>
+      </div>
+      <p class="ev-modal-hint">启用后，巡检清单的「K8S集群状态」「所有POD状态」通过 SSH 登录执行节点，使用 kubectl --kubeconfig 查询 DeepFlow Server 所在集群；不再使用 Web API 返回的全部容器集群。其他检查仍通过 DeepFlow Web API 巡检。kubeconfig 巡检复用当前环境 SSH 用户 / 端口，需要提前配置执行节点的免密 SSH；未启用时这两项保持 Web API 巡检。</p>
+      </div>
+      </div>
+      <div class="form-actions">
+        <span id="insCfgMsg" class="ev-modal-msg"></span>
+        <button type="button" id="inspectionCancel" class="ghost">取消</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="nav-toast" id="envToast" hidden role="status" aria-live="polite">
+  <div class="nt-card">
+    <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
+    <div class="nt-texts">
+      <div class="nt-title" id="envToastText">正在加载巡检记录…</div>
+      <div class="nt-sub">正在读取巡检快照 / 执行巡检任务，请稍候…</div>
+    </div>
+    <div class="nt-bar"><i></i></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const state = { envId: "", envs: [], minutes: 10080, custom: null,
+    insConfig: {}, ssh: {}, kube: {}, latestRun: null, history: [], selectedId: "", insToken: 0,
+    insRun: null, insRunId: "", insFilter: "", insQuery: "", groupOpen: {},
+    insServerOpen: null, historyTotal: 0 };
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+  const fmt = (n, d) => (n == null ? "--" : (d == null ? Number(n).toLocaleString("en-US") : Number(n).toFixed(d)));
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const toLocalInput = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+  const fromLocalInput = (v) => { const t = new Date(v).getTime(); return Number.isNaN(t) ? null : t; };
+  const fmtDateTime = (ms) => {
+    if (!ms) return "--";
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  };
+  const fmtDateTimeMinute = (ms) => {
+    if (!ms) return "--";
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  };
+  function compactRangeTxt(m) {
+    if (m >= 1440 && m % 1440 === 0) return (m / 1440) + " 天";
+    if (m >= 60 && m % 60 === 0) return (m / 60) + " 小时";
+    return m + " 分钟";
+  }
+  function syncTimeInputs() {
+    const now = Date.now();
+    if (state.custom) { $("startInput").value = toLocalInput(state.custom.start); $("endInput").value = toLocalInput(state.custom.end); }
+    else { $("endInput").value = toLocalInput(now); $("startInput").value = toLocalInput(now - state.minutes * 60000); }
+    syncTimeLabel();
+  }
+  function syncTimeLabel() {
+    if (state.custom) {
+      const a = new Date(state.custom.start), b = new Date(state.custom.end);
+      $("timeLabel").textContent = "自定义 " + pad2(a.getMonth() + 1) + "-" + pad2(a.getDate()) + " " + pad2(a.getHours()) + ":" + pad2(a.getMinutes()) + " → " + pad2(b.getHours()) + ":" + pad2(b.getMinutes());
+    } else $("timeLabel").textContent = "最近 " + compactRangeTxt(state.minutes);
+  }
+  function closeTimePop() { const pop = $("timePop"); if (!pop) return; pop.hidden = true; $("timeTrigger").setAttribute("aria-expanded", "false"); }
+  function closeInspectionModal() { $("inspectionModal").hidden = true; }
+  function closeScheduleModal() { $("scheduleModal").hidden = true; }
+  function setSelectValue(id, value) {
+    const sel = $(id); if (!sel) return;
+    const v = String(value == null ? "" : value);
+    if (!Array.from(sel.options).some((o) => o.value === v)) {
+      const opt = document.createElement("option"); opt.value = v; opt.textContent = v + " 分钟"; sel.appendChild(opt);
+    }
+    sel.value = v;
+  }
+  const INS_LABEL = { ok: "正常", warn: "提醒", bad: "异常", manual: "需人工确认", unknown: "无法检查", na: "不适用" };
+  const INS_METHOD_LABEL = { api: "Web API", ssh: "SSH", kubectl: "kubectl", manual: "人工确认", local: "本地配置", "api+local": "Web API + 本地" };
+  const INS_METHOD_TITLE = {
+    api: "检查方式：通过 DeepFlow HTTP API 查询",
+    ssh: "检查方式：通过服务器命令巡检（免密 SSH）",
+    kubectl: "检查方式：通过 SSH 登录执行节点，使用 kubectl 和 kubeconfig 查询 DeepFlow 集群",
+    manual: "检查方式：平台不自动采集，需人工确认",
+    local: "检查方式：来自本地环境配置",
+    "api+local": "旧版本记录：授权信息通过 Web API 查询，维保到期日来自本地环境配置",
+  };
+  const INS_KIND_LABEL = { "系统": "系统", web: "Web", "监控": "监控" };
+  const INS_KIND_DESC = {
+    "系统": "主机、Kubernetes 与基础环境",
+    web: "平台组件、云平台与授权",
+    "监控": "采集器健康与告警指标",
+  };
+  const INS_RANK = { bad: 0, warn: 1, unknown: 2, manual: 3, ok: 4, na: 5 };
+  const INS_FILTER_STATES = ["bad", "warn", "manual", "unknown", "ok", "na"];
+  const INS_FILTER_LABEL = { bad: "异常", warn: "提醒", manual: "需确认", unknown: "无法检查", ok: "正常", na: "不适用" };
+  const INS_ISSUE_STATES = ["bad", "warn", "unknown", "manual"];
+  const INS_OV_RESULT = { bad: "异常", warn: "提醒", manual: "需确认", unknown: "无法检查", ok: "正常", na: "不适用" };
+  const INS_HEALTH_TIP = "健康度 =（正常×1 + 提醒×0.5 + 无法检查/需人工确认×0.25）÷（总项−不适用）×100；不适用不计入。≥85 优秀，≥70 良好，≥50 需关注，其余风险。";
+  const INS_WEEKDAY_LABEL = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+  function insCounts(run) {
+    const raw = ((run || {}).summary || {}).counts || {};
+    const c = {};
+    INS_FILTER_STATES.forEach((k) => { c[k] = Number(raw[k] || 0); });
+    return c;
+  }
+  function insIssueCount(c) {
+    return INS_ISSUE_STATES.reduce((n, k) => n + (c[k] || 0), 0);
+  }
+  function insHealth(c) {
+    const denom = (c.ok || 0) + (c.warn || 0) + (c.bad || 0) + (c.manual || 0) + (c.unknown || 0);
+    if (!denom) return { score: null, grade: "—", cls: "manual" };
+    const weighted = (c.ok || 0) + (c.warn || 0) * 0.5
+      + ((c.manual || 0) + (c.unknown || 0)) * 0.25;
+    const score = Math.round(weighted / denom * 100);
+    let grade = "风险";
+    let cls = "bad";
+    if (score >= 85) { grade = "优秀"; cls = "ok"; }
+    else if (score >= 70) { grade = "良好"; cls = "good"; }
+    else if (score >= 50) { grade = "需关注"; cls = "warn"; }
+    return { score, grade, cls };
+  }
+  function insFilterCount(c, filter) {
+    if (filter === "all") return INS_FILTER_STATES.reduce((n, k) => n + (c[k] || 0), 0);
+    if (filter === "issues") return insIssueCount(c);
+    return c[filter] || 0;
+  }
+  function insMatchesFilter(x, filter) {
+    const st = x.state || "unknown";
+    if (filter === "all") return true;
+    if (filter === "issues") return INS_ISSUE_STATES.includes(st);
+    return st === filter;
+  }
+  function insMatchesQuery(x, q) {
+    if (!q) return true;
+    const method = x.method || "api";
+    return [x.kind || "", x.name || "", x.detail || "", x.action || "",
+      x.state || "", INS_LABEL[x.state] || "", INS_METHOD_LABEL[method] || method]
+      .join("\n").toLowerCase().includes(q);
+  }
+  function insFilterChip(filter, label, count, active) {
+    return `<button type="button" class="ev-ins-count ${esc(filter)}${active ? " active" : ""}" data-ins-filter="${esc(filter)}" aria-pressed="${active ? "true" : "false"}">${esc(label)} ${fmt(count)}</button>`;
+  }
+  function renderCheckRow(x) {
+    const st = x.state || "unknown";
+    const method = x.method || "api";
+    const detail = String(x.detail || "—");
+    const action = String(x.action || "");
+    const lines = detail.split(/\r?\n/).length;
+    const clamp = ["ok", "na"].includes(st)
+      ? (detail.length > 120 || lines > 2)
+      : (detail.length > 600 || lines > 6);
+    const detailHtml = `<div class="ev-check-detail${clamp ? " clamped" : ""}">${esc(detail)}</div>`
+      + (clamp ? '<button type="button" class="ev-check-more" data-more>展开全部</button>' : "");
+    const actionHtml = action
+      ? `<div class="ev-check-action"><span class="lb">处理建议</span>${esc(action)}</div>` : "";
+    return `<article class="ev-check-row ${esc(st)}">
+      <div class="ev-check-side">
+        <div class="ev-check-title">
+          <span class="ev-st ${esc(st)}"><i></i>${esc(INS_LABEL[st] || st)}</span>
+          <span class="ev-check-name">${esc(x.name || "")}</span>
+        </div>
+        <div class="ev-check-sub">
+          <span class="k">检查方式</span>
+          <span class="ev-method ${esc(method)}" title="${esc(INS_METHOD_TITLE[method] || "")}">${esc(INS_METHOD_LABEL[method] || method)}</span>
+        </div>
+      </div>
+      <div class="ev-check-body">${detailHtml}${actionHtml}</div>
+    </article>`;
+  }
+  function renderInspectionList() {
+    const tbl = $("insTable"), run = state.insRun;
+    if (!run || !Array.isArray(run.checks)) return;
+    const c = insCounts(run);
+    const filter = state.insFilter || "all";
+    const q = String(state.insQuery || "").trim().toLowerCase();
+    const visible = (x) => insMatchesFilter(x, filter) && insMatchesQuery(x, q);
+    const hasAny = run.checks.some(visible);
+    if (!hasAny) {
+      let title = "没有符合条件的检查项";
+      let desc = "当前筛选下没有检查项，可以切换到全部检查项。";
+      if (q) {
+        title = "没有匹配的检查项";
+        desc = "当前筛选与搜索条件下没有结果，可以清除搜索或切换到全部检查项。";
+      } else if (filter === "issues") {
+        title = "没有需要处理的检查项";
+        desc = "当前记录中没有异常、提醒或需人工确认的检查项。";
+      }
+      tbl.innerHTML = `<div class="ev-ins-empty">
+        <div class="t">${esc(title)}</div>
+        <div class="d">${esc(desc)}</div>
+        <button type="button" class="ev-logout-btn" data-ins-reset>查看全部 ${fmt(insFilterCount(c, "all"))} 项</button>
+      </div>`;
+      return;
+    }
+    const groups = [];
+    const byKind = {};
+    run.checks.forEach((x) => {
+      const kind = x.kind || "其他";
+      if (!byKind[kind]) { byKind[kind] = []; groups.push(kind); }
+      byKind[kind].push(x);
+    });
+    const parts = groups.map((kind) => {
+      const rows = byKind[kind].filter(visible)
+        .sort((a, b) => (INS_RANK[a.state] ?? 9) - (INS_RANK[b.state] ?? 9));
+      if (!rows.length) return "";
+      const gc = {};
+      byKind[kind].forEach((x) => { gc[x.state || "unknown"] = (gc[x.state || "unknown"] || 0) + 1; });
+      const stats = INS_FILTER_STATES.filter((k) => gc[k])
+        .map((k) => `<span class="ev-group-stat ${esc(k)}">${esc(INS_FILTER_LABEL[k])} ${gc[k]}</span>`).join("");
+      const open = state.groupOpen[kind] !== false;
+      return `<details class="ev-check-group" data-kind="${esc(kind)}"${open ? " open" : ""}>
+        <summary>
+          <span class="ev-group-head">
+            <span class="ev-group-title">${esc(INS_KIND_LABEL[kind] || kind)}</span>
+            ${INS_KIND_DESC[kind] ? `<span class="ev-group-desc">${esc(INS_KIND_DESC[kind])}</span>` : ""}
+          </span>
+          <span class="ev-group-counts">${stats}</span>
+        </summary>
+        ${rows.map(renderCheckRow).join("")}
+      </details>`;
+    }).join("");
+    tbl.innerHTML = parts || '';
+  }
+  function renderInspection(run) {
+    const box = $("insConclusion"), tbl = $("insTable");
+    if (!run || !Array.isArray(run.checks)) {
+      state.insRun = null;
+      state.insRunId = "";
+      state.insFilter = "all";
+      state.insQuery = "";
+      state.groupOpen = {};
+      const se = $("insSearch"); if (se) se.value = "";
+      box.className = "ev-ins-concl manual";
+      box.innerHTML = '<span class="txt">尚未巡检</span>';
+      tbl.innerHTML = `<div class="ev-ins-empty">
+        <div class="t">还没有巡检记录</div>
+        <div class="d">点击右上角「立即巡检」按当前环境和时间范围生成一次巡检；也可以配置定时巡检。</div>
+      </div>`;
+      return;
+    }
+    if (!run.checks.length) {
+      state.insRun = run;
+      state.insRunId = run.id || "";
+      state.insFilter = "all";
+      state.insQuery = "";
+      state.groupOpen = {};
+      const se = $("insSearch"); if (se) se.value = "";
+      const concl = (run.summary || {}).conclusion || {};
+      box.className = "ev-ins-concl " + (concl.level || "manual");
+      box.innerHTML = `<span class="txt">${esc(concl.text || "本次记录没有检查项")}</span>`;
+      tbl.innerHTML = `<div class="ev-ins-empty">
+        <div class="t">本次记录没有检查项</div>
+        <div class="d">请重新执行一次巡检，或查看其他历史记录。</div>
+      </div>`;
+      return;
+    }
+    state.insRun = run;
+    const c = insCounts(run);
+    const concl = (run.summary || {}).conclusion || {};
+    if (state.insRunId !== (run.id || "")) {
+      state.insRunId = run.id || "";
+      state.insFilter = insIssueCount(c) ? "issues" : "all";
+      state.insQuery = "";
+      state.groupOpen = {};
+      const se = $("insSearch"); if (se) se.value = "";
+    }
+    const issueTotal = insIssueCount(c);
+    const chips = [];
+    chips.push(insFilterChip("all", "全部", insFilterCount(c, "all"), state.insFilter === "all"));
+    if (issueTotal) chips.push(insFilterChip("issues", "需处理", issueTotal, state.insFilter === "issues"));
+    INS_FILTER_STATES.forEach((k) => {
+      if (c[k]) chips.push(insFilterChip(k, INS_FILTER_LABEL[k], c[k], state.insFilter === k));
+    });
+    box.className = "ev-ins-concl " + (concl.level || "ok");
+    box.innerHTML = `<span class="txt">${esc(concl.text || "")}</span><span class="ev-ins-counts">${chips.join("")}</span>`;
+    renderInspectionList();
+  }
+  function renderInspectionMeta(run) {
+    const el = $("insMeta"); if (!el) return;
+    const parts = [];
+    if (run && run.generated_at) {
+      const at = fmtDateTime(run.generated_at);
+      const trigger = run.trigger === "schedule" ? "定时" : "手动";
+      const win = run.minutes ? compactRangeTxt(run.minutes) : "—";
+      parts.push(`<span class="ev-meta-kv"><span class="k">当前查看</span><b>${esc(at)}</b></span>`);
+      parts.push(`<span class="ev-meta-kv"><span class="k">触发</span>${esc(trigger)}</span>`);
+      parts.push(`<span class="ev-meta-kv"><span class="k">数据窗口</span>${esc(win)}</span>`);
+    } else {
+      parts.push('<span class="ev-meta-kv"><span class="k">当前查看</span>尚未巡检</span>');
+    }
+    el.innerHTML = parts.join("");
+  }
+  function syncDetailsBtn() {
+    const card = $("evInspectionCard"), btn = $("insDetailsBtn");
+    if (!card || !btn) return;
+    btn.textContent = card.open ? "收起明细" : "查看明细";
+    btn.setAttribute("aria-expanded", card.open ? "true" : "false");
+  }
+  function openInspectionDetails(scroll) {
+    const card = $("evInspectionCard"), btn = $("insDetailsBtn");
+    if (!card || (btn && btn.disabled)) return;
+    card.open = true;
+    syncDetailsBtn();
+    if (scroll) requestAnimationFrame(() => card.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+  function renderOverview(run) {
+    const grid = $("insOverview"), sum = $("insDetailsSummary"), btn = $("insDetailsBtn");
+    const card = $("evInspectionCard");
+    if (!grid) return;
+    const c = run ? insCounts(run) : { ok: 0, warn: 0, bad: 0, manual: 0, unknown: 0, na: 0 };
+    const total = run ? insFilterCount(c, "all") : 0;
+    const issueTotal = insIssueCount(c);
+    const concl = run ? ((run.summary || {}).conclusion || {}) : {};
+    const level = run ? (concl.level || "manual") : "manual";
+    const resultLabel = run ? (INS_OV_RESULT[level] || "未知") : "尚未巡检";
+    const resultStates = [
+      ["bad", "异常", c.bad],
+      ["warn", "提醒", c.warn],
+      ["manual", "需确认", c.manual],
+    ];
+    if (run && c.unknown) resultStates.push(["unknown", "无法检查", c.unknown]);
+    const resultBody = run
+      ? `<div class="ev-ov-states">${resultStates.map(([k, label, n]) => {
+          const off = !n;
+          return `<button type="button" class="ev-ov-state ${k}${off ? " zero" : ""}" data-ov-filter="${k}"${off ? " disabled" : ""} title="${esc(off ? label + " 0 项" : "查看" + label + "项")}" aria-label="${esc(label + " " + n + " 项")}"><span class="n">${n}</span><span class="l">${esc(label)}</span></button>`;
+        }).join("")}</div>`
+      : '<div class="s">点击右上角「立即巡检」</div>';
+    const health = insHealth(c);
+    const healthSub = health.score == null ? "没有可评估项" : health.grade;
+    const healthBar = health.score == null ? 0 : health.score;
+    const itemSub = run
+      ? `正常 ${c.ok} · 异常 ${c.bad} · 提醒 ${c.warn} · 需确认 ${c.manual}`
+      : "尚未巡检";
+    const runsValue = Number(state.historyTotal || 0);
+    const latestMs = (run && run.generated_at)
+      || (state.history && state.history[0] && state.history[0].generated_at) || 0;
+    const runsSub = latestMs ? `最近 ${fmtDateTime(latestMs)}` : "暂无记录";
+    let scheduleValue = "—", scheduleSub = "", scheduleCls = "schedule", scheduleTitle = "";
+    if (state.insConfig) {
+      const sc = state.insConfig;
+      const winTxt = compactRangeTxt(sc.window_minutes || 60);
+      if (sc.enabled) {
+        scheduleCls += " on";
+        const nextMs = Number(sc.next_run_at || 0) * 1000;
+        if ((sc.schedule_mode || "interval") === "weekly") {
+          const wd = INS_WEEKDAY_LABEL[Number(sc.weekday || 0)] || "周一";
+          const tm = sc.time || "09:00";
+          scheduleValue = `每周${wd.slice(1)} ${tm}`;
+          scheduleTitle = `每${wd} ${tm}（服务器本地时区）· 数据窗口 ${winTxt}`;
+        } else {
+          scheduleValue = `每 ${compactRangeTxt(sc.interval_minutes || 60)}`;
+          const anchorMs = Number(sc.interval_anchor || 0) * 1000;
+          scheduleTitle = `每 ${compactRangeTxt(sc.interval_minutes || 60)}执行一次 · 数据窗口 ${winTxt}`
+            + (anchorMs ? ` · 起算 ${fmtDateTimeMinute(anchorMs)}` : "");
+        }
+        scheduleSub = nextMs ? `下次 ${fmtDateTimeMinute(nextMs)}` : "下次时间待计算";
+      } else {
+        scheduleValue = "未启用";
+        scheduleSub = "可在顶部「定时巡检」中配置";
+      }
+    }
+    grid.innerHTML = [
+      `<div class="ev-ov-card result ${esc(level)}">
+        <div class="k">巡检结果</div>
+        <div class="v text">${esc(resultLabel)}</div>
+        ${resultBody}
+      </div>`,
+      `<div class="ev-ov-card health ${esc(health.cls)}" title="${esc(INS_HEALTH_TIP)}">
+        <div class="k">健康度</div>
+        <div class="v">${health.score == null ? "—" : health.score + '<span class="u">分</span>'}</div>
+        <div class="s">${esc(healthSub)}</div>
+        <div class="ev-ov-bar ${esc(health.cls)}"><i style="width:${healthBar}%"></i></div>
+      </div>`,
+      `<div class="ev-ov-card items">
+        <div class="k">巡检项目</div>
+        <div class="v">${run ? total + '<span class="u">项</span>' : "—"}</div>
+        <div class="s">${esc(itemSub)}</div>
+      </div>`,
+      `<div class="ev-ov-card runs">
+        <div class="k">巡检次数</div>
+        <div class="v">${runsValue}<span class="u">次</span></div>
+        <div class="s">${esc(runsSub)}</div>
+      </div>`,
+      `<div class="ev-ov-card ${esc(scheduleCls)}" title="${esc(scheduleTitle)}">
+        <div class="k">定时巡检</div>
+        <div class="v text">${esc(scheduleValue)}</div>
+        <div class="s">${esc(scheduleSub)}</div>
+      </div>`,
+    ].join("");
+    if (sum) {
+      if (run) {
+        const bits = [`共 ${total} 项`];
+        if (issueTotal) bits.push(`需处理 ${issueTotal}`);
+        sum.textContent = bits.join(" · ");
+      } else {
+        sum.textContent = "暂无记录";
+      }
+    }
+    if (btn) btn.disabled = !run;
+    if (card && !run) card.open = false;
+    syncDetailsBtn();
+  }
+  function serverStateTxt(s) {
+    if (!s) return "—";
+    if (!s.enabled) return "未启用";
+    if (!s.attempted) return "已跳过";
+    const p = [];
+    if (s.ok_hosts) p.push(`${s.ok_hosts} 台通过`);
+    if (s.failed_hosts) p.push(`${s.failed_hosts} 台命令失败`);
+    if (s.skipped_hosts) p.push(`${s.skipped_hosts} 台 SSH 跳过`);
+    return p.join(" · ") || "未执行";
+  }
+  function renderServer(run) {
+    const el = $("insServer"), card = $("insServerCard"), sum = $("insServerSummary");
+    if (!run) {
+      if (sum) sum.textContent = "暂无记录";
+      el.innerHTML = '<div class="ev-empty">尚无巡检记录；执行一次巡检后这里会显示服务器命令结果。</div>';
+      return;
+    }
+    const server = run.server;
+    const ssh = state.ssh || {};
+    if (!server) {
+      if (sum) sum.textContent = "本次记录未包含";
+      el.innerHTML = '<div class="ev-empty">本次记录未包含服务器命令巡检。</div>';
+      return;
+    }
+    if (sum) {
+      sum.textContent = serverStateTxt(server);
+      sum.title = server.reason || "";
+    }
+    if (state.insServerOpen == null) {
+      state.insServerOpen = !!(server.enabled && server.attempted
+        && ((server.failed_hosts || 0) + (server.skipped_hosts || 0) > 0));
+    }
+    if (card) card.open = !!state.insServerOpen;
+    const notes = [];
+    if (!server.enabled) {
+      notes.push('<div class="ev-server-note">未启用服务器命令巡检。请在右上角「巡检设置」中配置当前环境的免密 SSH 与巡检命令。</div>');
+    } else if (!server.attempted) {
+      notes.push(`<div class="ev-server-note">已跳过服务器命令巡检：${esc(server.reason || "未执行")}</div>`);
+    } else {
+      notes.push(`<div class="ev-server-note">主机 ${esc((server.hosts || []).length)} 台：通过 ${esc(server.ok_hosts || 0)} · 命令失败 ${esc(server.failed_hosts || 0)} · 免密 SSH 跳过 ${esc(server.skipped_hosts || 0)}${server.reason ? "；" + esc(server.reason) : ""}</div>`);
+    }
+    if (ssh.enabled) {
+      notes.push(`<div class="ev-server-note">当前环境 SSH：${esc(ssh.user || "root")}@${esc(ssh.port || 22)}${(ssh.extra_hosts || []).length ? "；额外主机：" + esc((ssh.extra_hosts || []).join("、")) : ""}</div>`);
+    }
+    const hosts = (server.hosts || []).map((h) => {
+      const st = h.status || "skipped";
+      const label = st === "ok" ? "通过" : (st === "bad" ? "命令失败" : "SSH 跳过");
+      const rows = (h.commands || []).map((c) => `<div class="ev-server-cmd"><div class="cn">${esc(c.name)} <span class="ev-st ${c.ok ? "ok" : "bad"}"><i></i>${c.ok ? "通过" : "失败"}</span>${c.exit_code != null ? `<span class="ev-dim">退出码 ${esc(c.exit_code)}</span>` : ""}</div><div class="cc">${esc(c.command || "")}</div>${c.stdout ? `<pre>${esc(c.stdout)}</pre>` : ""}${c.stderr ? `<pre>${esc(c.stderr)}</pre>` : ""}</div>`).join("");
+      return `<details class="ev-server-host" ${st !== "ok" ? "open" : ""}><summary>${esc(h.host)} · <span class="ev-st ${st}"><i></i>${label}</span>${h.error ? ` · ${esc(h.error)}` : ""}</summary><div class="ev-server-meta">${esc(h.user || "root")}@${esc(h.host)}:${esc(h.port || 22)}</div>${rows || '<div class="ev-empty">未执行命令</div>'}</details>`;
+    }).join("");
+    el.innerHTML = notes.join("") + (hosts || '<div class="ev-empty">没有服务器命令结果</div>');
+  }
+  function reportUrl(id, download) {
+    if (!id) return "#";
+    return `/api/env-inspection/report?env=${encodeURIComponent(state.envId || "")}&id=${encodeURIComponent(id)}${download ? "&download=1" : ""}`;
+  }
+  function renderHistory(history, selectedId) {
+    const el = $("insHistory"), sum = $("insHistorySummary");
+    if (!history || !history.length) {
+      if (sum) sum.textContent = "暂无记录";
+      el.innerHTML = '<div class="ev-empty">还没有巡检记录；点击「立即巡检」或配置定时巡检。</div>';
+      return;
+    }
+    if (sum) sum.textContent = `共 ${Number(state.historyTotal || history.length)} 条`;
+    const rows = history.map((m) => {
+      const summ = m.summary || {}, c = summ.counts || {}, concl = summ.conclusion || {};
+      const trg = m.trigger === "schedule" ? "定时" : "手动";
+      const counts = ["bad", "warn", "unknown", "manual", "ok"].map((k) => c[k] ? `<span class="ev-ins-count ${k}">${INS_LABEL[k]} ${c[k]}</span>` : "").join(" ");
+      const srv = serverStateTxt(m.server);
+      const at = fmtDateTime(m.generated_at);
+      const conclTitle = esc(concl.text || "");
+      return `<tr class="${m.id === selectedId ? "is-selected" : ""}"><td>${esc(at)}</td><td>${trg}</td><td>${esc(m.minutes ? compactRangeTxt(m.minutes) : "—")}</td><td><span class="ev-st ${esc(concl.level || "ok")}" title="${conclTitle}"><i></i>${esc(INS_LABEL[concl.level] || concl.level || "")}</span></td><td>${counts}</td><td>${esc(srv)}</td><td class="actions"><button type="button" data-run="${esc(m.id)}" title="查看该巡检记录的巡检明细">查看</button><a href="${reportUrl(m.id, true)}" title="导出 HTML 巡检报告">导出</a></td></tr>`;
+    }).join("");
+    el.innerHTML = `<table class="ev-insp-table"><thead><tr><th>巡检时间</th><th>触发</th><th>数据窗口</th><th>结论</th><th>检查项</th><th>服务器命令</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+  function renderRun(run) {
+    state.selectedId = run && run.id ? run.id : "";
+    renderInspection(run);
+    renderInspectionMeta(run);
+    renderOverview(run);
+    renderServer(run);
+    renderHistory(state.history, state.selectedId);
+    $("insExportBtn").disabled = !run;
+    $("insSearch").disabled = !run || !Array.isArray(run.checks) || !run.checks.length;
+    if (run) {
+      $("evSub").textContent = `环境：${run.env_name || run.env_id || ""}`;
+    } else {
+      const e = (state.envs || []).find((x) => x.id === state.envId);
+      $("evSub").textContent = e ? `环境：${e.name} · 当前环境暂无巡检记录` : "当前环境暂无巡检记录";
+    }
+  }
+  async function loadInspection() {
+    const envId = state.envId;
+    const token = ++state.insToken;
+    $("envToastText").textContent = "正在加载巡检记录…";
+    $("envToast").hidden = false;
+    try {
+      const r = await fetch(`/api/env-inspection?env=${encodeURIComponent(envId)}&limit=200`, { cache: "no-store" });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      if (token !== state.insToken) return;
+      state.insConfig = d.config || {};
+      state.ssh = d.ssh || {};
+      state.history = d.history || [];
+      state.historyTotal = Number(d.history_total != null ? d.history_total : state.history.length);
+      state.latestRun = d.run || null;
+      let run = state.latestRun;
+      if (state.selectedId && state.history.some((x) => x.id === state.selectedId)) {
+        if (!run || run.id !== state.selectedId) {
+          const rr = await fetch(`/api/env-inspection/run?env=${encodeURIComponent(envId)}&id=${encodeURIComponent(state.selectedId)}`, { cache: "no-store" });
+          const jj = await rr.json();
+          if (jj.run) run = jj.run;
+        }
+      } else {
+        state.selectedId = run ? run.id : "";
+      }
+      if (token !== state.insToken) return;
+      renderRun(run);
+    } catch (e) {
+      if (token === state.insToken) {
+        state.insRun = null;
+        state.history = [];
+        state.historyTotal = 0;
+        state.latestRun = null;
+        renderOverview(null);
+        $("insMeta").textContent = "巡检记录加载失败：" + e.message;
+        $("insConclusion").innerHTML = "";
+        $("insTable").innerHTML = "";
+        $("insServer").innerHTML = "";
+        $("insHistory").innerHTML = "";
+        $("insServerSummary").textContent = "加载失败";
+        $("insHistorySummary").textContent = "加载失败";
+      }
+    } finally {
+      $("envToast").hidden = true;
+    }
+  }
+  async function selectRun(id) {
+    if (!id) return;
+    let run = null;
+    if (state.latestRun && state.latestRun.id === id) run = state.latestRun;
+    else {
+      try {
+        const r = await fetch(`/api/env-inspection/run?env=${encodeURIComponent(state.envId)}&id=${encodeURIComponent(id)}`, { cache: "no-store" });
+        const j = await r.json();
+        if (j.run) run = j.run;
+      } catch (e) {}
+    }
+    if (!run) { $("insMeta").textContent = "巡检记录不存在或加载失败"; return; }
+    state.selectedId = id;
+    renderRun(run);
+    openInspectionDetails(true);
+  }
+  async function runInspection() {
+    const btn = $("insRunBtn"); if (!btn || btn.disabled) return;
+    if (!state.envId) return;
+    const envId = state.envId;
+    btn.disabled = true; btn.textContent = "巡检中…";
+    $("envToastText").textContent = "正在执行巡检…";
+    $("envToast").hidden = false;
+    try {
+      const body = { env: envId, minutes: state.minutes };
+      if (state.custom) { body.start = Math.floor(state.custom.start / 1000); body.end = Math.floor(state.custom.end / 1000); }
+      const r = await fetch("/api/env-inspection/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      if (state.envId !== envId) return;
+      state.selectedId = (d.run && d.run.id) || "";
+      await loadInspection();
+    } catch (e) {
+      $("insMeta").textContent = "巡检失败：" + e.message;
+    } finally {
+      btn.disabled = false; btn.textContent = "立即巡检";
+      $("envToast").hidden = true;
+    }
+  }
+  function exportCurrent() {
+    if (!state.selectedId) { $("insMeta").textContent = "尚无巡检记录，先执行一次巡检"; return; }
+    window.location.href = reportUrl(state.selectedId, true);
+  }
+  function parseCommands(text) {
+    const lines = String(text || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    const out = [];
+    for (const line of lines) {
+      const i = line.indexOf("|");
+      if (i < 0) return { error: `命令格式应为「名称 | 命令」：${line}` };
+      const name = line.slice(0, i).trim(), command = line.slice(i + 1).trim();
+      if (!name || !command) return { error: `命令名称或命令为空：${line}` };
+      out.push({ name, command });
+    }
+    return { commands: out };
+  }
+  let insScheduleDirty = false;
+  function nextWeeklyPreview(weekday, hhmm) {
+    const parts = String(hhmm || "09:00").split(":");
+    const hh = Number(parts[0]);
+    const mm = Number(parts[1]);
+    const now = new Date();
+    const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(),
+      Number.isFinite(hh) ? hh : 9, Number.isFinite(mm) ? mm : 0, 0, 0);
+    const today = (now.getDay() + 6) % 7;
+    const diff = (Number(weekday || 0) - today + 7) % 7;
+    target.setDate(target.getDate() + diff);
+    if (target.getTime() <= now.getTime()) target.setDate(target.getDate() + 7);
+    return target.getTime();
+  }
+  function syncScheduleModeFields() {
+    const mode = $("insScheduleMode").value || "interval";
+    $("insIntervalField").hidden = mode !== "interval";
+    $("insWeeklyFields").hidden = mode !== "weekly";
+  }
+  function updateScheduleInfo(fromSaved) {
+    const enabled = $("insEnabled").checked;
+    const mode = $("insScheduleMode").value || "interval";
+    const interval = Number($("insInterval").value || 60);
+    const weekday = Number($("insWeekday").value || 0);
+    const clock = $("insTime").value || "09:00";
+    const sc = state.insConfig || {};
+    const labelEl = $("insNextRunLabel");
+    const nextEl = $("insNextRun");
+    const hintEl = $("insScheduleHint");
+    const infoEl = $("insScheduleInfo");
+    if (!labelEl || !nextEl || !hintEl || !infoEl) return;
+    syncScheduleModeFields();
+    infoEl.classList.toggle("on", enabled);
+    if (!enabled) {
+      labelEl.textContent = "下次执行";
+      nextEl.textContent = "—";
+      hintEl.textContent = "未启用定时巡检；启用并保存后才会开始计时。";
+      return;
+    }
+    const dirty = !fromSaved || insScheduleDirty;
+    const savedNext = Number(sc.next_run_at || 0) * 1000;
+    let nextMs = 0;
+    let fromServer = false;
+    if (!dirty && savedNext > 0) {
+      nextMs = savedNext;
+      fromServer = true;
+    } else if (mode === "weekly") {
+      nextMs = nextWeeklyPreview(weekday, clock);
+    } else {
+      nextMs = Date.now() + Math.max(1, interval) * 60000;
+    }
+    labelEl.textContent = fromServer ? "下次执行" : (dirty ? "保存后预计" : "预计");
+    nextEl.textContent = nextMs ? fmtDateTimeMinute(nextMs) : "—";
+    if (mode === "weekly") {
+      const wd = INS_WEEKDAY_LABEL[weekday] || "周一";
+      hintEl.textContent = (dirty ? "保存后生效；" : "")
+        + `每${wd} ${clock} 执行（服务器本地时区）；到点执行一次，下一轮为下周同一时间。`;
+    } else if (dirty) {
+      hintEl.textContent = `保存后从保存时刻起算，每 ${compactRangeTxt(interval)}执行一次；实际下次执行时间以保存后为准。`;
+    } else if (Number(sc.interval_anchor || 0) > 0) {
+      hintEl.textContent = `每 ${compactRangeTxt(interval)}执行一次；起算时间 `
+        + `${fmtDateTimeMinute(Number(sc.interval_anchor) * 1000)}（保存 / 启用时刻），之后继续按间隔计时。`;
+    } else {
+      hintEl.textContent = `每 ${compactRangeTxt(interval)}执行一次；从保存 / 启用时刻开始计时。`;
+    }
+  }
+  async function openScheduleSettings() {
+    $("insScheduleMsg").textContent = "";
+    try {
+      const r = await fetch("/api/env-inspection/config", { cache: "no-store" });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      state.insConfig = d || {};
+      $("insEnabled").checked = !!state.insConfig.enabled;
+      setSelectValue("insInterval", state.insConfig.interval_minutes || 60);
+      setSelectValue("insWindow", state.insConfig.window_minutes || 60);
+      $("insScheduleMode").value = state.insConfig.schedule_mode === "weekly" ? "weekly" : "interval";
+      $("insWeekday").value = String(state.insConfig.weekday == null ? 0 : state.insConfig.weekday);
+      $("insTime").value = state.insConfig.time || "09:00";
+    } catch (e) {
+      $("insScheduleMsg").textContent = "加载配置失败：" + e.message;
+    }
+    insScheduleDirty = false;
+    syncScheduleModeFields();
+    updateScheduleInfo(true);
+    $("scheduleModal").hidden = false;
+  }
+  async function saveScheduleSettings(ev) {
+    ev.preventDefault();
+    $("insScheduleMsg").textContent = "保存中…";
+    try {
+      const r = await fetch("/api/env-inspection/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: $("insEnabled").checked,
+          schedule_mode: $("insScheduleMode").value,
+          interval_minutes: Number($("insInterval").value),
+          weekday: Number($("insWeekday").value),
+          time: $("insTime").value || "09:00",
+          window_minutes: Number($("insWindow").value),
+        }),
+      });
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.error || "定时巡检配置保存失败");
+      state.insConfig = d.config || state.insConfig;
+      insScheduleDirty = false;
+      syncScheduleModeFields();
+      updateScheduleInfo(true);
+      $("insScheduleMsg").textContent = "已保存";
+      await loadInspection();
+      setTimeout(closeScheduleModal, 350);
+    } catch (e) {
+      $("insScheduleMsg").textContent = "保存失败：" + e.message;
+    }
+  }
+  async function testKubeConfig() {
+    const btn = $("insKubeTestBtn"), msg = $("insKubeMsg");
+    if (!btn || btn.disabled) return;
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "测试中…";
+    msg.className = "ev-kube-msg";
+    msg.textContent = "正在通过 SSH 测试 kubectl / kubeconfig…";
+    try {
+      const r = await fetch("/api/env-inspection/kube/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          env: state.envId,
+          kubeEnabled: $("insKubeEnabled").checked,
+          kubeHost: $("insKubeHost").value.trim(),
+          kubectlPath: $("insKubectlPath").value.trim(),
+          kubeconfigPath: $("insKubeconfigPath").value.trim(),
+          kubeContext: $("insKubeContext").value.trim(),
+          sshUser: $("sshUser").value.trim(),
+          sshPort: $("sshPort").value,
+        }),
+      });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      const steps = Array.isArray(d.steps) ? d.steps : [];
+      const failed = steps.filter((s) => !s.ok);
+      if (d.ok) {
+        msg.className = "ev-kube-msg ok";
+        msg.textContent = "校验通过：kubectl 可用，kubeconfig 可读取，节点与 Pod 列表权限正常。";
+      } else {
+        const s = failed[0] || {};
+        const detail = String(s.stderr || s.stdout || "").trim()
+          .split(/\r?\n/).filter(Boolean).slice(-2).join(" ");
+        msg.className = "ev-kube-msg bad";
+        msg.textContent = "校验失败（" + (s.name || "kubeconfig") + "）"
+          + (s.exit_code != null ? " 退出码 " + s.exit_code + "：" : "：")
+          + (detail || "未知错误").slice(0, 400);
+      }
+    } catch (e) {
+      msg.className = "ev-kube-msg bad";
+      msg.textContent = "校验失败：" + e.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldText;
+    }
+  }
+  function setSettingsTab(name) {
+    const active = name === "kube" ? "kube" : "server";
+    document.querySelectorAll("#inspectionModal .ev-set-tab").forEach((b) => {
+      const on = b.dataset.setTab === active;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    $("setServerPane").hidden = active !== "server";
+    $("setKubePane").hidden = active !== "kube";
+  }
+  async function openSettings() {
+    $("insCfgMsg").textContent = "";
+    try {
+      const r = await fetch(`/api/env-inspection?env=${encodeURIComponent(state.envId)}`, { cache: "no-store" });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      state.insConfig = d.config || {};
+      state.ssh = d.ssh || {};
+      state.kube = d.kube || {};
+      $("sshEnabled").checked = !!state.ssh.enabled;
+      $("sshUser").value = state.ssh.user || "root";
+      $("sshPort").value = state.ssh.port || 22;
+      $("sshHosts").value = (state.ssh.extra_hosts || []).join(",");
+      $("sshCommands").value = (state.insConfig.ssh_commands || []).map((c) => `${c.name} | ${c.command}`).join("\n");
+      $("insKubeEnabled").checked = !!state.kube.enabled;
+      $("insKubeHost").value = state.kube.host || "";
+      $("insKubectlPath").value = state.kube.kubectl || "kubectl";
+      $("insKubeconfigPath").value = state.kube.kubeconfig || "/root/.kube/config";
+      $("insKubeContext").value = state.kube.context || "";
+      $("insKubeMsg").textContent = "";
+      $("insKubeMsg").className = "ev-kube-msg";
+      const e = (state.envs || []).find((x) => x.id === state.envId);
+      $("insEnvLabel").textContent = e ? e.name : (state.envId || "-");
+    } catch (e) {
+      $("insCfgMsg").textContent = "加载配置失败：" + e.message;
+    }
+    setSettingsTab("server");
+    $("inspectionModal").hidden = false;
+  }
+  async function saveSettings(ev) {
+    ev.preventDefault();
+    const parsed = parseCommands($("sshCommands").value);
+    if (parsed.error) { $("insCfgMsg").textContent = parsed.error; return; }
+    $("insCfgMsg").textContent = "保存中…";
+    let errTab = "server";
+    try {
+      const cfgBody = {
+        ssh_commands: parsed.commands,
+      };
+      let r = await fetch("/api/env-inspection/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cfgBody) });
+      let d = await r.json();
+      if (!d.ok) throw new Error(d.error || "服务器巡检配置保存失败");
+      const sshBody = {
+        env: state.envId,
+        sshEnabled: $("sshEnabled").checked,
+        sshUser: $("sshUser").value.trim(),
+        sshPort: $("sshPort").value,
+        sshHosts: $("sshHosts").value.trim(),
+      };
+      r = await fetch("/api/env-inspection/ssh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sshBody) });
+      d = await r.json();
+      if (!d.ok) throw new Error(d.error || "服务器登录配置保存失败");
+      errTab = "kube";
+      const kubeBody = {
+        env: state.envId,
+        kubeEnabled: $("insKubeEnabled").checked,
+        kubeHost: $("insKubeHost").value.trim(),
+        kubectlPath: $("insKubectlPath").value.trim(),
+        kubeconfigPath: $("insKubeconfigPath").value.trim(),
+        kubeContext: $("insKubeContext").value.trim(),
+      };
+      r = await fetch("/api/env-inspection/kube", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(kubeBody) });
+      d = await r.json();
+      if (!d.ok) throw new Error(d.error || "kubeconfig 配置保存失败");
+      state.kube = d.kube || state.kube;
+      $("insCfgMsg").textContent = "已保存巡检设置";
+      await loadInspection();
+      setTimeout(closeInspectionModal, 350);
+    } catch (e) {
+      setSettingsTab(errTab);
+      $("insCfgMsg").textContent = "保存失败：" + e.message;
+    }
+  }
+  async function init() {
+    try {
+      const j = await (await fetch("/api/envs", { cache: "no-store" })).json();
+      state.envs = j.envs || [];
+      const sel = $("envSel");
+      sel.innerHTML = state.envs.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("");
+      let eid = "";
+      try { eid = localStorage.getItem("df_env_id") || ""; } catch (e) {}
+      if (!eid || !state.envs.some((e) => e.id === eid)) eid = j.active || (state.envs[0] && state.envs[0].id) || "";
+      state.envId = eid; sel.value = eid;
+      sel.addEventListener("change", () => {
+        state.envId = sel.value; state.selectedId = "";
+        try { localStorage.setItem("df_env_id", sel.value); } catch (e) {}
+        loadInspection();
+      });
+    } catch (e) {}
+    syncTimeInputs();
+    $("timeTrigger").addEventListener("click", () => {
+      const pop = $("timePop"); const show = pop.hidden;
+      pop.hidden = !show; $("timeTrigger").setAttribute("aria-expanded", String(show));
+    });
+    $("rangeBtns").addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      [...$("rangeBtns").children].forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      state.minutes = Number(b.dataset.min); state.custom = null;
+      syncTimeInputs(); closeTimePop();
+    });
+    $("applyRange").addEventListener("click", () => {
+      const s = fromLocalInput($("startInput").value), e = fromLocalInput($("endInput").value);
+      if (s == null || e == null) { alert("请填写有效的开始 / 结束时间"); return; }
+      if (s >= e) { alert("开始时间必须早于结束时间"); return; }
+      if (e - s > 30 * 86400000) { alert("自定义时间范围最长 30 天"); return; }
+      state.custom = { start: s, end: e };
+      state.minutes = Math.max(1, Math.round((e - s) / 60000));
+      syncTimeInputs(); closeTimePop();
+    });
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#timePicker")) closeTimePop();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { closeTimePop(); closeInspectionModal(); closeScheduleModal(); }
+    });
+    $("insRunBtn").addEventListener("click", runInspection);
+    $("insExportBtn").addEventListener("click", exportCurrent);
+    $("insDetailsBtn").addEventListener("click", () => {
+      const card = $("evInspectionCard"); if (!card) return;
+      if (card.open) {
+        card.open = false;
+        syncDetailsBtn();
+        return;
+      }
+      card.open = true;
+      syncDetailsBtn();
+      requestAnimationFrame(() => card.scrollIntoView({ behavior: "smooth", block: "start" }));
+    });
+    $("evInspectionCard").addEventListener("toggle", syncDetailsBtn);
+    $("scheduleCfgBtn").addEventListener("click", openScheduleSettings);
+    $("inspectionCfgBtn").addEventListener("click", openSettings);
+    $("insKubeTestBtn").addEventListener("click", testKubeConfig);
+    document.querySelectorAll("#inspectionModal .ev-set-tab").forEach((b) => {
+      b.addEventListener("click", () => setSettingsTab(b.dataset.setTab));
+    });
+    $("scheduleModalClose").addEventListener("click", closeScheduleModal);
+    $("scheduleCancel").addEventListener("click", closeScheduleModal);
+    $("scheduleForm").addEventListener("submit", saveScheduleSettings);
+    $("scheduleForm").addEventListener("input", () => {
+      insScheduleDirty = true;
+      updateScheduleInfo(false);
+    });
+    $("scheduleForm").addEventListener("change", () => {
+      insScheduleDirty = true;
+      updateScheduleInfo(false);
+    });
+    $("scheduleModal").addEventListener("click", (e) => { if (e.target === $("scheduleModal")) closeScheduleModal(); });
+    $("inspectionModalClose").addEventListener("click", closeInspectionModal);
+    $("inspectionCancel").addEventListener("click", closeInspectionModal);
+    $("inspectionForm").addEventListener("submit", saveSettings);
+    $("inspectionModal").addEventListener("click", (e) => { if (e.target === $("inspectionModal")) closeInspectionModal(); });
+    $("insSearch").addEventListener("input", (e) => {
+      state.insQuery = e.target.value || "";
+      renderInspectionList();
+    });
+    $("insOverview").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-ov-filter]");
+      if (!b || b.disabled) return;
+      const run = state.insRun;
+      if (!run) return;
+      state.insFilter = b.dataset.ovFilter;
+      state.insQuery = "";
+      const se = $("insSearch"); if (se) se.value = "";
+      renderInspection(run);
+      openInspectionDetails(true);
+    });
+    $("insConclusion").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-ins-filter]");
+      if (!b) return;
+      state.insFilter = b.dataset.insFilter;
+      renderInspection(state.insRun);
+    });
+    $("insTable").addEventListener("click", (e) => {
+      const reset = e.target.closest("[data-ins-reset]");
+      if (reset) {
+        state.insFilter = "all";
+        state.insQuery = "";
+        const se = $("insSearch"); if (se) se.value = "";
+        renderInspection(state.insRun);
+        return;
+      }
+      const more = e.target.closest("[data-more]");
+      if (!more) return;
+      const detail = more.previousElementSibling;
+      if (!detail) return;
+      const clamped = detail.classList.toggle("clamped");
+      more.textContent = clamped ? "展开全部" : "收起";
+    });
+    $("insTable").addEventListener("toggle", (e) => {
+      if (e.target && e.target.classList && e.target.classList.contains("ev-check-group")) {
+        state.groupOpen[e.target.dataset.kind] = e.target.open;
+      }
+    }, true);
+    $("insServerCard").addEventListener("toggle", () => {
+      state.insServerOpen = $("insServerCard").open;
+    });
+    $("insHistory").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-run]");
+      if (b) selectRun(b.dataset.run);
+    });
+    loadInspection();
+  }
+  init();
+})();
+</script>
+<script src="/static/logout.js"></script>
+<script src="/static/presence.js"></script>
+<script src="/static/feature-nav.js"></script>
+<script src="/static/help.js"></script>
+<script src="/static/version.js"></script>
+</body>
+</html>

@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow · 版本变更比对</title>
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+<style>
+  body { min-height: 100vh; }
+  .upg { max-width: 1400px; margin: 0 auto; padding: 0 28px 16px; min-height: 100vh; display: flex; flex-direction: column; position: relative; z-index: 1; }
+  .upg-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0 12px; border-bottom: 1px solid var(--line2); flex-wrap: wrap; }
+  .upg-brand { display: flex; align-items: center; gap: 14px; }
+  .upg-brand img { height: 30px; display: block; }
+  .upg-brand .logo-light { display: none; }
+  html[data-theme="light"] .upg-brand .logo-dark { display: none; }
+  html[data-theme="light"] .upg-brand .logo-light { display: block; }
+  .upg-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .upg-btn { background: transparent; color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 10px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+  .upg-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .upg-btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 700; }
+  .upg-btn.primary:hover { background: var(--accent-hover); color: var(--on-accent); }
+  .upg-btn:disabled { opacity: .45; cursor: not-allowed; }
+  .upg-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 10px 0 12px; line-height: 1.7; }
+  .upg-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--line); background: var(--panel); }
+  .upg-toolbar select { background: var(--panel); color: var(--text); border: 1px solid var(--line2); height: 32px; padding: 0 8px; font-family: var(--mono); font-size: 12px; }
+  .upg-toolbar label { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .upg-toolbar .upg-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+  .upg-card { border: 1px solid var(--line); background: var(--panel); padding: 16px; margin-bottom: 14px; }
+  .upg-card h3 { margin: 0 0 6px; font-size: 14px; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; }
+  .upg-card h3::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
+  .upg-empty { border: 1px dashed var(--line2); padding: 42px 18px; text-align: center; font-family: var(--mono); font-size: 12px; color: var(--dim); line-height: 1.9; }
+  .upg-empty b { color: var(--text); font-weight: 600; }
+  .upg-loading { display: flex; align-items: center; gap: 12px; padding: 26px 6px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .upg-spin { width: 18px; height: 18px; border: 2px solid var(--line2); border-top-color: var(--accent); border-radius: 50%; animation: upg-spin 0.9s linear infinite; flex: none; }
+  @keyframes upg-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .upg-spin { animation: none; } }
+  .upg-baseline-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .upg-baseline-meta { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin-top: 8px; line-height: 1.7; }
+  .upg-verdict { border: 1px solid var(--line); border-left: 4px solid var(--green); background: var(--panel2); padding: 16px; margin-bottom: 14px; }
+  .upg-verdict.warn { border-left-color: var(--amber); }
+  .upg-verdict.bad { border-left-color: var(--red); }
+  .upg-verdict .vt { font-size: 20px; font-weight: 700; color: var(--text); letter-spacing: .02em; }
+  .upg-verdict .vs { margin-top: 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); line-height: 1.7; }
+  .upg-section h4 { margin: 16px 0 8px; font-family: var(--mono); font-size: 11px; font-weight: 500; color: var(--dim); letter-spacing: .04em; display: flex; align-items: center; gap: 7px; }
+  .upg-section h4::before { content: ""; width: 5px; height: 5px; background: var(--accent); flex: none; }
+  .upg-issues { display: flex; flex-direction: column; gap: 8px; }
+  .upg-issue { border: 1px solid var(--line); border-left: 3px solid var(--line2); background: var(--panel2); padding: 9px 11px; }
+  .upg-issue.bad { border-left-color: var(--red); }
+  .upg-issue.warn { border-left-color: var(--amber); }
+  .upg-issue.info { border-left-color: var(--accent); }
+  .upg-issue .it { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--text); font-weight: 600; }
+  .upg-issue .id { font-family: var(--mono); font-size: 11px; color: var(--muted); font-weight: 400; line-height: 1.7; margin-top: 4px; word-break: break-word; }
+  .upg-badge { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10px; color: var(--muted); white-space: nowrap; }
+  .upg-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dim); flex: none; }
+  .upg-badge.ok::before { background: var(--green); }
+  .upg-badge.warn::before { background: var(--amber); }
+  .upg-badge.bad::before { background: var(--red); }
+  .upg-badge.info::before { background: var(--accent); }
+  .upg-badge.ok { color: var(--green); }
+  .upg-badge.warn { color: var(--amber); }
+  .upg-badge.bad { color: var(--red); }
+  .upg-badge.info { color: var(--accent); }
+  .upg-tw { overflow-x: auto; }
+  .upg-table { width: 100%; min-width: 850px; border-collapse: collapse; }
+  .upg-table th { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line2); font-family: var(--mono); font-size: 9.5px; font-weight: 500; color: var(--dim); white-space: nowrap; }
+  .upg-table td { padding: 9px 8px; border-bottom: 1px dashed var(--line); vertical-align: top; font-family: var(--mono); font-size: 11px; color: var(--text); line-height: 1.55; }
+  .upg-table td.cat { color: var(--dim); white-space: nowrap; width: 70px; }
+  .upg-table td.name { min-width: 140px; }
+  .upg-table td.num { word-break: break-word; }
+  .upg-table td.chg { color: var(--dim); }
+  .upg-table td.chg.bad { color: var(--red); }
+  .upg-table td.chg.warn { color: var(--amber); }
+  .upg-table td.chg.info { color: var(--accent); }
+  .upg-note { font-family: var(--mono); font-size: 10.5px; color: var(--dim); line-height: 1.75; margin-top: 9px; }
+  .upg-details { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .upg-details summary { cursor: pointer; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .upg-details summary:hover { color: var(--accent); }
+  .upg-check-table { width: 100%; min-width: 620px; border-collapse: collapse; margin-top: 8px; }
+  .upg-check-table th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line2); font-family: var(--mono); font-size: 9.5px; font-weight: 500; color: var(--dim); }
+  .upg-check-table td { padding: 6px 8px; border-bottom: 1px dashed var(--line); font-family: var(--mono); font-size: 10px; color: var(--text); }
+  .upg-check-table td.ud { min-width: 360px; line-height: 1.6; color: var(--muted); word-break: break-word; }
+  .upg-check-detail { margin-top: 10px; }
+  .upg-check-detail summary { cursor: pointer; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .upg-check-detail summary:hover { color: var(--accent); }
+  .upg-diff-line { margin: 12px 0 2px; font-family: var(--mono); font-size: 11px; color: var(--muted); line-height: 1.8; }
+  .upg-diff-line b { color: var(--text); font-weight: 500; }
+  .upg-toast { position: fixed; right: 24px; bottom: 24px; z-index: 120; max-width: min(520px, calc(100vw - 32px)); padding: 10px 13px; border: 1px solid var(--line2); border-left: 3px solid var(--accent); background: var(--panel); box-shadow: 0 12px 30px var(--shadow); font-family: var(--mono); font-size: 11.5px; color: var(--text); line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+  .upg-toast.bad { border-left-color: var(--red); }
+  .upg-toast.ok { border-left-color: var(--green); }
+  .upg-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  @media (max-width: 760px) {
+    .upg { padding: 0 14px 14px; }
+    .upg-brand img { height: 26px; }
+    .upg-head { align-items: flex-start; }
+    .upg-ctl { width: 100%; justify-content: flex-start; }
+    .upg-toolbar { padding: 10px 12px; }
+    .upg-toolbar .upg-tools { margin-left: 0; width: 100%; }
+    .upg-verdict { padding: 12px; }
+    .upg-verdict .vt { font-size: 17px; }
+    .upg-toast { right: 12px; bottom: 12px; }
+  }
+  @media print {
+    .upg-head, .upg-toolbar, .upg-foot, .upg-ctl, .upg-toast, .upg-btn { display: none !important; }
+    .upg { max-width: none; padding: 0; }
+    .upg-card { border: 0; padding: 0; }
+    .upg-tw { overflow: visible; }
+  }
+</style>
+</head>
+<body>
+<div class="upg">
+  <div class="upg-head">
+    <div class="upg-brand">
+      <a class="brand-home" href="/" title="返回功能首页" aria-label="返回功能首页">
+        <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+      </a>
+      <div class="brand-head">
+        <nav class="crumb" aria-label="面包屑">
+          <a class="crumb-home" href="/" title="返回功能首页">首页</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+        </nav>
+        <h1 class="feature-title" data-feature-nav>版本变更比对</h1>
+      </div>
+    </div>
+    <div class="upg-ctl">
+      <button id="readmeBtn" class="upg-btn" type="button" title="帮助手册">帮助手册</button>
+      <button type="button" data-logout class="upg-btn" title="退出登录">退出</button>
+    </div>
+  </div>
+
+  <div class="upg-sub" id="upgSub">升级前先执行检查并记录基线，升级完成后再执行一次并对比。只读取 DeepFlow API，不执行升级、备份或回滚。</div>
+
+  <div class="upg-toolbar">
+    <label>环境 <select id="upgEnv" aria-label="选择环境"></select></label>
+    <div class="upg-tools">
+      <button id="upgBeforeBtn" class="upg-btn" type="button">执行升级前检查</button>
+      <button id="upgAfterBtn" class="upg-btn primary" type="button" disabled>执行升级后对比</button>
+      <button id="upgRefreshBtn" class="upg-btn" type="button">刷新</button>
+    </div>
+  </div>
+
+  <div class="upg-card" id="upgState"></div>
+  <div id="upgResult"></div>
+
+  <div class="upg-foot">
+    <span>DeepFlow · 版本变更比对 · 对比变化，不替代数据库 / 主机级检查</span>
+    <span class="js-app-version"></span>
+  </div>
+</div>
+
+<div class="upg-toast" id="upgToast" hidden role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+  const state = { envs: [], records: [], envId: "", record: null, polling: false, busy: false };
+  const STATUS_TEXT = {
+    collecting_before: "正在执行升级前检查…",
+    baseline_ready: "升级前检查完成",
+    collecting_after: "正在执行升级后对比…",
+    done: "对比完成",
+    error: "升级前检查失败",
+  };
+  const LEVEL_TEXT = { bad: "异常", warn: "需关注", ok: "正常", info: "变化" };
+  const CHECK_TEXT = { ok: "正常", warn: "提醒", fail: "异常", unknown: "无法检查", manual: "人工确认", na: "不适用" };
+
+  function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+  function fmtTime(t) {
+    if (!t) return "—";
+    const d = new Date(Number(t) * 1000);
+    if (isNaN(d.getTime())) return "—";
+    const p = (n) => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+  function badge(level, text) {
+    return '<span class="upg-badge ' + esc(level || "ok") + '">' + esc(text || LEVEL_TEXT[level] || level) + '</span>';
+  }
+  function checkBadge(st) {
+    const m = { ok: "ok", warn: "warn", fail: "bad", unknown: "warn", manual: "warn", na: "ok" };
+    return badge(m[st] || "info", CHECK_TEXT[st] || st || "未知");
+  }
+  function fmtInt(v) {
+    if (v == null || v === "") return "—";
+    const n = Number(v);
+    if (!isFinite(n)) return String(v);
+    return Math.round(n).toLocaleString("en-US");
+  }
+  function fmtBytes(v) {
+    if (v == null || v === "") return "—";
+    let n = Number(v);
+    if (!isFinite(n)) return String(v);
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0;
+    while (Math.abs(n) >= 1024 && i < units.length - 1) { n /= 1024; i += 1; }
+    return (i ? n.toFixed(2) : n.toFixed(0)) + " " + units[i];
+  }
+  function adapterOf(v) {
+    const s = String(v || "").toLowerCase();
+    if (s === "v6" || s === "v7") return s;
+    const m = s.match(/(\d+)\./);
+    return m ? "v" + m[1] : "";
+  }
+  function checkStatusText(st) { return CHECK_TEXT[st] || st || "未知"; }
+  function checkCounts(checks) {
+    const c = { ok: 0, warn: 0, fail: 0, unknown: 0, manual: 0, na: 0 };
+    (checks || []).forEach((x) => { const st = x.status || "unknown"; if (st in c) c[st] += 1; });
+    return c;
+  }
+  function checkSummaryText(checks) {
+    const c = checkCounts(checks);
+    return "共 " + (checks || []).length + " 项：正常 " + c.ok + " / 提醒 " + c.warn + " / 异常 " + c.fail +
+      " / 无法检查 " + c.unknown + " / 人工确认 " + c.manual + " / 不适用 " + c.na;
+  }
+  function checkDetailTable(checks) {
+    const arr = checks || [];
+    if (!arr.length) return '<div class="upg-note">没有检查项。</div>';
+    return '<div class="upg-tw"><table class="upg-check-table"><thead><tr><th>检查项</th><th>状态</th><th>检查结果（读取到的实际值）</th></tr></thead><tbody>' +
+      arr.map((c) => '<tr><td>' + esc(c.title || c.id) + '</td><td>' + checkBadge(c.status) +
+        '</td><td class="ud">' + esc(c.detail || "") + '</td></tr>').join("") +
+      '</tbody></table></div>';
+  }
+  function revisionsText(revs) {
+    const items = Object.entries(revs || {}).sort((a, b) => (b[1] || 0) - (a[1] || 0));
+    if (!items.length) return "—";
+    return items.slice(0, 6).map(([k, v]) => (k || "-") + "(" + v + ")").join("、") + (items.length > 6 ? " 等" : "");
+  }
+  function agentStateText(rows) {
+    const s = { running: 0, lost: 0, pending: 0, other: 0 };
+    (rows || []).forEach((r) => {
+      if (r.state === 1) s.running += 1;
+      else if (r.state === 0) s.lost += 1;
+      else if (r.state === 3) s.pending += 1;
+      else s.other += 1;
+    });
+    return "运行 " + s.running + " / 失联 " + s.lost + " / 未注册 " + s.pending + "（共 " + (rows || []).length + "）";
+  }
+  function licenseText(l) {
+    if (!l || !l.available) return "未获取本地 License";
+    if (l.expired) return "已过期";
+    if ((l.failed || []).length) return "能力未通过 " + l.failed.length + " 项";
+    return "有效";
+  }
+  function dataText(key, v) {
+    if (key === "network") return fmtBytes(v);
+    return fmtInt(v) + " " + (key === "l7" ? "响应" : key === "distribution" ? "包" : "请求");
+  }
+  function baselineRows(b) {
+    const rows = [];
+    const checks = b.checks || [];
+    const cm = {};
+    checks.forEach((c) => { cm[c.id] = c; });
+    const ctl = b.control || {};
+    const ag = b.agents || {};
+    const objs = (b.resources || {}).objects || {};
+    const objParts = [];
+    ["clusters", "domains", "npb_policies", "npb_tunnels"].forEach((k) => {
+      const o = objs[k];
+      if (o && (o.count != null || (o.ids || []).length)) objParts.push((o.label || k) + " " + fmtInt(o.count));
+    });
+    const errItems = ((b.errors || {}).items) || [];
+    const mon = b.monitor || {};
+    const age = (x) => (x && x.latest_age != null) ? x.latest_age + " 秒前" : "无";
+    rows.push(["版本", "平台版本", b.platform_version || "—", "环境管理配置：" + (b.configured_version || "空")]);
+    rows.push(["功能", "认证 / 控制器 / 数据节点",
+      "认证 " + checkStatusText((cm.auth || {}).status) + "；控制器 " + fmtInt((ctl.controllers || {}).count) +
+      "；数据节点 " + fmtInt((ctl.analyzers || {}).count), "实际检查结果"]);
+    rows.push(["采集器", "采集器", agentStateText(ag.rows || []), "Agent 版本：" + revisionsText(ag.revisions || {})]);
+    rows.push(["资源", "资源对象", objParts.join("；") || "—", "按对象 ID 对比"]);
+    const data = b.data || {};
+    [["application", "应用请求量"], ["network", "网络流量"], ["l7", "调用日志（L7）"], ["distribution", "分发流量"]].forEach(([k, label]) => {
+      const d = data[k] || {};
+      rows.push(["数据", label, dataText(k, d.total), "最近 15 分钟窗口"]);
+    });
+    rows.push(["告警", "非零异常指标", errItems.filter((x) => x.nonzero).length + " 项",
+      "共取到 " + errItems.length + " 项指标"]);
+    rows.push(["自身监控", "Server / Agent 最新数据",
+      "Server " + age(mon.server) + " / Agent " + age(mon.agent), ""]);
+    const cap = b.capacity || {};
+    rows.push(["容量", "Server 磁盘 / load",
+      "磁盘 " + (cap.disk_max_pct == null ? "—" : cap.disk_max_pct.toFixed(1) + "%") +
+      " / load " + (cap.load_max_ratio == null ? "—" : cap.load_max_ratio.toFixed(2)), ""]);
+    rows.push(["授权", "License", licenseText(b.license || {}), ""]);
+    if (b.adapter && adapterOf(b.configured_version) && adapterOf(b.configured_version) !== b.adapter) {
+      rows.push(["版本", "环境管理版本配置", "不一致（配置 " + (b.configured_version || "空") + "，实际 " + b.adapter + "）",
+        "升级后建议到「系统设置 → 环境管理」更新版本，避免其他页面使用旧 API"]);
+    }
+    return rows;
+  }
+  function toast(msg, kind) {
+    const el = $("upgToast");
+    el.className = "upg-toast" + (kind === "bad" ? " bad" : kind === "ok" ? " ok" : "");
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => { el.hidden = true; }, 4200);
+  }
+  async function api(url, opts) {
+    const r = await fetch(url, opts || {});
+    let j = null;
+    try { j = await r.json(); } catch (e) {}
+    if (!r.ok || (j && j.error)) throw new Error((j && j.error) || ("HTTP " + r.status));
+    return j || {};
+  }
+  function post(url, body) {
+    return api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  }
+
+  function fillEnvSelect() {
+    const sel = $("upgEnv");
+    const cur = state.envId;
+    sel.innerHTML = state.envs.map((e) => '<option value="' + esc(e.id) + '">' + esc(e.name || e.id) + '</option>').join("");
+    if (state.envs.some((e) => e.id === cur)) sel.value = cur;
+    else if (state.envs.length) { state.envId = state.envs[0].id; sel.value = state.envId; }
+  }
+  function latestRecord() {
+    return state.records.find((r) => r.env === state.envId) || null;
+  }
+  async function loadAll() {
+    const d = await api("/api/upgrade-compare", { cache: "no-store" });
+    state.envs = d.environments || [];
+    state.records = d.records || [];
+    if (!state.envId) {
+      try { state.envId = localStorage.getItem("df_env_id") || ""; } catch (e) {}
+    }
+    if (!state.envs.some((e) => e.id === state.envId)) state.envId = state.envs[0] ? state.envs[0].id : "";
+    fillEnvSelect();
+    clearTimeout(state.timer);
+    const rec = latestRecord();
+    if (!rec) { state.record = null; render(); return; }
+    const det = await api("/api/upgrade-compare/detail?id=" + encodeURIComponent(rec.id), { cache: "no-store" });
+    state.record = det.record || null;
+    render();
+    if (state.record && ["collecting_before", "collecting_after"].includes(state.record.status)) {
+      state.timer = setTimeout(() => poll(state.record.id), 600);
+    }
+  }
+  async function poll(id) {
+    if (state.polling) return;
+    state.polling = true;
+    try {
+      for (;;) {
+        const det = await api("/api/upgrade-compare/detail?id=" + encodeURIComponent(id), { cache: "no-store" });
+        const rec = det.record || null;
+        if (!rec) break;
+        if (!state.record || state.record.id === id) state.record = rec;
+        render();
+        if (!["collecting_before", "collecting_after"].includes(rec.status)) break;
+        await sleep(1200);
+      }
+    } catch (e) {
+      toast("读取状态失败：" + e.message, "bad");
+    } finally {
+      state.polling = false;
+      try { await loadAll(); } catch (e) {}
+    }
+  }
+  async function startBefore() {
+    if (state.busy || !state.envId) return;
+    state.busy = true; render();
+    try {
+      const j = await post("/api/upgrade-compare/before", { env: state.envId });
+      toast("已开始执行升级前检查", "ok");
+      state.record = j.record || null;
+      state.busy = false;
+      render();
+      if (j.id) poll(j.id);
+    } catch (e) {
+      state.busy = false; render();
+      toast("无法开始升级前检查：" + e.message, "bad");
+    }
+  }
+  async function startAfter() {
+    const rec = state.record;
+    if (state.busy || !rec || rec.status !== "baseline_ready") return;
+    state.busy = true; render();
+    try {
+      const j = await post("/api/upgrade-compare/after", { id: rec.id });
+      toast("已开始执行升级后对比", "ok");
+      state.record = j.record || rec;
+      state.busy = false;
+      render();
+      if (j.id) poll(j.id);
+    } catch (e) {
+      state.busy = false; render();
+      toast("无法开始升级后对比：" + e.message, "bad");
+    }
+  }
+  function renderState() {
+    const el = $("upgState");
+    const rec = state.record;
+    if (!rec) {
+      el.innerHTML = '<div class="upg-empty">还没有升级前检查结果。<br>升级前点击 <b>执行升级前检查</b>；升级完成后再点击 <b>执行升级后对比</b>。<br><br>检查范围：认证、平台版本、控制器 / 数据节点、资源对象、采集器、自身监控、应用 / 网络 / L7 / 分发数据量、数据连续性、异常指标、容量、License（共 14 项）。</div>';
+      return;
+    }
+    if (["collecting_before", "collecting_after"].includes(rec.status)) {
+      el.innerHTML = '<div class="upg-loading"><span class="upg-spin"></span><span>' + esc(STATUS_TEXT[rec.status] || "正在读取环境数据…") + '</span></div>';
+      return;
+    }
+    if (rec.status === "error") {
+      el.innerHTML = '<div class="upg-issue bad"><div class="it">' + badge("bad", "失败") + '升级前检查失败</div><div class="id">' + esc(rec.error || "未知错误") + '</div></div>';
+      return;
+    }
+    if (rec.status === "baseline_ready") {
+      const before = rec.before || {};
+      const checks = before.checks || [];
+      const rows = baselineRows(before);
+      const rowHtml = '<div class="upg-tw"><table class="upg-table"><thead><tr><th>类别</th><th>项目</th><th>升级前结果</th><th>说明</th></tr></thead><tbody>' +
+        rows.map((x) => '<tr><td class="cat">' + esc(x[0]) + '</td><td class="name">' + esc(x[1]) +
+          '</td><td class="num">' + esc(x[2]) + '</td><td class="chg">' + esc(x[3] || "") + '</td></tr>').join("") +
+        '</tbody></table></div>';
+      el.innerHTML = '<div class="upg-baseline-head">' + badge("ok", "升级前检查完成") +
+        '<span style="font-size:15px;font-weight:600;">升级前检查结果</span></div>' +
+        '<div class="upg-baseline-meta">检查时间 ' + esc(fmtTime(before.taken_at)) +
+        ' · 平台版本 ' + esc(before.platform_version || "未探测") +
+        ' · 检查套件 ' + esc(before.suite_version || "-") + '</div>' +
+        '<div class="upg-note">' + esc(checkSummaryText(checks)) +
+        '。下面是本次升级前检查实际读取到的值；基线已有的提醒 / 异常不会阻断，升级后只判断是否新增或变差。</div>' +
+        '<div class="upg-section"><h4>升级前基线结果</h4>' + rowHtml + '</div>' +
+        '<div class="upg-section"><h4>14 项检查详情</h4>' +
+        '<details class="upg-check-detail" open><summary>逐项展开 / 收起</summary>' +
+        checkDetailTable(checks) + '</details></div>' +
+        (rec.after_error ? '<div class="upg-issue warn" style="margin-top:10px;"><div class="it">' + badge("warn", "对比失败") + '上一次读取升级后状态失败</div><div class="id">' + esc(rec.after_error) + '</div></div>' : "") +
+        '<div class="upg-note">升级完成后点击「执行升级后对比」。对比会使用这次基线，不会再要求填写版本或变更单。</div>';
+      return;
+    }
+    if (rec.status === "done") {
+      const r = rec.result || {};
+      el.innerHTML = '<div class="upg-baseline-head">' + badge("ok", "对比完成") +
+        '<span class="upg-baseline-meta">升级前 ' + esc(fmtTime((rec.before || {}).taken_at)) +
+        ' · 升级后 ' + esc(fmtTime((rec.after || {}).taken_at)) + '</span></div>';
+      return;
+    }
+    el.innerHTML = '<div class="upg-empty">状态：' + esc(STATUS_TEXT[rec.status] || rec.status) + '</div>';
+  }
+  function renderResult() {
+    const el = $("upgResult");
+    const rec = state.record;
+    if (!rec || rec.status !== "done" || !rec.result) { el.innerHTML = ""; return; }
+    const r = rec.result;
+    const before = rec.before || {}, after = rec.after || {};
+    const beforeChecks = before.checks || [];
+    const afterChecks = after.checks || [];
+    const bc = checkCounts(beforeChecks);
+    const lvl = r.verdict || "ok";
+    let html = '<div class="upg-verdict ' + esc(lvl) + '"><div class="vt">' + esc(r.verdict_text || "") + '</div>' +
+      '<div class="vs">版本：' + esc(before.platform_version || "—") + ' → ' + esc(after.platform_version || "—") +
+      ' · 升级前 ' + esc(fmtTime(before.taken_at)) + ' / 升级后 ' + esc(fmtTime(after.taken_at)) +
+      ' · 升级前检查 ' + beforeChecks.length + ' 项（正常 ' + bc.ok + ' / 提醒 ' + bc.warn + ' / 异常 ' + bc.fail + '）' +
+      ' · 数据窗口 ' + esc(r.window_minutes || 15) + ' 分钟</div></div>';
+    const issues = r.issues || [];
+    if (issues.length) {
+      html += '<div class="upg-card"><h3>发现的差异</h3><div class="upg-issues">' +
+        issues.map((it) => '<div class="upg-issue ' + esc(it.level || "info") + '"><div class="it">' +
+          badge(it.level || "info", LEVEL_TEXT[it.level] || it.level || "变化") +
+          esc(it.category || "") + ' · ' + esc(it.title || "") + '</div>' +
+          '<div class="id">' + esc(it.detail || "") +
+          (it.before || it.after ? '（' + esc(it.before || "—") + ' → ' + esc(it.after || "—") + '）' : "") +
+          '</div></div>').join("") + '</div></div>';
+    }
+    const rows = r.rows || [];
+    if (rows.length) {
+      html += '<div class="upg-card"><h3>环境对比</h3><div class="upg-tw"><table class="upg-table">' +
+        '<thead><tr><th>类别</th><th>项目</th><th>升级前</th><th>升级后</th><th>说明</th></tr></thead><tbody>' +
+        rows.map((x) => '<tr><td class="cat">' + esc(x.category || "") + '</td><td class="name">' + esc(x.name || "") +
+          '</td><td class="num">' + esc(x.before || "—") + '</td><td class="num">' + esc(x.after || "—") +
+          '</td><td class="chg ' + esc(x.level || "ok") + '">' + esc(x.detail || LEVEL_TEXT[x.level] || "") + '</td></tr>').join("") +
+        '</tbody></table></div>';
+      if (r.baseline_issue_count || r.baseline_warn_count) {
+        html += '<div class="upg-note">升级前基线本身已有 ' + esc(r.baseline_issue_count || 0) + ' 项异常 / 无法检查、' +
+          esc(r.baseline_warn_count || 0) + ' 项提醒。本页只判断“相对升级前是否变差”；基线既有问题不计入升级回归。</div>';
+      } else {
+        html += '<div class="upg-note">数据量对比使用检查时最近 ' + esc(r.window_minutes || 15) + ' 分钟的数据窗口；流量本身波动可能造成差异，出现下降请结合业务确认。</div>';
+      }
+      html += '</div>';
+    }
+    const checks = r.check_rows || [];
+    if (checks.length) {
+      html += '<div class="upg-card"><div class="upg-details" style="border-top:0;padding-top:0;">' +
+        '<details><summary>查看全部检查项状态（' + checks.length + ' 项）</summary>' +
+        '<div class="upg-tw"><table class="upg-check-table"><thead><tr><th>检查项</th><th>升级前</th><th>升级后</th></tr></thead><tbody>' +
+        checks.map((c) => '<tr><td>' + esc(c.title || c.id) + '</td><td>' + checkBadge(c.before) + '</td><td>' + checkBadge(c.after) + '</td></tr>').join("") +
+        '</tbody></table></div></details></div></div>';
+    }
+    if (beforeChecks.length) {
+      html += '<div class="upg-card"><h3>检查项详情</h3>' +
+        '<details class="upg-check-detail" open><summary>升级前检查详情（' + beforeChecks.length + ' 项）</summary>' +
+        checkDetailTable(beforeChecks) + '</details>' +
+        (afterChecks.length ? '<details class="upg-check-detail"><summary>升级后检查详情（' + afterChecks.length + ' 项）</summary>' +
+          checkDetailTable(afterChecks) + '</details>' : '') +
+        '</div>';
+    }
+    el.innerHTML = html;
+  }
+  function render() {
+    const rec = state.record;
+    const collecting = !!(rec && ["collecting_before", "collecting_after"].includes(rec.status));
+    const hasBaseline = !!(rec && rec.status === "baseline_ready" && rec.before);
+    $("upgBeforeBtn").disabled = state.busy || collecting;
+    $("upgAfterBtn").disabled = state.busy || collecting || !hasBaseline;
+    $("upgAfterBtn").title = hasBaseline ? "读取升级后环境并与升级前检查结果对比" : "请先执行升级前检查";
+    $("upgRefreshBtn").disabled = state.busy;
+    $("upgEnv").disabled = collecting;
+    const env = state.envs.find((e) => e.id === state.envId);
+    $("upgSub").textContent = "环境：" + (env ? (env.name || env.id) : "未选择") + " · 升级前执行检查并记录基线，升级后再执行一次对比。只读取 DeepFlow API。";
+    renderState();
+    renderResult();
+  }
+  async function refresh() {
+    try { await loadAll(); }
+    catch (e) { toast("刷新失败：" + e.message, "bad"); }
+  }
+  function bind() {
+    $("upgEnv").addEventListener("change", async (e) => {
+      state.envId = e.target.value;
+      try { localStorage.setItem("df_env_id", state.envId); } catch (err) {}
+      try { await loadAll(); } catch (err) { toast("加载失败：" + err.message, "bad"); }
+    });
+    $("upgBeforeBtn").addEventListener("click", startBefore);
+    $("upgAfterBtn").addEventListener("click", startAfter);
+    $("upgRefreshBtn").addEventListener("click", refresh);
+  }
+  async function init() {
+    bind();
+    try { await loadAll(); }
+    catch (e) { $("upgState").innerHTML = '<div class="upg-issue bad"><div class="it">' + badge("bad", "失败") + '加载失败</div><div class="id">' + esc(e.message) + '</div></div>'; }
+  }
+  init();
+})();
+</script>
+<script src="/static/logout.js"></script>
+<script src="/static/presence.js"></script>
+<script src="/static/feature-nav.js"></script>
+<script src="/static/help.js"></script>
+<script src="/static/version.js"></script>
+</body>
+</html>

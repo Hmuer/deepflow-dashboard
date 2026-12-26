@@ -1,0 +1,1610 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow · 资源资产清单</title>
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+<style>
+  body { min-height: 100vh; }
+  .rs { --rs-c1: #7cc4ff; --rs-c2: #52d6e0; --rs-c3: #6fe39a; --rs-c4: #ffb45c; --rs-c5: #b39ddb; --rs-c6: #9aa7b8; --rs-c7: #f2d16b; max-width: 1500px; margin: 0 auto; padding: 0 28px 16px; min-height: 100vh; display: flex; flex-direction: column; position: relative; z-index: 1; }
+  .rs-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0 12px; border-bottom: 1px solid var(--line2); flex-wrap: wrap; }
+  .rs-brand { display: flex; align-items: center; gap: 14px; }
+  .rs-brand img { height: 30px; display: block; }
+  .rs-brand .logo-light { display: none; }
+  html[data-theme="light"] .rs-brand .logo-dark { display: none; }
+  html[data-theme="light"] .rs-brand .logo-light { display: block; }
+  .rs-brand .brand-home { display: inline-flex; align-items: center; text-decoration: none; cursor: pointer; }
+  .rs-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .rs-ctl select { background: var(--panel); color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 8px; font-family: var(--mono); font-size: 12px; }
+  .rs-btn { background: transparent; color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 10px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; }
+  .rs-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .rs-btn:disabled { opacity: .5; cursor: default; }
+  .rs-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 10px 0 12px; }
+  .rs-err { border: 1px solid var(--red); background: rgba(255,100,112,.08); color: var(--muted); font-family: var(--mono); font-size: 11px; padding: 8px 10px; margin-bottom: 12px; line-height: 1.6; }
+  .rs-err b { color: var(--red); }
+  .rs-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .rs-kpi { border: 1px solid var(--line); border-top: 2px solid var(--line2); background: var(--panel); padding: 12px 14px 11px; min-width: 0; }
+  .rs-kpi.has-lost { border-color: rgba(255,100,112,.45); border-top-color: var(--red); }
+  .rs-kpi .k { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .rs-kpi .v { margin-top: 4px; font-size: 26px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  .rs-kpi .s { font-family: var(--mono); font-size: 10px; color: var(--dim); margin-top: 3px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; }
+  .rs-red { color: var(--red); }
+  .rs-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line2); margin: 0 0 14px; flex-wrap: wrap; }
+  .rs-tab { background: transparent; border: 1px solid transparent; border-bottom: 0; color: var(--muted); font-family: var(--mono); font-size: 11.5px; padding: 8px 13px; cursor: pointer; }
+  .rs-tab:hover { color: var(--text); }
+  .rs-tab.active { color: var(--accent); border-color: var(--line2); background: var(--panel); margin-bottom: -1px; }
+  .rs-pane[hidden] { display: none; }
+  .rs-compose-wide { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .rs-compose-right .rs-mini-h { margin-top: 0; }
+  .rs-cov-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .rs-top-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+  .rs-top-col .rs-mini-h { margin-top: 0; }
+  .rs-card { border: 1px solid var(--line); background: var(--panel); padding: 14px 16px; margin-bottom: 14px; min-width: 0; }
+  .rs-card h3 { margin: 0 0 6px; font-size: 14px; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; }
+  .rs-card h3::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
+  .rs-desc { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin-bottom: 8px; line-height: 1.55; }
+  .rs-desc code { color: var(--muted); }
+  .rs-note { font-family: var(--mono); font-size: 10px; color: var(--dim); margin-top: 8px; line-height: 1.5; }
+  .rs-note:empty { display: none; }
+  .rs-scroll { overflow: auto; max-height: 540px; }
+  .rs-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 11.5px; }
+  .rs-table th { text-align: left; font-weight: 500; color: var(--dim); font-size: 10.5px; padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+  .rs-sort { background: transparent; border: 0; padding: 0; font: inherit; font-family: var(--mono); font-size: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
+  .rs-sort:hover { color: var(--accent); }
+  .rs-sort.on { color: var(--accent); }
+  .rs-table td { padding: 4px 8px; border-bottom: 1px dashed var(--line); color: var(--muted); white-space: nowrap; }
+  .rs-table tbody tr:hover { background: var(--soft-fill); }
+  .rs-table td.name { color: var(--text); max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+  .rs-table td.num { text-align: right; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .rs-table th.num { text-align: right; }
+  .rs-table td.dim { color: var(--dim); }
+  .rs-table td.info { max-width: 380px; overflow: hidden; text-overflow: ellipsis; }
+  .rs-table tr.is-lost td { color: var(--red); }
+  .rs-table tr.is-lost td.name { color: var(--red); font-weight: 600; }
+  .rs-table tr.is-lost { background: rgba(255,100,112,.07); }
+  .rs-empty { font-family: var(--mono); font-size: 11px; color: var(--dim); padding: 10px 0; }
+  .rs-tag { display: inline-block; margin-left: 5px; padding: 0 4px; border: 1px solid var(--line2); color: var(--dim); font-size: 9px; vertical-align: 1px; }
+  .rs-dim { color: var(--dim); }
+  .rs-badge { display: inline-block; font-family: var(--mono); font-size: 10px; padding: 1px 6px; border: 1px solid currentColor; line-height: 1.5; white-space: nowrap; }
+  .rs-badge.ok, .rs-badge.running { color: var(--green); }
+  .rs-badge.lost, .rs-badge.off { color: var(--red); }
+  .rs-badge.disabled, .rs-badge.pending { color: var(--amber); }
+  .rs-badge.not_deployed, .rs-badge.unknown { color: var(--dim); }
+  .rs-type-cols { columns: 2; column-gap: 24px; }
+  .rs-type-group { break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid; margin-bottom: 9px; }
+  .rs-type-group:last-child { margin-bottom: 0; }
+  .rs-type-gh { font-family: var(--mono); font-size: 9.5px; color: var(--dim); letter-spacing: .04em; border-bottom: 1px dashed var(--line); padding: 2px 0 3px; margin-bottom: 2px; }
+  .rs-type-group.is-active > .rs-type-gh { color: var(--accent); }
+  .rs-bar-row { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; padding: 3px 0; cursor: pointer; text-align: left; color: inherit; font-family: var(--mono); font-size: 11px; }
+  .rs-bar-row:hover .rs-bar-name { color: var(--accent); }
+  .rs-bar-row:disabled { cursor: default; opacity: .85; }
+  .rs-bar-row.error .rs-bar-num { color: var(--red); }
+  .rs-bar-name { width: 100px; flex: none; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rs-bar-track { position: relative; flex: 1; min-width: 30px; height: 7px; background: var(--soft-fill); }
+  .rs-bar-track i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); opacity: .72; }
+  .rs-bar-row.error .rs-bar-track i { background: var(--red); }
+  .rs-bar-num { width: 62px; flex: none; text-align: right; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .rs-compose { display: flex; flex-direction: column; gap: 8px; }
+  .rs-donut-wrap { position: relative; width: 172px; height: 172px; margin: 2px auto 0; }
+  .rs-donut { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .rs-donut circle { fill: none; stroke-width: 16; }
+  .rs-donut .seg-1 { stroke: var(--rs-c1); }
+  .rs-donut .seg-2 { stroke: var(--rs-c2); }
+  .rs-donut .seg-3 { stroke: var(--rs-c3); }
+  .rs-donut .seg-4 { stroke: var(--rs-c4); }
+  .rs-donut .seg-5 { stroke: var(--rs-c5); }
+  .rs-donut .seg-6 { stroke: var(--rs-c6); }
+  .rs-donut .seg-7 { stroke: var(--rs-c7); }
+  .rs-donut .seg-bg { stroke: var(--soft-fill); pointer-events: none; }
+  .rs-donut-seg { cursor: pointer; transition: stroke-width .18s ease, opacity .18s ease, filter .18s ease; }
+  .rs-donut-seg.is-active { stroke-width: 22; filter: brightness(1.15); }
+  .rs-compose-wide.has-active .rs-donut-seg:not(.is-active) { opacity: .28; }
+  .rs-donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; pointer-events: none; }
+  .rs-donut-center b { font-size: 24px; color: var(--text); font-variant-numeric: tabular-nums; }
+  .rs-donut-center span { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .rs-legend { display: flex; flex-direction: column; gap: 3px; }
+  .rs-legend-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto 44px; align-items: center; gap: 8px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); padding: 2px 0; transition: opacity .18s ease, background .18s ease, color .18s ease; }
+  .rs-legend-row.is-active { color: var(--text); background: var(--soft-fill); }
+  .rs-legend-sw { width: 8px; height: 8px; background: currentColor; transition: transform .18s ease; }
+  .rs-legend-row.is-active .rs-legend-sw { transform: scale(1.6); }
+  .rs-compose-wide.has-active .rs-legend-row:not(.is-active) { opacity: .32; }
+  .rs-legend-count { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+  .rs-legend-pct { color: var(--dim); width: 44px; text-align: right; }
+  .rs-cov-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); margin: 2px 0 8px; }
+  .rs-cov-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .rs-cov-legend i { width: 8px; height: 8px; display: inline-block; flex: none; }
+  i.seg-running, .rs-cov-bar .running { background: var(--green); }
+  i.seg-lost, .rs-cov-bar .lost { background: var(--red); }
+  i.seg-disabled, .rs-cov-bar .disabled { background: var(--amber); }
+  i.seg-pending, .rs-cov-bar .pending { background: var(--amber); opacity: .55; }
+  i.seg-unknown, .rs-cov-bar .unknown, .rs-cov-bar .other { background: var(--accent); }
+  i.seg-not_deployed, .rs-cov-bar .not_deployed { background: repeating-linear-gradient(135deg, var(--line2) 0 3px, transparent 3px 6px); }
+  .rs-cov-row { padding: 10px 12px; border: 1px solid var(--line2); background: var(--panel2); min-width: 0; }
+  .rs-cov-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .rs-cov-head b { color: var(--text); font-weight: 600; }
+  .rs-cov-bar { display: flex; height: 8px; background: var(--soft-fill); margin: 6px 0 5px; overflow: hidden; }
+  .rs-cov-bar span { height: 100%; display: block; min-width: 2px; flex: none; }
+  .rs-cov-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+  .rs-cov-tag { font-family: var(--mono); font-size: 9.5px; padding: 1px 5px; border: 1px solid var(--line2); color: var(--dim); white-space: nowrap; }
+  .rs-cov-tag.running { color: var(--green); border-color: rgba(111,227,154,.35); }
+  .rs-cov-tag.lost { color: var(--red); border-color: rgba(255,100,112,.55); background: rgba(255,100,112,.07); }
+  .rs-cov-tag.disabled, .rs-cov-tag.pending { color: var(--amber); border-color: rgba(255,180,92,.35); }
+  .rs-mini-h { margin: 9px 0 4px; font-family: var(--mono); font-size: 10px; color: var(--dim); letter-spacing: .04em; }
+  .rs-rank { display: flex; flex-direction: column; }
+  .rs-rank-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 58px; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+  .rs-rank-no { font-family: var(--mono); font-size: 9.5px; color: var(--dim); }
+  .rs-rank-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .rs-rank-name { color: var(--text); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rs-rank-meta { font-family: var(--mono); font-size: 9.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+  .rs-rank-bar { height: 4px; background: var(--soft-fill); margin-top: 3px; }
+  .rs-rank-bar i { display: block; height: 100%; background: var(--accent); opacity: .72; }
+  .rs-rank-val { font-family: var(--mono); font-size: 11px; color: var(--accent); text-align: right; font-variant-numeric: tabular-nums; }
+  .rs-cluster-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
+  .rs-cluster { border: 1px solid var(--line2); background: var(--panel2); padding: 10px 12px 9px; min-width: 0; }
+  .rs-cluster-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--text); }
+  .rs-cluster-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rs-cluster-head small { font-family: var(--mono); font-size: 9.5px; color: var(--dim); white-space: nowrap; }
+  .rs-cluster-nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+  .rs-cluster-num .k { font-family: var(--mono); font-size: 9px; color: var(--dim); }
+  .rs-cluster-num .v { font-family: var(--mono); font-size: 14px; color: var(--text); font-variant-numeric: tabular-nums; margin-top: 1px; }
+  .rs-cluster-cov { margin-top: 7px; }
+  .rs-cluster-cov .rs-cov-sub { font-family: var(--mono); font-size: 9.5px; color: var(--dim); margin-top: 4px; }
+  .rs-tree-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  .rs-seg { display: inline-flex; border: 1px solid var(--line2); }
+  .rs-seg button { background: transparent; color: var(--muted); border: 0; border-right: 1px solid var(--line2); height: 28px; padding: 0 12px; font-family: var(--mono); font-size: 11px; cursor: pointer; }
+  .rs-seg button:last-child { border-right: 0; }
+  .rs-seg button.active { background: var(--accent); color: var(--on-accent); }
+  .rs-tree-hint { font-family: var(--mono); font-size: 10.5px; color: var(--dim); line-height: 1.5; }
+  .rs-tree { display: flex; flex-direction: column; }
+  .rs-tree-branch { border-bottom: 1px dashed var(--line); }
+  .rs-tree-branch:last-child { border-bottom: 0; }
+  .rs-tree-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 4px; min-width: 0; }
+  .rs-tree-row:hover { background: var(--soft-fill); }
+  .rs-tree-toggle { width: 18px; height: 18px; flex: none; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; font-family: var(--mono); font-size: 10px; line-height: 18px; text-align: center; }
+  .rs-tree-toggle:hover { color: var(--accent); }
+  .rs-tree-toggle.loading { opacity: .45; }
+  .rs-tree-name { flex: 1 1 160px; min-width: 0; color: var(--text); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rs-tree-meta { flex: none; max-width: 360px; color: var(--dim); font-family: var(--mono); font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rs-tree-stats { flex: none; display: flex; flex-wrap: wrap; gap: 8px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); }
+  .rs-tree-stats b { color: var(--text); font-weight: 600; }
+  .rs-tree-stats .lost b { color: var(--red); }
+  .rs-tree-children { margin-left: 18px; border-left: 1px solid var(--line2); padding-left: 4px; }
+  .rs-tree-children .rs-tree-row { padding-left: 6px; }
+  .rs-tree-ns-row .rs-tree-name { font-weight: 500; }
+  .rs-tree-wl-row .rs-tree-name { font-weight: 400; }
+  .rs-tree-pod-row .rs-tree-name { font-weight: 400; color: var(--muted); }
+  .rs-tree-more { margin: 4px 0 6px 28px; }
+  .rs-tree-empty { padding: 6px 8px 6px 28px; }
+  .rs-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .rs-toolbar select, .rs-toolbar input[type="search"] { background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); height: 28px; padding: 0 8px; font-family: var(--mono); font-size: 11.5px; outline: none; }
+  .rs-toolbar select { min-width: 140px; }
+  .rs-toolbar input[type="search"] { width: 260px; }
+  .rs-toolbar input[type="search"]:focus, .rs-toolbar select:focus { border-color: var(--accent); }
+  .rs-cluster-modal { width: 1120px; max-width: 100%; max-height: 88vh; display: flex; flex-direction: column; }
+  .rs-cluster-modal .modal-head { flex: none; }
+  .rs-cluster-modal-body { overflow: auto; padding-top: 10px; }
+  .rs-cluster-modal .rs-scroll { max-height: 60vh; }
+  .rs-count { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .rs-pager { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11px; color: var(--dim); margin-top: 8px; }
+  .rs-pager button { background: transparent; color: var(--muted); border: 1px solid var(--line2); height: 24px; padding: 0 8px; font-family: var(--mono); font-size: 10.5px; cursor: pointer; }
+  .rs-pager button:disabled { opacity: .4; cursor: default; }
+  .rs-link-btn { background: transparent; border: 0; padding: 0; font-family: var(--mono); font-size: 10.5px; color: var(--accent); cursor: pointer; }
+  .rs-link-btn:hover { text-decoration: underline; }
+  .rs-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .rs-foot .js-app-version { white-space: nowrap; }
+  @media (max-width: 1180px) {
+    .rs-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 1080px) {
+    .rs-compose-wide { grid-template-columns: 1fr; }
+    .rs-cov-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .rs-top-grid { grid-template-columns: 1fr; gap: 14px; }
+  }
+  @media (max-width: 820px) {
+    .rs-type-cols { columns: 1; }
+    .rs-cluster-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 760px) {
+    .rs { padding: 0 14px 16px; }
+    .rs-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .rs-toolbar input[type="search"] { width: 100%; }
+    .rs-toolbar select { flex: 1; min-width: 120px; }
+    .rs-rank-row { grid-template-columns: 20px minmax(0, 1fr) 48px; }
+    .rs-cov-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="rs">
+  <div class="rs-head">
+    <div class="rs-brand">
+      <a class="brand-home" href="/" title="返回功能首页" aria-label="返回功能首页">
+        <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+      </a>
+      <div class="brand-head">
+        <nav class="crumb" aria-label="面包屑">
+          <a class="crumb-home" href="/" title="返回功能首页">首页</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+        </nav>
+        <h1 class="feature-title" data-feature-nav>资源资产清单</h1>
+      </div>
+    </div>
+    <div class="rs-ctl">
+      <select id="envSel" title="切换环境"></select>
+      <button id="resRefresh" type="button" class="rs-btn" title="重新从 DeepFlow 拉取资源快照">↻ 刷新</button>
+      <button id="readmeBtn" type="button" class="rs-btn" title="帮助手册">帮助手册</button>
+      <button type="button" data-logout class="rs-btn" title="退出登录">退出</button>
+    </div>
+  </div>
+
+  <div class="rs-sub" id="resSub">正在加载资源资产清单…</div>
+  <div class="rs-err" id="resErrors" hidden></div>
+  <div class="rs-kpis" id="resKpis"></div>
+
+  <div class="rs-tabs" id="resTabs" role="tablist" aria-label="资源视图">
+    <button type="button" class="rs-tab active" data-view="overview" role="tab">总览</button>
+    <button type="button" class="rs-tab" data-view="platform" role="tab">云平台</button>
+    <button type="button" class="rs-tab" data-view="infra" role="tab">区域 / 可用区</button>
+    <button type="button" class="rs-tab" data-view="k8s" role="tab">Kubernetes</button>
+    <button type="button" class="rs-tab" data-view="agents" role="tab">采集器</button>
+    <button type="button" class="rs-tab" data-view="inventory" role="tab">资源清单</button>
+  </div>
+
+  <section class="rs-pane" data-pane="overview">
+    <div class="rs-card">
+      <h3>资源构成</h3>
+      <div class="rs-desc">左侧按资源分组统计当前存活对象，中心为资源对象总数；右侧为资源类型明细，点击类型进入资源清单。</div>
+      <div class="rs-compose-wide">
+        <div class="rs-compose-left" id="composition"></div>
+        <div class="rs-compose-right">
+          <div class="rs-mini-h">资源类型明细 · 数量已过滤软删除，失败类型标为「未取到」</div>
+          <div id="typeBars" class="rs-type-cols"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="rs-card">
+      <h3>采集器覆盖</h3>
+        <div class="rs-desc">资源关联了采集器（VTAP_LCUUID）即「已部署」；采集器状态为「运行」即「运行」。失联标红。KVM 为 HTYPE=3 的宿主机。</div>
+      <div id="coverageBox"></div>
+    </div>
+
+    <div class="rs-card">
+      <h3>Top 命名空间 / 工作负载</h3>
+      <div class="rs-desc">按当前存活 Pod 数排序；完整清单见「资源清单」。</div>
+      <div id="k8sTop"></div>
+    </div>
+
+    <div class="rs-card">
+      <h3>Kubernetes 集群</h3>
+      <div class="rs-desc">按容器集群汇总命名空间、节点、工作负载与 Pod；采集覆盖按已部署采集器的 Pod / 集群内 Pod 计算，失联为红色。</div>
+      <div id="clusterPreview"></div>
+      <div class="rs-note" id="clusterPreviewNote"></div>
+    </div>
+  </section>
+
+  <section class="rs-pane" data-pane="platform" hidden>
+    <div class="rs-card">
+      <h3>云平台资源分布</h3>
+      <div class="rs-desc">云平台来自 DeepFlow <code>v2/domains</code>；数量为各资源清单中存活对象，软删除不计数。点击数量表头可排序。</div>
+      <div id="domainTable"></div>
+      <div id="domainPager" class="rs-pager"></div>
+      <div class="rs-note" id="domainNote"></div>
+    </div>
+  </section>
+
+  <section class="rs-pane" data-pane="infra" hidden>
+    <div class="rs-card">
+      <h3>区域</h3>
+      <div class="rs-desc">按区域汇总可用区、VPC / EPC、子网与资源数量；点击数量表头可排序。</div>
+      <div id="regionTable"></div>
+      <div id="regionPager" class="rs-pager"></div>
+      <div class="rs-note" id="regionNote"></div>
+    </div>
+    <div class="rs-card">
+      <h3>可用区</h3>
+      <div class="rs-desc">可用区来自 DeepFlow <code>v2/azs</code>；同时展示资源引用到但清单中未登记的可用区。点击数量表头可排序。</div>
+      <div id="azTable"></div>
+      <div id="azPager" class="rs-pager"></div>
+      <div class="rs-note" id="azNote"></div>
+    </div>
+  </section>
+
+  <section class="rs-pane" data-pane="k8s" hidden>
+    <div class="rs-tree-bar">
+      <div class="rs-seg" id="k8sViewSwitch" role="group" aria-label="Kubernetes 视图切换">
+        <button type="button" data-k8s-view="tree" class="active">树形</button>
+        <button type="button" data-k8s-view="table">表格</button>
+      </div>
+      <span class="rs-tree-hint" id="k8sViewHint">集群 → 命名空间 → 工作负载 → Pod；懒加载，按 Pod 数降序；数量列排序和分页见「表格」</span>
+    </div>
+    <div class="rs-card" id="k8sTreeWrap">
+      <div id="k8sTree"></div>
+      <div class="rs-note" id="k8sTreeNote"></div>
+    </div>
+    <div id="k8sTableWrap" hidden>
+    <div class="rs-card">
+      <h3>容器集群</h3>
+      <div class="rs-desc">覆盖列：已部署采集器的 Pod / 集群内 Pod 总数（括号内为覆盖率）；点击数量表头可排序。</div>
+      <div id="clusterTable"></div>
+      <div id="clusterPager" class="rs-pager"></div>
+      <div class="rs-note" id="clusterNote"></div>
+    </div>
+    <div class="rs-card">
+      <h3>命名空间</h3>
+      <div class="rs-desc">命名空间按「集群 + 名称」区分；默认按存活 Pod 数排序，点击数量表头可改排序。</div>
+      <div id="nsTable"></div>
+      <div id="nsPager" class="rs-pager"></div>
+      <div class="rs-note" id="nsNote"></div>
+    </div>
+    <div class="rs-card">
+      <h3>工作负载</h3>
+      <div class="rs-desc">默认按当前存活 Pod 数从高到低排序；类型来自 DeepFlow <code>POD_GROUP_TYPE</code>；点击表头可排序，支持分页。</div>
+      <div id="wlTable"></div>
+      <div id="wlPager" class="rs-pager"></div>
+      <div class="rs-note" id="wlNote"></div>
+    </div>
+    </div>
+  </section>
+
+  <section class="rs-pane" data-pane="agents" hidden>
+    <div class="rs-card">
+      <h3>采集器覆盖</h3>
+      <div class="rs-desc">云主机 / Pod / 容器节点关联的采集器部署与运行情况。</div>
+      <div id="agentCoverage"></div>
+    </div>
+    <div class="rs-card">
+      <h3>采集器清单</h3>
+      <div class="rs-desc">来自 DeepFlow <code>v1/vtaps</code>；状态：运行 / 失联 / 禁用 / 未注册；支持分页。<button type="button" class="rs-link-btn" data-open-type="vtaps">在资源清单中查看全部 →</button></div>
+      <div id="agentTable"></div>
+      <div id="agentPager" class="rs-pager"></div>
+      <div class="rs-note" id="agentNote"></div>
+    </div>
+  </section>
+
+  <section class="rs-pane" data-pane="inventory" hidden>
+    <div class="rs-card">
+      <h3>资源清单</h3>
+      <div class="rs-desc">当前资源快照中的 20 类资产对象（不含云平台 / 区域 / 可用区维度）；支持按类型与关键字检索，每页 50 条。DeepFlow v2 资源接口本身不支持分页：单类型清单需后端拉取该类全量后再分页返回。本页只把当前页的 50 条发到浏览器，按类型懒加载并单独缓存，不会把全部类型的明细一次加载；特大环境建议先选择资源类型再搜索（全局搜索会扫描所有类型）。</div>
+      <div class="rs-toolbar">
+        <select id="invTypeSel" title="资源类型"></select>
+        <input id="invSearch" type="search" placeholder="搜索名称 / IP / 集群 / 命名空间…" autocomplete="off" aria-label="搜索资源">
+        <span id="invCount" class="rs-count"></span>
+      </div>
+      <div id="invTable"></div>
+      <div id="invPager" class="rs-pager"></div>
+    </div>
+  </section>
+
+  <div class="rs-foot" id="resFoot">
+    <span id="resFootText">DeepFlow · 资源资产清单 · 当前快照</span>
+    <span class="js-app-version"></span>
+  </div>
+</div>
+
+<div class="modal-mask" id="clusterDrawer" hidden>
+  <div class="modal rs-cluster-modal" role="dialog" aria-modal="true" aria-labelledby="clusterDrawerTitle">
+    <div class="modal-head">
+      <h2 id="clusterDrawerTitle">附属容器集群</h2>
+      <button type="button" class="x" id="clusterDrawerClose" aria-label="关闭">×</button>
+    </div>
+    <div class="rs-cluster-modal-body">
+      <div class="rs-toolbar">
+        <select id="clusterDrawerSort" title="排序字段">
+          <option value="pods">Pod 数</option>
+          <option value="namespaces">命名空间</option>
+          <option value="nodes">节点</option>
+          <option value="workloads">工作负载</option>
+          <option value="services">服务</option>
+          <option value="ingresses">Ingress</option>
+          <option value="pod_lost">Pod 失联</option>
+          <option value="pod_coverage">采集覆盖</option>
+        </select>
+        <button type="button" id="clusterDrawerDir" class="rs-btn">↓ 降序</button>
+        <input id="clusterDrawerSearch" type="search" placeholder="搜索集群名称 / 版本…" autocomplete="off" aria-label="搜索集群">
+        <span id="clusterDrawerCount" class="rs-count"></span>
+      </div>
+      <div id="clusterDrawerTable"></div>
+      <div id="clusterDrawerPager" class="rs-pager"></div>
+    </div>
+  </div>
+</div>
+
+<div class="nav-toast" id="resToast" hidden role="status" aria-live="polite">
+  <div class="nt-card">
+    <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
+    <div class="nt-texts">
+      <div class="nt-title" id="resToastText">正在加载资源资产清单…</div>
+      <div class="nt-sub">正在从 DeepFlow 获取资源清单并聚合多个维度，请稍候…</div>
+    </div>
+    <div class="nt-bar"><i></i></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const state = {
+    envId: "", overview: null, view: "overview", ovToken: 0,
+    invLoaded: false, invType: "all", invQuery: "", invPage: 1, invPageSize: 50,
+    invToken: 0, invTimer: null, invTypes: [],
+    dims: {}, k8sMode: "tree",
+    clusterDrawer: { domain: "", page: 1, pageSize: 20, pages: 1, total: 0,
+      sort: "pods", dir: "desc", q: "", token: 0, loading: false },
+  };
+  const DIM_KINDS = ["domains", "regions", "azs", "clusters", "namespaces", "workloads", "agents"];
+  DIM_KINDS.forEach((k) => {
+    state.dims[k] = { page: 1, pageSize: 20, pages: 1, total: 0, sort: "", dir: "", loaded: false, token: 0 };
+  });
+  function makeTreeState(gen) {
+    return {
+      gen: gen || 1, roots: [], page: 1, pages: 1, total: 0, loaded: false, loading: false,
+      expandedClusters: new Set(), clusterChildren: new Map(),
+      expandedNamespaces: new Set(), namespaceChildren: new Map(),
+      expandedWorkloads: new Set(), workloadChildren: new Map(),
+    };
+  }
+  state.tree = makeTreeState(1);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+  const fmt = (n) => (n == null ? "--" : Number(n).toLocaleString("en-US"));
+  const pct = (a, b) => (b ? ((a / b) * 100).toFixed(1) + "%" : "--");
+  const numCell = (v) => (v == null ? "--" : fmt(v));
+  const segKey = ["running", "lost", "disabled", "pending", "unknown", "not_deployed"];
+  const segLabel = { running: "运行", lost: "失联", disabled: "禁用", pending: "未注册", unknown: "未知", not_deployed: "未部署" };
+
+  function showToast(title) { $("resToastText").textContent = title || "正在加载资源资产清单…"; $("resToast").hidden = false; }
+  function hideToast() { $("resToast").hidden = true; }
+  function setNote(id, text) { const el = $(id); if (!el) return; el.textContent = text || ""; }
+
+  function setGroupHighlight(group) {
+    const root = document.querySelector(".rs-compose-wide");
+    if (!root) return;
+    root.classList.toggle("has-active", !!group);
+    root.querySelectorAll("[data-group]").forEach((el) => {
+      el.classList.toggle("is-active", !!group && el.dataset.group === group);
+    });
+  }
+  function clearGroupHighlight() { setGroupHighlight(""); }
+
+  function switchView(name) {
+    state.view = name;
+    document.querySelectorAll(".rs-tab").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+    document.querySelectorAll(".rs-pane").forEach((p) => { p.hidden = p.dataset.pane !== name; });
+    loadViewData(false);
+  }
+
+  function tableHtml(cols, rows, opts) {
+    if (!rows || !rows.length) return '<div class="rs-empty">暂无数据</div>';
+    const th = cols.map((c) => {
+      const cls = c.num ? "num" : "";
+      if (opts && opts.kind && c.sort) {
+        const active = opts.sort === c.sort;
+        const arrow = active ? (opts.dir === "asc" ? " ▲" : " ▼") : "";
+        return `<th class="${cls}"><button type="button" class="rs-sort${active ? " on" : ""}" data-dim-kind="${esc(opts.kind)}" data-dim-sort="${esc(c.sort)}" title="点击排序">${esc(c.label)}${arrow}</button></th>`;
+      }
+      return `<th class="${cls}">${esc(c.label)}</th>`;
+    }).join("");
+    const tb = rows.map((r) => {
+      const lost = r && (r.vtap_state === "lost" || r.state_key === "lost");
+      return `<tr${lost ? ' class="is-lost"' : ""}>` + cols.map((c) => {
+        const cls = c.num ? "num" : (c.cls || "");
+        const val = c.fn ? c.fn(r) : esc(r[c.key] == null ? "" : r[c.key]);
+        return `<td class="${cls}">${val}</td>`;
+      }).join("") + "</tr>";
+    }).join("");
+    return `<div class="rs-scroll"><table class="rs-table"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></div>`;
+  }
+  function nameCell(name, listed) {
+    return esc(name || "--") + (listed === false ? '<span class="rs-tag" title="资源引用了该名称，但 DeepFlow 的资源清单中未登记">未登记</span>' : "");
+  }
+  function shortList(arr, max) {
+    const a = arr || [];
+    if (!a.length) return "--";
+    const n = max || 2;
+    return esc(a.slice(0, n).join("、") + (a.length > n ? ` 等 ${a.length} 个` : ""));
+  }
+  function noteText(total, shown, unit) {
+    total = total || 0; shown = shown || 0;
+    return total > shown ? `共 ${fmt(total)} ${unit}，当前显示前 ${fmt(shown)} 个；完整列表请在「资源清单」中按类型查看。` : "";
+  }
+  function vtapBadge(label, key) {
+    if (!label) return '<span class="rs-dim">—</span>';
+    return `<span class="rs-badge ${esc(key || "")}">${esc(label)}</span>`;
+  }
+
+  function renderKpis(d) {
+    const s = d.summary || {};
+    const c = s.counts || {};
+    const cov = s.coverage || {};
+    const ag = s.agents || {};
+    const okTypes = (d.types || []).filter((t) => t.status === "ok").length;
+    const agentLost = ag.lost || 0;
+    const cards = [
+      { k: "资源对象", v: fmt(s.total || 0), sub: esc(`${okTypes} 类资源` + (s.failed ? ` · ${s.failed} 类未取到` : "")) },
+      { k: "云平台", v: fmt(c.domains || 0), sub: esc(`${fmt(c.regions || 0)} 个区域 / ${fmt(c.azs || 0)} 个可用区`) },
+      { k: "云主机", v: fmt(c.vms || 0), sub: esc(`采集覆盖 ${pct((cov.vms || {}).deployed, (cov.vms || {}).total)} · 运行 ${fmt((cov.vms || {}).running || 0)}`) },
+      { k: "Pod", v: fmt(c.pods || 0), sub: esc(`采集覆盖 ${pct((cov.pods || {}).deployed, (cov.pods || {}).total)} · 运行 ${fmt((cov.pods || {}).running || 0)}`) },
+      { k: "容器集群", v: fmt(c.pod_clusters || 0), sub: esc(`${fmt(c.pod_namespaces || 0)} 个命名空间 / ${fmt(c.pod_groups || 0)} 个工作负载`) },
+      { k: "采集器", v: fmt(c.vtaps || 0), sub: `运行 ${fmt(ag.running || 0)} · <span class="${agentLost ? "rs-red" : ""}">失联 ${fmt(agentLost)}</span>`, cls: agentLost ? "has-lost" : "" },
+    ];
+    $("resKpis").innerHTML = cards.map((x) =>
+      `<div class="rs-kpi ${x.cls || ""}"><div class="k">${esc(x.k)}</div><div class="v">${esc(x.v)}</div><div class="s" title="${esc(String(x.sub).replace(/<[^>]+>/g, ""))}">${x.sub}</div></div>`).join("");
+  }
+
+  function renderComposition(d) {
+    clearGroupHighlight();
+    const groups = (d.groups || []).map((g) => ({ key: g.key, label: g.label, count: 0 }));
+    const byKey = new Map(groups.map((g) => [g.key, g]));
+    (d.types || []).forEach((t) => { const g = byKey.get(t.group); if (g) g.count += Number(t.count) || 0; });
+    const total = groups.reduce((a, g) => a + g.count, 0);
+    const C = 2 * Math.PI * 46;
+    let off = 0;
+    let segs = "";
+    groups.forEach((g, i) => {
+      const len = total ? g.count / total * C : 0;
+      if (len <= 0) return;
+      segs += `<circle class="seg-${i + 1} rs-donut-seg" data-group="${esc(g.key)}" cx="60" cy="60" r="46" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" />`;
+      off += len;
+    });
+    const legend = groups.map((g, i) => `<div class="rs-legend-row" data-group="${esc(g.key)}">
+      <span class="rs-legend-sw" style="color:var(--rs-c${i + 1})"></span>
+      <span>${esc(g.label)}</span>
+      <span class="rs-legend-count">${fmt(g.count)}</span>
+      <span class="rs-legend-pct">${total ? pct(g.count, total) : "--"}</span>
+    </div>`).join("");
+    $("composition").innerHTML = `<div class="rs-compose">
+      <div class="rs-donut-wrap">
+        <svg class="rs-donut" viewBox="0 0 120 120" role="img" aria-label="资源分组构成">
+          <circle class="seg-bg" cx="60" cy="60" r="46" />
+          ${segs}
+        </svg>
+        <div class="rs-donut-center"><b>${fmt(total)}</b><span>资源对象</span></div>
+      </div>
+      <div class="rs-legend">${legend}</div>
+    </div>`;
+  }
+
+  function renderTypeBars(d) {
+    const types = d.types || [];
+    const groups = d.groups || [];
+    const max = Math.max(1, ...types.filter((t) => t.status === "ok").map((t) => t.count || 0));
+    const byGroup = new Map(groups.map((g) => [g.key, []]));
+    types.forEach((t) => { if (!byGroup.has(t.group)) byGroup.set(t.group, []); byGroup.get(t.group).push(t); });
+    let html = "";
+    groups.forEach((g) => {
+      const list = byGroup.get(g.key) || [];
+      if (!list.length) return;
+      html += `<div class="rs-type-group" data-group="${esc(g.key)}"><div class="rs-type-gh">${esc(g.label)}</div>`;
+      list.forEach((t) => {
+        const err = t.status === "error";
+        const dis = err || !t.inventory;
+        const w = err ? 0 : Math.max(0, Math.min(100, (t.count || 0) / max * 100));
+        const val = err ? "未取到" : fmt(t.count || 0);
+        html += `<button type="button" class="rs-bar-row${err ? " error" : ""}" data-type="${esc(t.key)}" data-group="${esc(t.group)}" ${dis ? "disabled" : ""} title="${esc(t.label + "：" + (err ? "未取到" : fmt(t.count))) + (t.inventory ? "，点击查看清单" : "")}">
+          <span class="rs-bar-name">${esc(t.label)}</span>
+          <span class="rs-bar-track"><i style="width:${w}%"></i></span>
+          <span class="rs-bar-num">${esc(val)}</span>
+        </button>`;
+      });
+      html += "</div>";
+    });
+    $("typeBars").innerHTML = html || '<div class="rs-empty">暂无资源类型</div>';
+  }
+
+  function coverageHtml(d) {
+    const cov = d.coverage || {};
+    const legend = `<div class="rs-cov-legend">${segKey.map((k) => `<span><i class="seg-${k}"></i>${segLabel[k]}</span>`).join("")}</div>`;
+    const rows = [["云主机", "vms"], ["KVM", "kvm"], ["Pod", "pods"], ["容器节点", "pod_nodes"]];
+    let html = legend + '<div class="rs-cov-grid">' + rows.map(([label, key]) => {
+      const c = cov[key] || {};
+      const total = c.total || 0, dep = c.deployed || 0;
+      const segs = segKey.map((k) => {
+        const n = c[k] || 0;
+        if (!n || !total) return "";
+        return `<span class="${k}" style="width:${(n / total * 100).toFixed(2)}%" title="${esc(segLabel[k] + " " + fmt(n))}"></span>`;
+      }).join("");
+      const tags = segKey.filter((k) => c[k]).map((k) => `<span class="rs-cov-tag ${k}">${segLabel[k]} ${fmt(c[k])}</span>`).join("");
+      return `<div class="rs-cov-row">
+        <div class="rs-cov-head"><span>${label}</span><b>${fmt(dep)} / ${fmt(total)} 已部署（${pct(dep, total)}）</b></div>
+        <div class="rs-cov-bar" aria-hidden="true">${segs}</div>
+        <div class="rs-cov-tags">${tags || '<span class="rs-dim">暂无资源</span>'}</div>
+      </div>`;
+    }).join("") + "</div>";
+    return html;
+  }
+
+  function domCols(full) {
+    const cols = [
+      { label: "云平台", key: "name", cls: "name", fn: (r) => nameCell(r.name, r.listed) },
+      { label: "状态", fn: (r) => r.enabled === true ? '<span class="rs-badge ok">启用</span>' : (r.enabled === false ? '<span class="rs-badge off">停用</span>' : '<span class="rs-dim">—</span>') },
+      { label: "区域", num: true, sort: "regions", fn: (r) => numCell(r.regions) },
+      { label: "可用区", num: true, sort: "azs", fn: (r) => numCell(r.azs) },
+      { label: "VPC", num: true, sort: "epcs", fn: (r) => numCell(r.epcs) },
+      { label: "子网", num: true, sort: "subnets", fn: (r) => numCell(r.subnets) },
+      { label: "云主机", num: true, sort: "vms", fn: (r) => numCell(r.vms) },
+      { label: "Pod", num: true, sort: "pods", fn: (r) => numCell(r.pods) },
+      { label: "集群", num: true, sort: "clusters", fn: (r) => numCell(r.clusters) },
+      { label: "附属容器集群", fn: (r) => (r.clusters
+        ? `<button type="button" class="rs-link-btn" data-cluster-domain="${esc(r.name)}">查看 ${fmt(r.clusters)} 个 →</button>`
+        : '<span class="rs-dim">—</span>') },
+      { label: "工作负载", num: true, sort: "workloads", fn: (r) => numCell(r.workloads) },
+    ];
+    return full ? cols : cols.filter((c) => c.label !== "状态" && c.label !== "VPC" && c.label !== "子网");
+  }
+  function regCols(full) {
+    const cols = [
+      { label: "区域", key: "name", cls: "name", fn: (r) => nameCell(r.name, r.listed) },
+      { label: "云平台", fn: (r) => `<span title="${esc((r.domains || []).join("、"))}">${shortList(r.domains, 2)}</span>` },
+      { label: "可用区", num: true, sort: "azs", fn: (r) => numCell(r.azs) },
+      { label: "VPC", num: true, sort: "epcs", fn: (r) => numCell(r.epcs) },
+      { label: "子网", num: true, sort: "subnets", fn: (r) => numCell(r.subnets) },
+      { label: "云主机", num: true, sort: "vms", fn: (r) => numCell(r.vms) },
+      { label: "Pod", num: true, sort: "pods", fn: (r) => numCell(r.pods) },
+      { label: "集群", num: true, sort: "clusters", fn: (r) => numCell(r.clusters) },
+      { label: "工作负载", num: true, sort: "workloads", fn: (r) => numCell(r.workloads) },
+    ];
+    return full ? cols : cols.filter((c) => c.label !== "云平台" && c.label !== "VPC" && c.label !== "子网");
+  }
+  function azCols() {
+    return [
+      { label: "区域", key: "region", fn: (r) => esc(r.region || "--") },
+      { label: "可用区", key: "name", cls: "name", fn: (r) => nameCell(r.name, r.listed) },
+      { label: "云平台", fn: (r) => `<span title="${esc((r.domains || []).join("、"))}">${shortList(r.domains, 2)}</span>` },
+      { label: "VPC", num: true, sort: "epcs", fn: (r) => numCell(r.epcs) },
+      { label: "子网", num: true, sort: "subnets", fn: (r) => numCell(r.subnets) },
+      { label: "云主机", num: true, sort: "vms", fn: (r) => numCell(r.vms) },
+      { label: "Pod", num: true, sort: "pods", fn: (r) => numCell(r.pods) },
+      { label: "节点", num: true, sort: "nodes", fn: (r) => numCell(r.nodes) },
+    ];
+  }
+  function clusterCols(full) {
+    const cols = [
+      { label: "集群", key: "name", cls: "name", fn: (r) => nameCell(r.name, r.listed) },
+      { label: "云平台", key: "domain", fn: (r) => esc(r.domain || "--") },
+      { label: "区域", key: "region", fn: (r) => esc(r.region || "--") },
+      { label: "命名空间", num: true, sort: "namespaces", fn: (r) => numCell(r.namespaces) },
+      { label: "节点", num: true, sort: "nodes", fn: (r) => numCell(r.nodes) },
+      { label: "工作负载", num: true, sort: "workloads", fn: (r) => numCell(r.workloads) },
+      { label: "实测 Pod", num: true, sort: "pods", fn: (r) => numCell(r.pods) },
+      { label: "采集覆盖", sort: "pod_coverage", fn: (r) => r.pod_total ? `${fmt(r.pod_deployed || 0)} / ${fmt(r.pod_total)}（${pct(r.pod_deployed || 0, r.pod_total)}）` : "--" },
+      { label: "Pod 失联", num: true, sort: "pod_lost", fn: (r) => (r.pod_lost ? `<span class="rs-red">${fmt(r.pod_lost)}</span>` : "--") },
+      { label: "服务", num: true, sort: "services", fn: (r) => numCell(r.services) },
+      { label: "Ingress", num: true, sort: "ingresses", fn: (r) => numCell(r.ingresses) },
+    ];
+    return full ? cols : cols.filter((c) => c.label !== "云平台" && c.label !== "区域" && c.label !== "服务" && c.label !== "Ingress" && c.label !== "Pod 失联");
+  }
+  function nsCols() {
+    return [
+      { label: "集群", key: "cluster", fn: (r) => esc(r.cluster || "--") },
+      { label: "命名空间", key: "name", cls: "name", fn: (r) => nameCell(r.name, r.listed) },
+      { label: "Pod", num: true, sort: "pods", fn: (r) => numCell(r.pods) },
+      { label: "工作负载", num: true, sort: "workloads", fn: (r) => numCell(r.workloads) },
+      { label: "服务", num: true, sort: "services", fn: (r) => numCell(r.services) },
+      { label: "副本集", num: true, sort: "replica_sets", fn: (r) => numCell(r.replica_sets) },
+      { label: "Ingress", num: true, sort: "ingresses", fn: (r) => numCell(r.ingresses) },
+    ];
+  }
+  function wlCols() {
+    return [
+      { label: "工作负载", key: "name", cls: "name", fn: (r) => nameCell(r.name, r.listed) },
+      { label: "类型", key: "type_label", fn: (r) => esc(r.type_label || "--") },
+      { label: "集群", key: "cluster", fn: (r) => esc(r.cluster || "--") },
+      { label: "命名空间", key: "namespace", fn: (r) => esc(r.namespace || "--") },
+      { label: "Pod", num: true, sort: "pods", fn: (r) => numCell(r.pods) },
+      { label: "期望", num: true, sort: "desired", fn: (r) => (r.type === 4
+        ? '<span title="DaemonSet 期望随节点调度，DeepFlow 不提供固定期望值">随节点</span>'
+        : numCell(r.desired)) },
+    ];
+  }
+  function agentCols() {
+    return [
+      { label: "采集器", key: "name", cls: "name", fn: (r) => esc(r.name || "--") },
+      { label: "类型", key: "type_label", fn: (r) => esc(r.type_label || "--") },
+      { label: "状态", fn: (r) => vtapBadge(r.state_label, r.state_key) },
+      { label: "集群", key: "cluster", fn: (r) => esc(r.cluster || "--") },
+      { label: "采集器组", key: "group", fn: (r) => esc(r.group || "--") },
+      { label: "IP", key: "ip", fn: (r) => esc(r.ip || "--") },
+      { label: "主机", key: "host", fn: (r) => esc(r.host || "--") },
+      { label: "区域", key: "region", fn: (r) => esc(r.region || "--") },
+    ];
+  }
+  const DIM_META = {
+    domains: { table: "domainTable", pager: "domainPager", cols: () => domCols(true) },
+    regions: { table: "regionTable", pager: "regionPager", cols: () => regCols(true) },
+    azs: { table: "azTable", pager: "azPager", cols: () => azCols() },
+    clusters: { table: "clusterTable", pager: "clusterPager", cols: () => clusterCols(true) },
+    namespaces: { table: "nsTable", pager: "nsPager", cols: () => nsCols() },
+    workloads: { table: "wlTable", pager: "wlPager", cols: () => wlCols() },
+    agents: { table: "agentTable", pager: "agentPager", cols: () => agentCols() },
+  };
+  const DIM_VIEWS = {
+    platform: ["domains"], infra: ["regions", "azs"],
+    agents: ["agents"],
+  };
+
+  function rankList(items) {
+    if (!items.length) return '<div class="rs-empty">暂无数据</div>';
+    const max = Math.max(1, ...items.map((x) => Number(x.value) || 0));
+    return '<div class="rs-rank">' + items.map((x, i) => {
+      const v = Number(x.value) || 0;
+      const w = Math.max(0, Math.min(100, v / max * 100));
+      return `<div class="rs-rank-row">
+        <span class="rs-rank-no">${String(i + 1).padStart(2, "0")}</span>
+        <div class="rs-rank-main">
+          <div class="rs-rank-top"><span class="rs-rank-name" title="${esc(x.name)}">${esc(x.name)}</span><span class="rs-rank-meta" title="${esc(x.meta || "")}">${esc(x.meta || "")}</span></div>
+          <div class="rs-rank-bar"><i style="width:${w}%"></i></div>
+        </div>
+        <span class="rs-rank-val">${fmt(v)}</span>
+      </div>`;
+    }).join("") + "</div>";
+  }
+
+  function clusterTiles(rows, limit) {
+    const list = (rows || []).slice(0, limit);
+    if (!list.length) return '<div class="rs-empty">暂无容器集群</div>';
+    return '<div class="rs-cluster-grid">' + list.map((c) => {
+      const total = c.pod_total || 0, dep = c.pod_deployed || 0, run = c.pod_running || 0, lost = c.pod_lost || 0;
+      const notDep = Math.max(0, total - dep);
+      const other = Math.max(0, dep - run - lost);
+      const seg = (n, cls) => (n > 0 && total ? `<span class="${cls}" style="width:${(n / total * 100).toFixed(2)}%" title="${esc(cls + " " + fmt(n))}"></span>` : "");
+      const meta = [c.domain, c.region].filter(Boolean).join(" · ");
+      return `<div class="rs-cluster">
+        <div class="rs-cluster-head"><b title="${esc(c.name || "")}">${nameCell(c.name, c.listed)}</b><small title="${esc([meta, c.version].filter(Boolean).join(" · "))}">${esc(meta || "--")}</small></div>
+        <div class="rs-cluster-nums">
+          <div class="rs-cluster-num"><div class="k">命名空间</div><div class="v">${numCell(c.namespaces)}</div></div>
+          <div class="rs-cluster-num"><div class="k">节点</div><div class="v">${numCell(c.nodes)}</div></div>
+          <div class="rs-cluster-num"><div class="k">工作负载</div><div class="v">${numCell(c.workloads)}</div></div>
+          <div class="rs-cluster-num"><div class="k">Pod</div><div class="v">${numCell(c.pods)}</div></div>
+        </div>
+        <div class="rs-cluster-cov">
+          <div class="rs-cov-bar">${seg(run, "running")}${seg(lost, "lost")}${seg(other, "other")}${seg(notDep, "not_deployed")}</div>
+          <div class="rs-cov-sub">Pod 采集 ${fmt(dep)} / ${fmt(total)}（${pct(dep, total)}）${lost ? ` · <span class="rs-red">失联 ${fmt(lost)}</span>` : ""}</div>
+        </div>
+      </div>`;
+    }).join("") + "</div>";
+  }
+
+  function renderDimPager(kind, d) {
+    const meta = DIM_META[kind];
+    if (!meta) return;
+    const el = $(meta.pager);
+    if (!el) return;
+    const pages = d.pages || 1, page = d.page || 1, total = d.total || 0;
+    if (pages <= 1) {
+      el.innerHTML = `<span>共 ${fmt(total)} 条</span>`;
+      return;
+    }
+    el.innerHTML = `<span>共 ${fmt(total)} 条</span><button type="button" data-dim-kind="${esc(kind)}" data-dim-pg="prev" ${page <= 1 ? "disabled" : ""}>上一页</button><span>第 ${page} / ${pages} 页（每页 ${d.page_size || 20} 条）</span><button type="button" data-dim-kind="${esc(kind)}" data-dim-pg="next" ${page >= pages ? "disabled" : ""}>下一页</button>`;
+  }
+
+  async function loadDimension(kind) {
+    const st = state.dims[kind], meta = DIM_META[kind];
+    if (!st || !meta) return;
+    const token = ++st.token;
+    if (!st.loaded) $(meta.table).innerHTML = '<div class="rs-empty">正在加载…</div>';
+    try {
+      let url = `/api/resource-dimension?env=${encodeURIComponent(state.envId || "")}&kind=${encodeURIComponent(kind)}&page=${st.page}&page_size=${st.pageSize}`;
+      if (st.sort) url += `&sort=${encodeURIComponent(st.sort)}&dir=${encodeURIComponent(st.dir || "desc")}`;
+      const r = await fetch(url, { cache: "no-store" });
+      const d = await r.json();
+      if (token !== st.token) return;
+      if (d.error) throw new Error(d.error);
+      st.loaded = true;
+      st.total = d.total || 0;
+      st.pages = d.pages || 1;
+      st.page = d.page || 1;
+      st.sort = d.sort || "";
+      st.dir = d.dir || "";
+      $(meta.table).innerHTML = tableHtml(meta.cols(), d.rows || [], { kind, sort: st.sort, dir: st.dir });
+      renderDimPager(kind, d);
+    } catch (e) {
+      if (token !== st.token) return;
+      $(meta.table).innerHTML = `<div class="rs-empty">加载失败：${esc(e.message)}</div>`;
+      $(meta.pager).innerHTML = "";
+    }
+  }
+
+  function loadViewData(force) {
+    if (state.view === "inventory") {
+      if (!state.invLoaded || force) loadInventory(false);
+      return;
+    }
+    if (state.view === "k8s") {
+      if (state.k8sMode === "tree") {
+        if (force) { resetTreeState(); loadTreeRoot(false); }
+        else if (!state.tree.loaded && !state.tree.loading) loadTreeRoot(false);
+      } else {
+        ["clusters", "namespaces", "workloads"].forEach((kind) => {
+          const st = state.dims[kind];
+          if (force || !st.loaded) loadDimension(kind);
+        });
+      }
+      return;
+    }
+    (DIM_VIEWS[state.view] || []).forEach((kind) => {
+      const st = state.dims[kind];
+      if (force || !st.loaded) loadDimension(kind);
+    });
+  }
+
+  function resetDimensions() {
+    DIM_KINDS.forEach((kind) => {
+      const old = state.dims[kind] || {};
+      state.dims[kind] = {
+        page: 1, pageSize: 20, pages: 1, total: 0, sort: "", dir: "",
+        loaded: false, token: (old.token || 0) + 1,
+      };
+      const meta = DIM_META[kind];
+      if (meta) { $(meta.table).innerHTML = ""; $(meta.pager).innerHTML = ""; }
+    });
+    ["domainNote", "regionNote", "azNote", "clusterNote", "nsNote", "wlNote", "agentNote"]
+      .forEach((id) => setNote(id, ""));
+  }
+
+  function resetTreeState() {
+    const old = state.tree;
+    state.tree = makeTreeState((old && old.gen ? old.gen : 0) + 1);
+    const el = $("k8sTree");
+    if (el) el.innerHTML = "";
+    setNote("k8sTreeNote", "");
+  }
+
+  function treeUrl(kind, opts) {
+    opts = opts || {};
+    let url = `/api/resource-dimension?env=${encodeURIComponent(state.envId || "")}&kind=${encodeURIComponent(kind)}&page=${opts.page || 1}&page_size=${opts.pageSize || 20}&sort=${encodeURIComponent(opts.sort || "pods")}&dir=${encodeURIComponent(opts.dir || "desc")}`;
+    if (opts.cluster) url += `&cluster=${encodeURIComponent(opts.cluster)}`;
+    if (opts.namespace) url += `&namespace=${encodeURIComponent(opts.namespace)}`;
+    return url;
+  }
+
+  function treeStat(label, value, cls) {
+    return `<span${cls ? ` class="${cls}"` : ""}><b>${fmt(value)}</b> ${esc(label)}</span>`;
+  }
+
+  function treeNsKey(cluster, namespace) {
+    return cluster + "\u0000" + namespace;
+  }
+
+  function treeWlKey(cluster, namespace, workload) {
+    return cluster + "\u0000" + namespace + "\u0000" + workload;
+  }
+
+  function treeCoverage(c) {
+    if (!c.pod_total) return "--";
+    return `${fmt(c.pod_deployed || 0)} / ${fmt(c.pod_total)}（${pct(c.pod_deployed || 0, c.pod_total)}）`;
+  }
+
+  async function loadTreeRoot(more) {
+    const tree = state.tree;
+    if (!tree || tree.loading) return;
+    const page = more ? tree.page + 1 : 1;
+    tree.loading = true;
+    if (!more) {
+      tree.loaded = false;
+      $("k8sTree").innerHTML = '<div class="rs-empty">正在加载集群…</div>';
+    }
+    try {
+      const r = await fetch(treeUrl("clusters", { page, sort: "pods", dir: "desc" }), { cache: "no-store" });
+      const d = await r.json();
+      if (state.tree !== tree) return;
+      if (d.error) throw new Error(d.error);
+      if (more) {
+        tree.roots = tree.roots.concat(d.rows || []);
+      } else {
+        tree.roots = d.rows || [];
+        tree.expandedClusters.clear();
+        tree.clusterChildren.clear();
+        tree.expandedNamespaces.clear();
+        tree.namespaceChildren.clear();
+        tree.expandedWorkloads.clear();
+        tree.workloadChildren.clear();
+      }
+      tree.page = d.page || 1;
+      tree.pages = d.pages || 1;
+      tree.total = d.total || 0;
+      tree.loaded = true;
+      tree.loading = false;
+      renderTree();
+    } catch (e) {
+      if (state.tree !== tree) return;
+      tree.loading = false;
+      $("k8sTree").innerHTML = `<div class="rs-empty">加载失败：${esc(e.message)}</div>`;
+    }
+  }
+
+  async function loadTreeNamespaces(cluster, more) {
+    const tree = state.tree;
+    let ch = tree.clusterChildren.get(cluster);
+    if (!ch) {
+      ch = { rows: [], page: 0, pages: 1, total: 0, loaded: false, loading: false, error: "" };
+      tree.clusterChildren.set(cluster, ch);
+    }
+    if (ch.loading) return;
+    if (more && !ch.loaded) return;
+    const page = more ? ch.page + 1 : 1;
+    ch.loading = true;
+    ch.error = "";
+    renderTree();
+    try {
+      const r = await fetch(treeUrl("namespaces", { page, sort: "pods", dir: "desc", cluster }), { cache: "no-store" });
+      const d = await r.json();
+      if (state.tree !== tree) return;
+      if (d.error) throw new Error(d.error);
+      if (more) ch.rows = ch.rows.concat(d.rows || []);
+      else ch.rows = d.rows || [];
+      ch.page = d.page || 1;
+      ch.pages = d.pages || 1;
+      ch.total = d.total || 0;
+      ch.loaded = true;
+      ch.loading = false;
+      renderTree();
+    } catch (e) {
+      if (state.tree !== tree) return;
+      ch.loading = false;
+      ch.error = e.message;
+      renderTree();
+    }
+  }
+
+  async function loadTreeWorkloads(cluster, namespace, more) {
+    const tree = state.tree;
+    const key = treeNsKey(cluster, namespace);
+    let ch = tree.namespaceChildren.get(key);
+    if (!ch) {
+      ch = { rows: [], page: 0, pages: 1, total: 0, loaded: false, loading: false, error: "" };
+      tree.namespaceChildren.set(key, ch);
+    }
+    if (ch.loading) return;
+    if (more && !ch.loaded) return;
+    const page = more ? ch.page + 1 : 1;
+    ch.loading = true;
+    ch.error = "";
+    renderTree();
+    try {
+      const r = await fetch(treeUrl("workloads", { page, sort: "pods", dir: "desc", cluster, namespace }), { cache: "no-store" });
+      const d = await r.json();
+      if (state.tree !== tree) return;
+      if (d.error) throw new Error(d.error);
+      if (more) ch.rows = ch.rows.concat(d.rows || []);
+      else ch.rows = d.rows || [];
+      ch.page = d.page || 1;
+      ch.pages = d.pages || 1;
+      ch.total = d.total || 0;
+      ch.loaded = true;
+      ch.loading = false;
+      renderTree();
+    } catch (e) {
+      if (state.tree !== tree) return;
+      ch.loading = false;
+      ch.error = e.message;
+      renderTree();
+    }
+  }
+
+  async function loadTreePods(cluster, namespace, workload, groupId, more) {
+    const tree = state.tree;
+    const key = treeWlKey(cluster, namespace, workload);
+    let ch = tree.workloadChildren.get(key);
+    if (!ch) {
+      ch = { rows: [], page: 0, pages: 1, total: 0, loaded: false, loading: false, error: "" };
+      tree.workloadChildren.set(key, ch);
+    }
+    if (ch.loading) return;
+    if (more && !ch.loaded) return;
+    const page = more ? ch.page + 1 : 1;
+    ch.loading = true;
+    ch.error = "";
+    renderTree();
+    try {
+      const url = `/api/resource-pods?env=${encodeURIComponent(state.envId || "")}&group_id=${encodeURIComponent(groupId)}&page=${page}&page_size=20`;
+      const r = await fetch(url, { cache: "no-store" });
+      const d = await r.json();
+      if (state.tree !== tree) return;
+      if (d.error) throw new Error(d.error);
+      if (more) ch.rows = ch.rows.concat(d.rows || []);
+      else ch.rows = d.rows || [];
+      ch.page = d.page || 1;
+      ch.pages = d.pages || 1;
+      ch.total = d.total || 0;
+      ch.loaded = true;
+      ch.loading = false;
+      renderTree();
+    } catch (e) {
+      if (state.tree !== tree) return;
+      ch.loading = false;
+      ch.error = e.message;
+      renderTree();
+    }
+  }
+
+  function renderClusterChildren(c) {
+    const tree = state.tree;
+    const ch = tree.clusterChildren.get(c.name);
+    if (!ch || (!ch.loaded && !ch.loading)) return '<div class="rs-empty rs-tree-empty">正在加载命名空间…</div>';
+    if (ch.error && !ch.rows.length) return `<div class="rs-empty rs-tree-empty">加载失败：${esc(ch.error)}</div>`;
+    if (!ch.rows.length) return '<div class="rs-empty rs-tree-empty">暂无命名空间</div>';
+    let html = ch.rows.map((n) => treeNamespaceNode(c, n)).join("");
+    if (ch.page < ch.pages && !ch.loading) {
+      html += `<div class="rs-tree-more"><button type="button" class="rs-link-btn" data-tree-more="namespaces" data-cluster="${esc(c.name)}">加载更多命名空间（已显示 ${fmt(ch.rows.length)} / 共 ${fmt(ch.total)}）</button></div>`;
+    }
+    return html;
+  }
+
+  function renderNamespaceChildren(cluster, namespace) {
+    const tree = state.tree;
+    const ch = tree.namespaceChildren.get(treeNsKey(cluster, namespace));
+    if (!ch || (!ch.loaded && !ch.loading)) return '<div class="rs-empty rs-tree-empty">正在加载工作负载…</div>';
+    if (ch.error && !ch.rows.length) return `<div class="rs-empty rs-tree-empty">加载失败：${esc(ch.error)}</div>`;
+    if (!ch.rows.length) return '<div class="rs-empty rs-tree-empty">暂无工作负载</div>';
+    let html = ch.rows.map((w) => treeWorkloadNode(cluster, namespace, w)).join("");
+    if (ch.page < ch.pages && !ch.loading) {
+      html += `<div class="rs-tree-more"><button type="button" class="rs-link-btn" data-tree-more="workloads" data-cluster="${esc(cluster)}" data-namespace="${esc(namespace)}">加载更多工作负载（已显示 ${fmt(ch.rows.length)} / 共 ${fmt(ch.total)}）</button></div>`;
+    }
+    return html;
+  }
+
+  function treeNamespaceNode(c, n) {
+    const tree = state.tree;
+    const key = treeNsKey(c.name, n.name);
+    const exp = tree.expandedNamespaces.has(key);
+    const ch = tree.namespaceChildren.get(key);
+    const loading = ch && ch.loading;
+    const stats = [treeStat("Pod", n.pods), treeStat("工作负载", n.workloads),
+      treeStat("服务", n.services), treeStat("副本集", n.replica_sets),
+      treeStat("Ingress", n.ingresses)].join("");
+    return `<div class="rs-tree-branch">
+      <div class="rs-tree-row rs-tree-ns-row${loading ? " loading" : ""}">
+        <button type="button" class="rs-tree-toggle${loading ? " loading" : ""}" data-tree-toggle="namespace" data-cluster="${esc(c.name)}" data-namespace="${esc(n.name)}" aria-expanded="${exp}">${loading ? "…" : (exp ? "▾" : "▸")}</button>
+        <span class="rs-tree-name" title="${esc(n.name)}">${nameCell(n.name, n.listed)}</span>
+        <span class="rs-tree-meta">${esc(c.name)}</span>
+        <span class="rs-tree-stats">${stats}</span>
+      </div>
+      ${exp ? `<div class="rs-tree-children">${renderNamespaceChildren(c.name, n.name)}</div>` : ""}
+    </div>`;
+  }
+
+  function treeWorkloadNode(cluster, namespace, w) {
+    const tree = state.tree;
+    const key = treeWlKey(cluster, namespace, w.name);
+    const exp = tree.expandedWorkloads.has(key);
+    const ch = tree.workloadChildren.get(key);
+    const loading = ch && ch.loading;
+    const gid = w.group_id == null ? "" : String(w.group_id);
+    const expandable = !!gid;
+    return `<div class="rs-tree-branch">
+      <div class="rs-tree-row rs-tree-wl-row${loading ? " loading" : ""}">
+        <button type="button" class="rs-tree-toggle${loading ? " loading" : ""}" ${expandable ? `data-tree-toggle="workload" data-cluster="${esc(cluster)}" data-namespace="${esc(namespace)}" data-workload="${esc(w.name)}" data-group-id="${esc(gid)}"` : 'aria-hidden="true"'} aria-expanded="${exp}">${!expandable ? "·" : (loading ? "…" : (exp ? "▾" : "▸"))}</button>
+        <span class="rs-tree-name" title="${esc(w.name)}">${nameCell(w.name, w.listed)}</span>
+        <span class="rs-tree-meta">${esc(w.type_label || "未知")}</span>
+        <span class="rs-tree-stats">${treeStat("Pod", w.pods)}${w.type === 4
+          ? '<span title="DaemonSet 期望随节点调度，DeepFlow 不提供固定期望值">随节点</span>'
+          : (w.desired != null ? treeStat("期望", w.desired) : "")}</span>
+      </div>
+      ${exp && expandable ? `<div class="rs-tree-children">${renderWorkloadChildren(cluster, namespace, w.name, gid)}</div>` : ""}
+    </div>`;
+  }
+
+  function renderWorkloadChildren(cluster, namespace, workload, groupId) {
+    const tree = state.tree;
+    const ch = tree.workloadChildren.get(treeWlKey(cluster, namespace, workload));
+    if (!ch || (!ch.loaded && !ch.loading)) return '<div class="rs-empty rs-tree-empty">正在加载 Pod…</div>';
+    if (ch.error && !ch.rows.length) return `<div class="rs-empty rs-tree-empty">加载失败：${esc(ch.error)}</div>`;
+    if (!ch.rows.length) return '<div class="rs-empty rs-tree-empty">暂无 Pod</div>';
+    let html = ch.rows.map((p) => treePodNode(p)).join("");
+    if (ch.page < ch.pages && !ch.loading) {
+      html += `<div class="rs-tree-more"><button type="button" class="rs-link-btn" data-tree-more="pods" data-cluster="${esc(cluster)}" data-namespace="${esc(namespace)}" data-workload="${esc(workload)}" data-group-id="${esc(groupId)}">加载更多 Pod（已显示 ${fmt(ch.rows.length)} / 共 ${fmt(ch.total)}）</button></div>`;
+    }
+    return html;
+  }
+
+  function treePodNode(p) {
+    const meta = [p.node, p.ip].filter(Boolean).join(" · ");
+    return `<div class="rs-tree-row rs-tree-pod-row">
+      <span class="rs-tree-toggle" aria-hidden="true">·</span>
+      <span class="rs-tree-name" title="${esc(p.name || "")}">${esc(p.name || "--")}</span>
+      <span class="rs-tree-meta" title="${esc(meta)}">${esc(meta || "--")}</span>
+      <span class="rs-tree-stats"><span>状态 ${esc(p.state_label || "未知")}</span><span>采集器 ${vtapBadge(p.vtap, p.vtap_state)}</span></span>
+    </div>`;
+  }
+
+  function treeClusterNode(c) {
+    const tree = state.tree;
+    const exp = tree.expandedClusters.has(c.name);
+    const ch = tree.clusterChildren.get(c.name);
+    const loading = ch && ch.loading;
+    const meta = [c.domain, c.region, c.version].filter(Boolean).join(" · ");
+    const stats = [treeStat("命名空间", c.namespaces), treeStat("节点", c.nodes),
+      treeStat("工作负载", c.workloads), treeStat("Pod", c.pods),
+      c.pod_lost ? treeStat("失联", c.pod_lost, "lost") : "",
+      `<span>采集 <b>${esc(treeCoverage(c))}</b></span>`].join("");
+    return `<div class="rs-tree-branch">
+      <div class="rs-tree-row rs-tree-cluster-row${loading ? " loading" : ""}">
+        <button type="button" class="rs-tree-toggle${loading ? " loading" : ""}" data-tree-toggle="cluster" data-cluster="${esc(c.name)}" aria-expanded="${exp}">${loading ? "…" : (exp ? "▾" : "▸")}</button>
+        <span class="rs-tree-name" title="${esc(c.name)}">${nameCell(c.name, c.listed)}</span>
+        <span class="rs-tree-meta" title="${esc(meta)}">${esc(meta || "--")}</span>
+        <span class="rs-tree-stats">${stats}</span>
+      </div>
+      ${exp ? `<div class="rs-tree-children">${renderClusterChildren(c)}</div>` : ""}
+    </div>`;
+  }
+
+  function renderTree() {
+    const tree = state.tree;
+    if (!tree.loaded) {
+      if (!tree.loading) $("k8sTree").innerHTML = '<div class="rs-empty">正在加载集群…</div>';
+      return;
+    }
+    let html = tree.roots.map((c) => treeClusterNode(c)).join("");
+    if (tree.page < tree.pages) {
+      html += `<div class="rs-tree-more"><button type="button" class="rs-link-btn" data-tree-more="clusters">加载更多集群（已显示 ${fmt(tree.roots.length)} / 共 ${fmt(tree.total)}）</button></div>`;
+    }
+    $("k8sTree").innerHTML = html ? `<div class="rs-tree">${html}</div>` : '<div class="rs-empty">暂无容器集群</div>';
+    setNote("k8sTreeNote", `共 ${fmt(tree.total)} 个集群，当前显示 ${fmt(tree.roots.length)} 个；展开集群加载命名空间，再展开命名空间加载工作负载，再展开工作负载加载 Pod。`);
+  }
+
+  function toggleTreeNode(kind, cluster, namespace, workload, groupId) {
+    const tree = state.tree;
+    if (kind === "cluster") {
+      if (tree.expandedClusters.has(cluster)) {
+        tree.expandedClusters.delete(cluster);
+        renderTree();
+      } else {
+        tree.expandedClusters.add(cluster);
+        const ch = tree.clusterChildren.get(cluster);
+        if (!ch || !ch.loaded) loadTreeNamespaces(cluster, false);
+        else renderTree();
+      }
+      return;
+    }
+    if (kind === "workload") {
+      const key = treeWlKey(cluster, namespace, workload);
+      if (tree.expandedWorkloads.has(key)) {
+        tree.expandedWorkloads.delete(key);
+        renderTree();
+      } else {
+        if (!groupId) return;
+        tree.expandedWorkloads.add(key);
+        const ch = tree.workloadChildren.get(key);
+        if (!ch || !ch.loaded) loadTreePods(cluster, namespace, workload, groupId, false);
+        else renderTree();
+      }
+      return;
+    }
+    const key = treeNsKey(cluster, namespace);
+    if (tree.expandedNamespaces.has(key)) {
+      tree.expandedNamespaces.delete(key);
+      renderTree();
+    } else {
+      tree.expandedNamespaces.add(key);
+      const ch = tree.namespaceChildren.get(key);
+      if (!ch || !ch.loaded) loadTreeWorkloads(cluster, namespace, false);
+      else renderTree();
+    }
+  }
+
+  function setK8sMode(mode) {
+    state.k8sMode = mode === "table" ? "table" : "tree";
+    document.querySelectorAll("#k8sViewSwitch [data-k8s-view]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.k8sView === state.k8sMode);
+    });
+    $("k8sTreeWrap").hidden = state.k8sMode !== "tree";
+    $("k8sTableWrap").hidden = state.k8sMode !== "table";
+    $("k8sViewHint").textContent = state.k8sMode === "tree"
+      ? "集群 → 命名空间 → 工作负载 → Pod；懒加载，按 Pod 数降序；数量列排序和分页见「表格」"
+      : "表格视图：支持数量列排序与分页";
+    if (state.view === "k8s") loadViewData(false);
+  }
+
+  function drawerClusterCols() {
+    return [
+      { label: "集群", key: "name", cls: "name", fn: (r) => nameCell(r.name, r.listed) },
+      { label: "版本", key: "version", fn: (r) => esc(r.version || "--") },
+      { label: "区域", key: "region", fn: (r) => esc(r.region || "--") },
+      { label: "命名空间", num: true, fn: (r) => numCell(r.namespaces) },
+      { label: "节点", num: true, fn: (r) => numCell(r.nodes) },
+      { label: "工作负载", num: true, fn: (r) => numCell(r.workloads) },
+      { label: "Pod", num: true, fn: (r) => numCell(r.pods) },
+      { label: "采集覆盖", fn: (r) => r.pod_total ? `${fmt(r.pod_deployed || 0)} / ${fmt(r.pod_total)}（${pct(r.pod_deployed || 0, r.pod_total)}）` : "--" },
+      { label: "Pod 失联", num: true, fn: (r) => (r.pod_lost ? `<span class="rs-red">${fmt(r.pod_lost)}</span>` : "--") },
+      { label: "服务", num: true, fn: (r) => numCell(r.services) },
+      { label: "Ingress", num: true, fn: (r) => numCell(r.ingresses) },
+    ];
+  }
+
+  function renderClusterDrawerPager(d) {
+    const pages = d.pages || 1, page = d.page || 1, total = d.total || 0;
+    $("clusterDrawerCount").textContent = `共 ${fmt(total)} 个集群`;
+    if (pages <= 1) {
+      $("clusterDrawerPager").innerHTML = "";
+      return;
+    }
+    $("clusterDrawerPager").innerHTML =
+      `<button type="button" data-cl-drawer-pg="prev" ${page <= 1 ? "disabled" : ""}>上一页</button>` +
+      `<span>第 ${page} / ${pages} 页（每页 ${d.page_size || 20} 条）</span>` +
+      `<button type="button" data-cl-drawer-pg="next" ${page >= pages ? "disabled" : ""}>下一页</button>`;
+  }
+
+  async function loadClusterDrawer() {
+    const st = state.clusterDrawer;
+    if ($("clusterDrawer").hidden) return;
+    const token = ++st.token;
+    if (!st.total) $("clusterDrawerTable").innerHTML = '<div class="rs-empty">正在加载集群…</div>';
+    try {
+      let url = `/api/resource-dimension?env=${encodeURIComponent(state.envId || "")}&kind=clusters&domain=${encodeURIComponent(st.domain)}&page=${st.page}&page_size=${st.pageSize}&sort=${encodeURIComponent(st.sort || "pods")}&dir=${encodeURIComponent(st.dir || "desc")}`;
+      if (st.q) url += `&q=${encodeURIComponent(st.q)}`;
+      const r = await fetch(url, { cache: "no-store" });
+      const d = await r.json();
+      if (token !== st.token) return;
+      if (d.error) throw new Error(d.error);
+      st.total = d.total || 0;
+      st.pages = d.pages || 1;
+      st.page = d.page || 1;
+      $("clusterDrawerTable").innerHTML = tableHtml(drawerClusterCols(), d.rows || []);
+      renderClusterDrawerPager(d);
+    } catch (e) {
+      if (token !== st.token) return;
+      $("clusterDrawerTable").innerHTML = `<div class="rs-empty">加载失败：${esc(e.message)}</div>`;
+      $("clusterDrawerCount").textContent = "";
+      $("clusterDrawerPager").innerHTML = "";
+    }
+  }
+
+  function openClusterDrawer(domain) {
+    const st = state.clusterDrawer;
+    st.domain = domain || "";
+    st.page = 1;
+    st.sort = "pods";
+    st.dir = "desc";
+    st.q = "";
+    st.total = 0;
+    $("clusterDrawerTitle").textContent = `${st.domain || "未归属"} · 附属容器集群`;
+    $("clusterDrawerSort").value = "pods";
+    $("clusterDrawerDir").textContent = "↓ 降序";
+    $("clusterDrawerSearch").value = "";
+    $("clusterDrawerTable").innerHTML = '<div class="rs-empty">正在加载集群…</div>';
+    $("clusterDrawerPager").innerHTML = "";
+    $("clusterDrawerCount").textContent = "";
+    $("clusterDrawer").hidden = false;
+    loadClusterDrawer();
+  }
+
+  function closeClusterDrawer() {
+    $("clusterDrawer").hidden = true;
+    state.clusterDrawer.token++;
+    clearTimeout(state.clusterDrawerTimer);
+  }
+
+  function render(d) {
+    renderKpis(d);
+    renderComposition(d);
+    renderTypeBars(d);
+    $("coverageBox").innerHTML = coverageHtml(d);
+    $("agentCoverage").innerHTML = coverageHtml(d);
+    const dims = d.dimensions || {};
+    const totals = d.dimension_totals || {};
+    const counts = (d.summary || {}).counts || {};
+    const lim = 6;
+    const cls = dims.clusters || [];
+    const ns = dims.namespaces || [];
+    const wl = dims.workloads || [];
+    const nsTotal = totals.namespaces || counts.pod_namespaces || ns.length;
+    const wlTotal = totals.workloads || (d.summary || {}).workload_top_total || wl.length;
+    const clTotal = totals.clusters || counts.pod_clusters || cls.length;
+
+    $("clusterPreview").innerHTML = clusterTiles(cls, lim);
+    setNote("clusterPreviewNote", clTotal > lim ? `共 ${fmt(clTotal)} 个集群，显示 Pod 数前 ${lim} 个；全部见「Kubernetes」。` : "");
+
+    const nsTop = ns.slice(0, 8);
+    const wlTop = wl.slice(0, 8);
+    $("k8sTop").innerHTML =
+      `<div class="rs-top-grid">
+        <div class="rs-top-col">
+          <div class="rs-mini-h">命名空间 · Pod Top 8 / 共 ${fmt(nsTotal)}</div>
+          ${rankList(nsTop.map((x) => ({ name: x.name, meta: x.cluster, value: x.pods })))}
+        </div>
+        <div class="rs-top-col">
+          <div class="rs-mini-h">工作负载 · Pod Top 8 / 共 ${fmt(wlTotal)}</div>
+          ${rankList(wlTop.map((x) => ({ name: x.name, meta: `${x.type_label} · ${x.cluster}/${x.namespace}`, value: x.pods })))}
+        </div>
+      </div>`;
+
+    state.invTypes = d.inventory_types || [];
+    $("invTypeSel").innerHTML = '<option value="all">全部资产</option>' + state.invTypes.map((t) => `<option value="${esc(t.key)}">${esc(t.label)}</option>`).join("");
+    if (state.invType !== "all" && !state.invTypes.some((t) => t.key === state.invType)) state.invType = "all";
+    $("invTypeSel").value = state.invType;
+
+    const at = new Date(d.generated_at || Date.now()).toLocaleString();
+    $("resSub").textContent = `环境：${(d.environment || {}).name || ""} · 资源快照生成于 ${at} · 资源清单为当前快照，不是时间序列`;
+    const errs = d.errors || [];
+    if (errs.length) {
+      $("resErrors").hidden = false;
+      $("resErrors").innerHTML = `<b>部分资源类型未取到（${errs.length}）：</b>` +
+        errs.map((e) => `${esc(e.label)}（${esc(e.error)}）`).join("；") +
+        '<br>其余数据正常展示；总量 / 分布只统计成功取到的资源类型。';
+    } else {
+      $("resErrors").hidden = true;
+      $("resErrors").innerHTML = "";
+    }
+    $("resFootText").textContent = "DeepFlow · 资源资产清单 · 数据源 deepflow-server /v2 资源清单 + /v1 vtaps（当前快照）";
+  }
+
+  async function loadOverview(force) {
+    const token = ++state.ovToken;
+    showToast(force ? "正在重新拉取资源快照…" : "正在加载资源资产清单…");
+    $("resSub").textContent = "正在加载资源资产清单…";
+    try {
+      let url = `/api/resource-overview?env=${encodeURIComponent(state.envId || "")}`;
+      if (force) url += "&refresh=1";
+      const r = await fetch(url, { cache: "no-store" });
+      const d = await r.json();
+      if (token !== state.ovToken) return;
+      if (d.error) throw new Error(d.error);
+      state.overview = d;
+      render(d);
+      if (force && state.view !== "overview") loadViewData(true);
+    } catch (e) {
+      if (token !== state.ovToken) return;
+      $("resSub").textContent = "加载失败：" + e.message;
+      $("resKpis").innerHTML = "";
+      $("resErrors").hidden = true;
+      ["composition", "typeBars", "coverageBox", "k8sTop",
+       "clusterPreview", "domainTable", "regionTable", "azTable", "clusterTable", "nsTable",
+       "wlTable", "agentCoverage", "agentTable", "domainPager", "regionPager", "azPager",
+       "clusterPager", "nsPager", "wlPager", "agentPager"].forEach((id) => { const el = $(id); if (el) el.innerHTML = ""; });
+      ["clusterPreviewNote", "domainNote", "regionNote",
+       "azNote", "clusterNote", "nsNote", "wlNote", "agentNote"].forEach((id) => setNote(id, ""));
+      $("invTable").innerHTML = '<div class="rs-empty">请先成功加载资源资产清单</div>';
+    } finally {
+      if (token === state.ovToken) hideToast();
+    }
+  }
+
+  function invCell(v) { return v == null || v === "" ? '<span class="rs-dim">—</span>' : esc(v); }
+  function invRegion(r) { const x = [r.region, r.az].filter(Boolean); return x.length ? esc(x.join(" / ")) : '<span class="rs-dim">—</span>'; }
+  function invCluster(r) { const x = [r.cluster, r.namespace].filter(Boolean); return x.length ? esc(x.join(" / ")) : '<span class="rs-dim">—</span>'; }
+  function renderInventory(d) {
+    const rows = d.rows || [];
+    const cols = [
+      { label: "名称", cls: "name", fn: (r) => `<span title="${esc(r.id || "")}">${esc(r.name || "--")}</span>` },
+      { label: "类型", fn: (r) => esc(r.type_label || "--") },
+      { label: "云平台", fn: (r) => esc(r.domain || "--") },
+      { label: "区域 / 可用区", fn: (r) => invRegion(r) },
+      { label: "IP", fn: (r) => invCell(r.ip) },
+      { label: "集群 / 命名空间", fn: (r) => invCluster(r) },
+      { label: "采集器", fn: (r) => vtapBadge(r.vtap, r.vtap_state) },
+      { label: "详情", cls: "info", fn: (r) => r.info ? `<span title="${esc(r.info)}">${esc(r.info)}</span>` : '<span class="rs-dim">—</span>' },
+    ];
+    $("invTable").innerHTML = tableHtml(cols, rows);
+    if (!rows.length) $("invTable").innerHTML = `<div class="rs-empty">${d.query ? "无匹配的资源" : "暂无资源"}</div>`;
+    $("invCount").textContent = `共 ${fmt(d.total || 0)} 项` + (d.query ? ` · 搜索「${d.query}」` : "") + ` · 第 ${d.page || 1} / ${d.pages || 1} 页`;
+    const pages = d.pages || 1, page = d.page || 1;
+    $("invPager").innerHTML = pages > 1
+      ? `<button type="button" data-pg="prev" ${page <= 1 ? "disabled" : ""}>上一页</button><span>第 ${page} / ${pages} 页（每页 ${d.page_size || 50} 条）</span><button type="button" data-pg="next" ${page >= pages ? "disabled" : ""}>下一页</button>`
+      : "";
+  }
+
+  async function loadInventory(force) {
+    const token = ++state.invToken;
+    if (!state.invLoaded || force) $("invTable").innerHTML = '<div class="rs-empty">正在加载资源清单…</div>';
+    $("invPager").innerHTML = "";
+    try {
+      let url = `/api/resources?env=${encodeURIComponent(state.envId || "")}&type=${encodeURIComponent(state.invType || "all")}`;
+      url += `&q=${encodeURIComponent(state.invQuery || "")}&page=${state.invPage}&page_size=${state.invPageSize}`;
+      if (force) url += "&refresh=1";
+      const r = await fetch(url, { cache: "no-store" });
+      const d = await r.json();
+      if (token !== state.invToken) return;
+      if (d.error) throw new Error(d.error);
+      state.invLoaded = true;
+      renderInventory(d);
+    } catch (e) {
+      if (token !== state.invToken) return;
+      $("invTable").innerHTML = `<div class="rs-empty">加载失败：${esc(e.message)}</div>`;
+      $("invCount").textContent = "";
+      $("invPager").innerHTML = "";
+    }
+  }
+
+  function resetInventory() {
+    state.invLoaded = false;
+    state.invToken++;
+    state.invPage = 1;
+    state.invQuery = "";
+    $("invSearch").value = "";
+    $("invTable").innerHTML = "";
+    $("invCount").textContent = "";
+    $("invPager").innerHTML = "";
+  }
+
+  function openInventory(type) {
+    if (!type) return;
+    state.invType = type;
+    state.invPage = 1;
+    state.invQuery = "";
+    $("invSearch").value = "";
+    $("invTypeSel").value = type;
+    state.invLoaded = false;
+    switchView("inventory");
+  }
+
+  $("resTabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-view]");
+    if (!b) return;
+    switchView(b.dataset.view);
+  });
+  document.querySelector(".rs").addEventListener("click", (e) => {
+    const clusterBtn = e.target.closest("[data-cluster-domain]");
+    if (clusterBtn) { openClusterDrawer(clusterBtn.dataset.clusterDomain); return; }
+    const k8sView = e.target.closest("[data-k8s-view]");
+    if (k8sView) { setK8sMode(k8sView.dataset.k8sView); return; }
+    const treeToggle = e.target.closest("[data-tree-toggle]");
+    if (treeToggle) {
+      const level = treeToggle.dataset.treeToggle;
+      if (level === "cluster") toggleTreeNode("cluster", treeToggle.dataset.cluster);
+      else if (level === "namespace") toggleTreeNode("namespace", treeToggle.dataset.cluster, treeToggle.dataset.namespace);
+      else if (level === "workload") toggleTreeNode("workload", treeToggle.dataset.cluster, treeToggle.dataset.namespace, treeToggle.dataset.workload, treeToggle.dataset.groupId);
+      return;
+    }
+    const treeMore = e.target.closest("[data-tree-more]");
+    if (treeMore) {
+      const level = treeMore.dataset.treeMore;
+      if (level === "clusters") loadTreeRoot(true);
+      else if (level === "namespaces") loadTreeNamespaces(treeMore.dataset.cluster, true);
+      else if (level === "workloads") loadTreeWorkloads(treeMore.dataset.cluster, treeMore.dataset.namespace, true);
+      else if (level === "pods") loadTreePods(treeMore.dataset.cluster, treeMore.dataset.namespace, treeMore.dataset.workload, treeMore.dataset.groupId, true);
+      return;
+    }
+    const sortBtn = e.target.closest("[data-dim-sort]");
+    if (sortBtn) {
+      const kind = sortBtn.dataset.dimKind;
+      const st = state.dims[kind];
+      if (!st) return;
+      const field = sortBtn.dataset.dimSort;
+      if (st.sort === field) st.dir = st.dir === "desc" ? "asc" : "desc";
+      else { st.sort = field; st.dir = "desc"; }
+      st.page = 1;
+      loadDimension(kind);
+      return;
+    }
+    const dimPg = e.target.closest("[data-dim-pg]");
+    if (dimPg) {
+      if (dimPg.disabled) return;
+      const kind = dimPg.dataset.dimKind;
+      const st = state.dims[kind];
+      if (!st) return;
+      st.page += dimPg.dataset.dimPg === "next" ? 1 : -1;
+      loadDimension(kind);
+      return;
+    }
+    const openType = e.target.closest("[data-open-type]");
+    if (openType) { openInventory(openType.dataset.openType); return; }
+    const bar = e.target.closest(".rs-bar-row[data-type]");
+    if (bar && !bar.disabled) openInventory(bar.dataset.type);
+  });
+  $("invTypeSel").addEventListener("change", (e) => {
+    state.invType = e.target.value || "all";
+    state.invPage = 1;
+    loadInventory(false);
+  });
+  $("invSearch").addEventListener("input", (e) => {
+    state.invQuery = e.target.value || "";
+    state.invPage = 1;
+    clearTimeout(state.invTimer);
+    state.invTimer = setTimeout(() => loadInventory(false), 260);
+  });
+  $("invPager").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-pg]");
+    if (!b || b.disabled) return;
+    state.invPage += b.dataset.pg === "next" ? 1 : -1;
+    loadInventory(false);
+  });
+  $("resRefresh").addEventListener("click", async () => {
+    $("resRefresh").disabled = true;
+    try {
+      await loadOverview(true);
+    } finally {
+      $("resRefresh").disabled = false;
+    }
+  });
+
+  const composeRoot = document.querySelector(".rs-compose-wide");
+  if (composeRoot) {
+    composeRoot.addEventListener("mouseover", (e) => {
+      const el = e.target.closest && e.target.closest("[data-group]");
+      if (el && composeRoot.contains(el)) setGroupHighlight(el.dataset.group);
+      else clearGroupHighlight();
+    });
+    composeRoot.addEventListener("mouseleave", clearGroupHighlight);
+  }
+
+  $("clusterDrawerClose").addEventListener("click", closeClusterDrawer);
+  $("clusterDrawer").addEventListener("click", (e) => {
+    if (e.target === $("clusterDrawer")) closeClusterDrawer();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("clusterDrawer").hidden) closeClusterDrawer();
+  });
+  $("clusterDrawerSort").addEventListener("change", (e) => {
+    const st = state.clusterDrawer;
+    st.sort = e.target.value;
+    st.page = 1;
+    loadClusterDrawer();
+  });
+  $("clusterDrawerDir").addEventListener("click", () => {
+    const st = state.clusterDrawer;
+    st.dir = st.dir === "desc" ? "asc" : "desc";
+    st.page = 1;
+    $("clusterDrawerDir").textContent = st.dir === "desc" ? "↓ 降序" : "↑ 升序";
+    loadClusterDrawer();
+  });
+  $("clusterDrawerSearch").addEventListener("input", (e) => {
+    const st = state.clusterDrawer;
+    st.q = e.target.value.trim();
+    st.page = 1;
+    clearTimeout(state.clusterDrawerTimer);
+    state.clusterDrawerTimer = setTimeout(loadClusterDrawer, 260);
+  });
+  $("clusterDrawerPager").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-cl-drawer-pg]");
+    if (!btn) return;
+    const st = state.clusterDrawer;
+    if (btn.dataset.clDrawerPg === "prev") st.page = Math.max(1, st.page - 1);
+    else st.page = Math.min(st.pages || 1, st.page + 1);
+    loadClusterDrawer();
+  });
+
+  async function init() {
+    try {
+      const j = await (await fetch("/api/envs", { cache: "no-store" })).json();
+      const envs = j.envs || [];
+      const sel = $("envSel");
+      sel.innerHTML = envs.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("");
+      if (!envs.length) {
+        $("resSub").textContent = "还没有配置任何环境，请先在功能首页 → 系统设置 → 环境管理中配置。";
+        return;
+      }
+      let eid = "";
+      try { eid = new URLSearchParams(location.search).get("env") || ""; } catch (e) {}
+      if (!eid) { try { eid = localStorage.getItem("df_env_id") || ""; } catch (e) {} }
+      if (!eid || !envs.some((e) => e.id === eid)) eid = j.active || envs[0].id;
+      state.envId = eid;
+      sel.value = eid;
+      sel.addEventListener("change", async () => {
+        state.envId = sel.value;
+        try { localStorage.setItem("df_env_id", sel.value); } catch (e) {}
+        resetInventory();
+        resetDimensions();
+        resetTreeState();
+        closeClusterDrawer();
+        await loadOverview();
+        loadViewData(false);
+      });
+    } catch (e) {
+      $("resSub").textContent = "加载环境列表失败：" + e.message;
+      return;
+    }
+    if (state.envId) loadOverview();
+  }
+
+  init();
+})();
+</script>
+<script src="/static/logout.js"></script>
+<script src="/static/presence.js"></script>
+<script src="/static/feature-nav.js"></script>
+<script src="/static/help.js"></script>
+<script src="/static/version.js"></script>
+</body>
+</html>
