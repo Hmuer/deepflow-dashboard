@@ -21,7 +21,8 @@ dist/
 *.exe
 *.zip
 *.tar.gz
-windows/.cache/
+# 第三方构建依赖随仓库提供，保证 PC 上克隆后离线也能构建
+!windows/.cache/**
 
 # ---------------- 编辑器 / 系统 ----------------
 .DS_Store

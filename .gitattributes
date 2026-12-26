@@ -1,0 +1,22 @@
+# 跨平台开发：仓库内统一 LF，Windows 批处理检出为 CRLF
+* text=auto
+
+*.py text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.sh text eol=lf
+*.ps1 text eol=lf
+*.nsi text eol=lf
+*.bat text eol=crlf
+*.svg text eol=lf
+
+*.exe binary
+*.dll binary
+*.zip binary
+*.ico binary
+*.gif binary
+*.png binary
+*.jpg binary

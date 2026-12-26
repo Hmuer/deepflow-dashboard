@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# 在 Linux 上构建 Windows 交付物：
+# 在 Linux 或 WSL2 上构建 Windows 交付物：
 #   dist/DeepFlowDashboard-Setup-<VERSION>.exe      NSIS 安装器（内置 Python + WinSW 服务）
 #   dist/deepflow-dashboard-<VERSION>-windows.zip   便携包（解压后 start.bat 直接运行）
 # 依赖：makensis（sudo apt-get install -y nsis）、curl、unzip、python3。
-# 首次运行会下载 Python embeddable 与 WinSW 到 windows/.cache 并校验 SHA256。
+# windows/.cache 已随仓库提供 Python embeddable 与 WinSW；脚本仍会校验 SHA256，缺失或校验失败时自动下载。
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

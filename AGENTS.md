@@ -3,7 +3,16 @@
 接手 DeepFlow Dashboard 的 Agent 请先读：
 
 - **`skills/SKILL.md`** —— 项目全景 / 页面清单 / 后端接口与数据口径 / UI 设计规范 / 代码约定 / 踩过的坑 / 测试与部署流程
-- `dist/deepflow-dashboard/install_README.md` —— 客户内网安装说明
+- `install_README.md` —— 客户内网安装说明（Linux）
+- `windows/INSTALL_WINDOWS.md` —— Windows 安装 / 卸载说明
 - `README.md` / `DEPLOY.md` 是早期文档，部分已过时；以 `skills/SKILL.md` 为准
 
-一句话：单文件 Python 标准库后端 + 原生 JS/SVG 静态前端（无构建、无第三方依赖）；本地镜像与服务器 `/opt/DeepFlow-dashboard` 双写，改 server.py 要 `systemctl restart deepflow-dashboard`；所有页面需登录（默认 admin / Yunshan@3302）。
+一句话：单文件 Python 标准库后端 + 原生 JS/SVG 静态前端（无构建、无第三方运行依赖）；所有页面需登录（默认 admin / Yunshan@3302）。
+
+## 在开发机（从 GitHub 克隆）开发
+
+- 这是标准源码仓库：改本地文件 → 提交 → 推送即可。`skills/SKILL.md` 里“本地镜像与服务器 `/opt/DeepFlow-dashboard` 双写 / `systemctl restart` / sftp 上传”只适用于生产服务器，不要在个人 PC 上照做。
+- 直接运行：`python3 server.py`（默认 `127.0.0.1:8787`；首次运行会生成 `settings.json` / `environments.json`）。
+- 构建 Windows 安装包：`bash windows/build_windows.sh`（需要 bash、python3、curl、unzip、makensis；Windows 建议用 WSL2，Ubuntu 下 `sudo apt-get install -y nsis`）。产物写到 `dist/`。仓库已附带 `windows/.cache/` 的 Python embeddable 与 WinSW，脚本每次使用前校验 SHA256，缺失或校验失败时自动下载。Linux 只能验证构建，Windows 服务 / 安装 / 卸载 / 托盘行为必须上 Windows 实测。
+- 绝不提交：`environments.json`、`settings.json`、`sessions.json`、`probe.json`、`inspections.json`、`changes.json`、`upgrade_compare.json`、`change_runs/`、`inspection_runs/`、`dist/`（真实凭据、客户数据、构建产物）；`.gitignore` 已覆盖。新增运行时数据文件时同步更新 `.gitignore`。
+- 上线部署：生产机 `/opt/DeepFlow-dashboard` 的 systemd 服务 / 双写流程见 `skills/SKILL.md`。
