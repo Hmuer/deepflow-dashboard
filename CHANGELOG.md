@@ -1,5 +1,8 @@
 # 更新记录
 
+## 0.314 (2026-12-26)
+- **发布纪律补充**：每次更新（代码 / 静态页 / 文档 / skills / 版本号）完成后，必须 `git commit` 并 `git push origin main` 到 GitHub，不能只留在本地或只更新生产服务器；推送后要检查 `git status -sb` 没有 ahead / behind。该规则已写入 `skills/SKILL.md` §0 和 `AGENTS.md`。GitHub 仓库不含 `dist/` 安装包和真实配置 / 运行时数据，安装包仍由本地与服务器 `dist/` 提供。
+
 ## 0.313 (2026-12-26)
 - **安装版托盘助手不再弹出控制台窗口**：Windows 11 默认终端会给登录启动项里的 `powershell.exe` 弹出 Windows Terminal 黑窗，`-WindowStyle Hidden` / 最小化快捷方式都不能阻止。新增 `windows/tray_launcher.pyw`，启动快捷方式改为指向包内 `python\pythonw.exe`（GUI 子系统），由它用 `CREATE_NO_WINDOW` 拉起 PowerShell WinForms 托盘脚本；开始菜单「启动托盘图标」和登录启动项同步更新。
 - 升级安装成功后会先结束旧的 `windows\tray.ps1` PowerShell 托盘进程，再经 explorer 启动新的无控制台托盘，避免旧黑窗常驻；托盘原有菜单、互斥量和 UAC 回退逻辑不变。仅改 Windows 启动方式与文档，无服务端 / 页面逻辑变更；版本升至 0.313 并重新打包。

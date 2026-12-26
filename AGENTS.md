@@ -12,6 +12,7 @@
 ## 在开发机（从 GitHub 克隆）开发
 
 - 这是标准源码仓库：改本地文件 → 提交 → 推送即可。`skills/SKILL.md` 里“本地镜像与服务器 `/opt/DeepFlow-dashboard` 双写 / `systemctl restart` / sftp 上传”只适用于生产服务器，不要在个人 PC 上照做。
+- **只要有更新就必须推送 GitHub**：每次修改完成后都要 `git commit` 并 `git push origin main`，只留本地或只更新服务器都不算完成；推送后确认 `git status -sb` 没有 ahead / behind。GitHub 仓库不含 `dist/` 安装包，真实配置与运行时数据也不提交（详见 `skills/SKILL.md` §0）。
 - 直接运行：`python3 server.py`（默认 `127.0.0.1:8787`；首次运行会生成 `settings.json` / `environments.json`）。
 - 构建 Windows 安装包：Windows 原生用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows\build_windows.ps1 -MakeNSIS <makensis.exe 路径>`（PowerShell 5.1+、NSIS 3.x）；Linux/WSL2 仍可用 `bash windows/build_windows.sh`（bash、python3、curl、unzip、makensis）。两套构建共用 NSIS 脚本与 `windows/package_windows_zip.py`，产物写到 `dist/`。仓库已附带 `windows/.cache/` 的 Python embeddable 与 WinSW，脚本每次使用前校验 SHA256，缺失或校验失败时自动下载。Linux 只能验证构建；Windows 服务 / 安装 / 卸载 / 托盘行为必须上 Windows 实测，可先用 `python windows\tests\test_portable_launcher.py`、`python windows\tests\smoke_windows_packages.py`（详见 `windows\INSTALL_WINDOWS.md` 与 `skills\SKILL.md` §10）。
 - 绝不提交：`environments.json`、`settings.json`、`sessions.json`、`probe.json`、`inspections.json`、`changes.json`、`upgrade_compare.json`、`change_runs/`、`inspection_runs/`、`dist/`（真实凭据、客户数据、构建产物）；`.gitignore` 已覆盖。新增运行时数据文件时同步更新 `.gitignore`。

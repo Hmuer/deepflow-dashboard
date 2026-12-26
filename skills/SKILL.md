@@ -7,7 +7,7 @@
 
 ## 0. 版本号与发版纪律（每次改动必做）
 
-- 项目根目录 **`VERSION`** 是唯一版本号来源（单行 `0.x` 形式，从对话第 177 轮起用 `0.177`，当前 `0.313`）；首页页脚显示 `v0.313`，`GET /api/version` 返回 `{"version":"0.313"}`。
+- 项目根目录 **`VERSION`** 是唯一版本号来源（单行 `0.x` 形式，从对话第 177 轮起用 `0.177`，当前 `0.314`）；首页页脚显示 `v0.314`，`GET /api/version` 返回 `{"version":"0.314"}`。
 - **每次对项目做任何修改**（代码 / 静态页 / 文档 / skills）后，必须把 `VERSION` 的末尾数字 **+1**（例如 0.177 → 0.178）；本地 `dashboard/VERSION` 和服务器的 `VERSION` 都要改。版本号格式为 `0.<累计修改序号>`（从对话第 177 轮的 0.177 起算）。
 - **每次修改都必须重新打包并上传**，确保首页「下载安装包」下载的是最新版本：
   1. 把改动同步到 `dist/deepflow-dashboard/`（路径结构与 dashboard 相同；**不要**带真实 `settings.json` / `environments.json` / `sessions.json`，由 `*.example` 模板替代）
@@ -16,6 +16,8 @@
   4. 校验：`GET /api/version` 的 version == `VERSION`；登录后 `GET /api/download-package` 返回的字节数 / SHA256 == 刚生成的 tar
 - Windows 包（0.191 起；0.309 起支持原生构建）：Windows 原生运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows\build_windows.ps1 -MakeNSIS <makensis.exe>`，Linux/WSL2 仍可 `bash windows/build_windows.sh`；两者生成 `dist/DeepFlowDashboard-Setup-<版本>.exe`、`dist/DeepFlowDashboard-Portable-<版本>.exe`、`dist/deepflow-dashboard-<版本>-windows.zip`，更新稳定别名与 `SHA256SUMS-windows-<版本>.txt`。首页下载接口支持 `GET /api/download-package?platform=windows`（单文件便携 exe 用 `platform=windows-portable`，zip 用 `platform=windows-zip`）。改安装脚本或相关代码后必须重新构建并执行 §10 的 Windows 验证，构建脚本会校验 Python embeddable 与 WinSW 的 SHA256。
 - 回复用户时写清楚：改了什么、新版本号、新 tar 的 SHA256。
+- **只要有更新就必须同步 GitHub**：完成 `VERSION` +1 与重新打包后，必须把源码 / 文档 / skills 的改动 `git add` → `git commit` → `git push origin main`，不能只留在本机或只更新生产机。推送前确认没有真实配置、运行时数据和 `dist/` 构建产物（见 `AGENTS.md` 禁止提交清单）；推送后执行 `git status -sb`，必须是 `main...origin/main` 且没有 ahead / behind，并核对 `git log origin/main -1` 是本次提交。推送失败（网络 / 权限 / 冲突）必须解决或明确写进交付说明，不能声称已同步。
+- GitHub 仓库不包含 `dist/` 安装包（`.gitignore` 排除）；这里的“更新 GitHub”指源码 / 静态页 / 文档 / skills / 版本号提交。安装包仍需同步本地与服务器 `dist/`；需要对外分发时另行上传 Release。
 - 常见遗漏：只改 `dashboard/` 忘了 dist staging → 首页下载的 tar 会落后（现在 `/api/download-package` 读 `/opt/DeepFlow-dashboard/dist/deepflow-dashboard.tar.gz`）。
 
 ## 1. 项目一眼看全
@@ -536,7 +538,7 @@ python3 -c "import tarfile;tf=tarfile.open('deepflow-dashboard.tar.gz','w:gz');t
 - 托盘无控制台启动（0.313）：登录启动项和开始菜单快捷方式指向 `$INSTDIR\python\pythonw.exe`，参数是 `$INSTDIR\windows\tray_launcher.pyw`；launcher 用 `CREATE_NO_WINDOW` 启动 `powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -File tray.ps1`。不要在快捷方式里直接写 `powershell.exe -WindowStyle Hidden`：Windows 11 默认终端仍会弹出 Windows Terminal 黑窗。升级安装成功时 `install.ps1` 的 `Stop-RunningTray` 会先结束旧的 `*windows\tray.ps1*` PowerShell 进程，再由 NSIS 启动新快捷方式。Linux 只能构建；需在 64 位 Windows 上验证登录启动 / 开始菜单启动无黑窗、图标出现、退出后无残留、升级后旧窗消失。
 - 页面服务管理（0.196）：`GET /api/service/status`、`POST /api/service/action`（`restart` / `stop`）、`POST /api/service/port`；仅本机直连 + Windows 服务模式可用。控制脚本由 `server.py` 通过 WMI `Win32_Process.Create` 启动（不能用普通子进程，WinSW 停止时会清理进程树），日志 `DATA_DIR/logs/service-control.log`；换端口自动重启，失败回滚并更新 `.url`。页面“停止服务”会自断，页内无法再启动，启动交给托盘 / 服务管理器。
 - 安装器 / 卸载器（0.309 加固）：`DeepFlowDashboard.nsi` 的 `un.onInit` 必须重新从 `%ProgramData%\DeepFlow Dashboard\service.ini` 初始化 `$DataDir`（安装器变量不会传给卸载器）；删除数据询问默认“否”，只有交互确认或 `/S /REMOVEDATA` 才给 `uninstall.ps1` 传 `-RemoveData`，单独 `/S` 保留数据。`uninstall.ps1` 写在 `DataDir\logs\uninstall.log`（保留数据时留作排障，成功删除则随目录清除），等待安装目录下 WinSW/Python 进程退出并重试删除；NSI 在 `uninstall.ps1` 成功后**不能再调用 WinSW**，否则它会按 XML 重建 `DataDir\logs\wrapper.log` 导致“删除数据”残留空壳目录，只在脚本缺失的损坏安装走 WinSW 兜底。安装器写 ARP `DisplayIcon`/`QuietUninstallString`/`URLInfoAbout`/`Comments`；`install.ps1` 用 `Get-NetTCPConnection` + 进程可执行路径确认端口是否被其他程序占用（退出码 6，不改 `service.ini`/不停现有服务），健康检查 `GET /api/landing` 校验 `app` 与 `VERSION`，失败后停止并注销未就绪服务（退出码 4）。`InstallOk` 控制失败时完成页不打开浏览器。
-- 自动化验证（0.309）：用包内临时解出的 Python 3.12 或系统 Python 运行 `python -m unittest discover -s windows\tests -p "test_*.py" -v`（13 项：端口/HOST 校验、默认配置原子初始化不覆盖、HTTP 身份识别、运行时文件、命名互斥量、端口占用前置拒绝等）和 `python windows\tests\smoke_windows_packages.py --version 0.313 [--legacy-dir <旧解压目录副本>]`（真实 zip + 便携 exe，隔离到 `%TEMP%`，禁浏览器；使用带空格/中文/`&` 的路径验证首次运行、配置生成、二次启动同 PID、陈旧状态恢复、非法/外部占用 PORT、旧版升级、Unicode 配置保留；成功自动清临时目录，失败保留诊断）。安装器验收需管理员：先备份已安装目录与 ProgramData（只比稳定 `settings.json`/`environments.json`/`sessions.json` 哈希，不能哈希 WinSW 正在写的日志），再静默运行 Setup/Uninstaller；静默卸载默认保数据，`/S /REMOVEDATA` 才删数据。提权验收完必须恢复原始数据、重新安装并确认 `/api/landing` 健康，备份含真实配置不可留在临时目录。
+- 自动化验证（0.309）：用包内临时解出的 Python 3.12 或系统 Python 运行 `python -m unittest discover -s windows\tests -p "test_*.py" -v`（13 项：端口/HOST 校验、默认配置原子初始化不覆盖、HTTP 身份识别、运行时文件、命名互斥量、端口占用前置拒绝等）和 `python windows\tests\smoke_windows_packages.py --version 0.314 [--legacy-dir <旧解压目录副本>]`（真实 zip + 便携 exe，隔离到 `%TEMP%`，禁浏览器；使用带空格/中文/`&` 的路径验证首次运行、配置生成、二次启动同 PID、陈旧状态恢复、非法/外部占用 PORT、旧版升级、Unicode 配置保留；成功自动清临时目录，失败保留诊断）。安装器验收需管理员：先备份已安装目录与 ProgramData（只比稳定 `settings.json`/`environments.json`/`sessions.json` 哈希，不能哈希 WinSW 正在写的日志），再静默运行 Setup/Uninstaller；静默卸载默认保数据，`/S /REMOVEDATA` 才删数据。提权验收完必须恢复原始数据、重新安装并确认 `/api/landing` 健康，备份含真实配置不可留在临时目录。
 - 无环境引导验证（0.310）：用隔离的临时 `DF_DATA_DIR` 写空 `environments.json` 启动源码服务，以真实浏览器登录后验证：首页 0 环境提示显示、步骤与按钮文案齐全、点「去添加环境」打开设置并聚焦 `#fName`、用表单保存第一个环境后提示/计数即时更新、删除后提示恢复；逐个访问全部 10 个功能页确认引导层可见、主按钮 `/?setup=env` 正确、帮助手册可叠加打开并关闭；再验证 `/?setup=env` 深链、390px 移动端单列与无横向溢出。仅静态检查 JS 语法不够，改 `env-guide.js` / `home-settings.js` / CSS 后应在浏览器复测。
 - 注意：Linux 只能构建，不能验证 Windows 服务/权限/防火墙/证书；每次改 `windows/*.ps1`、NSIS 脚本或相关代码后，必须在 64 位 Windows 上实测（服务安装、重启自启、升级保留配置、卸载清理、端口占用、HTTPS 证书）。
 
