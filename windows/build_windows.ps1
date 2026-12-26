@@ -132,8 +132,9 @@ try {
   if (-not $siteEnabled) { $pthLines += "import site" }
   [IO.File]::WriteAllLines($pth.FullName, [string[]]$pthLines, (New-Object System.Text.UTF8Encoding($false)))
 
-  foreach ($runtimeFile in @("install.ps1", "uninstall.ps1", "tray.ps1", "service-control.ps1",
-                              "portable_launcher.py", "INSTALL_WINDOWS.md", "deepflow.ico")) {
+  foreach ($runtimeFile in @("install.ps1", "uninstall.ps1", "tray.ps1", "tray_launcher.pyw",
+                              "service-control.ps1", "portable_launcher.py", "INSTALL_WINDOWS.md",
+                              "deepflow.ico")) {
     Copy-Item -LiteralPath (Join-Path $Here $runtimeFile) -Destination (Join-Path $App "windows") -Force
   }
   foreach ($bat in @("start.bat", "install-service.bat", "uninstall-service.bat")) {

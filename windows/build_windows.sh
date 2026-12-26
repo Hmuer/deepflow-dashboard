@@ -70,8 +70,9 @@ if ! grep -q '^import site' "$PTH"; then
   sed -i 's/^#\s*import site/import site/' "$PTH"
 fi
 
-cp "$HERE/install.ps1" "$HERE/uninstall.ps1" "$HERE/tray.ps1" "$HERE/service-control.ps1" \
-   "$HERE/portable_launcher.py" "$HERE/INSTALL_WINDOWS.md" "$HERE/deepflow.ico" "$APP/windows/"
+cp "$HERE/install.ps1" "$HERE/uninstall.ps1" "$HERE/tray.ps1" "$HERE/tray_launcher.pyw" \
+   "$HERE/service-control.ps1" "$HERE/portable_launcher.py" "$HERE/INSTALL_WINDOWS.md" \
+   "$HERE/deepflow.ico" "$APP/windows/"
 cp "$HERE/start.bat" "$HERE/install-service.bat" "$HERE/uninstall-service.bat" "$APP/"
 cp "$CACHE/WinSW-x64.exe" "$APP/windows/DeepFlowDashboardService.exe"
 

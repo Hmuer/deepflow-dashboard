@@ -39,7 +39,7 @@
 
 ```powershell
 # 管理员 PowerShell；/D= 必须是最后一个参数，路径含空格时整体放在引号内
-Start-Process .\DeepFlowDashboard-Setup-0.312.exe -ArgumentList '/S', '/D=D:\Program Files\DeepFlow Dashboard' -Wait
+Start-Process .\DeepFlowDashboard-Setup-0.313.exe -ArgumentList '/S', '/D=D:\Program Files\DeepFlow Dashboard' -Wait
 # 静默卸载：默认保留 ProgramData 数据
 Start-Process 'D:\Program Files\DeepFlow Dashboard\Uninstall.exe' -ArgumentList '/S' -Wait
 # 静默卸载并删除 ProgramData 数据（不可恢复，确认已备份）
@@ -53,6 +53,7 @@ Start-Process 'D:\Program Files\DeepFlow Dashboard\Uninstall.exe' -ArgumentList 
 
 - 桌面快捷方式指向 `http://127.0.0.1:<端口>/`，图标来自 `windows\deepflow.ico`；修改端口后快捷方式会同步更新。
 - 系统托盘助手在用户登录后运行，右键菜单提供：打开页面、启动服务、停止服务、重启服务、打开数据目录、打开日志目录、退出托盘助手。
+- 托盘助手通过安装包内的 `pythonw.exe` 无控制台启动，不会出现 PowerShell / Windows Terminal 黑窗；升级成功时安装器会结束旧的托盘进程，再启动新的托盘助手。
 - 托盘助手本身以普通用户权限运行；服务启停默认免 UAC（安装时给交互登录用户授予了该服务的启停权限），权限不足时会回退为 UAC 提权操作。
 - 托盘助手只存在于有桌面会话的 Windows；Windows Server Core 没有托盘区，服务仍可正常运行，请用服务管理器或 PowerShell 启停。
 - **安全说明**：为支持托盘免 UAC 启停，安装器授予了交互登录用户 `DeepFlowDashboard` 服务的启动/停止权限；任何能登录这台 Windows 并进入桌面会话的用户都可以启停该服务。若不接受，可在服务属性的安全设置中收紧权限，此时托盘操作会改用 UAC。

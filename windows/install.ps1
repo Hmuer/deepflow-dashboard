@@ -64,6 +64,18 @@ function Update-UrlShortcut([string]$Path) {
   try { [IO.File]::WriteAllText($Path, $content, [Text.Encoding]::Default) } catch {}
 }
 
+function Stop-RunningTray {
+  # 升级时结束旧的托盘助手，避免旧的控制台窗口常驻并让新快捷方式被互斥量挡住。
+  try {
+    $oldTrays = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.CommandLine -like '*windows\tray.ps1*' })
+    foreach ($old in $oldTrays) {
+      Stop-Process -Id $old.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    if ($oldTrays.Count -gt 0) { Start-Sleep -Milliseconds 500 }
+  } catch {}
+}
+
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -and -not $identity.IsSystem) {
@@ -252,6 +264,7 @@ for ($i = 0; $i -lt 30; $i++) {
 }
 
 if ($ok) {
+  Stop-RunningTray
   if ($env:PUBLIC) {
     Update-UrlShortcut (Join-Path (Join-Path $env:PUBLIC "Desktop") "DeepFlow Dashboard.url")
   }

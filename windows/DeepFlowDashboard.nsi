@@ -193,9 +193,11 @@ Section "Install" SecInstall
   WriteINIStr "$DESKTOP\DeepFlow Dashboard.url" "InternetShortcut" "IconFile" "$INSTDIR\windows\deepflow.ico"
   WriteINIStr "$DESKTOP\DeepFlow Dashboard.url" "InternetShortcut" "IconIndex" "0"
 
-  StrCpy $2 '-STA -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\windows\tray.ps1"'
-  CreateShortCut "$SMSTARTUP\DeepFlow Dashboard 托盘.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" "$2" "$INSTDIR\windows\deepflow.ico" 0 SW_SHOWMINIMIZED
-  CreateShortCut "$SMPROGRAMS\DeepFlow Dashboard\启动托盘图标.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" "$2" "$INSTDIR\windows\deepflow.ico" 0 SW_SHOWMINIMIZED
+  ; 用包内 pythonw.exe（GUI 子系统）启动，再由 launcher 以 CREATE_NO_WINDOW 拉起 PowerShell。
+  ; Windows 11 默认终端会给直接启动的 powershell.exe 弹出 Windows Terminal，即使用了 -WindowStyle Hidden。
+  StrCpy $2 '"$INSTDIR\windows\tray_launcher.pyw"'
+  CreateShortCut "$SMSTARTUP\DeepFlow Dashboard 托盘.lnk" "$INSTDIR\python\pythonw.exe" "$2" "$INSTDIR\windows\deepflow.ico" 0 SW_SHOWNORMAL
+  CreateShortCut "$SMPROGRAMS\DeepFlow Dashboard\启动托盘图标.lnk" "$INSTDIR\python\pythonw.exe" "$2" "$INSTDIR\windows\deepflow.ico" 0 SW_SHOWNORMAL
 
   StrCpy $1 ""
   ${If} $ListenHost == "0.0.0.0"
