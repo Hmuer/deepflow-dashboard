@@ -2,9 +2,9 @@
 
 > **给接手的 Agent / 开发者**：先读 [`skills/SKILL.md`](skills/SKILL.md) —— 项目全景、页面与 API 清单、数据口径、UI 设计规范、代码约定、踩过的坑、测试与部署方法。  
 > Linux 安装见 [`install.sh`](install.sh) + [`install_README.md`](install_README.md)。  
-> Windows 安装说明见 [`windows/INSTALL_WINDOWS.md`](windows/INSTALL_WINDOWS.md)，安装器与便携版由 `windows/build_windows.sh` 构建（构建产物不进 Git，发布时作为 Release 附件）；Windows 版含桌面图标、托盘助手和页面内服务管理。
+> Windows 安装说明见 [`windows/INSTALL_WINDOWS.md`](windows/INSTALL_WINDOWS.md)，安装器与便携版可在 Windows 原生用 `windows/build_windows.ps1` 或在 Linux/WSL2 用 `windows/build_windows.sh` 构建（构建产物不进 Git，发布时作为 Release 附件）；Windows 版含桌面图标、托盘助手和页面内服务管理。
 > 下面这份 README 是早期版本的正文，部分内容已过时（项目后来新增了登录、功能首页、业务全景状态、服务墙、平台运营分析、平台运行状态、资源资产清单、帮助手册、邮件推送/报表推送等）。
-> 版本号见根目录 `VERSION`（当前 0.308，格式 0.<序号>；每次修改末尾 +1 并重新打包上传，详见 `skills/SKILL.md` §0）。
+> 版本号见根目录 `VERSION`（当前 0.310，格式 0.<序号>；每次修改末尾 +1 并重新打包上传，详见 `skills/SKILL.md` §0）。
 
 ## 开发与构建（从仓库克隆）
 
@@ -14,14 +14,20 @@ cd deepflow-dashboard
 python3 server.py   # http://127.0.0.1:8787；首次运行会在本地生成 settings.json / environments.json
 ```
 
-构建 Windows 安装器 / 便携版（Linux 或 WSL2）：
+构建 Windows 安装器 / 便携版。Windows 原生（PowerShell 5.1+，安装 NSIS 3.x 并确保 `makensis.exe` 在 PATH 或通过 `-MakeNSIS` 指定）：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows\build_windows.ps1
+```
+
+Linux 或 WSL2：
 
 ```bash
 # 依赖：bash、python3、curl、unzip、makensis（Ubuntu: sudo apt-get install -y nsis）
 bash windows/build_windows.sh
 ```
 
-产物在 `dist/`（不进 Git）：`DeepFlowDashboard-Setup-<VERSION>.exe`、`DeepFlowDashboard-Portable-<VERSION>.exe`、`deepflow-dashboard-<VERSION>-windows.zip`。仓库已附带 `windows/.cache/` 中的 Python 3.12.8 embeddable 与 WinSW 2.15.0，脚本每次使用前仍会校验 SHA256，缺失或校验失败时自动重新下载。Linux 上只能完成构建，安装 / 服务 / 托盘 / 卸载行为仍须在 64 位 Windows 上实测。运行时数据、真实凭据和 `dist/` 下的构建产物均由 `.gitignore` 排除。详见 `skills/SKILL.md` §10。
+产物在 `dist/`（不进 Git）：`DeepFlowDashboard-Setup-<VERSION>.exe`、`DeepFlowDashboard-Portable-<VERSION>.exe`、`deepflow-dashboard-<VERSION>-windows.zip`。仓库已附带 `windows/.cache/` 中的 Python 3.12.8 embeddable 与 WinSW 2.15.0，脚本每次使用前仍会校验 SHA256，缺失或校验失败时自动重新下载。Linux 上只能完成构建，安装 / 服务 / 托盘 / 卸载行为仍须在 64 位 Windows 上实测；Windows 原生可运行 `python windows\tests\test_portable_launcher.py` 与 `python windows\tests\smoke_windows_packages.py`（可用包内自带 Python）。运行时数据、真实凭据和 `dist/` 下的构建产物均由 `.gitignore` 排除。详见 `skills/SKILL.md` §10。
 
 
 一个不依赖 DeepFlow 前端的独立 dashboard：直连 `flow_metrics`，自算基线与异常，一屏回答「现在有没有问题、问题在哪」。
@@ -33,7 +39,7 @@ python server.py
 # 打开 http://127.0.0.1:8787，右上角 ⚙ 配置环境
 ```
 
-或直接双击同目录的 `start.bat`：它会运行 `python server.py` 并自动打开浏览器，关闭窗口 / Ctrl+C 即停止。Windows 便携版（`DeepFlowDashboard-Portable.exe`）与便携包 zip 同样双击后自动打开浏览器；端口已被占用时会直接打开已运行的页面。
+或直接双击同目录的 `start.bat`：它会运行 `python server.py` 并自动打开浏览器，关闭窗口 / Ctrl+C 即停止。Windows 便携版（`DeepFlowDashboard-Portable.exe`）与便携包 zip 通过 `windows\portable_launcher.py` 启动：健康检查通过后自动打开浏览器，再次双击打开已有页面；端口被其他程序占用时给出明确提示，不会误当成已运行实例。
 后台方式启动后要停掉：
 
 ```powershell

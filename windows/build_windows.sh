@@ -71,7 +71,7 @@ if ! grep -q '^import site' "$PTH"; then
 fi
 
 cp "$HERE/install.ps1" "$HERE/uninstall.ps1" "$HERE/tray.ps1" "$HERE/service-control.ps1" \
-   "$HERE/INSTALL_WINDOWS.md" "$HERE/deepflow.ico" "$APP/windows/"
+   "$HERE/portable_launcher.py" "$HERE/INSTALL_WINDOWS.md" "$HERE/deepflow.ico" "$APP/windows/"
 cp "$HERE/start.bat" "$HERE/install-service.bat" "$HERE/uninstall-service.bat" "$APP/"
 cp "$CACHE/WinSW-x64.exe" "$APP/windows/DeepFlowDashboardService.exe"
 
@@ -80,7 +80,7 @@ makensis -V2 \
   "-DVERSION=${VERSION}" \
   "-DVERSION4=${VERSION}.0.0" \
   "-DOUTFILE=$DIST/$EXE_NAME" \
-  "-DAPP_SRC=$APP" \
+  "-DAPP_SRC=$APP/" \
   "-DICON_FILE=$HERE/deepflow.ico" \
   "$HERE/DeepFlowDashboard.nsi"
 cp "$DIST/$EXE_NAME" "$DIST/DeepFlowDashboard-Setup.exe"
@@ -90,7 +90,7 @@ makensis -V2 \
   "-DVERSION=${VERSION}" \
   "-DVERSION4=${VERSION}.0.0" \
   "-DOUTFILE=$DIST/$PORTABLE_NAME" \
-  "-DAPP_SRC=$APP" \
+  "-DAPP_SRC=$APP/" \
   "-DICON_FILE=$HERE/deepflow.ico" \
   "$HERE/DeepFlowDashboardPortable.nsi"
 cp "$DIST/$PORTABLE_NAME" "$DIST/DeepFlowDashboard-Portable.exe"
@@ -102,18 +102,7 @@ cp "$DIST/$PORTABLE_NAME" "$DIST/DeepFlowDashboard-Portable.exe"
 rm -f "$APP/settings.json.example" "$APP/environments.json.example"
 
 ZIP_NAME="deepflow-dashboard-${VERSION}-windows.zip"
-python3 - "$APP" "$DIST/$ZIP_NAME" <<'PY'
-import os, sys, zipfile
-src, out = sys.argv[1], sys.argv[2]
-base = os.path.basename(src)
-with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-    for root, dirs, files in os.walk(src):
-        dirs.sort()
-        for name in sorted(files):
-            path = os.path.join(root, name)
-            arc = os.path.join(base, os.path.relpath(path, src)).replace(os.sep, "/")
-            z.write(path, arc)
-PY
+python3 "$HERE/package_windows_zip.py" "$APP" "$DIST/$ZIP_NAME" >/dev/null
 cp "$DIST/$ZIP_NAME" "$DIST/deepflow-dashboard-windows.zip"
 
 (

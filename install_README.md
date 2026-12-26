@@ -186,10 +186,12 @@ rm -rf /opt/DeepFlow-dashboard
 Windows 交付物不在本 tar 包内，而是单独发布：
 
 - `DeepFlowDashboard-Setup-<版本>.exe`：安装器（内置 Python 3.12.8 与 WinSW，安装为 Windows 服务）
+- `DeepFlowDashboard-Portable-<版本>.exe`：单文件便携版（免管理员、免安装，首次解压到用户目录）
 - `deepflow-dashboard-<版本>-windows.zip`：便携包（解压后双击 `start.bat` 运行）
 
-它们由 `windows/build_windows.sh` 在 Linux 上构建（需要 `makensis`，首次会下载并校验
-Python embeddable 与 WinSW），产物输出到 `dist/`；Windows 侧说明见 `windows/INSTALL_WINDOWS.md`。
+Windows 原生由 `windows/build_windows.ps1` 构建，Linux/WSL2 由 `windows/build_windows.sh` 构建（需要
+`makensis`，首次会下载并校验 Python embeddable 与 WinSW），产物输出到 `dist/`；Windows 侧说明见
+`windows/INSTALL_WINDOWS.md`。便携 exe/zip 共用 `windows/portable_launcher.py` 做端口/配置预检和单实例管理。
 安装器默认把配置与数据放在 `C:\ProgramData\DeepFlow Dashboard`，升级与卸载默认保留数据。
 Windows 安装器会创建桌面 / 开始菜单快捷方式与登录启动的托盘助手（`windows/tray.ps1`）；
 托盘可启停 / 重启服务，首页「系统设置 → 服务管理」可在本机查看状态、重启 / 停止服务并修改监听端口

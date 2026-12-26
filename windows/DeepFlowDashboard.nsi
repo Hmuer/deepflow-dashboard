@@ -1,6 +1,7 @@
 ﻿!include "MUI2.nsh"
 !include "nsDialogs.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 
 !define APP_NAME "DeepFlow Dashboard"
 !define APP_ID "DeepFlowDashboard"
@@ -44,6 +45,7 @@ Var Port
 Var ListenHost
 Var DataDir
 Var RemoveDataArg
+Var InstallOk
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -60,7 +62,10 @@ Page custom PortPage PortPageLeave
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-Function .onInit
+; 安装器与卸载器是两个独立进程，变量不会从安装器带到卸载器。
+; 卸载器必须在 un.onInit 中重新从 ProgramData\...\service.ini 读取数据目录，
+; 否则 $DataDir 为空，"同时删除数据" 会删错目录（真正的 ProgramData 数据被遗留）。
+!macro InitCommonPaths
   SetRegView 64
   StrCpy $Port "18573"
   StrCpy $ListenHost "127.0.0.1"
@@ -69,7 +74,7 @@ Function .onInit
     StrCpy $0 "C:\ProgramData"
   ${EndIf}
   StrCpy $DataDir "$0\DeepFlow Dashboard"
-  IfFileExists "$DataDir\service.ini" 0 noServiceIni
+  ${If} ${FileExists} "$DataDir\service.ini"
     ReadINIStr $1 "$DataDir\service.ini" "service" "port"
     ${If} $1 != ""
       StrCpy $Port $1
@@ -78,7 +83,25 @@ Function .onInit
     ${If} $1 != ""
       StrCpy $ListenHost $1
     ${EndIf}
-  noServiceIni:
+  ${EndIf}
+!macroend
+
+Function .onInit
+  SetRegView 64
+  StrCpy $InstallOk "0"
+  !insertmacro InitCommonPaths
+FunctionEnd
+
+Function un.onInit
+  SetRegView 64
+  !insertmacro InitCommonPaths
+  ; 无人值守卸载：/REMOVEDATA 才会删除数据；单独的 /S 仍默认保留数据。
+  StrCpy $RemoveDataArg ""
+  ${GetParameters} $R0
+  ${GetOptions} $R0 "/REMOVEDATA" $R1
+  ${IfNot} ${Errors}
+    StrCpy $RemoveDataArg "-RemoveData"
+  ${EndIf}
 FunctionEnd
 
 Function PortPage
@@ -124,7 +147,9 @@ Function PortPageLeave
 FunctionEnd
 
 Function LaunchBrowser
-  ExecShell "open" "http://127.0.0.1:$Port/"
+  ${If} $InstallOk == "1"
+    ExecShell "open" "http://127.0.0.1:$Port/"
+  ${EndIf}
 FunctionEnd
 
 Section "Install" SecInstall
@@ -142,7 +167,7 @@ Section "Install" SecInstall
   RMDir /r "$INSTDIR\windows"
 
   SetOutPath "$INSTDIR"
-  File /r "${APP_SRC}/*.*"
+  File /r "${APP_SRC}*.*"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
@@ -152,6 +177,10 @@ Section "Install" SecInstall
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "Publisher" "DeepFlow"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "DisplayIcon" "$INSTDIR\windows\deepflow.ico,0"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "URLInfoAbout" "https://github.com/Hmuer/deepflow-dashboard"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "Comments" "DeepFlow business health and operations dashboard"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "NoModify" "1"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "NoRepair" "1"
 
@@ -177,6 +206,7 @@ Section "Install" SecInstall
   ${If} $0 != 0
     MessageBox MB_OK|MB_ICONEXCLAMATION "文件已安装，但服务安装/健康检查返回错误码 $0。$\r$\n数据目录：$DataDir$\r$\n日志目录：$DataDir\logs$\r$\n请查看日志后在管理员 PowerShell 中重新运行 $INSTDIR\windows\install.ps1。"
   ${Else}
+    StrCpy $InstallOk "1"
     ; 用 explorer 启动托盘助手，避免从提权的安装器直接拉起管理员进程
     Exec '"$WINDIR\explorer.exe" "$SMSTARTUP\DeepFlow Dashboard 托盘.lnk"'
   ${EndIf}
@@ -186,23 +216,30 @@ Section "Uninstall"
   SetShellVarContext all
   SetRegView 64
 
-  StrCpy $RemoveDataArg ""
-  IfSilent keepData
-  MessageBox MB_YESNO|MB_ICONQUESTION "是否同时删除配置和数据（$DataDir）？$\r$\n选择“否”将保留数据，重新安装后可继续使用。" IDNO keepData
-  StrCpy $RemoveDataArg "-RemoveData"
+  ${If} $RemoveDataArg != "-RemoveData"
+    IfSilent keepData
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "是否同时删除配置和数据（$DataDir）？$\r$\n选择“否”（默认）将保留数据，重新安装后可继续使用。" IDNO keepData
+    StrCpy $RemoveDataArg "-RemoveData"
+  ${EndIf}
   keepData:
 
   IfFileExists "$INSTDIR\windows\uninstall.ps1" 0 noUninstallScript
     nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\windows\uninstall.ps1" -InstallDir "$INSTDIR" -DataDir "$DataDir" $RemoveDataArg'
     Pop $0
+    ${If} $0 != "0"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "服务已卸载，但清理脚本返回错误码 $0。$\r$\n可能有文件被占用，请检查数据目录：$DataDir"
+    ${EndIf}
+    ; uninstall.ps1 已完整停止/移除服务并清理数据。不能再调用 WinSW：它启动时会按 XML
+    ; 重新创建 <DataDir>\logs 和 wrapper.log，导致删除数据后残留空壳目录。
+    Goto serviceCleanupDone
   noUninstallScript:
-
-  IfFileExists "$INSTDIR\windows\DeepFlowDashboardService.exe" 0 noWrapper
-    nsExec::ExecToLog '"$INSTDIR\windows\DeepFlowDashboardService.exe" stop'
-    Pop $1
-    nsExec::ExecToLog '"$INSTDIR\windows\DeepFlowDashboardService.exe" uninstall'
-    Pop $1
-  noWrapper:
+    ; 仅脚本缺失的损坏安装走此兜底路径。
+    IfFileExists "$INSTDIR\windows\DeepFlowDashboardService.exe" 0 serviceCleanupDone
+      nsExec::ExecToLog '"$INSTDIR\windows\DeepFlowDashboardService.exe" stop'
+      Pop $1
+      nsExec::ExecToLog '"$INSTDIR\windows\DeepFlowDashboardService.exe" uninstall'
+      Pop $1
+  serviceCleanupDone:
 
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="DeepFlow Dashboard"'
   Pop $1

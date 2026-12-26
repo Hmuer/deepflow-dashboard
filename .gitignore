@@ -15,6 +15,11 @@ data/
 # ---------------- Python ----------------
 __pycache__/
 *.py[cod]
+# 便携启动器运行时状态（仅在源码目录直接调试/测试时可能出现）
+portable.runtime.json
+portable.port
+portable.version
+.portable.lock
 
 # ---------------- 构建产物（发布包 / 安装器，不进 Git，走 Release 附件） ----------------
 dist/

@@ -60,7 +60,11 @@
   function saveEnvId(id) {
     try { localStorage.setItem("df_env_id", id); } catch (e) {}
   }
+  function notifyEnvsChanged() {
+    try { window.dispatchEvent(new CustomEvent("df:envs-changed", { detail: { envs: state.envs.slice() } })); } catch (e) {}
+  }
   async function loadEnvsForModal() {
+    let loaded = false;
     try {
       const j = await (await fetch("/api/envs", { cache: "no-store" })).json();
       state.envs = j.envs || [];
@@ -69,8 +73,10 @@
         cur = j.active || (state.envs[0] && state.envs[0].id) || "";
       }
       state.envId = cur;
+      loaded = true;
     } catch (e) { state.envs = []; }
     renderEnvList();
+    if (loaded) notifyEnvsChanged();
   }
   function renderEnvList() {
     $("envList").innerHTML = state.envs.map((e) => `
@@ -177,6 +183,7 @@
       const j = await r.json();
       if (!j.ok) { fmsg(j.error || "保存失败", true); return; }
       state.envs = j.envs || state.envs;
+      notifyEnvsChanged();
       if (!editing && j.active) {
         saveEnvId(j.active);
         state.envId = j.active;
@@ -429,5 +436,24 @@
       msg.className = "mono-msg err-text";
     }
   });
+
+  function openEnvSetup() {
+    resetEnvForm();
+    openHome(true);
+    showTab("env");
+    try {
+      if (window.history && history.replaceState) history.replaceState(null, "", location.pathname);
+    } catch (e) {}
+    setTimeout(() => {
+      const first = $("fName");
+      if (!first) return;
+      try { first.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) {}
+      try { first.focus({ preventScroll: true }); } catch (e) { try { first.focus(); } catch (e2) {} }
+    }, 80);
+  }
+  window.DFHomeSettings = { openEnvSetup };
+  try {
+    if (new URLSearchParams(location.search).get("setup") === "env") setTimeout(openEnvSetup, 0);
+  } catch (e) {}
 
 })();

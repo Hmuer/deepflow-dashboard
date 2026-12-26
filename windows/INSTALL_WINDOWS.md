@@ -11,6 +11,8 @@
 | `DeepFlowDashboard-Portable-<版本>.exe` | 单文件便携版：免安装、无需管理员权限，首次运行解压到用户目录，双击即用 |
 | `deepflow-dashboard-<版本>-windows.zip` | 便携包：解压后双击 `start.bat` 直接运行，不注册服务 |
 
+每个版本目录同时提供稳定别名（`DeepFlowDashboard-Setup.exe`、`DeepFlowDashboard-Portable.exe`、`deepflow-dashboard-windows.zip`）和 `SHA256SUMS-windows-<版本>.txt`。发布物目前未做 Authenticode 代码签名，从网络下载后 Windows SmartScreen 可能提示未知发布者；请用校验和核对文件完整性。
+
 ## 2. 安装器（Setup.exe）
 
 1. 右键 `DeepFlowDashboard-Setup-<版本>.exe` → 以管理员身份运行。
@@ -33,7 +35,19 @@
 | 服务配置文件 | `C:\ProgramData\DeepFlow Dashboard\service.ini` |
 
 升级：直接运行新版本 Setup.exe，配置和数据保留。卸载：从“应用和功能”或开始菜单卸载，
-默认保留数据目录，卸载时会询问是否同时删除。
+默认保留数据目录，卸载时会询问是否同时删除（默认选中“否”）。如需无人值守安装/卸载：
+
+```powershell
+# 管理员 PowerShell；/D= 必须是最后一个参数，路径含空格时整体放在引号内
+Start-Process .\DeepFlowDashboard-Setup-0.310.exe -ArgumentList '/S', '/D=D:\Program Files\DeepFlow Dashboard' -Wait
+# 静默卸载：默认保留 ProgramData 数据
+Start-Process 'D:\Program Files\DeepFlow Dashboard\Uninstall.exe' -ArgumentList '/S' -Wait
+# 静默卸载并删除 ProgramData 数据（不可恢复，确认已备份）
+Start-Process 'D:\Program Files\DeepFlow Dashboard\Uninstall.exe' -ArgumentList '/S /REMOVEDATA' -Wait
+```
+
+静默安装已有安装时沿用 `C:\ProgramData\DeepFlow Dashboard\service.ini` 的端口与监听范围；全新静默安装默认 `127.0.0.1:18573`。
+安装前会检查端口：若被其他程序占用，`windows\install.ps1` 以退出码 6 失败且不会停止已有服务或改写 `service.ini`；启动后健康检查必须从 `/api/landing` 读到 DeepFlow Dashboard 与对应版本号，失败时会移除未就绪的新服务注册并保留日志。
 
 ### 2.1 桌面图标与托盘助手
 
@@ -62,36 +76,39 @@
 
 ### 3.1 单文件便携版 exe（推荐免安装）
 
-1. 双击 `DeepFlowDashboard-Portable-<版本>.exe`，不需要管理员权限，也不注册服务。
-2. 首次运行会把内置的 Python 与程序文件解压到 `%LOCALAPPDATA%\DeepFlowDashboard`
-   （约 40 MB，通常几秒钟；期间不显示安装界面），随后启动服务并自动打开浏览器
-   `http://127.0.0.1:8787/`。以后每次双击就是启动。
-3. 数据写在 `%LOCALAPPDATA%\DeepFlowDashboard\data`（`settings.json` / `environments.json` /
-   `sessions.json`）；首次运行会自动生成默认的 `settings.json`（含默认排除服务）和空的 `environments.json`，
-   关闭命令行窗口即停止服务。
-4. 升级：先关闭旧命令行窗口，再双击新版 exe；程序文件会覆盖更新，`data` 保留。
-5. 端口默认 `8787`（可用环境变量 `PORT` 覆盖）。端口已被监听时不会再启动第二个实例，
-   而是直接打开现有页面；如果该端口被别的程序占用，请先关闭它或改 `PORT`。
-6. 便携 exe 本质是自解压启动器，首次运行会写入 `%LOCALAPPDATA%`；需要真正零写入、
-   可直接拷贝到 U 盘 / 只读场景时请使用 zip 便携包。
-7. 便携 exe / zip 包内**不再包含** `settings.json.example` / `environments.json.example`
-   模板；不要双击旧版本解压目录里残留的 `.example` 文件（那是配置模板，不是要打开的程序），
-   直接删掉旧目录即可。配置请在登录后的 **系统设置** 里修改，或编辑 `data\*.json`。
+1. 双击 `DeepFlowDashboard-Portable-<版本>.exe`，不需要管理员权限，也不注册服务、不写注册表。
+2. 首次运行把内置 Python 与程序文件解压到 `%LOCALAPPDATA%\DeepFlowDashboard`（通常几秒），随后由
+   `windows\portable_launcher.py` 启动服务；确认本版本 `/api/landing` 健康后才自动打开浏览器
+   `http://127.0.0.1:8787/`。可用绝对路径环境变量 `DF_PORTABLE_HOME` 指定其他解压位置（升级/测试时有用）。
+3. 数据在 `%LOCALAPPDATA%\DeepFlowDashboard\data`（`settings.json` / `environments.json` / `sessions.json`）。
+   缺失配置由启动器原子生成：`settings.json` 含默认排除项 `["kube*", "*dns*"]`，`environments.json` 为空环境；
+   已有配置（包括损坏文件）不会被自动覆盖。关闭命令行窗口 / Ctrl+C 即停止服务。
+4. **再次双击**：同一解压目录由 Windows 命名互斥量保证只运行一个实例；再次运行或同版本双击会直接打开已有页面，
+   不会出现第二个绑定端口失败的命令行窗口。上次被强制结束留下的运行时状态文件会被自动忽略并覆盖。
+5. **升级**：建议先关闭旧版命令行窗口，再双击新版 exe。NSIS 用版本标记和核心文件完整性判断是否需要解压：
+   核心文件缺失会自修复；升级只覆盖程序文件，`data` 原样保留。若旧版仍在运行，启动器生成的 `portable.port`
+   会记录实际端口（包括自定义端口）；新版会识别它、提示先关闭旧窗口并打开现有页面，不会半覆盖正在运行的程序。
+6. **端口**：默认 `8787`，环境变量 `PORT` 必须为 1–65535 的数字，`HOST` 不得含空白/控制字符，否则启动器在
+   启动进程前给出明确错误并保留窗口（`pause`）。端口被 DeepFlow Dashboard 自己占用→打开已有页面；被其他程序
+   占用→明确提示是其他程序并退出，不会误判为已运行。可在 `cmd` 中先 `set PORT=8788` 再运行本 exe，或用
+   `DF_OPEN_BROWSER=0` 禁止自动打开浏览器。
+7. 便携 exe 会解压到用户目录并写入 `%LOCALAPPDATA%`；zip 与 exe 解压目录都不含可直接双击的
+   `*.example` 模板。旧版残留模板会在升级时清除，无需手工处理。
 
 ### 3.2 便携包（zip）
 
-1. 解压到任意可写目录，建议路径不含空格（例如 `D:\DeepFlow-dashboard`）。
-2. 双击 `start.bat`，窗口保持打开，浏览器会自动打开 `http://127.0.0.1:8787/`（也可手动访问）。
-3. 数据写在 `data\` 子目录（`settings.json` / `environments.json` / `sessions.json`）；
-   首次运行自动生成默认的 `settings.json` / 空的 `environments.json`，包内不再带 `.example` 模板。
-4. 关闭命令行窗口即停止服务。需要开机自启时：
-   - 右键 `install-service.bat` → 以管理员身份运行（默认端口 `18573`，数据在 `data\`）；
-   - 或使用 Setup.exe 获得完整安装体验。
-   - 关闭命令行窗口前无特别要求；注册服务后服务由 Windows 托管，不依赖这个窗口。
-   - 便携包注册服务后不要移动或删除解压目录，否则服务会找不到程序。
-
-如需修改便携包服务的端口，先运行 `uninstall-service.bat`，再用 Setup.exe 安装，或手动编辑
-`windows\DeepFlowDashboardService.xml` 中的 `PORT` 环境变量后重新注册服务。
+1. 解压到任意可写目录，例如 `D:\DeepFlow-dashboard`；支持空格、中文等路径（已做自动验收）。
+2. 双击 `start.bat`，窗口保持打开。首次运行由同一启动器原子生成 `data\settings.json` 与 `data\environments.json`，
+   健康检查通过后自动打开 `http://127.0.0.1:8787/`。关闭窗口即停止；注册为服务前不需要这个窗口保持运行。
+3. 端口、单实例、配置不覆盖、陈旧状态恢复、浏览器开关行为与便携 exe 相同。zip 不向系统目录安装程序、
+   不注册服务或写注册表；默认在解压目录 `data\` 写数据，因此目录必须可写。如必须从只读介质运行，请先把
+   `DF_DATA_DIR` 设为可写目录（例如 `set DF_DATA_DIR=%LOCALAPPDATA%\DeepFlowDashboard\data`）再启动。
+4. 需要开机自启时可在解压目录右键 `install-service.bat` → 以管理员身份运行：默认服务监听 `127.0.0.1:18573`、
+   数据仍在解压目录 `data\`。Windows 会以服务方式托管；注册后不要移动/删除解压目录。zip 注册服务同样会
+   写入 WinSW 服务配置并授予交互用户启停权限，但不会创建桌面快捷方式或托盘登录项（托盘助手只随 Setup.exe 安装）。
+5. 为便携目录注册服务时如需自定义端口/监听范围，可在解压目录用管理员 PowerShell 直接重新运行安装脚本：
+   `powershell -ExecutionPolicy Bypass -File .\windows\install.ps1 -Port 19000`；要允许内网访问可加
+   `-ListenHost 0.0.0.0 -Firewall`。`install-service.bat` 本身固定使用默认端口 `18573`。
 
 ## 4. 首次配置
 

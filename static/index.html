@@ -166,6 +166,8 @@
     </div>
   </section>
 
+  <div id="homeEnvGuide" class="env-guide env-guide-home" hidden></div>
+
   <div class="home-cols">
     <section class="home-col" id="home-type-business" aria-labelledby="home-type-business-title">
       <div class="home-col-head">
@@ -459,20 +461,7 @@
 <script src="/static/help.js"></script>
 <script src="/static/logout.js"></script>
 <script src="/static/home-download.js"></script>
-<script>
-(function () {
-  "use strict";
-  fetch("/api/envs", { cache: "no-store" })
-    .then(function (r) { return r.ok ? r.json() : null; })
-    .then(function (j) {
-      if (!j || !Array.isArray(j.envs)) return;
-      document.querySelectorAll(".js-env-count").forEach(function (el) {
-        el.textContent = String(j.envs.length);
-      });
-    })
-    .catch(function () {});
-})();
-</script>
+<script src="/static/env-guide.js"></script>
 <script src="/static/presence.js"></script>
 <script src="/static/version.js"></script>
 </body>

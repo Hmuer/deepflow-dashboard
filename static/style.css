@@ -1175,3 +1175,105 @@ body.help-open { overflow: hidden; }
   .tp-pop { position: fixed; left: 50%; right: auto; top: 78px; transform: translateX(-50%); max-width: calc(100vw - 16px); }
   .tp-form { width: min(190px, 42vw); }
 }
+
+/* ---------------- no-environment onboarding ---------------- */
+body.env-guide-open { overflow: hidden; }
+.env-guide {
+  position: relative; isolation: isolate; overflow: hidden;
+  padding: 22px 24px 20px; border: 1px solid var(--line2);
+  background: linear-gradient(135deg, var(--panel2), var(--panel));
+  animation: env-guide-in .28s ease both;
+}
+.env-guide::before {
+  content: ""; position: absolute; z-index: -1; left: 0; top: 0; bottom: 0; width: 3px;
+  background: linear-gradient(180deg, var(--accent), var(--accent2));
+}
+.env-guide::after {
+  content: ""; position: absolute; z-index: -1; right: -74px; top: -92px; width: 230px; height: 230px;
+  border: 1px solid var(--line); transform: rotate(45deg); pointer-events: none;
+}
+.env-guide-home { margin: 24px 0 0; }
+.env-guide-mask {
+  position: fixed; inset: 0; z-index: 45; overflow: auto;
+  display: flex; align-items: center; justify-content: center; padding: 32px 20px;
+  background: var(--modal-mask);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
+  animation: env-guide-fade .18s ease both;
+}
+.env-guide-gate {
+  width: min(780px, 100%); padding: 28px 30px 26px; border: 1px solid var(--line2);
+  background: linear-gradient(155deg, var(--panel2), var(--panel));
+  box-shadow: 0 28px 80px var(--shadow);
+}
+.env-guide-kicker {
+  display: flex; align-items: center; gap: 8px;
+  font-family: var(--mono); font-size: 10px; line-height: 1.4; letter-spacing: .16em; color: var(--accent);
+}
+.env-guide-kicker::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
+.env-guide-main { display: flex; align-items: flex-start; gap: 16px; margin-top: 14px; }
+.env-guide-mark {
+  flex: none; width: 46px; height: 46px; display: grid; place-items: center;
+  border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent);
+}
+.env-guide-mark svg { width: 23px; height: 23px; display: block; }
+.env-guide-copy { min-width: 0; }
+.env-guide h2 {
+  margin: 3px 0 7px; font-family: var(--display); font-size: 22px; font-weight: 600;
+  line-height: 1.35; letter-spacing: .025em; color: var(--text);
+}
+.env-guide-lead { max-width: 640px; margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.8; }
+.env-guide-steps {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px;
+  margin: 19px 0 0; padding: 0; list-style: none;
+  background: var(--line); border: 1px solid var(--line);
+}
+.env-guide-steps li { min-width: 0; padding: 13px 14px 12px; background: var(--panel); }
+.env-guide-step-no {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 7px;
+  font-family: var(--mono); font-size: 9.5px; line-height: 1.3; letter-spacing: .12em; color: var(--accent);
+}
+.env-guide-step-no::after { content: ""; height: 1px; flex: 1; background: var(--line); }
+.env-guide-steps b { display: block; margin-bottom: 5px; color: var(--text); font-size: 13px; font-weight: 600; letter-spacing: .02em; }
+.env-guide-steps p { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.75; }
+.env-guide-note {
+  display: flex; align-items: flex-start; gap: 10px; margin: 13px 0 0; padding: 9px 11px;
+  border-left: 2px solid var(--accent-line); background: var(--soft-fill);
+  color: var(--muted); font-family: var(--mono); font-size: 10.5px; line-height: 1.7;
+}
+.env-guide-note > span:first-child { flex: none; color: var(--accent); }
+.env-guide-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-top: 17px; }
+.env-guide-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 34px; padding: 8px 14px; border: 1px solid var(--line2); border-radius: 0;
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.4; text-decoration: none; cursor: pointer;
+  transition: background .16s ease, border-color .16s ease, color .16s ease, transform .16s ease;
+}
+.env-guide-btn-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.env-guide-btn-primary:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+.env-guide-btn-primary:hover .env-guide-arrow { transform: translateX(3px); }
+.env-guide-arrow { display: inline-block; transition: transform .16s ease; }
+.env-guide-btn-ghost { background: transparent; color: var(--text); }
+.env-guide-btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
+.env-guide-link { margin-left: 4px; color: var(--muted); font-family: var(--mono); font-size: 10.5px; text-underline-offset: 3px; }
+.env-guide-link:hover { color: var(--accent); }
+@keyframes env-guide-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes env-guide-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (max-width: 760px) {
+  .env-guide { padding: 19px 18px 18px; }
+  .env-guide-gate { padding: 23px 20px 21px; }
+  .env-guide-steps { grid-template-columns: 1fr; }
+  .env-guide h2 { font-size: 20px; }
+  .env-guide-mask { align-items: flex-start; padding: 24px 14px; }
+}
+@media (max-width: 480px) {
+  .env-guide-main { gap: 12px; }
+  .env-guide-mark { width: 38px; height: 38px; }
+  .env-guide-note { flex-direction: column; gap: 3px; }
+  .env-guide-btn { flex: 1 1 auto; }
+  .env-guide-link { flex-basis: 100%; margin: 3px 0 0; text-align: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .env-guide, .env-guide-mask { animation: none; }
+  .env-guide-btn, .env-guide-arrow { transition: none; }
+}

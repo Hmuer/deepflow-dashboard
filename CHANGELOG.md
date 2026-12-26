@@ -1,5 +1,16 @@
 # 更新记录
 
+## 0.310 (2026-12-26)
+- **无环境首次使用引导**：工作台还没有配置任何 DeepFlow 环境时，功能首页在标题区与功能卡片之间显示「还没有配置 DeepFlow 环境」接入指引卡，分三步说明从哪里进入（右上角「系统设置 → 环境管理」）、填写什么（环境名称、V7.x.x / V6.6.9、API Key 或账号密码、DeepFlow 地址与端口）以及如何验证（「保存并测试」），并提示凭据从哪里获取。点「去添加环境」直接打开系统设置的「环境管理」页签、滚动并聚焦「名称」；「查看帮助手册」可原地查看说明。保存第一个环境后指引卡与「已配置环境」计数即时更新并收起，删除最后一个环境后重新出现，无需刷新页面。
+- **功能页无环境引导层**：新增共享 `static/env-guide.js`（加载于首页与全部 10 个已登录功能页，产品介绍页不加载）。未配置环境时，功能页显示与首页风格一致的三步引导，避免空环境被误认为看板 / 巡检 / 资产等功能异常；主按钮「去创建环境」跳到 `/?setup=env`，首页自动打开并定位到环境表单，仍可打开帮助手册或先返回首页。支持深色 / 浅色主题、桌面与窄屏单列布局；环境列表正常时不改变原页面行为。帮助手册与开发文档同步，版本升至 0.310。
+
+## 0.309 (2026-12-26)
+- **Windows 安装器可靠性**：修复卸载器没有重新读取 `service.ini` 导致 `DataDir` 为空、选择“删除数据”时实际删错目录的问题；删除数据询问默认改为“否”。修复卸载脚本完成后 NSIS 又调用 WinSW 导致已删除的 ProgramData 被重新创建出 `logs\wrapper.log` 的问题；`uninstall.ps1` 现在等待服务进程释放句柄、重试删除并写 `logs\uninstall.log` 便于排障。新增无人值守 `Uninstall.exe /S /REMOVEDATA`（单独 `/S` 仍保留数据）；ARP 补齐 `DisplayIcon`、`QuietUninstallString`、`URLInfoAbout` 等字段；启动前检查目标端口是否被其他程序占用（退出码 6，不改配置/不停止现有服务），健康检查改为校验 `/api/landing` 的应用身份与版本，未就绪时移除失败服务注册。
+- **便携版 / 便携包启动器重写**：新增标准库 `windows/portable_launcher.py`。`start.bat`（保持 ASCII + CRLF）委托启动器：启动前校验 `PORT`（1–65535）与 `HOST`；以原子写入生成缺失的 `data\settings.json` / `environments.json`，已有或损坏文件绝不覆盖；Windows 命名互斥量保证同一目录只运行一个实例，再次双击直接打开已有页面而不是再起一个绑定失败的进程；父启动器被强制结束后可从陈旧 `portable.runtime.json` / `portable.port` 自恢复；先用 TCP 探测再用 `/api/landing` 识别，明确区分“本程序已在运行”和“端口被其他程序占用”；健康检查确认版本后才打开浏览器，`DF_OPEN_BROWSER=0` 可关闭自动打开。
+- **单文件便携 exe**：支持 `DF_PORTABLE_HOME` 指定解压目录（默认仍 `%LOCALAPPDATA%\DeepFlowDashboard`）。同版本启动前检查核心文件是否齐全，缺失会自动修复解压；升级前读取 `portable.port` 得到旧实例真实端口（支持自定义 `PORT`），旧版运行中时提示关闭并打开现有页面，不再错误启动第二个 `start.bat`。保留数据目录、旧模板清理与新版启动器一致。
+- **Windows 原生构建**：新增 `windows/build_windows.ps1`（Windows PowerShell 5.1，NSIS 3.x），与原有 Linux/WSL `build_windows.sh` 共用 NSIS 脚本和确定性 zip 打包器 `package_windows_zip.py`；NSIS 与含中文的 PowerShell 脚本统一 UTF-8 BOM。保留稳定别名和 `SHA256SUMS-windows-<版本>.txt`。
+- **自动化验收**：新增 `windows/tests/test_portable_launcher.py`（13 项单测，随包内置 Python 可运行）与 `windows/tests/smoke_windows_packages.py`（真实 zip、真实便携 exe：首次运行、二次启动、陈旧状态恢复、非法/被占用端口、旧版升级及中文/Unicode 配置保留）。本机另完成提权安装器验收：真实 0.307→0.309 升级、重复安装、`/S` 保留数据卸载、全新安装默认回环、占用端口预检、`/S /REMOVEDATA` 彻底卸载、备份恢复后最终安装健康，64 项检查通过。文档同步，版本升至 0.309。
+
 ## 0.308 (2026-12-26)
 - **便携 exe / zip 不再带 `*.example` 配置模板**：0.304 便携 exe 运行后出现 Windows「选择一个应用以打开此 .example 文件」弹窗并挡住启动。0.308 起 `start.bat` 不再引用模板（ASCII + CRLF）；便携 exe 的 NSIS 启动器把模板嵌入 exe、从解压目录排除（旧 0.304 解压目录里残留的 `.example` 会被删除），首次运行或缺失时直接写出 `data\settings.json`（完整默认模板）与 `data\environments.json`（空环境）；便携 zip 不再包含 `.example`，`start.bat` 用 `echo` 生成默认的 `data\settings.json`（含默认 `exclude_services`）与空的 `data\environments.json`。安装器仍保留模板（`install.ps1` 用它们初始化 ProgramData），并增加无模板时写最小默认值的回退。登录后到系统设置配置环境，或编辑 `%LOCALAPPDATA%\DeepFlowDashboard\data\*.json`；旧版本解压目录里的 `.example` 可直接删除。
 - `windows/start.bat` 改为 ASCII + CRLF，并去掉端口探测 / `start` 分支，只保留启动 Python 服务与错误时 `pause`（端口被占用时 `server.py` 会打印明确错误并以 1 退出）；便携 exe 仍是首次解压到 `%LOCALAPPDATA%\DeepFlowDashboard`、自动打开 `http://127.0.0.1:8787/`。

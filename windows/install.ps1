@@ -1,4 +1,4 @@
-#requires -Version 3.0
+﻿#requires -Version 3.0
 <#
 DeepFlow Dashboard —— 安装为 Windows 服务（WinSW）。
 用法（管理员 PowerShell / 右键以管理员身份运行）：
@@ -82,6 +82,7 @@ $svcExe = Join-Path $InstallDir "windows\DeepFlowDashboardService.exe"
 $svcXml = Join-Path $InstallDir "windows\DeepFlowDashboardService.xml"
 $logsDir = Join-Path $DataDir "logs"
 $script:svcExe = $svcExe
+$existing = Get-Service -Name $ServiceId -ErrorAction SilentlyContinue
 
 if ($Port -lt 1 -or $Port -gt 65535) {
   Write-Host "端口无效：$Port（应为 1-65535）" -ForegroundColor Red
@@ -102,6 +103,35 @@ if (-not (Test-Path -LiteralPath $serverPy)) {
 if (-not (Test-Path -LiteralPath $svcExe)) {
   Write-Host "找不到服务包装器：$svcExe" -ForegroundColor Red
   exit 1
+}
+
+# 先检查目标端口是否被其他程序占用。已有 DeepFlowDashboard 服务自己的内置 Python
+# 占用该端口属于正常升级；其他监听者一律在改动服务注册前拒绝，避免装出一个永远
+# 起不来的服务（Get-NetTCPConnection 不可用时跳过，后面的健康检查仍会兜底）。
+if ($Port -ne 0) {
+  try {
+    $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
+    if ($listeners.Count -gt 0) {
+      $ownedByUs = $false
+      $owners = @()
+      foreach ($listener in $listeners) {
+        $ownerPid = [int]$listener.OwningProcess
+        $owners += [string]$ownerPid
+        if ($existing) {
+          try {
+            $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$ownerPid" -ErrorAction Stop
+            if ($proc.ExecutablePath -and ([IO.Path]::GetFullPath([string]$proc.ExecutablePath) -ieq $pythonExe)) {
+              $ownedByUs = $true
+            }
+          } catch {}
+        }
+      }
+      if (-not $ownedByUs) {
+        Write-Host "端口 $Port 已被其他程序占用（PID: $($owners -join ', ')）。请关闭占用端口的程序，或改用其他端口后重试。" -ForegroundColor Red
+        exit 6
+      }
+    }
+  } catch {}
 }
 
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
@@ -158,7 +188,6 @@ $xml = @"
 [IO.File]::WriteAllText($svcXml, $xml, (New-Object System.Text.UTF8Encoding($false)))
 
 # 写入新配置后再停掉并卸掉旧服务注册（升级时保留 DataDir 内数据）
-$existing = Get-Service -Name $ServiceId -ErrorAction SilentlyContinue
 if ($existing) {
   Write-Step "停止并移除已有服务 ..."
   $null = Invoke-Wrapper "stop"
@@ -174,6 +203,10 @@ if ($existing) {
     & sc.exe delete $ServiceId | Out-Null
     Start-Sleep -Seconds 1
   }
+}
+if (Get-Service -Name $ServiceId -ErrorAction SilentlyContinue) {
+  Write-Host "无法移除已有服务 $ServiceId（可能仍在停止或被服务管理器标记为待删除）。请稍后重试或重启系统。" -ForegroundColor Red
+  exit 7
 }
 
 Write-Step "安装 Windows 服务 $ServiceId ..."
@@ -201,13 +234,18 @@ if ($Firewall -or $ListenHost -eq "0.0.0.0") {
 }
 
 $ok = $false
+$expectedVersion = ""
+try { $expectedVersion = [IO.File]::ReadAllText((Join-Path $InstallDir "VERSION")).Trim() } catch {}
 for ($i = 0; $i -lt 30; $i++) {
   Start-Sleep -Milliseconds 500
   try {
-    $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+    $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/landing" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
     if ($resp.StatusCode -eq 200) {
-      $ok = $true
-      break
+      $landing = $resp.Content | ConvertFrom-Json
+      if ($landing.app -eq "DeepFlow Dashboard" -and (-not $expectedVersion -or [string]$landing.version -eq $expectedVersion)) {
+        $ok = $true
+        break
+      }
     }
   } catch {
   }
@@ -224,7 +262,11 @@ if ($ok) {
   Write-Step "数据目录：$DataDir"
   Write-Step "日志目录：$logsDir"
 } else {
-  Write-Host "服务已安装，但健康检查未通过。请查看日志：$logsDir" -ForegroundColor Yellow
-  Write-Host "排查后可执行：Start-Service $ServiceId；或重新运行本脚本。" -ForegroundColor Yellow
+  Write-Host "服务启动或健康检查未通过。正在移除这个未就绪的服务注册，避免留下无法启动的服务 ..." -ForegroundColor Yellow
+  $null = Invoke-Wrapper "stop"
+  Start-Sleep -Seconds 1
+  $null = Invoke-Wrapper "uninstall"
+  Write-Host "请查看日志：$logsDir" -ForegroundColor Yellow
+  Write-Host "常见原因：端口 $Port 被其他程序占用、监听地址不可用、日志中有 Python 启动错误。修正后重新运行安装程序。" -ForegroundColor Yellow
   exit 4
 }
