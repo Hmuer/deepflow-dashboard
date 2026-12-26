@@ -1,5 +1,8 @@
 # 更新记录
 
+## 0.315 (2026-12-27)
+- **首页右上角新增 GitHub 仓库入口**：未登录产品介绍页的顶部导航、登录后功能首页的右上角都加了 `https://github.com/Hmuer/deepflow-dashboard` 外链（GitHub 图标 + 文案，新标签打开，移动端只显示图标）。帮助手册与 `skills/SKILL.md` 的页面说明同步；仅加外链，不涉及服务端逻辑，版本升至 0.315 并重新打包。
+
 ## 0.314 (2026-12-26)
 - **发布纪律补充**：每次更新（代码 / 静态页 / 文档 / skills / 版本号）完成后，必须 `git commit` 并 `git push origin main` 到 GitHub，不能只留在本地或只更新生产服务器；推送后要检查 `git status -sb` 没有 ahead / behind。该规则已写入 `skills/SKILL.md` §0 和 `AGENTS.md`。GitHub 仓库不含 `dist/` 安装包和真实配置 / 运行时数据，安装包仍由本地与服务器 `dist/` 提供。
 
