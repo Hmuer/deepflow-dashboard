@@ -93,7 +93,6 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertIn("上传 CSV 文件", pane)
 
     def test_home_navigation_landing_and_help_list_the_new_features(self):
-        self.assertIn("共 16 项", read_static("index.html"))
         for href in (
             "/ops-npb.html", "/ops-cloud.html", "/ops-agents.html",
             "/ops-install.html", "/ops-storage.html", "/ops-key.html",
@@ -148,10 +147,14 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertIn(".home-cols { display: flex; flex-direction: column;", html)
         self.assertIn(".home-col-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));", html)
         self.assertNotIn("home-col-desc", html)
+        self.assertNotIn("home-count", html)
+        self.assertNotIn("home-lead", html)
+        self.assertNotIn("功能类型", html)
+        self.assertEqual(html.count('class="home-stat"') + html.count('class="home-stat '), 3)
         self.assertIn(".home-stat b { font-family: var(--display); font-size: 19px;", html)
         self.assertIn(".home-stat > span { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 10.5px;", html)
         self.assertIn('<h3 id="home-type-assure-title">运维工具</h3>', html)
-        self.assertIn("按业务观测、运营观测、运维工具三排组织", html)
+        self.assertIn('<h2 class="home-title">功能首页</h2>', html)
         nav = read_static("feature-nav.js")
         self.assertIn('group: "运维工具"', nav)
         self.assertNotIn('group: "平台运维"', nav)

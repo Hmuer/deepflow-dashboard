@@ -30,9 +30,7 @@
   .home-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 28px; flex-wrap: wrap; padding: 34px 0 26px; border-bottom: 1px solid var(--line); }
   .home-hero-copy { min-width: 0; }
   .home-kicker { font-family: var(--mono); font-size: 10px; letter-spacing: .18em; color: var(--accent); }
-  .home-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 10px 0 8px; font-family: var(--display); font-size: 30px; font-weight: 600; letter-spacing: .03em; color: var(--text); }
-  .home-title .home-count { font-family: var(--mono); font-size: 11px; font-weight: 400; letter-spacing: 0; color: var(--dim); white-space: nowrap; }
-  .home-lead { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+  .home-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 10px 0 0; font-family: var(--display); font-size: 30px; font-weight: 600; letter-spacing: .03em; color: var(--text); }
   .home-stats { display: flex; align-items: stretch; gap: 1px; background: var(--line); border: 1px solid var(--line); }
   .home-stat { display: flex; flex-direction: column; gap: 5px; min-width: 108px; padding: 11px 16px 10px; background: var(--panel); }
   .home-stat b { font-family: var(--display); font-size: 19px; line-height: 1.05; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
@@ -161,11 +159,9 @@
   <section class="home-hero">
     <div class="home-hero-copy">
       <div class="home-kicker">DEEPFLOW CONSOLE</div>
-      <h2 class="home-title">功能首页 <span class="home-count">共 16 项</span></h2>
-      <p class="home-lead">按业务观测、运营观测、运维工具三排组织；每排横向展示功能卡片，先选一排，再进入具体功能。</p>
+      <h2 class="home-title">功能首页</h2>
     </div>
     <div class="home-stats">
-      <div class="home-stat"><b>3</b><span>功能类型</span></div>
       <div class="home-stat"><b>16</b><span>功能模块</span></div>
       <div class="home-stat"><b class="js-env-count">—</b><span>已配置环境</span></div>
       <div class="home-stat home-online" id="homeOnline" title="最近 5 分钟内活跃的访客数：按浏览器匿名 Cookie 去重，同一浏览器多标签算 1 个；不同浏览器 / 设备分别计数，未登录浏览介绍页也计入。">
