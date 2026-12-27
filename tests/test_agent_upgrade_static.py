@@ -463,9 +463,9 @@ class AgentUpgradeStaticTests(unittest.TestCase):
         self.assertIn("paged=1", self.load_data)
         self.assertIn("groups", self.js)
         self.assertIn("renderInstallControls", self.js)
-        # standalone agents page has no install pane; legacy page has both
+        # 采集器安装已独立成页，旧聚合页也不再保留 install pane
         self.assertNotIn('id="pane-install"', self.standalone)
-        self.assertIn('id="pane-install"', self.legacy)
+        self.assertNotIn('id="pane-install"', self.legacy)
 
     def test_css_has_agent_pager_and_plan_styles(self):
         for selector in (

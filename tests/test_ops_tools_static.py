@@ -14,15 +14,23 @@ def read_static(name):
 
 
 class OpsToolsStaticTests(unittest.TestCase):
-    def test_toolbox_page_has_five_legacy_tabs_and_shared_scripts(self):
+    def test_toolbox_page_has_four_legacy_tabs_and_shared_scripts(self):
         html = read_static("ops-tools.html")
         for label in (
-            "分发策略导入导出", "云资源录入", "采集器批量升级", "采集器安装",
-            "云平台密钥解密",
+            "分发策略导入导出", "云资源录入", "采集器批量升级", "云平台密钥解密",
         ):
             with self.subTest(label=label):
                 self.assertIn(label, html)
         self.assertNotIn('data-tab="storage"', html)
+        # 采集器安装已独立为 /ops-install.html，旧聚合页不再保留 install 页签 / pane；
+        # 旧 #install 书签由 ops-tools.js 重定向到独立页面。
+        self.assertNotIn('data-tab="install"', html)
+        self.assertNotIn('id="pane-install"', html)
+        self.assertNotIn("installVersion", html)
+        self.assertIn("四个工具", html)
+        self.assertIn('href="/ops-install.html"', html)
+        js = read_static("ops-tools.js")
+        self.assertIn('location.href = "/ops-install.html"', js)
         self.assertIn('href="/ops-storage.html"', html)
         for snippet in (
             'class="feature-title" data-feature-nav',
@@ -167,7 +175,6 @@ class OpsToolsStaticTests(unittest.TestCase):
         cases = [
             ("ops-npb.html", "npbFile", ".csv,text/csv"),
             ("ops-cloud.html", "cloudCsvFile", ".csv,text/csv"),
-            ("ops-install.html", "installPkgFile", ".rpm,.deb,.zip"),
             ("ops-key.html", "keyCaFile", ".crt,.pem,.txt"),
         ]
         for filename, input_id, accept in cases:
@@ -179,12 +186,18 @@ class OpsToolsStaticTests(unittest.TestCase):
                 self.assertIn('data-upload-empty=', page)
                 self.assertIn('class="ot-upload-action"', page)
                 self.assertNotIn('class="ot-input" style="max-width:340px"', page)
+        # 采集器安装页改为多文件拖拽上传弹窗（安装包一次可多选），不走单文件 .ot-upload 组件；
+        # 文件输入隐藏、保留 id/accept/multiple，由 #installPkgDrop 触发。
+        install = read_static("ops-install.html")
+        self.assertIn('id="installPkgDrop"', install)
+        self.assertIn('id="installPkgFile"', install)
+        self.assertIn('accept=".rpm,.deb,.zip" multiple hidden', install)
+        self.assertNotIn('id="installPkgVersion"', install)
         legacy = read_static("ops-tools.html")
-        self.assertEqual(legacy.count('class="ot-upload"'), 4)
+        self.assertEqual(legacy.count('class="ot-upload"'), 3)
         js = read_static("ops-tools.js")
         self.assertIn("function syncUploadDisplay(input)", js)
         self.assertIn("function initUploads()", js)
-        self.assertIn("syncUploadDisplay(fileInput);", js)
         self.assertIn("syncUploadDisplay($(\"keyCaFile\"));", js)
         css = read_static("ops-tools.css")
         self.assertIn(".ot-upload {", css)

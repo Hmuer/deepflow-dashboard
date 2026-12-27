@@ -4,6 +4,7 @@
 """
 
 import io
+import json
 import os
 import shutil
 import struct
@@ -294,6 +295,44 @@ class AgentInstallConfigTests(unittest.TestCase):
         self.assertNotIn("controller-port", cfg["yaml"])
         self.assertIn('vtap-group-id-request: "g-abc123"', cfg["yaml"])
 
+    def test_config_unspecified_group_uses_default(self):
+        def fake_rows(env, path):
+            if "vtap-groups" in path:
+                return [
+                    {"ID": 5, "NAME": "web", "SHORT_UUID": "g-web"},
+                    {"ID": 1, "NAME": "default", "SHORT_UUID": "g-default"},
+                ]
+            return [{"IP": "10.0.0.1"}]
+
+        with mock.patch.object(server, "_opt_df_rows", side_effect=fake_rows):
+            cfg = server._opt_install_config({"id": "e1"}, {"controllers": ["10.0.0.1"]})
+        self.assertEqual(cfg["group"]["name"], "default")
+        self.assertTrue(cfg["group_default"])
+        self.assertIn('vtap-group-id-request: "g-default"', cfg["yaml"])
+        self.assertEqual(cfg["warnings"], [])
+
+    def test_config_default_group_falls_back_to_id_one_and_warns_when_missing(self):
+        def fake_rows_id1(env, path):
+            if "vtap-groups" in path:
+                return [{"ID": 1, "NAME": "Default Group", "SHORT_UUID": "g-id1"}]
+            return [{"IP": "10.0.0.1"}]
+
+        with mock.patch.object(server, "_opt_df_rows", side_effect=fake_rows_id1):
+            cfg = server._opt_install_config({"id": "e1"}, {"controllers": ["10.0.0.1"]})
+        self.assertEqual(cfg["group"]["short_uuid"], "g-id1")
+        self.assertIn('vtap-group-id-request: "g-id1"', cfg["yaml"])
+
+        def fake_rows_none(env, path):
+            if "vtap-groups" in path:
+                return [{"ID": 5, "NAME": "web", "SHORT_UUID": "g-web"}]
+            return [{"IP": "10.0.0.1"}]
+
+        with mock.patch.object(server, "_opt_df_rows", side_effect=fake_rows_none):
+            cfg = server._opt_install_config({"id": "e1"}, {"controllers": ["10.0.0.1"]})
+        self.assertIsNone(cfg["group"])
+        self.assertNotIn("vtap-group-id-request", cfg["yaml"])
+        self.assertTrue(any("Default" in w for w in cfg["warnings"]))
+
     def test_config_explicit_port_written(self):
         with mock.patch.object(server, "_opt_df_rows", return_value=[]):
             cfg = server._opt_install_config({"id": "e1"}, {
@@ -313,7 +352,7 @@ class AgentInstallConfigTests(unittest.TestCase):
 
 class AgentInstallScriptTests(unittest.TestCase):
     def test_remote_script_overwrite_and_keep(self):
-        pkg = {"format": "deb", "version": "v7.0", "pkg_version": "1.0-12231", "rev": 12231}
+        pkg = {"format": "deb", "pkg_version": "1.0-12231", "rev": 12231}
         yaml = "controller-ips:\n  - 10.0.0.1\n"
         s1 = server._opt_build_remote_install_script(pkg, "/tmp/df-agent-x.deb", yaml, True)
         self.assertIn("OVERWRITE='yes'", s1)
@@ -356,6 +395,81 @@ class AgentInstallScriptTests(unittest.TestCase):
             self.assertTrue(out.get("need_sudo"))
 
 
+class AgentInstallNodeTests(unittest.TestCase):
+    def _probe(self, arch="aarch64", distro="rpm", rpm="yes", dpkg="no",
+               installed="", service="inactive"):
+        return "\n".join([
+            "DF_UID=1000", "DF_ARCH=%s" % arch, "DF_SYSTEMD=yes",
+            "DF_CONTAINER=no", "DF_VIRT=none", "DF_OS=centos|rhel",
+            "DF_DISTRO=%s" % distro, "DF_RPM=%s" % rpm, "DF_DPKG=%s" % dpkg,
+            "DF_HAS_YAML=no", "DF_SERVICE=%s" % service,
+            "DF_INSTALLED=%s" % installed, "DF_TMP_FREE_KB=1048576",
+            "DF_SUDO_NOPASSWD=no", "DF_PROBE_DONE=yes",
+        ])
+
+    def _target(self):
+        return {"host": "10.0.0.9", "port": 22, "user": "root", "password": "p"}
+
+    def _spec(self, pkg, dry=True):
+        return {"dry_run": dry, "build": "rev:5298", "label": "1.0-5298.systemd",
+                "packages": [pkg], "force": False, "overwrite_config": True,
+                "config": {"yaml": "controller-ips:\n  - 10.0.0.1\n"}}
+
+    def test_missing_target_arch_is_reported(self):
+        pkg = {"id": "a", "arch": "x86_64", "format": "rpm",
+               "pkg_version": "1.0-5298.systemd", "rev": 5298, "size": 100}
+        plan = {("x86_64", "rpm"): pkg}
+        with mock.patch.object(server, "_opt_ssh_run",
+                               return_value={"ok": True, "stdout": self._probe("aarch64")}):
+            status, msg = server._opt_agent_install_node(self._target(), plan, self._spec(pkg))
+        self.assertEqual(status, "fail")
+        self.assertIn("缺少目标架构 aarch64", msg)
+        self.assertIn("x86_64/rpm", msg)
+        self.assertIn("1.0-5298.systemd", msg)
+
+    def test_missing_target_format_is_reported(self):
+        pkg = {"id": "a", "arch": "x86_64", "format": "rpm",
+               "pkg_version": "1.0-5298.systemd", "rev": 5298, "size": 100}
+        plan = {("x86_64", "rpm"): pkg}
+        probe = self._probe("x86_64", distro="deb", rpm="no", dpkg="yes")
+        with mock.patch.object(server, "_opt_ssh_run",
+                               return_value={"ok": True, "stdout": probe}):
+            status, msg = server._opt_agent_install_node(self._target(), plan, self._spec(pkg))
+        self.assertEqual(status, "fail")
+        self.assertIn("缺少目标架构 x86_64 的 deb 包", msg)
+        self.assertIn("该架构已有：rpm", msg)
+
+    def test_container_target_is_rejected(self):
+        pkg = {"id": "a", "arch": "x86_64", "format": "rpm",
+               "pkg_version": "1.0-5298.systemd", "rev": 5298, "size": 100}
+        plan = {("x86_64", "rpm"): pkg}
+        probe = self._probe("x86_64").replace("DF_CONTAINER=no", "DF_CONTAINER=yes") \
+            .replace("DF_VIRT=none", "DF_VIRT=docker")
+        with mock.patch.object(server, "_opt_ssh_run",
+                               return_value={"ok": True, "stdout": probe}):
+            status, msg = server._opt_agent_install_node(self._target(), plan, self._spec(pkg))
+        self.assertEqual(status, "fail")
+        self.assertIn("仅支持非容器主机", msg)
+
+    def test_same_version_active_skips_and_force_dry_run_reports(self):
+        pkg = {"id": "a", "arch": "x86_64", "format": "deb",
+               "pkg_version": "1.0-12231", "rev": 12231, "size": 100,
+               "filename": "a.deb"}
+        plan = {("x86_64", "deb"): pkg}
+        probe = self._probe("x86_64", distro="deb", rpm="no", dpkg="yes",
+                            installed="deb:1.0-12231", service="active")
+        with mock.patch.object(server, "_opt_ssh_run",
+                               return_value={"ok": True, "stdout": probe}):
+            status, msg = server._opt_agent_install_node(
+                self._target(), plan, dict(self._spec(pkg, dry=False)))
+            self.assertEqual(status, "skip")
+            self.assertIn("已安装同版本", msg)
+            status2, msg2 = server._opt_agent_install_node(
+                self._target(), plan, dict(self._spec(pkg, dry=True), force=True))
+            self.assertEqual(status2, "ok")
+            self.assertIn("强制重装", msg2)
+
+
 class AgentPackageStoreTests(unittest.TestCase):
     def setUp(self):
         self._old_store = server._OPT_STORE.get("agent_packages")
@@ -364,49 +478,154 @@ class AgentPackageStoreTests(unittest.TestCase):
     def tearDown(self):
         server._OPT_STORE["agent_packages"] = self._old_store or []
 
-    def test_view_groups_versions_and_coverage(self):
+    def test_view_groups_builds_and_coverage(self):
         server._OPT_STORE["agent_packages"] = [
-            {"id": "pkg_a", "name": "deepflow-agent", "version": "v7.0",
-             "arch": "x86_64", "format": "rpm", "pkg_version": "1.0-12231",
-             "rev": 12231, "filename": "a.rpm", "stored": "pkg_a.rpm",
-             "size": 100, "sha256": "aa"},
-            {"id": "pkg_b", "name": "deepflow-agent", "version": "v7.0",
-             "arch": "aarch64", "format": "deb", "pkg_version": "1.0-12231",
-             "rev": 12231, "filename": "b.deb", "stored": "pkg_b.deb",
+            {"id": "pkg_a", "name": "deepflow-agent",
+             "arch": "x86_64", "format": "rpm", "pkg_version": "1.0-5298.systemd",
+             "rev": 5298, "filename": "a.rpm", "stored": "pkg_a.rpm",
+             "size": 100, "sha256": "aa", "version": "V6.6.9"},
+            {"id": "pkg_b", "name": "deepflow-agent",
+             "arch": "aarch64", "format": "rpm", "pkg_version": "1.0-5298.systemd",
+             "rev": 5298, "filename": "b.rpm", "stored": "pkg_b.rpm",
              "size": 200, "sha256": "bb"},
-            {"id": "pkg_c", "name": "deepflow-agent", "version": "v6.6.5",
-             "arch": "x86_64", "format": "rpm", "pkg_version": "1.0-11000",
+            {"id": "pkg_c", "name": "deepflow-agent",
+             "arch": "x86_64", "format": "rpm", "pkg_version": "1.0-11000.systemd",
              "rev": 11000, "filename": "c.rpm", "stored": "pkg_c.rpm",
              "size": 300, "sha256": "cc"},
         ]
         view = server._opt_pkg_view()
-        self.assertEqual([v["version"] for v in view["versions"]], ["v7.0", "v6.6.5"])
-        v70 = view["versions"][0]
-        self.assertEqual(v70["arches"], {"x86_64": ["rpm"], "aarch64": ["deb"]})
+        self.assertEqual([b["label"] for b in view["builds"]],
+                         ["1.0-11000.systemd", "1.0-5298.systemd"])
+        b5298 = view["builds"][1]
+        self.assertEqual(b5298["build"], "rev:5298")
+        self.assertEqual(b5298["arches"], {"x86_64": ["rpm"], "aarch64": ["rpm"]})
+        self.assertEqual(b5298["count"], 2)
         self.assertEqual(view["summary"]["total_bytes"], 600)
+        self.assertEqual(view["summary"]["builds"], 2)
         self.assertEqual(view["limits"]["controller_port_default"], 30035)
+        # 旧版 version 标签不再暴露；同 rev 的包按 build 归类
+        self.assertNotIn("version", view["packages"][0])
+        self.assertEqual({p["build"] for p in view["packages"]},
+                         {"rev:5298", "rev:11000"})
 
-    def test_rename_and_delete(self):
+    def test_rpm_and_deb_same_rev_group_into_one_build(self):
+        server._OPT_STORE["agent_packages"] = [
+            {"id": "r", "name": "deepflow-agent", "arch": "x86_64",
+             "format": "rpm", "pkg_version": "1.0-12231", "rev": 12231},
+            {"id": "d", "name": "deepflow-agent", "arch": "x86_64",
+             "format": "deb", "pkg_version": "1.0-12231", "rev": 12231},
+        ]
+        view = server._opt_pkg_view()
+        self.assertEqual(len(view["builds"]), 1)
+        self.assertEqual(view["builds"][0]["build"], "rev:12231")
+        self.assertEqual(view["builds"][0]["arches"], {"x86_64": ["deb", "rpm"]})
+
+    def test_legacy_package_with_version_label_is_migrated(self):
         pdir = os.path.join(_TEST_DATA_DIR, "agent_packages")
         os.makedirs(pdir, exist_ok=True)
-        fp = os.path.join(pdir, "test-rename.rpm")
+        fp = os.path.join(pdir, "legacy.rpm")
         with open(fp, "wb") as f:
             f.write(b"x")
         server._OPT_STORE["agent_packages"] = [{
-            "id": "pkg_r", "name": "deepflow-agent", "version": "v7.0",
-            "arch": "x86_64", "format": "rpm", "pkg_version": "1.0-1",
-            "rev": 1, "filename": "a.rpm", "stored": "test-rename.rpm",
+            "id": "pkg_legacy", "name": "deepflow-agent", "version": "V6.6.9",
+            "arch": "x86_64", "format": "rpm",
+            "pkg_version": "1.0-5298.systemd",
+            "filename": "a.rpm", "stored": "legacy.rpm",
             "size": 1, "sha256": "x",
         }]
-        view = server._opt_pkg_rename("pkg_r", "v7.1")
-        self.assertEqual(view["packages"][0]["version"], "v7.1")
-        with self.assertRaises(server.ApiError):
-            server._opt_pkg_rename("pkg_r", "bad version!")
+        server._opt_pkg_init()
+        rec = server._OPT_STORE["agent_packages"][0]
+        self.assertNotIn("version", rec)
+        self.assertEqual(rec["rev"], 5298)
+        self.assertEqual(rec["build"], "rev:5298")
+        view = server._opt_pkg_view()
+        self.assertEqual(view["builds"][0]["label"], "1.0-5298.systemd")
+
+    def test_delete(self):
+        pdir = os.path.join(_TEST_DATA_DIR, "agent_packages")
+        os.makedirs(pdir, exist_ok=True)
+        fp = os.path.join(pdir, "test-delete.rpm")
+        with open(fp, "wb") as f:
+            f.write(b"x")
+        server._OPT_STORE["agent_packages"] = [{
+            "id": "pkg_r", "name": "deepflow-agent",
+            "arch": "x86_64", "format": "rpm", "pkg_version": "1.0-1",
+            "rev": 1, "filename": "a.rpm", "stored": "test-delete.rpm",
+            "size": 1, "sha256": "x",
+        }]
         with self.assertRaises(server.ApiError):
             server._opt_pkg_delete("missing")
         view = server._opt_pkg_delete("pkg_r")
         self.assertEqual(view["packages"], [])
         self.assertFalse(os.path.exists(fp))
+
+
+class AgentInstallStartTests(unittest.TestCase):
+    def _env(self):
+        return {"id": "e1", "name": "env", "version": "v6"}
+
+    def _rows(self, env, path):
+        if "vtap-groups" in path:
+            return [{"ID": 1, "NAME": "default", "SHORT_UUID": "g-default"}]
+        return [{"IP": "10.0.0.1"}]
+
+    def test_start_selects_build_and_packages(self):
+        old = server._OPT_STORE.get("agent_packages")
+        server._OPT_STORE["agent_packages"] = [
+            {"id": "pkg_a", "name": "deepflow-agent", "arch": "x86_64",
+             "format": "rpm", "pkg_version": "1.0-5298.systemd", "rev": 5298,
+             "stored": "a.rpm", "size": 100},
+            {"id": "pkg_b", "name": "deepflow-agent", "arch": "aarch64",
+             "format": "rpm", "pkg_version": "1.0-5298.systemd", "rev": 5298,
+             "stored": "b.rpm", "size": 100},
+        ]
+        captured = {}
+
+        def fake_job_start(kind, env, title, worker, dry_run=False, meta=None):
+            captured.update({"kind": kind, "title": title, "meta": meta,
+                             "dry_run": dry_run})
+            return {"id": "job1", "kind": kind, "title": title, "meta": meta}
+
+        body = {
+            "build": "rev:5298", "controllers": ["10.0.0.1"],
+            "targets": [{"host": "127.0.0.1", "port": 22, "user": "root",
+                         "password": "p"}],
+            "force": True, "overwrite_config": False,
+        }
+        try:
+            with mock.patch.object(server, "_opt_df_rows", side_effect=self._rows), \
+                    mock.patch.object(server, "_opt_install_capabilities",
+                                      return_value={"ready": True}), \
+                    mock.patch.object(server, "_opt_job_start", side_effect=fake_job_start):
+                out = server._opt_install_start(self._env(), body, "check")
+        finally:
+            server._OPT_STORE["agent_packages"] = old or []
+        self.assertTrue(out["ok"])
+        self.assertEqual(captured["kind"], "agent_install")
+        self.assertEqual(captured["title"], "检测目标节点（不安装）")
+        self.assertEqual(captured["meta"]["build"], "rev:5298")
+        self.assertEqual(captured["meta"]["label"], "1.0-5298.systemd")
+        self.assertEqual(sorted(captured["meta"]["package_ids"]), ["pkg_a", "pkg_b"])
+        self.assertNotIn("version", captured["meta"])
+        self.assertNotIn("password", json.dumps(captured["meta"]))
+
+    def test_start_rejects_missing_or_unknown_build(self):
+        old = server._OPT_STORE.get("agent_packages")
+        server._OPT_STORE["agent_packages"] = []
+        body = {"build": "rev:1", "controllers": ["10.0.0.1"],
+                "targets": [{"host": "127.0.0.1", "port": 22, "user": "root",
+                             "password": "p"}]}
+        try:
+            with mock.patch.object(server, "_opt_df_rows", side_effect=self._rows), \
+                    mock.patch.object(server, "_opt_install_capabilities",
+                                      return_value={"ready": True}):
+                with self.assertRaises(server.ApiError) as ctx:
+                    server._opt_install_start(self._env(), body, "check")
+                self.assertIn("安装包", str(ctx.exception))
+                with self.assertRaises(server.ApiError):
+                    server._opt_install_start(self._env(), dict(body, build=""), "check")
+        finally:
+            server._OPT_STORE["agent_packages"] = old or []
 
 
 if __name__ == "__main__":

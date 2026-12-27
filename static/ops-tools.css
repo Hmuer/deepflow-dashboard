@@ -172,15 +172,7 @@
   @media (max-width: 1100px) {
     .npb-layout { grid-template-columns: 1fr; }
   }
-  /* ---- 采集器安装（仅非容器主机） ---- */
-  details.ot-card > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; font-family: var(--display); font-size: 14px; font-weight: 600; letter-spacing: .04em; color: var(--text); }
-  details.ot-card > summary::-webkit-details-marker { display: none; }
-  details.ot-card > summary::before { content: "▸"; font-family: var(--mono); font-size: 11px; color: var(--accent); flex: none; }
-  details.ot-card[open] > summary::before { content: "▾"; }
-  details.ot-card[open] > summary { margin-bottom: 10px; }
-  .install-controllers-field { margin-top: 2px; }
-  .install-check-row { align-items: center; gap: 8px 18px; margin: 10px 0 4px; }
-  .install-check-row .ot-check { white-space: normal; line-height: 1.5; }
+  /* ---- 统一文件上传控件 / 密码输入（0.335 起） ---- */
   .ot-field input[type="password"] { width: 100%; box-sizing: border-box; background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); font-family: var(--mono); font-size: 11.5px; outline: none; height: 30px; padding: 0 8px; }
   .ot-field input[type="password"]:focus { border-color: var(--accent); }
   .ot-field input[type="password"]::placeholder { color: var(--dim); }
@@ -197,52 +189,6 @@
   .ot-upload:hover .ot-upload-action, .ot-upload:focus-within .ot-upload-action { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
   .ot-row > .ot-upload { flex: 1 1 260px; max-width: 380px; }
   .ot-field .ot-upload { width: 100%; }
-  .install-hints { margin-top: 8px; display: flex; flex-direction: column; gap: 2px; }
-  .install-hints .ot-msg { margin-top: 0; }
-  .install-pkg-form { align-items: flex-end; gap: 10px 12px; }
-  .install-pkg-form .ot-field { flex: 1 1 220px; max-width: 340px; min-width: 0; }
-  .install-pkg-form .ot-field input[type="text"] { max-width: 220px; }
-  .install-pkg-form .ot-btn { flex: none; }
-  .install-progress { margin-top: 8px; }
-  .install-progress .ot-bar { margin: 0 0 4px; }
-  .install-progress-text { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
-  .install-target-defaults { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px; margin-bottom: 10px; }
-  .install-target-tools { margin: 8px 0 2px; }
-  #installTargetTable { min-width: 900px; }
-  #installTargetTable td { vertical-align: middle; }
-  #installTargetTable td input { width: 100%; height: 28px; box-sizing: border-box; background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); padding: 0 6px; font-family: var(--mono); font-size: 11px; outline: none; }
-  #installTargetTable td input:focus { border-color: var(--accent); }
-  #installTargetTable td input:disabled { opacity: .55; }
-  #installTargetTable td.install-col-host { min-width: 150px; }
-  #installTargetTable td.install-col-port { width: 88px; min-width: 80px; }
-  #installTargetTable td.install-col-user { min-width: 110px; }
-  #installTargetTable td.install-col-pass { min-width: 130px; }
-  #installTargetTable td.install-col-sudo { min-width: 140px; }
-  #installTargetTable td.install-col-result { min-width: 230px; max-width: 380px; }
-  #installTargetTable td.install-col-op { width: 66px; white-space: nowrap; }
-  .install-result-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .install-result-action { font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
-  .install-result-msg { margin-top: 3px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); line-height: 1.55; word-break: break-word; }
-  .install-result-none { color: var(--dim); }
-  .install-pkg-sub { margin-top: 2px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); word-break: break-all; }
-  #installPkgTable { min-width: 860px; }
-  #installPkgTable td.install-pkg-ver { color: var(--text); }
-  #installPkgTable td.install-pkg-sha { white-space: nowrap; }
-  #installPkgTable td.install-pkg-sha code { color: var(--muted); font-family: var(--mono); }
-  #installPkgTable td.install-pkg-op { white-space: nowrap; }
-  .install-pkg-empty { text-align: center; color: var(--dim); }
-  #installManualCard { margin-top: 14px; }
-  #installManualCard .ot-row { margin-top: 8px; }
-  @media (max-width: 1000px) {
-    .install-target-defaults { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  }
-  @media (max-width: 760px) {
-    .install-pkg-form .ot-field { flex: 1 1 100%; max-width: none; }
-    .install-pkg-form .ot-field input[type="text"] { max-width: none; }
-    .install-pkg-form .ot-btn { width: 100%; }
-    .install-target-defaults { grid-template-columns: 1fr; }
-    #installTargetTable { min-width: 840px; }
-  }
   /* ---- ClickHouse 容量分析 ---- */
   .ck-conn-grid { align-items: end; }
   .ck-check-col { display: flex; flex-direction: column; gap: 6px; justify-content: center; min-height: 30px; }
@@ -355,4 +301,126 @@
     .ck-result-tools { width: 100%; justify-content: space-between; }
     .ck-chart-wrap { overflow-x: auto; }
     .ck-chart { min-width: 620px; }
+  }
+  /* ---- 采集器安装（仅非容器主机） ---- */
+  details.ot-card > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; font-family: var(--display); font-size: 14px; font-weight: 600; letter-spacing: .04em; color: var(--text); }
+  details.ot-card > summary::-webkit-details-marker { display: none; }
+  details.ot-card > summary::before { content: "▸"; font-family: var(--mono); font-size: 11px; color: var(--accent); flex: none; }
+  details.ot-card[open] > summary::before { content: "▾"; }
+  details.ot-card[open] > summary { margin-bottom: 10px; }
+  .ot-field input[type="password"] { width: 100%; box-sizing: border-box; background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); font-family: var(--mono); font-size: 11.5px; outline: none; height: 30px; padding: 0 8px; }
+  .ot-field input[type="password"]:focus { border-color: var(--accent); }
+  .ot-field input[type="password"]::placeholder { color: var(--dim); }
+  .install-card-head { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .install-card-head h3 { margin: 0; }
+  .install-scope-tag { font-family: var(--mono); font-size: 9.5px; color: var(--dim); border: 1px solid var(--line2); padding: 1px 6px; letter-spacing: .04em; white-space: nowrap; }
+  .install-count { font-family: var(--mono); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  .install-result-summary { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  .install-result-summary:empty { display: none; }
+  .install-result-summary.is-ok { color: var(--green); }
+  .install-result-summary.is-bad { color: var(--red); }
+  .install-result-summary.is-running { color: var(--amber); }
+  .install-cfg .ot-desc { margin-bottom: 8px; }
+  .install-cfg-row { display: grid; grid-template-columns: minmax(300px, 1.6fr) minmax(210px, 1fr) 140px; gap: 8px 12px; align-items: end; }
+  .install-pkg-pick { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+  .install-pkg-pick select { flex: 1 1 auto; min-width: 0; }
+  .install-pkg-pick .ot-btn { flex: none; min-height: 30px; white-space: nowrap; }
+  .install-controllers-field { margin-top: 8px; }
+  .install-cfg .ot-controller-list { margin-top: 4px; }
+  .install-check-row { align-items: center; gap: 6px 18px; margin: 8px 0 2px; }
+  .install-check-row .ot-check { white-space: normal; line-height: 1.5; }
+  .install-hints { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+  .install-hints .ot-msg { margin-top: 0; }
+  .install-bulk { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; align-items: start; margin-top: 8px; }
+  .install-bulk-text .ot-textarea { min-height: 92px; margin: 0; }
+  .install-cred-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+  .install-target-tools { margin: 8px 0 2px; align-items: center; gap: 6px 8px; }
+  .install-target-tools .ot-hint { flex: 1 1 220px; }
+  #installTargetMsg { margin-top: 2px; }
+  .install-node-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-height: 360px; overflow-y: auto; padding-right: 2px; }
+  .install-empty { font-family: var(--mono); font-size: 11px; color: var(--dim); padding: 10px 2px; border: 1px dashed var(--line2); text-align: center; }
+  .install-node { border: 1px solid var(--line); border-left: 2px solid var(--line2); background: var(--panel2); padding: 7px 9px; min-width: 0; }
+  .install-node.is-ok { border-left-color: var(--green); }
+  .install-node.is-fail { border-left-color: var(--red); background: rgba(255,100,112,.05); }
+  .install-node.is-running { border-left-color: var(--amber); }
+  .install-node.is-editing { border-color: var(--line2); border-left-color: var(--accent); }
+  .install-node-main { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; min-width: 0; }
+  .install-node-state { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10.5px; white-space: nowrap; color: var(--dim); min-width: 58px; }
+  .install-node-state.is-ok { color: var(--green); }
+  .install-node-state.is-fail { color: var(--red); }
+  .install-node-state.is-running { color: var(--amber); }
+  .install-node-state.is-skip { color: var(--dim); }
+  .install-node-host { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--text); word-break: break-all; }
+  .install-node-user { font-family: var(--mono); font-size: 10px; color: var(--muted); border: 1px solid var(--line2); padding: 0 5px; line-height: 1.7; }
+  .install-node-tag { font-family: var(--mono); font-size: 9.5px; padding: 0 5px; line-height: 1.7; border: 1px solid var(--line2); white-space: nowrap; }
+  .install-node-tag.is-warn { color: var(--amber); border-color: var(--amber); }
+  .install-node-spacer { flex: 1 1 auto; }
+  .install-node-ops { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+  .install-node-result { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--line); font-family: var(--mono); font-size: 10.5px; line-height: 1.6; color: var(--muted); word-break: break-word; }
+  .install-node-result > span:last-child { flex: 1 1 220px; min-width: 0; }
+  .install-node-result.is-fail > span:last-child { color: var(--red); }
+  .install-node-result.is-running { color: var(--amber); }
+  .install-node-action { flex: none; color: var(--dim); border: 1px solid var(--line2); padding: 0 5px; font-size: 9.5px; line-height: 1.7; white-space: nowrap; }
+  .install-node-edit { margin-top: 8px; padding: 8px; border: 1px dashed var(--line2); background: var(--panel); }
+  .install-node-edit-grid { display: grid; grid-template-columns: minmax(160px, 1.5fr) 92px minmax(110px, 1fr) minmax(130px, 1fr) minmax(150px, 1fr); gap: 8px 10px; align-items: end; }
+  .install-node-edit .ot-field input { height: 28px; }
+  .install-node-edit-ops { margin: 8px 0 0; align-items: center; gap: 6px 8px; }
+  .install-node-edit-ops .ot-hint { flex: 1 1 200px; }
+  .install-action-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .install-action-info { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .install-action-summary { font-family: var(--mono); font-size: 11px; color: var(--muted); line-height: 1.6; word-break: break-word; }
+  .install-cap { font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.55; word-break: break-word; }
+  .install-cap.err { color: var(--red); }
+  .install-action-btns { display: flex; align-items: center; gap: 8px; flex: none; }
+  #installMsg { margin-top: 6px; }
+  #installManualCard { margin-top: 14px; }
+  #installManualCard .ot-row { margin-top: 8px; }
+  #installManualCard .ot-pre { max-height: 320px; }
+  /* 安装包管理弹窗（#otModal 在其后，确认框层级更高） */
+  #installPkgModal { padding: 48px 20px; z-index: 45; }
+  .install-pkg-modal { width: min(820px, 96vw); max-width: 100%; max-height: calc(100vh - 96px); display: flex; flex-direction: column; overflow-y: auto; }
+  .install-pkg-modal-desc { margin: 8px 0 10px; }
+  .install-pkg-drop { border: 1px dashed var(--line2); background: var(--panel2); padding: 16px 12px; text-align: center; cursor: pointer; user-select: none; }
+  .install-pkg-drop:hover, .install-pkg-drop:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
+  .install-pkg-drop.is-drag { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+  .install-pkg-drop.is-busy { opacity: .55; cursor: default; }
+  .install-pkg-drop-title { font-family: var(--mono); font-size: 12px; color: var(--text); line-height: 1.6; }
+  .install-pkg-drop-sub { margin-top: 4px; font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.6; }
+  .install-pkg-modal .install-progress { margin: 8px 0 0; }
+  .install-pkg-modal .ot-msg { margin-top: 6px; }
+  .install-pkg-summary-row { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 14px; flex-wrap: wrap; margin-top: 6px; }
+  .install-pkg-table-wrap { margin-top: 8px; max-height: 320px; min-height: 96px; overflow: auto; flex: 0 1 auto; }
+  #installPkgTable { min-width: 640px; }
+  #installPkgTable td { vertical-align: top; }
+  #installPkgTable td.install-pkg-main { color: var(--text); }
+  #installPkgTable td.install-pkg-op { white-space: nowrap; }
+  .install-pkg-ver { font-family: var(--mono); font-size: 11.5px; color: var(--text); word-break: break-word; }
+  .install-pkg-sub { margin-top: 2px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); word-break: break-all; line-height: 1.5; }
+  .install-pkg-empty { text-align: center; color: var(--dim); padding: 16px 0; }
+  .install-pkg-modal .form-actions { margin-top: 12px; flex: none; }
+  @media (max-width: 1100px) {
+    .install-node-edit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .install-node-edit-sudo { grid-column: 1 / -1; }
+  }
+  @media (max-width: 900px) {
+    .install-bulk { grid-template-columns: 1fr; }
+    .install-node-list.is-editing { max-height: max(480px, 70vh); }
+    .install-cfg-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .install-pkg-field { grid-column: 1 / -1; }
+  }
+  @media (max-width: 760px) {
+    .install-cfg-row { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 600px) {
+    .install-cred-grid { grid-template-columns: 1fr; }
+    .install-node-edit-grid { grid-template-columns: 1fr; }
+    .install-node-edit-sudo { grid-column: auto; }
+    .install-action-bar { flex-direction: column; align-items: stretch; }
+    .install-action-info { flex: 0 0 auto; }
+    .install-action-btns { width: 100%; }
+    .install-action-btns .ot-btn { flex: 1 1 0; }
+    .install-target-tools .ot-btn { flex: 1 1 auto; }
+    #installPkgModal { padding: 16px 8px; }
+    .install-pkg-modal { width: 96vw; max-height: calc(100vh - 32px); }
+    .install-pkg-modal .modal-head { gap: 8px; }
   }
