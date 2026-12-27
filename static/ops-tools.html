@@ -180,6 +180,65 @@
   @media (max-width: 1100px) {
     .npb-layout { grid-template-columns: 1fr; }
   }
+  /* ---- 采集器安装（仅非容器主机） ---- */
+  details.ot-card > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; font-family: var(--display); font-size: 14px; font-weight: 600; letter-spacing: .04em; color: var(--text); }
+  details.ot-card > summary::-webkit-details-marker { display: none; }
+  details.ot-card > summary::before { content: "▸"; font-family: var(--mono); font-size: 11px; color: var(--accent); flex: none; }
+  details.ot-card[open] > summary::before { content: "▾"; }
+  details.ot-card[open] > summary { margin-bottom: 10px; }
+  .install-controllers-field { margin-top: 2px; }
+  .install-check-row { align-items: center; gap: 8px 18px; margin: 10px 0 4px; }
+  .install-check-row .ot-check { white-space: normal; line-height: 1.5; }
+  .ot-field input[type="password"] { width: 100%; box-sizing: border-box; background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); font-family: var(--mono); font-size: 11.5px; outline: none; height: 30px; padding: 0 8px; }
+  .ot-field input[type="password"]:focus { border-color: var(--accent); }
+  .ot-field input[type="password"]::placeholder { color: var(--dim); }
+  .install-hints { margin-top: 8px; display: flex; flex-direction: column; gap: 2px; }
+  .install-hints .ot-msg { margin-top: 0; }
+  .install-pkg-form { align-items: flex-end; gap: 10px 12px; }
+  .install-pkg-form .ot-field { flex: 1 1 220px; max-width: 340px; min-width: 0; }
+  .install-pkg-form .ot-field input[type="text"] { max-width: 220px; }
+  .install-pkg-form .ot-field input[type="file"] { width: 100%; box-sizing: border-box; min-height: 30px; padding: 3px 6px; background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); font-family: var(--mono); font-size: 10.5px; }
+  .install-pkg-form .ot-btn { flex: none; }
+  .install-progress { margin-top: 8px; }
+  .install-progress .ot-bar { margin: 0 0 4px; }
+  .install-progress-text { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .install-target-defaults { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px; margin-bottom: 10px; }
+  .install-target-tools { margin: 8px 0 2px; }
+  #installTargetTable { min-width: 900px; }
+  #installTargetTable td { vertical-align: middle; }
+  #installTargetTable td input { width: 100%; height: 28px; box-sizing: border-box; background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); padding: 0 6px; font-family: var(--mono); font-size: 11px; outline: none; }
+  #installTargetTable td input:focus { border-color: var(--accent); }
+  #installTargetTable td input:disabled { opacity: .55; }
+  #installTargetTable td.install-col-host { min-width: 150px; }
+  #installTargetTable td.install-col-port { width: 88px; min-width: 80px; }
+  #installTargetTable td.install-col-user { min-width: 110px; }
+  #installTargetTable td.install-col-pass { min-width: 130px; }
+  #installTargetTable td.install-col-sudo { min-width: 140px; }
+  #installTargetTable td.install-col-result { min-width: 230px; max-width: 380px; }
+  #installTargetTable td.install-col-op { width: 66px; white-space: nowrap; }
+  .install-result-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .install-result-action { font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
+  .install-result-msg { margin-top: 3px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); line-height: 1.55; word-break: break-word; }
+  .install-result-none { color: var(--dim); }
+  .install-pkg-sub { margin-top: 2px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); word-break: break-all; }
+  #installPkgTable { min-width: 860px; }
+  #installPkgTable td.install-pkg-ver { color: var(--text); }
+  #installPkgTable td.install-pkg-sha { white-space: nowrap; }
+  #installPkgTable td.install-pkg-sha code { color: var(--muted); font-family: var(--mono); }
+  #installPkgTable td.install-pkg-op { white-space: nowrap; }
+  .install-pkg-empty { text-align: center; color: var(--dim); }
+  #installManualCard { margin-top: 14px; }
+  #installManualCard .ot-row { margin-top: 8px; }
+  @media (max-width: 1000px) {
+    .install-target-defaults { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 760px) {
+    .install-pkg-form .ot-field { flex: 1 1 100%; max-width: none; }
+    .install-pkg-form .ot-field input[type="text"] { max-width: none; }
+    .install-pkg-form .ot-btn { width: 100%; }
+    .install-target-defaults { grid-template-columns: 1fr; }
+    #installTargetTable { min-width: 840px; }
+  }
 </style>
 </head>
 <body>
@@ -366,20 +425,92 @@
   </div>
 
   <div class="ot-pane" id="pane-install" data-pane="install" hidden>
-    <div class="ot-card">
-      <h3>采集器安装命令与配置</h3>
-      <p class="ot-desc">选择采集器组和控制器，生成目标主机上的 deepflow-agent 安装脚本与 <code>/etc/deepflow-agent.yaml</code>。平台只生成脚本，不直接登录主机执行。</p>
+    <div class="ot-card" id="installCfgCard">
+      <h3>采集器安装（仅非容器主机）</h3>
+      <p class="ot-desc">通过 SSH 登录目标主机，按目标架构自动选择本页上传的安装包并安装。只支持非容器类型（物理机 / 虚拟机，systemd + rpm / dpkg）；不支持容器 / K8s / Docker 类型采集器。控制器端口默认 30035（DeepFlow Agent 默认 controller-port；若服务器直接暴露其他端口可改）。目标主机必须能访问所填控制器地址与端口；平台运行环境需能 SSH 到目标主机。</p>
       <div class="ot-grid3">
+        <label class="ot-field"><span>安装包版本（人工指定）</span><select id="installVersion"></select></label>
         <label class="ot-field"><span>采集器组</span><select id="installGroup"></select></label>
-        <label class="ot-field"><span>控制器端口（默认 20035）</span><input type="number" id="installPort" min="1" max="65535" value="20035"></label>
-        <label class="ot-field"><span>控制器地址（IP / 域名，可逗号分隔）</span><input type="text" id="installControllers" placeholder="10.0.0.1,10.0.0.2"></label>
+        <label class="ot-field"><span>控制器端口（默认 30035）</span><input type="number" id="installPort" min="1" max="65535" value="30035"></label>
       </div>
+      <label class="ot-field install-controllers-field"><span>控制器地址（IP / 域名，可逗号分隔）</span><input type="text" id="installControllers" placeholder="10.0.0.1,10.0.0.2"></label>
       <div class="ot-controller-list" id="installControllerInfo"></div>
+      <div class="ot-row install-check-row">
+        <label class="ot-check"><input type="checkbox" id="installForce"> 强制重装（已安装同版本也重新安装）</label>
+        <label class="ot-check"><input type="checkbox" id="installOverwrite" checked> 覆盖已有 /etc/deepflow-agent.yaml（默认勾选；不勾选则保留已有配置）</label>
+      </div>
+      <div class="install-hints">
+        <div class="ot-msg" id="installCoverageHint"></div>
+        <div class="ot-msg" id="installEnvHint"></div>
+        <div class="ot-msg" id="installCapHint"></div>
+      </div>
       <div class="ot-row">
-        <button type="button" class="ot-btn primary" id="installGenBtn">生成安装脚本</button>
-        <span class="ot-hint">安装包需自行上传到目标主机；脚本会备份已有配置。</span>
+        <button type="button" class="ot-btn" id="installCheckBtn">检测目标节点</button>
+        <button type="button" class="ot-btn primary" id="installRunBtn">开始安装</button>
+        <span class="ot-hint">检测为 dry-run，不安装；安装前会二次确认。</span>
       </div>
       <div class="ot-msg" id="installMsg"></div>
+      <div class="ot-note">本页只支持非容器主机（物理机 / 虚拟机，systemd + rpm / dpkg）；不支持容器 / K8s / Docker 类型采集器。目标主机必须能访问所填控制器地址与端口；平台运行环境需能 SSH 到目标主机。</div>
+    </div>
+
+    <div class="ot-card" id="installPkgCard">
+      <h3>安装包管理</h3>
+      <p class="ot-desc">可上传官方非容器安装包（<code>.rpm</code> / <code>.deb</code> / 官方 <code>deepflow-agent-rpm.zip</code> / <code>deepflow-agent-deb.zip</code>），保存到平台数据目录，后续可反复使用；版本需人工填写（如 <code>v7.0</code>），架构 / 包格式 / 包内版本由包内元数据自动识别；单包 ≤200MB、总 ≤2GB；二进制 tar.gz 与容器镜像不支持。版本标签用于安装时选择，请与 DeepFlow Server 版本匹配，且不得高于 Server 版本。</p>
+      <div class="ot-row install-pkg-form">
+        <label class="ot-field"><span>安装包文件</span><input type="file" id="installPkgFile" accept=".rpm,.deb,.zip"></label>
+        <label class="ot-field"><span>版本标签（人工填写）</span><input type="text" id="installPkgVersion" placeholder="如 v7.0" autocomplete="off" maxlength="32"></label>
+        <button type="button" class="ot-btn primary" id="installPkgUpload">上传安装包</button>
+      </div>
+      <div class="install-progress" id="installPkgProgress" hidden>
+        <div class="ot-bar"><i id="installPkgProgressBar"></i></div>
+        <div class="install-progress-text" id="installPkgProgressText"></div>
+      </div>
+      <div class="ot-msg" id="installPkgMsg"></div>
+      <div class="ot-row"><span class="ot-hint" id="installPkgSummary"></span></div>
+      <div class="ot-table-wrap">
+        <table class="ot-table" id="installPkgTable">
+          <thead><tr><th>版本</th><th>架构</th><th>格式</th><th>包内版本 (rev)</th><th class="num">大小</th><th>SHA256</th><th>上传时间</th><th>操作</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="ot-note">包内版本 / rev 由安装包元数据自动识别；版本标签仅用于本页选择与展示。上传的安装包保存在平台数据目录，任务记录中只保存包 ID 与版本，不保存二进制。删除正在被检测 / 安装任务使用的安装包会被拒绝。</div>
+    </div>
+
+    <div class="ot-card" id="installTargetsCard">
+      <h3>目标节点（仅非容器主机）</h3>
+      <p class="ot-desc">每行可写 <code>IP</code>、<code>IP:端口</code>、<code>用户名@IP</code>、<code>用户名@IP:端口</code>；默认凭据用于新添加的行，表内每行可单独修改；同一主机端口只保留一个；最多 200 个；目标需为可用的非容器 Linux（systemd + rpm/dpkg），且 sshd 允许密码登录。目标主机必须能访问所填控制器地址与端口；平台运行环境需能 SSH 到目标主机。</p>
+      <div class="install-target-defaults">
+        <label class="ot-field"><span>默认 SSH 端口</span><input type="number" id="installTargetPort" min="1" max="65535" value="22"></label>
+        <label class="ot-field"><span>默认用户名</span><input type="text" id="installTargetUser" value="root" autocomplete="off"></label>
+        <label class="ot-field"><span>默认登录密码</span><input type="password" id="installTargetPassword" autocomplete="new-password" placeholder="用于新添加的行"></label>
+        <label class="ot-field"><span>默认 sudo 密码（可选）</span><input type="password" id="installTargetSudo" autocomplete="new-password" placeholder="未配置 NOPASSWD 时填写"></label>
+      </div>
+      <label class="ot-field"><span>批量目标（每行一个）</span><textarea id="installTargetText" class="ot-textarea" rows="4" placeholder="10.0.0.11&#10;10.0.0.12:2222&#10;root@10.0.0.13&#10;admin@10.0.0.14:22"></textarea></label>
+      <div class="ot-row install-target-tools">
+        <button type="button" class="ot-btn primary" id="installTargetAdd">解析并添加节点</button>
+        <button type="button" class="ot-btn small" id="installApplyDefaults">将默认凭据应用到全部节点</button>
+        <button type="button" class="ot-btn small" id="installClearPasswords">清空所有密码</button>
+        <button type="button" class="ot-btn small danger" id="installClearTargets">清空节点</button>
+        <span class="ot-hint" id="installTargetCount">尚未添加节点</span>
+      </div>
+      <div class="ot-msg" id="installTargetMsg"></div>
+      <div class="ot-table-wrap">
+        <table class="ot-table" id="installTargetTable">
+          <thead><tr><th>节点</th><th>端口</th><th>用户名</th><th>密码</th><th>sudo 密码</th><th>结果</th><th>操作</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="ot-note">安全提示：密码只保存在当前页面内存并随检测 / 安装请求发送；平台不持久化保存密码（SSH 认证时临时写入一次性 0600 askpass 文件，用后立即删除），不写入平台数据文件、任务记录与日志；刷新或离开页面即清空。目标需为可用的非容器 Linux（systemd + rpm / dpkg），且 sshd 允许密码登录。同一主机端口只保留一个；目标主机必须能访问所填控制器地址与端口，平台运行环境需能 SSH 到目标主机。</div>
+    </div>
+
+    <details class="ot-card" id="installManualCard">
+      <summary>无法通过 SSH 直连时：生成手动安装脚本</summary>
+      <p class="ot-desc">平台无法 SSH 到目标主机（或运行环境缺少 OpenSSH / 版本过低、Windows 部署）时，仍可按上方所选采集器组、控制器与端口生成 <code>deepflow-agent.yaml</code> 与 bash 安装脚本，复制到目标主机手动执行。脚本同样仅用于非容器主机（systemd + rpm / dpkg），安装包需自行上传到目标主机。</p>
+      <div class="ot-row">
+        <button type="button" class="ot-btn" id="installGenBtn">生成安装脚本</button>
+        <span class="ot-hint">安装包需自行上传到目标主机；脚本会备份已有配置。</span>
+      </div>
+      <div class="ot-msg" id="installScriptMsg"></div>
       <div id="installResult" hidden>
         <h4>deepflow-agent.yaml</h4>
         <pre class="ot-pre" id="installYaml"></pre>
@@ -392,7 +523,8 @@
         </div>
         <div class="ot-note" id="installNotes"></div>
       </div>
-    </div>
+      <div class="ot-note">脚本读取上方「采集器组 / 控制器地址 / 控制器端口」（默认 30035），不读取目标节点列表；仅用于非容器主机，安装包需自行上传到目标主机。</div>
+    </details>
   </div>
 
   <div class="ot-pane" id="pane-storage" data-pane="storage" hidden>
@@ -579,6 +711,10 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
     agentJobSelected: new Set(), agentJobSelectedId: "",
     agentSelectMode: "all", agentSelected: new Set(), agentSearch: "",
     storageResult: null, storageSeq: 0,
+    installPkgs: null, installPkgSeq: 0, installPkgBusy: false, installPkgError: "",
+    installUploading: false, installStarting: false, installPortTouched: false,
+    installVersion: "", installTargets: [], installResults: {},
+    installJob: null, installJobSeq: 0, installScript: "",
     jobCurrent: null, jobSeq: 0, jobDone: null,
   };
 
@@ -714,13 +850,16 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
   // ---------------- jobs ----------------
   const JOB_KINDS = {
     npb_import: "分发策略导入", cloud_import: "云资源录入",
-    agent_upgrade: "采集器升级",
+    agent_upgrade: "采集器升级", agent_install: "采集器安装",
   };
   const JOB_STATES = {
     running: "执行中", done: "已完成", error: "失败", interrupted: "已中断",
   };
   function isAgentJob(job) {
     return !!(job && job.kind === "agent_upgrade");
+  }
+  function isInstallJob(job) {
+    return !!(job && job.kind === "agent_install");
   }
   function renderJob(job) {
     const card = $("jobCard");
@@ -791,6 +930,7 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
     state.jobCurrent = job;
     renderJob(job);
     if (isAgentJob(job)) applyAgentJob(job);
+    if (isInstallJob(job)) applyInstallJob(job);
     const seq = ++state.jobSeq;
     let doneHandled = false;
     async function finish(j) {
@@ -813,9 +953,11 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
         if (seq !== state.jobSeq) return;
         const j = r.job;
         if (isAgentJob(j) && j.env && state.envId && String(j.env) !== String(state.envId)) return;
+        if (isInstallJob(j) && j.env && state.envId && String(j.env) !== String(state.envId)) return;
         state.jobCurrent = j;
         renderJob(j);
         if (isAgentJob(j)) applyAgentJob(j);
+        if (isInstallJob(j)) applyInstallJob(j);
         if (j.status === "running") {
           setTimeout(tick, 1000);
         } else {
@@ -1737,9 +1879,60 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
   }
 
   // ---------------- install ----------------
+  const INSTALL_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/;
+  const INSTALL_USER_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
+  const INSTALL_HOST_RE = /^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+  const INSTALL_PORT_DEFAULT = 30035;
+  const INSTALL_MAX_TARGETS_DEFAULT = 200;
+
+  function installLimits() {
+    return (state.installPkgs && state.installPkgs.limits) || {};
+  }
+  function installJobRunning() {
+    return !!(state.installJob && state.installJob.status === "running");
+  }
+  // 与后端 result.object 口径一致：host:port，并在 key 中统一去掉 IPv6 方括号。
+  function installTargetKey(host, port) {
+    const h = String(host == null ? "" : host).trim().replace(/^\[|\]$/g, "");
+    const p = Number(port);
+    return h + ":" + (isFinite(p) ? p : 0);
+  }
+  function installHostValid(raw) {
+    const h = String(raw == null ? "" : raw).trim().replace(/^\[|\]$/g, "");
+    if (!h || h.length > 253) return false;
+    if (/[ \t\r\n'"`$;&|<>\\]/.test(h)) return false;
+    if (h.indexOf(":") >= 0) return /^[0-9A-Fa-f:.]+$/.test(h);
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) {
+      return h.split(".").every((x) => Number(x) <= 255);
+    }
+    return INSTALL_HOST_RE.test(h);
+  }
+  function installVersionMajor(v) {
+    const m = String(v == null ? "" : v).match(/(\d+)/);
+    return m ? Number(m[1]) : null;
+  }
+  function applyInstallLimits() {
+    const inp = $("installPort");
+    if (!inp || state.installPortTouched) return;
+    const def = Number(installLimits().controller_port_default || INSTALL_PORT_DEFAULT);
+    inp.value = String(def >= 1 && def <= 65535 ? def : INSTALL_PORT_DEFAULT);
+  }
+  function installControllerPort() {
+    const raw = $("installPort") ? $("installPort").value : "";
+    if (raw === "" || raw == null) {
+      return Number(installLimits().controller_port_default || INSTALL_PORT_DEFAULT);
+    }
+    return Number(raw);
+  }
+
   async function loadInstall() {
+    renderInstallTargets();
+    updateInstallHints();
+    updateInstallButtons();
+    await loadInstallPackages();
     if (!state.envId) {
-      $("installMsg").textContent = "请先配置 DeepFlow 环境";
+      setMsg("installMsg", "请先配置 DeepFlow 环境", "warn");
+      updateInstallButtons();
       return;
     }
     try {
@@ -1748,7 +1941,912 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
     } catch (e) {
       setMsg("installMsg", e.message, "err");
     }
+    await refreshInstallJob();
+    updateInstallHints();
+    updateInstallButtons();
   }
+
+  async function loadInstallPackages() {
+    const seq = ++state.installPkgSeq;
+    try {
+      const d = await api("/api/ops-tools/agent-packages");
+      if (seq !== state.installPkgSeq) return;
+      state.installPkgs = d;
+      state.installPkgError = "";
+      applyInstallLimits();
+      renderInstallPackages();
+      renderInstallVersions();
+      updateInstallHints();
+      updateInstallButtons();
+    } catch (e) {
+      if (seq !== state.installPkgSeq) return;
+      state.installPkgError = (e && e.message) || "未知错误";
+      setMsg("installPkgMsg", e.message, "err");
+      updateInstallHints();
+      updateInstallButtons();
+    }
+  }
+
+  function renderInstallPackages() {
+    const d = state.installPkgs;
+    const pkgs = (d && d.packages) || [];
+    const s = (d && d.summary) || {};
+    const lim = installLimits();
+    const total = Number(s.total_bytes != null
+      ? s.total_bytes
+      : pkgs.reduce((a, p) => a + Number(p.size || 0), 0));
+    const cap = Number(lim.total_max_bytes || 2 * 1024 * 1024 * 1024);
+    const versionCount = Number(s.versions != null ? s.versions : ((d && d.versions) || []).length);
+    const pkgCount = Number(s.packages != null ? s.packages : pkgs.length);
+    $("installPkgSummary").textContent = "已上传 " + versionCount + " 个版本 / " +
+      pkgCount + " 个安装包 · 占用 " + fmtBytes(total) + " / " + fmtBytes(cap);
+    const body = $("installPkgTable").querySelector("tbody");
+    if (!pkgs.length) {
+      body.innerHTML = '<tr><td colspan="8" class="ot-empty install-pkg-empty">还没有安装包，请先上传</td></tr>';
+      return;
+    }
+    const busy = state.installUploading || state.installPkgBusy;
+    body.innerHTML = pkgs.map((p) => {
+      const fname = p.filename || p.source || p.name || "";
+      const rev = p.rev != null && p.rev !== "" ? "rev " + esc(p.rev) : "rev —";
+      const pkgVer = p.pkg_version ? String(p.pkg_version) : "—";
+      const sha = String(p.sha256 || "");
+      const uploader = p.uploaded_by ? "上传人：" + p.uploaded_by : "";
+      return "<tr>" +
+        '<td class="install-pkg-ver" title="' + esc(fname) + '">' + esc(p.version || "—") +
+          (fname ? '<div class="install-pkg-sub">' + esc(fname) + "</div>" : "") + "</td>" +
+        "<td>" + esc(p.arch || "—") + "</td>" +
+        "<td>" + esc(p.format || "—") + "</td>" +
+        "<td>" + esc(pkgVer) + '<div class="install-pkg-sub">' + rev + "</div></td>" +
+        '<td class="num">' + esc(fmtBytes(p.size)) + "</td>" +
+        '<td class="install-pkg-sha">' + (sha
+          ? '<code title="' + esc(sha) + '">' + esc(sha.slice(0, 12)) + "</code>"
+          : "—") + "</td>" +
+        '<td title="' + esc(uploader) + '">' + esc(fmtTime(p.uploaded_at)) + "</td>" +
+        '<td class="install-pkg-op"><button type="button" class="ot-btn small danger" data-pkg-delete="' +
+          esc(p.id) + '"' + (busy ? " disabled" : "") + ">删除</button></td>" +
+        "</tr>";
+    }).join("");
+  }
+
+  function installFormatList(formats) {
+    const rank = (f) => (f === "rpm" ? 0 : (f === "deb" ? 1 : 2));
+    return (formats || []).slice().sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b)));
+  }
+  function installVersionLabel(v) {
+    const arches = (v && v.arches) || {};
+    const known = (installLimits().arches && installLimits().arches.length)
+      ? installLimits().arches : ["x86_64", "aarch64"];
+    const order = [];
+    known.forEach((a) => { if (arches[a]) order.push(a); });
+    Object.keys(arches).forEach((a) => { if (order.indexOf(a) < 0) order.push(a); });
+    if (!order.length) return "";
+    return order.map((a) => a + ": " + (installFormatList(arches[a]).join(", ") || "—")).join(" · ");
+  }
+  function renderInstallVersions() {
+    const sel = $("installVersion");
+    const versions = (state.installPkgs && state.installPkgs.versions) || [];
+    const prev = state.installVersion || sel.value;
+    if (!versions.length) {
+      sel.innerHTML = '<option value="">请先上传安装包</option>';
+      sel.disabled = true;
+      state.installVersion = "";
+      updateInstallHints();
+      updateInstallButtons();
+      return;
+    }
+    sel.disabled = false;
+    sel.innerHTML = versions.map((v) => (
+      '<option value="' + esc(v.version) + '">' +
+      esc((v.version || "") + " · " + installVersionLabel(v)) + "</option>"
+    )).join("");
+    let pick = "";
+    if (prev && versions.some((v) => String(v.version) === String(prev))) pick = String(prev);
+    else pick = String(versions[0].version || "");
+    sel.value = pick;
+    state.installVersion = pick;
+    updateInstallHints();
+    updateInstallButtons();
+  }
+  function selectedInstallVersionInfo() {
+    const ver = state.installVersion || ($("installVersion") ? $("installVersion").value : "") || "";
+    const versions = (state.installPkgs && state.installPkgs.versions) || [];
+    return { ver, info: versions.find((v) => String(v.version) === String(ver)) || null };
+  }
+  function updateInstallCoverageHint() {
+    const versions = (state.installPkgs && state.installPkgs.versions) || [];
+    if (!state.installPkgs) { setMsg("installCoverageHint", ""); return; }
+    if (!versions.length) {
+      setMsg("installCoverageHint", "还没有安装包：请先在下方「安装包管理」上传；安装时会按目标节点架构自动选择对应的 rpm / deb 安装包。", "warn");
+      return;
+    }
+    const cur = selectedInstallVersionInfo();
+    if (!cur.ver || !cur.info) {
+      setMsg("installCoverageHint", "请选择一个安装包版本。", "warn");
+      return;
+    }
+    const lim = installLimits();
+    const arches = (lim.arches && lim.arches.length) ? lim.arches : ["x86_64", "aarch64"];
+    const have = cur.info.arches || {};
+    const missing = arches.filter((a) => !((have[a] || []).length));
+    if (missing.length) {
+      setMsg("installCoverageHint",
+        "所选版本 " + cur.ver + " 缺少 " + missing.join(" / ") +
+        " 安装包；这些架构的目标节点在检测 / 安装时会失败并提示缺少安装包，请先上传对应架构的安装包（安装包仅支持 rpm / deb 组合）。",
+        "warn");
+      return;
+    }
+    const haveTxt = arches.map((a) => a + "（" + installFormatList(have[a]).join(", ") + "）").join("、");
+    setMsg("installCoverageHint",
+      "所选版本 " + cur.ver + " 已覆盖 " + haveTxt +
+      "；安装包仅支持 rpm / deb 组合，目标节点需为 systemd 非容器主机。", "");
+  }
+  function updateInstallEnvHint() {
+    const env = state.envs.find((e) => String(e.id) === String(state.envId)) || null;
+    if (!state.envId || !env) {
+      setMsg("installEnvHint", "请先配置 DeepFlow 环境，再检测 / 安装采集器；安装包管理仍可使用。", "warn");
+      return;
+    }
+    const envVer = String(env.version || "");
+    const envName = env.name || env.id || state.envId;
+    const cur = selectedInstallVersionInfo();
+    if (!cur.ver) {
+      setMsg("installEnvHint", "当前环境 " + envName + " 配置的 DeepFlow 版本：" +
+        (envVer || "未知") + "；请先上传并选择安装包版本。", "");
+      return;
+    }
+    const sm = installVersionMajor(cur.ver);
+    const em = installVersionMajor(envVer);
+    if (sm != null && em != null && sm > em) {
+      setMsg("installEnvHint", "所选采集器版本 " + cur.ver + " 高于环境配置的 DeepFlow 版本 " +
+        envVer + "；采集器版本不得高于 Server 版本，否则可能注册失败。", "warn");
+    } else {
+      setMsg("installEnvHint", "当前环境 " + envName + " 配置的 DeepFlow 版本：" +
+        (envVer || "未知") + "；所选采集器版本 " + cur.ver + " 不高于 Server 版本。", "");
+    }
+  }
+  function updateInstallCapHint() {
+    const caps = state.installPkgs && state.installPkgs.capabilities;
+    if (!caps) {
+      if (state.installPkgError) {
+        setMsg("installCapHint", "读取安装包 / 平台 SSH 能力失败：" + state.installPkgError + "；请刷新页面重试。", "err");
+      } else {
+        setMsg("installCapHint", "正在检测平台 SSH 能力…（不影响安装包上传 / 管理）", "");
+      }
+      return;
+    }
+    if (caps.ready) {
+      const sshTxt = caps.ssh
+        ? "SSH 客户端 " + caps.ssh + (caps.ssh_version ? "（OpenSSH " + caps.ssh_version + "）" : "")
+        : "SSH 客户端";
+      setMsg("installCapHint", "远程安装能力可用：" + sshTxt + " · 平台 " + (caps.platform || "—") +
+        "；检测 / 安装需平台能 SSH 到目标主机，目标主机需能访问所填控制器地址与端口。", "ok");
+    } else {
+      setMsg("installCapHint", "当前无法远程安装：" + (caps.reason || "运行环境不支持 SSH 密码登录") +
+        "；仍可使用下方「生成手动安装脚本」在目标主机手动执行。", "err");
+    }
+  }
+  function updateInstallHints() {
+    updateInstallCoverageHint();
+    updateInstallEnvHint();
+    updateInstallCapHint();
+  }
+  function updateInstallButtons() {
+    const noEnv = !state.envId;
+    const running = installJobRunning();
+    const starting = !!state.installStarting;
+    const uploading = !!state.installUploading;
+    const pkgBusy = !!state.installPkgBusy;
+    const busy = uploading || pkgBusy;
+    const caps = state.installPkgs && state.installPkgs.capabilities;
+    const capsReady = !!(caps && caps.ready);
+    const hasVersion = !!((($("installVersion") || {}).value) || state.installVersion);
+    const lock = noEnv || running || starting || !capsReady || !hasVersion;
+
+    const checkBtn = $("installCheckBtn");
+    if (checkBtn) {
+      checkBtn.disabled = lock;
+      checkBtn.textContent = running && state.installJob && state.installJob.dry_run ? "检测中…" : "检测目标节点";
+    }
+    const runBtn = $("installRunBtn");
+    if (runBtn) {
+      runBtn.disabled = lock;
+      runBtn.textContent = running && state.installJob && !state.installJob.dry_run ? "安装中…" : "开始安装";
+    }
+    const genBtn = $("installGenBtn");
+    if (genBtn) genBtn.disabled = noEnv || running || starting;
+
+    const pkgUpload = $("installPkgUpload");
+    if (pkgUpload) {
+      pkgUpload.disabled = busy;
+      pkgUpload.textContent = uploading ? "上传中…" : "上传安装包";
+    }
+    const pkgFile = $("installPkgFile");
+    if (pkgFile) pkgFile.disabled = busy;
+    const pkgVer = $("installPkgVersion");
+    if (pkgVer) pkgVer.disabled = busy;
+    const pkgTable = $("installPkgTable");
+    if (pkgTable) {
+      pkgTable.querySelectorAll("[data-pkg-delete]").forEach((b) => { b.disabled = busy; });
+    }
+
+    const targets = state.installTargets || [];
+    const hasTargets = targets.length > 0;
+    const addBtn = $("installTargetAdd");
+    if (addBtn) addBtn.disabled = running || starting;
+    const applyBtn = $("installApplyDefaults");
+    if (applyBtn) applyBtn.disabled = running || starting || !hasTargets;
+    const pwBtn = $("installClearPasswords");
+    if (pwBtn) pwBtn.disabled = running || starting;
+    const clearBtn = $("installClearTargets");
+    if (clearBtn) clearBtn.disabled = running || starting || !hasTargets;
+    const tbody = $("installTargetTable") ? $("installTargetTable").querySelector("tbody") : null;
+    if (tbody) {
+      tbody.querySelectorAll("input").forEach((el) => { el.disabled = running || starting; });
+      tbody.querySelectorAll("[data-target-remove]").forEach((el) => { el.disabled = running || starting; });
+    }
+    const countEl = $("installTargetCount");
+    if (countEl) {
+      const maxT = Number(installLimits().max_targets || INSTALL_MAX_TARGETS_DEFAULT);
+      countEl.textContent = hasTargets
+        ? "已添加 " + targets.length + " / " + maxT + " 个节点"
+        : "尚未添加节点（最多 " + maxT + " 个）";
+    }
+  }
+
+  function installResultCell(key) {
+    const r = state.installResults && state.installResults[key];
+    if (!r) return '<span class="install-result-none">—</span>';
+    const st = r.status === "ok" ? "ok" : (r.status === "skip" ? "skip" : "fail");
+    const stTxt = st === "ok" ? "成功" : (st === "skip" ? "跳过" : "失败");
+    const cls = st === "ok" ? "ot-up" : (st === "skip" ? "ot-unknown" : "ot-down");
+    return '<div class="install-result-head"><span class="ot-badge ' + cls + '"><i class="ot-dot"></i>' +
+      stTxt + "</span>" +
+      (r.action ? '<span class="install-result-action">' + esc(r.action) + "</span>" : "") + "</div>" +
+      (r.message ? '<div class="install-result-msg">' + esc(r.message) + "</div>" : "");
+  }
+  function installTargetRowHtml(t, idx, running) {
+    const key = installTargetKey(t.host, t.port);
+    const r = state.installResults && state.installResults[key];
+    const bad = !!(r && r.status !== "ok" && r.status !== "skip");
+    const dis = running ? " disabled" : "";
+    return "<tr" + (bad ? ' class="is-bad"' : "") + ' data-target-row="' + idx + '">' +
+      '<td class="install-col-host"><input type="text" data-idx="' + idx + '" data-field="host" value="' +
+        esc(t.host == null ? "" : t.host) + '" placeholder="10.0.0.1" autocomplete="off" spellcheck="false"' + dis + "></td>" +
+      '<td class="install-col-port"><input type="number" data-idx="' + idx + '" data-field="port" min="1" max="65535" value="' +
+        esc(t.port == null ? "" : t.port) + '"' + dis + "></td>" +
+      '<td class="install-col-user"><input type="text" data-idx="' + idx + '" data-field="user" value="' +
+        esc(t.user == null ? "" : t.user) + '" placeholder="root" autocomplete="off" spellcheck="false"' + dis + "></td>" +
+      '<td class="install-col-pass"><input type="password" data-idx="' + idx + '" data-field="password" value="' +
+        esc(t.password == null ? "" : t.password) + '" autocomplete="new-password"' + dis + "></td>" +
+      '<td class="install-col-sudo"><input type="password" data-idx="' + idx + '" data-field="sudo_password" value="' +
+        esc(t.sudo_password == null ? "" : t.sudo_password) + '" placeholder="未配置 NOPASSWD 时填写" autocomplete="new-password"' + dis + "></td>" +
+      '<td class="install-col-result" data-result-for="' + esc(key) + '">' + installResultCell(key) + "</td>" +
+      '<td class="install-col-op"><button type="button" class="ot-btn small danger" data-target-remove="' + idx + '"' + dis + ">移除</button></td>" +
+      "</tr>";
+  }
+  function renderInstallTargets() {
+    const table = $("installTargetTable");
+    if (!table) return;
+    const wrap = table.closest(".ot-table-wrap");
+    const sc = wrap ? wrap.scrollTop : 0;
+    const body = table.querySelector("tbody");
+    const targets = state.installTargets || [];
+    const running = installJobRunning() || !!state.installStarting;
+    body.innerHTML = targets.length
+      ? targets.map((t, i) => installTargetRowHtml(t, i, running)).join("")
+      : '<tr><td colspan="7" class="ot-empty install-pkg-empty">还没有目标节点：在上方按每行一个填写后点击「解析并添加节点」。</td></tr>';
+    if (wrap) wrap.scrollTop = sc;
+    updateInstallButtons();
+  }
+  function updateInstallTargetRowResult(idx, empty) {
+    const t = state.installTargets[idx];
+    const table = $("installTargetTable");
+    if (!t || !table) return;
+    const tr = table.querySelector('tr[data-target-row="' + idx + '"]');
+    if (!tr) return;
+    const key = installTargetKey(t.host, t.port);
+    const cell = tr.querySelector(".install-col-result");
+    if (cell) {
+      cell.innerHTML = empty ? '<span class="install-result-none">—</span>' : installResultCell(key);
+      cell.dataset.resultFor = key;
+    }
+    if (empty) {
+      tr.classList.remove("is-bad");
+      return;
+    }
+    const r = state.installResults && state.installResults[key];
+    tr.classList.toggle("is-bad", !!(r && r.status !== "ok" && r.status !== "skip"));
+  }
+
+  function parseInstallTargetLines(text, defs) {
+    const rows = [];
+    const errors = [];
+    const lines = String(text || "").split(/\r?\n/);
+    lines.forEach((raw, i) => {
+      const line = raw.trim();
+      if (!line || line.charAt(0) === "#") return;
+      const lineNo = i + 1;
+      let user = defs.user;
+      let rest = line;
+      const at = rest.indexOf("@");
+      if (at >= 0) {
+        user = rest.slice(0, at).trim();
+        rest = rest.slice(at + 1).trim();
+      }
+      let host = rest;
+      let port = defs.port;
+      if (rest.charAt(0) === "[") {
+        const close = rest.indexOf("]");
+        if (close < 0) { errors.push("第 " + lineNo + " 行 IPv6 地址缺少 ]"); return; }
+        host = rest.slice(1, close).trim();
+        const tail = rest.slice(close + 1).trim();
+        if (tail) {
+          if (tail.charAt(0) !== ":") { errors.push("第 " + lineNo + " 行格式错误：" + line); return; }
+          port = tail.slice(1).trim();
+        }
+      } else {
+        const c1 = rest.indexOf(":");
+        const c2 = rest.lastIndexOf(":");
+        if (c1 >= 0 && c1 === c2) {
+          host = rest.slice(0, c1).trim();
+          port = rest.slice(c1 + 1).trim();
+        } else {
+          host = rest.trim();
+        }
+      }
+      host = host.replace(/^\[|\]$/g, "");
+      if (!host) { errors.push("第 " + lineNo + " 行缺少 IP / 主机名：" + line); return; }
+      if (!installHostValid(host)) { errors.push("第 " + lineNo + " 行主机格式无效：" + line); return; }
+      if (!user || !INSTALL_USER_RE.test(user)) { errors.push("第 " + lineNo + " 行用户名格式无效：" + line); return; }
+      const portNum = Number(port);
+      if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+        errors.push("第 " + lineNo + " 行 SSH 端口无效（需 1-65535）：" + line);
+        return;
+      }
+      rows.push({ host, port: portNum, user });
+    });
+    return { rows, errors };
+  }
+  function readInstallDefaults() {
+    const portNum = Number($("installTargetPort").value || 22);
+    return {
+      port: Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535 ? portNum : NaN,
+      user: ($("installTargetUser").value || "").trim() || "root",
+      password: $("installTargetPassword").value || "",
+      sudo: $("installTargetSudo").value || "",
+    };
+  }
+  function addInstallTargets() {
+    if (installJobRunning() || state.installStarting) {
+      setMsg("installTargetMsg", "检测 / 安装任务执行中，暂时不能修改目标节点。", "warn");
+      return;
+    }
+    const text = $("installTargetText").value || "";
+    if (!text.trim()) {
+      setMsg("installTargetMsg", "请输入目标节点，每行一个（如 10.0.0.11、10.0.0.12:2222、root@10.0.0.13）。", "err");
+      return;
+    }
+    const defs = readInstallDefaults();
+    if (!isFinite(defs.port)) {
+      setMsg("installTargetMsg", "默认 SSH 端口无效，请填写 1-65535 之间的数字。", "err");
+      return;
+    }
+    if (!INSTALL_USER_RE.test(defs.user)) {
+      setMsg("installTargetMsg", "默认用户名格式无效：请填写 1-64 位字母 / 数字 / . _ -（如 root）。", "err");
+      return;
+    }
+    const maxT = Number(installLimits().max_targets || INSTALL_MAX_TARGETS_DEFAULT);
+    const existing = new Set(state.installTargets.map((t) => installTargetKey(t.host, t.port).toLowerCase()));
+    const parsed = parseInstallTargetLines(text, defs);
+    let added = 0, dup = 0, over = 0;
+    const dups = [];
+    parsed.rows.forEach((row) => {
+      const k = installTargetKey(row.host, row.port).toLowerCase();
+      if (existing.has(k)) {
+        dup++;
+        if (dups.length < 5) dups.push(row.host + ":" + row.port);
+        return;
+      }
+      if (state.installTargets.length >= maxT) { over++; return; }
+      existing.add(k);
+      state.installTargets.push({
+        host: row.host, port: row.port, user: row.user,
+        password: defs.password, sudo_password: defs.sudo,
+      });
+      added++;
+    });
+    const missingPw = state.installTargets.filter((t) => !t.password).length;
+    const parts = [];
+    if (added) parts.push("已添加 " + added + " 个节点");
+    if (dup) parts.push("跳过 " + dup + " 个重复主机端口" + (dups.length
+      ? "（" + dups.join("、") + (dup > dups.length ? " 等" : "") + "）" : ""));
+    if (over) parts.push("超过上限 " + maxT + " 个，已忽略 " + over + " 个");
+    if (parsed.errors.length) {
+      parts.push(parsed.errors.slice(0, 5).join("；") +
+        (parsed.errors.length > 5 ? "；…共 " + parsed.errors.length + " 行格式错误" : ""));
+    }
+    if (missingPw) parts.push("当前有 " + missingPw + " 个节点缺少登录密码，请填写默认密码后应用或逐行填写");
+    const hasWarn = !!(parsed.errors.length || dup || over || missingPw);
+    if (added) {
+      if (!parsed.errors.length) $("installTargetText").value = "";
+      renderInstallTargets();
+      setMsg("installTargetMsg", parts.join("；") + "。", hasWarn ? "warn" : "ok");
+    } else {
+      renderInstallTargets();
+      setMsg("installTargetMsg", (parts.length ? parts.join("；") : "没有解析到有效节点") + "。", "err");
+    }
+  }
+  function applyInstallDefaults() {
+    if (installJobRunning() || state.installStarting) {
+      setMsg("installTargetMsg", "检测 / 安装任务执行中，暂时不能修改目标节点。", "warn");
+      return;
+    }
+    if (!state.installTargets.length) {
+      setMsg("installTargetMsg", "还没有目标节点可应用默认凭据。", "err");
+      return;
+    }
+    const defs = readInstallDefaults();
+    if (!isFinite(defs.port)) {
+      setMsg("installTargetMsg", "默认 SSH 端口无效，请填写 1-65535 之间的数字。", "err");
+      return;
+    }
+    if (!INSTALL_USER_RE.test(defs.user)) {
+      setMsg("installTargetMsg", "默认用户名格式无效：请填写 1-64 位字母 / 数字 / . _ -（如 root）。", "err");
+      return;
+    }
+    if (!defs.password) {
+      setMsg("installTargetMsg", "默认登录密码为空：请先填写默认登录密码，再应用到全部节点。", "err");
+      return;
+    }
+    state.installTargets.forEach((t) => {
+      t.user = defs.user;
+      t.password = defs.password;
+      t.sudo_password = defs.sudo;
+    });
+    state.installResults = {};
+    renderInstallTargets();
+    setMsg("installTargetMsg", "已将默认用户名 / 密码 / sudo 密码应用到全部 " + state.installTargets.length +
+      " 个节点（未修改端口；默认 sudo 密码为空时各行 sudo 密码同步为空；旧检测 / 安装结果已清空，请重新检测）。", "ok");
+  }
+  function clearInstallSecrets() {
+    (state.installTargets || []).forEach((t) => {
+      t.password = "";
+      t.sudo_password = "";
+    });
+    const p = $("installTargetPassword");
+    const s = $("installTargetSudo");
+    if (p) p.value = "";
+    if (s) s.value = "";
+  }
+  function clearInstallPasswords() {
+    if (installJobRunning() || state.installStarting) {
+      setMsg("installTargetMsg", "检测 / 安装任务执行中，暂时不能修改目标节点。", "warn");
+      return;
+    }
+    const n = state.installTargets.length;
+    clearInstallSecrets();
+    state.installResults = {};
+    renderInstallTargets();
+    setMsg("installTargetMsg", n
+      ? "已清空所有节点与默认凭据中的密码（仅当前页面内存；旧检测 / 安装结果已清空，请重新检测）。"
+      : "已清空默认凭据中的密码（当前没有目标节点）。", "ok");
+  }
+  function clearInstallTargets() {
+    if (installJobRunning() || state.installStarting) {
+      setMsg("installTargetMsg", "检测 / 安装任务执行中，暂时不能修改目标节点。", "warn");
+      return;
+    }
+    if (!state.installTargets.length) {
+      setMsg("installTargetMsg", "当前没有目标节点。", "");
+      return;
+    }
+    const n = state.installTargets.length;
+    state.installTargets = [];
+    state.installResults = {};
+    renderInstallTargets();
+    setMsg("installTargetMsg", "已清空 " + n + " 个目标节点及其结果。", "ok");
+  }
+
+  function validateInstallPkg(file, version) {
+    const lim = installLimits();
+    const maxBytes = Number(lim.max_bytes || 200 * 1024 * 1024);
+    const totalMax = Number(lim.total_max_bytes || 2 * 1024 * 1024 * 1024);
+    if (!file) return "请选择要上传的安装包文件（.rpm / .deb / 官方 deepflow-agent-rpm.zip / deepflow-agent-deb.zip）。";
+    const low = String(file.name || "").toLowerCase();
+    if (!/\.(rpm|deb|zip)$/.test(low)) {
+      if (/\.(tar\.gz|tgz|tar)$/.test(low)) {
+        return "暂不支持二进制 tar.gz / tar 安装包；请上传官方 rpm / deb 文件，或包含它们的 deepflow-agent-rpm.zip / deepflow-agent-deb.zip。";
+      }
+      return "仅支持 .rpm / .deb 安装包，或官方 deepflow-agent-rpm.zip / deepflow-agent-deb.zip；不支持该文件类型。";
+    }
+    if (file.size <= 0) return "安装包文件为空，请重新选择。";
+    if (file.size > maxBytes) {
+      return "安装包 " + fmtBytes(file.size) + " 超过单包上限 " + fmtBytes(maxBytes) + "，请压缩后重试。";
+    }
+    if (!INSTALL_VERSION_RE.test(version)) {
+      return "版本标签无效：请填写 1-32 位字母 / 数字 / . _ + -，例如 v7.0。";
+    }
+    const used = Number((state.installPkgs && state.installPkgs.summary && state.installPkgs.summary.total_bytes) || 0);
+    if (used + file.size > totalMax) {
+      return "安装包存储空间不足：总上限 " + fmtBytes(totalMax) + "，当前已用约 " + fmtBytes(used) + "；请先删除旧安装包。";
+    }
+    return "";
+  }
+  function setInstallUploadProgress(pct, loaded, total, text) {
+    const wrap = $("installPkgProgress");
+    const bar = $("installPkgProgressBar");
+    const txt = $("installPkgProgressText");
+    if (!wrap || !bar || !txt) return;
+    wrap.hidden = false;
+    const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    bar.style.width = p + "%";
+    txt.textContent = text || ("上传中 " + p + "% · " + fmtBytes(loaded) + " / " + fmtBytes(total));
+  }
+  function hideInstallUploadProgress() {
+    const wrap = $("installPkgProgress");
+    if (!wrap) return;
+    wrap.hidden = true;
+    const bar = $("installPkgProgressBar");
+    const txt = $("installPkgProgressText");
+    if (bar) bar.style.width = "0%";
+    if (txt) txt.textContent = "";
+  }
+  function uploadInstallPkgXhr(file, version, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      let lastLoaded = 0;
+      const url = "/api/ops-tools/agent-packages/upload?version=" + enc(version) +
+        "&filename=" + enc(file.name);
+      xhr.open("POST", url, true);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.upload.onprogress = (ev) => {
+        lastLoaded = ev.loaded || 0;
+        if (onProgress) onProgress(ev.lengthComputable ? (ev.loaded / ev.total * 100) : 0, lastLoaded, file.size, false);
+      };
+      xhr.upload.onload = () => {
+        lastLoaded = file.size;
+        if (onProgress) onProgress(100, file.size, file.size, true);
+      };
+      xhr.onload = () => {
+        let j = null;
+        try { j = JSON.parse(xhr.responseText || "{}"); } catch (e) {}
+        if (xhr.status === 401) {
+          location.href = "/?login=1";
+          reject(new Error("登录已失效，请重新登录后重试。"));
+          return;
+        }
+        if (xhr.status >= 200 && xhr.status < 300 && j && j.ok !== false) {
+          resolve(j);
+          return;
+        }
+        let msg = (j && (j.error || j.message)) || "";
+        if (!msg) {
+          if (xhr.status === 413) {
+            msg = "安装包超过服务器允许的上传大小（HTTP 413），已发送 " +
+              fmtBytes(lastLoaded) + " / " + fmtBytes(file.size);
+          } else if (xhr.status === 0) {
+            msg = "上传中断：网络连接失败或服务器提前关闭连接，已发送 " +
+              fmtBytes(lastLoaded) + " / " + fmtBytes(file.size);
+          } else {
+            msg = "上传失败（HTTP " + xhr.status + "），已发送 " + fmtBytes(lastLoaded) +
+              " / " + fmtBytes(file.size) + "；请检查服务端日志后重试。";
+          }
+        }
+        reject(new Error(msg));
+      };
+      xhr.onerror = () => {
+        reject(new Error("上传中断：网络连接失败或服务器提前关闭连接（已发送 " +
+          fmtBytes(lastLoaded) + " / " + fmtBytes(file.size) + "）；大文件请检查网络、反向代理超时或上传大小限制后重试。"));
+      };
+      xhr.onabort = () => reject(new Error("上传已取消（已发送 " + fmtBytes(lastLoaded) + " / " + fmtBytes(file.size) + "）。"));
+      xhr.ontimeout = () => reject(new Error("上传超时（已发送 " + fmtBytes(lastLoaded) + " / " + fmtBytes(file.size) + "），请检查网络后重试。"));
+      xhr.send(file);
+    });
+  }
+  async function uploadInstallPackage() {
+    if (state.installUploading || state.installPkgBusy) return;
+    const fileInput = $("installPkgFile");
+    const versionInput = $("installPkgVersion");
+    const file = fileInput.files && fileInput.files[0];
+    const version = (versionInput.value || "").trim();
+    setMsg("installPkgMsg", "");
+    const err = validateInstallPkg(file, version);
+    if (err) {
+      setMsg("installPkgMsg", err, "err");
+      if (!file) fileInput.focus();
+      else versionInput.focus();
+      return;
+    }
+    state.installUploading = true;
+    updateInstallButtons();
+    setInstallUploadProgress(0, 0, file.size);
+    try {
+      const r = await uploadInstallPkgXhr(file, version, (pct, loaded, total, processing) => {
+        if (processing) setInstallUploadProgress(100, file.size, file.size, "上传完成，正在解析安装包… 100%");
+        else setInstallUploadProgress(pct, loaded, total);
+      });
+      if (!r || r.ok === false) {
+        throw new Error((r && (r.error || r.message)) || "上传失败：服务端返回了无法识别的结果。");
+      }
+      state.installPkgs = r;
+      applyInstallLimits();
+      fileInput.value = "";
+      renderInstallPackages();
+      renderInstallVersions();
+      updateInstallHints();
+      updateInstallButtons();
+      const pkg = r.package || {};
+      setMsg("installPkgMsg", "安装包已上传：版本 " + (pkg.version || version) +
+        " · " + (pkg.arch || "?") + " / " + (pkg.format || "?") +
+        (pkg.rev != null ? " · rev " + pkg.rev : "") + " · " + fmtBytes(pkg.size || file.size) + "。", "ok");
+    } catch (e) {
+      setMsg("installPkgMsg", "上传失败：" + (e && e.message ? e.message : "未知错误"), "err");
+    } finally {
+      state.installUploading = false;
+      hideInstallUploadProgress();
+      updateInstallButtons();
+    }
+  }
+  async function deleteInstallPackage(id, btn) {
+    if (state.installPkgBusy || state.installUploading) return;
+    const pkgs = (state.installPkgs && state.installPkgs.packages) || [];
+    const pkg = pkgs.find((p) => String(p.id) === String(id));
+    if (!pkg) {
+      setMsg("installPkgMsg", "安装包不存在或列表已刷新，请重试。", "err");
+      return;
+    }
+    const ok = await confirmAction("删除安装包",
+      "将删除安装包：\n" +
+      "版本：" + (pkg.version || "—") + "\n" +
+      "架构 / 格式：" + (pkg.arch || "—") + " / " + (pkg.format || "—") + "\n" +
+      "包内版本：" + (pkg.pkg_version || "—") + (pkg.rev != null ? "（rev " + pkg.rev + "）" : "") + "\n" +
+      "大小：" + fmtBytes(pkg.size) + "\n\n" +
+      "删除后无法恢复；正在被检测 / 安装任务使用的安装包不能删除。",
+      "删除");
+    if (!ok) return;
+    state.installPkgBusy = true;
+    if (btn) btn.disabled = true;
+    updateInstallButtons();
+    setMsg("installPkgMsg", "");
+    try {
+      const r = await postJSON("/api/ops-tools/agent-packages/delete", { id: pkg.id });
+      state.installPkgs = r;
+      applyInstallLimits();
+      renderInstallPackages();
+      renderInstallVersions();
+      updateInstallHints();
+      updateInstallButtons();
+      setMsg("installPkgMsg", "已删除安装包：版本 " + (pkg.version || "—") + " · " +
+        (pkg.arch || "—") + " / " + (pkg.format || "—") + "。", "ok");
+    } catch (e) {
+      setMsg("installPkgMsg", (e && e.message) || "删除安装包失败。", "err");
+      if (btn && btn.isConnected) btn.disabled = false;
+    } finally {
+      state.installPkgBusy = false;
+      updateInstallButtons();
+    }
+  }
+
+  function applyInstallJob(job) {
+    if (!isInstallJob(job)) return;
+    if (job.env != null && String(job.env) !== String(state.envId || "")) return;
+    state.installJob = job;
+    const map = {};
+    (job.results || []).forEach((r) => {
+      if (!r || r.object == null || r.object === "") return;
+      map[String(r.object)] = r;
+    });
+    state.installResults = map;
+    renderInstallTargets();
+    updateInstallButtons();
+  }
+  async function refreshInstallJob() {
+    if (!state.envId) return;
+    const envId = state.envId;
+    const seq = ++state.installJobSeq;
+    try {
+      const d = await api("/api/ops-tools/jobs?env=" + enc(envId) + "&limit=40");
+      if (seq !== state.installJobSeq || envId !== state.envId) return;
+      const jobs = d.jobs || [];
+      const installJobs = jobs.filter((x) => isInstallJob(x));
+      installJobs.sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
+      const job = installJobs[0] || null;
+      if (!job) return;
+      const otherRunning = jobs.some((x) => x.status === "running" && x.id !== job.id);
+      if (job.status === "running") {
+        const tracking = state.jobCurrent && state.jobCurrent.id === job.id && state.jobCurrent.status === "running";
+        if (tracking || otherRunning) {
+          applyInstallJob(job);
+          return;
+        }
+        await trackJob(job);
+        return;
+      }
+      // 已完成任务：有其他运行中任务时让运行中任务留在顶部任务卡；否则恢复最近一次安装任务结果。
+      if (otherRunning) {
+        applyInstallJob(job);
+        return;
+      }
+      if (state.jobCurrent && state.jobCurrent.id !== job.id && state.jobCurrent.status !== "running") {
+        // 保留当前已显示的其他类型任务卡，只回填结果；刷新后 jobCurrent 为空时会恢复安装任务卡。
+        applyInstallJob(job);
+        return;
+      }
+      state.jobCurrent = job;
+      renderJob(job);
+      applyInstallJob(job);
+    } catch (e) {
+      // 任务历史读取失败不影响安装包 / 目标节点操作
+    }
+  }
+
+  function installControllersFromInput() {
+    return ($("installControllers").value || "").split(/[\s,;，；]+/).filter(Boolean);
+  }
+  function collectInstallTargets() {
+    const maxT = Number(installLimits().max_targets || INSTALL_MAX_TARGETS_DEFAULT);
+    const targets = state.installTargets || [];
+    if (!targets.length) return { error: "请至少添加一个目标节点（在「目标节点」区填写并解析）。" };
+    if (targets.length > maxT) return { error: "目标节点最多 " + maxT + " 个，请分批执行。" };
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i] || {};
+      const host = String(t.host == null ? "" : t.host).trim().replace(/^\[|\]$/g, "");
+      const port = Number(t.port);
+      const user = String(t.user == null ? "" : t.user).trim() || "root";
+      const password = t.password == null ? "" : String(t.password);
+      const sudoPw = t.sudo_password == null ? "" : String(t.sudo_password);
+      const label = "第 " + (i + 1) + " 行目标节点";
+      if (!host) return { error: label + "缺少 IP / 主机名。" };
+      if (!installHostValid(host)) return { error: label + "主机格式无效：" + host + "。" };
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        return { error: label + " " + host + " 的 SSH 端口无效（需 1-65535）。" };
+      }
+      if (!INSTALL_USER_RE.test(user)) return { error: label + " " + host + " 的用户名格式无效。" };
+      if (!password) return { error: label + " " + host + ":" + port + " 缺少登录密码；请填写密码后重试。" };
+      if (password.length > 1024 || /\r|\n/.test(password)) {
+        return { error: label + " " + host + ":" + port + " 的登录密码无效（过长或包含换行）。" };
+      }
+      if (sudoPw.length > 1024 || /\r|\n/.test(sudoPw)) {
+        return { error: label + " " + host + ":" + port + " 的 sudo 密码无效（过长或包含换行）。" };
+      }
+      const key = (host + ":" + port).toLowerCase();
+      if (seen.has(key)) {
+        return { error: "目标节点重复：" + host + ":" + port + "（同一主机端口只需填写一次）。" };
+      }
+      seen.add(key);
+      out.push({ host, port, user, password, sudo_password: sudoPw });
+    }
+    return { targets: out };
+  }
+  function installValidation() {
+    if (!state.envId) return "请先配置 DeepFlow 环境，再检测 / 安装采集器。";
+    const caps = state.installPkgs && state.installPkgs.capabilities;
+    if (!caps) return "尚未读取到平台 SSH 能力信息，请刷新页面或检查安装包接口后重试。";
+    if (!caps.ready) {
+      return "当前无法远程安装：" + (caps.reason || "运行环境不支持 SSH 密码登录") +
+        "；仍可使用「生成手动安装脚本」。";
+    }
+    const version = ($("installVersion").value || state.installVersion || "").trim();
+    if (!version) return "请先上传安装包并选择安装包版本。";
+    if (!INSTALL_VERSION_RE.test(version)) return "所选安装包版本标识无效。";
+    const controllers = installControllersFromInput();
+    if (!controllers.length) return "请填写至少一个控制器地址（IP / 域名）。";
+    const port = installControllerPort();
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return "控制器端口无效，请填写 1-65535 之间的数字。";
+    }
+    const collected = collectInstallTargets();
+    if (collected.error) return collected.error;
+    return "";
+  }
+  async function installSubmit(mode) {
+    if (installJobRunning() || state.installStarting) {
+      setMsg("installMsg", "已有采集器检测 / 安装任务在执行中，请等待完成后再发起。", "warn");
+      return;
+    }
+    setMsg("installMsg", "");
+    setMsg("installTargetMsg", "");
+    const err = installValidation();
+    if (err) {
+      setMsg("installMsg", err, "err");
+      if (/^(第 \d+ 行目标节点|请至少添加一个目标节点|目标节点重复|目标节点最多)/.test(err)) {
+        setMsg("installTargetMsg", err, "err");
+      }
+      return;
+    }
+    const version = ($("installVersion").value || state.installVersion || "").trim();
+    const controllers = installControllersFromInput();
+    const port = installControllerPort();
+    const group = $("installGroup").value || "";
+    const groupOpt = $("installGroup").selectedOptions && $("installGroup").selectedOptions[0];
+    const groupText = group ? ((groupOpt && groupOpt.textContent) || group) : "不指定（不自动入组）";
+    const force = !!$("installForce").checked;
+    const overwrite = !!$("installOverwrite").checked;
+    const targets = collectInstallTargets().targets || [];
+    if (mode === "run") {
+      const targetLines = targets.slice(0, 10).map((t) => "  · " + t.user + "@" + t.host + ":" + t.port)
+        .concat(targets.length > 10 ? ["  · …共 " + targets.length + " 个"] : []);
+      const lines = [
+        "环境：" + (state.envName || state.envId),
+        "目标节点：" + targets.length + " 个",
+      ].concat(targetLines).concat([
+        "安装版本：" + version + "（按目标节点架构自动选择已上传的 rpm / deb 安装包；缺对应架构安装包的目标会逐条失败并提示）",
+        "安装模式：" + (force ? "强制重装（已安装同版本也重新安装）" : "普通安装（已安装同版本且服务运行中则跳过）"),
+        "配置文件：" + (overwrite ? "覆盖已有 /etc/deepflow-agent.yaml（原配置会先备份）" : "保留已有 /etc/deepflow-agent.yaml（不覆盖）"),
+        "控制器：" + controllers.join(", ") + " · 端口 " + port,
+        "采集器组：" + groupText,
+        "提示：目标主机必须能访问所填控制器地址与端口；平台运行环境需能 SSH 到目标主机。",
+        "密码只随本次请求发送；平台不持久化保存密码（SSH 认证时临时写入一次性 0600 askpass 文件，用后立即删除），不写入平台数据文件、任务记录或日志。",
+        "将向 " + targets.length + " 个目标执行真实安装，请确认。",
+      ]);
+      const ok = await confirmAction("确认批量安装采集器", lines.join("\n"), "开始安装");
+      if (!ok) return;
+    }
+    state.installStarting = true;
+    updateInstallButtons();
+    setMsg("installMsg", mode === "check" ? "正在启动检测任务…" : "正在启动安装任务…", "");
+    const payload = {
+      env: state.envId,
+      group,
+      controllers,
+      controller_port: port,
+      version,
+      targets,
+      force,
+      overwrite_config: overwrite,
+    };
+    try {
+      const r = await postJSON(mode === "check"
+        ? "/api/ops-tools/agents/install/check"
+        : "/api/ops-tools/agents/install/run", payload);
+      const job = r.job;
+      if (!job) throw new Error("服务端未返回任务信息");
+      state.installResults = {};
+      state.installJob = job;
+      state.installJobSeq++;
+      renderInstallTargets();
+      updateInstallButtons();
+      const warnings = (r.warnings || (job.meta && job.meta.warnings) || []).slice();
+      const startMsg = mode === "check"
+        ? "检测任务已启动：共 " + (job.total != null ? job.total : targets.length) + " 个目标（dry-run，不安装）。"
+        : "安装任务已启动：版本 " + version + "，共 " + (job.total != null ? job.total : targets.length) + " 个目标。";
+      setMsg("installMsg", startMsg + (warnings.length ? " 提示：" + warnings.join("；") : ""),
+        warnings.length ? "warn" : "ok");
+      state.jobDone = async (j) => {
+        state.installJob = j;
+        applyInstallJob(j);
+        const isDry = j.dry_run != null ? !!j.dry_run : mode === "check";
+        let text;
+        if (j.status === "error") {
+          text = "任务失败：成功 " + (j.success || 0) + "，跳过 " + (j.skipped || 0) + "，失败 " +
+            (j.failed || 0) + (j.error ? "；错误：" + j.error : "");
+        } else {
+          text = (isDry ? "检测完成" : "安装完成") + "：成功 " + (j.success || 0) + "，跳过 " +
+            (j.skipped || 0) + "，失败 " + (j.failed || 0);
+        }
+        if ((j.failed || 0) > 0 || j.status === "error") {
+          text += "；失败原因见目标节点「结果」列或上方任务卡。";
+        }
+        if (!isDry && (j.skipped || 0) > 0) {
+          text += "；跳过表示已安装同版本且服务运行中（可勾选「强制重装」重试）。";
+        }
+        setMsg("installMsg", text + (warnings.length ? " 提示：" + warnings.join("；") : ""),
+          (j.failed || j.status === "error") ? "warn" : "ok");
+        updateInstallButtons();
+      };
+      await trackJob(job);
+    } catch (e) {
+      setMsg("installMsg", (mode === "check" ? "检测任务启动失败：" : "安装任务启动失败：") +
+        (e && e.message ? e.message : "未知错误"), "err");
+    } finally {
+      state.installStarting = false;
+      updateInstallButtons();
+    }
+  }
+
   function renderInstallControls() {
     const d = state.agents;
     if (!d) return;
@@ -1775,21 +2873,32 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
     if (d.errors && d.errors.controllers) {
       setMsg("installMsg", "控制器列表读取失败：" + d.errors.controllers, "warn");
     }
+    updateInstallHints();
+    updateInstallButtons();
   }
   async function generateInstall() {
     const btn = $("installGenBtn");
+    if (!state.envId) {
+      setMsg("installScriptMsg", "请先配置 DeepFlow 环境。", "err");
+      return;
+    }
+    const port = installControllerPort();
     const body = {
       env: state.envId,
       group: $("installGroup").value || "",
-      controllers: ($("installControllers").value || "").split(/[\s,;，；]+/).filter(Boolean),
-      controller_port: Number($("installPort").value || 20035),
+      controllers: installControllersFromInput(),
+      controller_port: port,
     };
     if (!body.controllers.length) {
-      setMsg("installMsg", "请填写至少一个控制器 IP / 域名。", "err");
+      setMsg("installScriptMsg", "请填写至少一个控制器地址（IP / 域名）。", "err");
+      return;
+    }
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      setMsg("installScriptMsg", "控制器端口无效，请填写 1-65535 之间的数字。", "err");
       return;
     }
     btn.disabled = true;
-    setMsg("installMsg", "");
+    setMsg("installScriptMsg", "");
     try {
       const r = await postJSON("/api/ops-tools/agents/install", body);
       $("installYaml").textContent = r.yaml || "";
@@ -1797,12 +2906,12 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
       $("installNotes").textContent = (r.notes || []).map((x) => "· " + x).join("\n");
       $("installResult").hidden = false;
       state.installScript = r.script || "";
-      setMsg("installMsg", "安装脚本已生成。", "ok");
+      setMsg("installScriptMsg", "安装脚本已生成：仅用于非容器主机（systemd + rpm / dpkg），安装包需自行上传到目标主机。", "ok");
     } catch (e) {
-      setMsg("installMsg", e.message, "err");
+      setMsg("installScriptMsg", e.message, "err");
       $("installResult").hidden = true;
     } finally {
-      btn.disabled = false;
+      updateInstallButtons();
     }
   }
 
@@ -2035,10 +3144,22 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
         const sel = $(id);
         if (sel) delete sel.dataset.agentImageInit;
       });
-      if (isAgentJob(state.jobCurrent) && String(state.jobCurrent.env || "") !== String(state.envId)) {
+      if ((isAgentJob(state.jobCurrent) || isInstallJob(state.jobCurrent)) &&
+          String(state.jobCurrent.env || "") !== String(state.envId)) {
         state.jobCurrent = null;
         renderJob(null);
       }
+      // 安装任务结果按环境隔离；目标节点与密码保留，控制器 / 采集器组 / 版本由 loadInstall 刷新。
+      state.installJob = null;
+      state.installJobSeq++;
+      state.installResults = {};
+      state.installStarting = false;
+      state.installScript = "";
+      const instResult = $("installResult");
+      if (instResult) instResult.hidden = true;
+      renderInstallTargets();
+      setMsg("installMsg", "");
+      setMsg("installTargetMsg", "");
       $("installControllers").dataset.env = "";
       loadTab(state.tab);
       resumeRunningJob();
@@ -2120,6 +3241,59 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
       renderAgentPreview();
     });
     $("agentUpgradeBtn").addEventListener("click", agentUpgrade);
+    // ---- 采集器安装（仅非容器主机） ----
+    $("installVersion").addEventListener("change", () => {
+      state.installVersion = $("installVersion").value || "";
+      updateInstallHints();
+      updateInstallButtons();
+    });
+    $("installPort").addEventListener("input", () => { state.installPortTouched = true; });
+    $("installPkgUpload").addEventListener("click", uploadInstallPackage);
+    $("installPkgFile").addEventListener("change", () => {
+      const f = $("installPkgFile").files && $("installPkgFile").files[0];
+      setMsg("installPkgMsg", f
+        ? "已选择文件：" + f.name + "（" + fmtBytes(f.size) + "）；请填写版本标签后上传。"
+        : "", "");
+    });
+    $("installPkgTable").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-pkg-delete]");
+      if (!btn || btn.disabled) return;
+      deleteInstallPackage(btn.dataset.pkgDelete, btn);
+    });
+    $("installTargetAdd").addEventListener("click", addInstallTargets);
+    $("installApplyDefaults").addEventListener("click", applyInstallDefaults);
+    $("installClearPasswords").addEventListener("click", clearInstallPasswords);
+    $("installClearTargets").addEventListener("click", clearInstallTargets);
+    $("installTargetTable").addEventListener("input", (e) => {
+      const inp = e.target.closest("input[data-idx][data-field]");
+      if (!inp) return;
+      const idx = Number(inp.dataset.idx);
+      const t = state.installTargets[idx];
+      if (!t) return;
+      const field = inp.dataset.field;
+      // 任意字段（含用户名 / 密码 / sudo 密码）变更后，该行旧的检测 / 安装结果不再可信，直接清除。
+      const oldKey = installTargetKey(t.host, t.port);
+      if (state.installResults && Object.prototype.hasOwnProperty.call(state.installResults, oldKey)) {
+        delete state.installResults[oldKey];
+      }
+      if (field === "port") {
+        t.port = inp.value === "" ? "" : Number(inp.value);
+      } else {
+        t[field] = inp.value;
+      }
+      updateInstallTargetRowResult(idx, true);
+    });
+    $("installTargetTable").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-target-remove]");
+      if (!btn || btn.disabled) return;
+      const idx = Number(btn.dataset.targetRemove);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= state.installTargets.length) return;
+      state.installTargets.splice(idx, 1);
+      renderInstallTargets();
+      setMsg("installTargetMsg", "已移除节点；当前共 " + state.installTargets.length + " 个。", "");
+    });
+    $("installCheckBtn").addEventListener("click", () => installSubmit("check"));
+    $("installRunBtn").addEventListener("click", () => installSubmit("run"));
     $("installGenBtn").addEventListener("click", generateInstall);
     $("installDownload").addEventListener("click", () => {
       downloadText("install-deepflow-agent.sh", state.installScript || "", "text/x-shellscript;charset=utf-8");
@@ -2132,6 +3306,7 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
     $("keyClearBtn").addEventListener("click", clearKeyAll);
     window.addEventListener("pagehide", () => {
       try { clearKeyAll(); } catch (e) {}
+      try { clearInstallSecrets(); } catch (e) {}
     });
     document.addEventListener("click", (e) => {
       const b = e.target.closest("[data-copy]");

@@ -175,7 +175,17 @@ class AgentPackageParseTests(unittest.TestCase):
             zf.writestr("deepflow-agent.tar.gz", b"fake")
         with self.assertRaises(ValueError) as ctx:
             server._opt_pkg_extract_zip(z, self.tmp)
-        self.assertIn("没有 rpm / deb", str(ctx.exception))
+        self.assertIn("没有可用的 systemd 版", str(ctx.exception))
+
+    def test_zip_with_only_upstart_deb_is_rejected(self):
+        z = os.path.join(self.tmp, "upstart-only.zip")
+        up = os.path.join(self.tmp, "up.deb")
+        build_deb(up)
+        with zipfile.ZipFile(z, "w") as zf:
+            zf.write(up, "x86_64/deepflow-agent-1.0-12231.upstart.deb")
+        with self.assertRaises(ValueError) as ctx:
+            server._opt_pkg_extract_zip(z, self.tmp)
+        self.assertIn("systemd", str(ctx.exception))
 
 
 class AgentInstallValidationTests(unittest.TestCase):

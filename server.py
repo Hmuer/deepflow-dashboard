@@ -19397,9 +19397,11 @@ def _opt_pkg_extract_zip(zip_path, workdir):
                 continue
             base = os.path.basename(zi.filename.replace("\\", "/")).lower()
             if base.endswith((".rpm", ".deb")):
+                if "upstart" in base:
+                    continue
                 infos.append(zi)
         if not infos:
-            raise ValueError("zip 中没有 rpm / deb 安装包；仅支持官方 deepflow-agent-rpm.zip / deepflow-agent-deb.zip（二进制 tar.gz 暂不支持）")
+            raise ValueError("zip 中没有可用的 systemd 版 rpm / deb 安装包；仅支持官方 deepflow-agent-rpm.zip / deepflow-agent-deb.zip（二进制 tar.gz 暂不支持）")
 
         def score(zi):
             base = os.path.basename(zi.filename.replace("\\", "/")).lower()
@@ -19584,6 +19586,8 @@ def _opt_pkg_upload(handler, parsed):
             raise ValueError("暂不支持二进制 tar.gz 安装包；请上传官方 rpm / deb 文件，或包含它们的 deepflow-agent-rpm.zip / deepflow-agent-deb.zip")
         if not low.endswith((".rpm", ".deb", ".zip")):
             raise ValueError("仅支持 .rpm / .deb / .zip 安装包")
+        if low.endswith(".deb") and "upstart" in low:
+            raise ValueError("该 .deb 是 upstart 版本；当前仅支持 systemd 主机，请上传 *.systemd.deb 或官方 deepflow-agent-deb.zip")
         try:
             length = int(handler.headers.get("Content-Length") or 0)
         except Exception:
