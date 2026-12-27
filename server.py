@@ -96,13 +96,24 @@ _PERSIST_LOCK = threading.Lock()
 _CACHE_CFG_VER = 0
 
 
+def _chmod_private(path):
+    """运行时数据文件尽量收紧为 0600（Windows 上仅尽力而为）。"""
+    try:
+        if path and os.path.exists(path):
+            os.chmod(path, 0o600)
+    except Exception:
+        pass
+
+
 def save_settings():
     global _CACHE_CFG_VER
     with _PERSIST_LOCK:
         tmp = SETTINGS_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(SETTINGS, f, ensure_ascii=False, indent=2)
+        _chmod_private(tmp)
         os.replace(tmp, SETTINGS_FILE)
+        _chmod_private(SETTINGS_FILE)
         _CACHE_CFG_VER += 1
 
 
@@ -386,7 +397,9 @@ def _inspection_write_run(run):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(run, f, ensure_ascii=False, indent=2)
+    _chmod_private(tmp)
     os.replace(tmp, path)
+    _chmod_private(path)
     return True
 
 
@@ -394,7 +407,9 @@ def _inspection_index_save(data):
     tmp = INSPECTION_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
+    _chmod_private(tmp)
     os.replace(tmp, INSPECTION_FILE)
+    _chmod_private(INSPECTION_FILE)
 
 
 def _inspection_index_load():
@@ -1062,7 +1077,9 @@ def save_store(st):
         tmp = ENV_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(st, f, ensure_ascii=False, indent=2)
+        _chmod_private(tmp)
         os.replace(tmp, ENV_FILE)
+        _chmod_private(ENV_FILE)
         _CACHE_CFG_VER += 1
 
 
@@ -4359,8 +4376,14 @@ _REPORT_LOCK = threading.Lock()
 def _report_mail_state():
     st = SETTINGS.get("report_mail") or {}
     out = {"enabled": False, "weekday": 0, "time": "09:00", "minutes": 60, "env": "",
-           "recipient_ids": [], "last_sent": 0, "last_error": "", "last_key": ""}
+           "recipient_ids": [], "recipient_mode": "", "last_sent": 0,
+           "last_error": "", "last_key": ""}
     out.update(st)
+    mode = str(out.get("recipient_mode") or "").strip().lower()
+    if mode not in ("all", "selected"):
+        # 兼容旧配置：未保存 recipient_mode 时，显式选了接收人 = selected；空 = 全部启用接收人
+        mode = "selected" if (out.get("recipient_ids") or []) else "all"
+    out["recipient_mode"] = mode
     return out
 
 
@@ -4369,7 +4392,8 @@ def _report_mail_public():
     ap = _alert_push_config()
     sm = ap["smtp"]
     return {"config": {k: c.get(k) for k in ("enabled", "weekday", "time", "minutes", "env",
-                                              "recipient_ids", "last_sent", "last_error")},
+                                              "recipient_ids", "recipient_mode",
+                                              "last_sent", "last_error")},
             "recipients": ap["recipients"],
             "smtp": {"host": sm.get("host", ""), "from": sm.get("from", ""),
                      "configured": bool(sm.get("host") and sm.get("from"))}}
@@ -4378,6 +4402,7 @@ def _report_mail_public():
 def _report_mail_save(body):
     cur = _report_mail_state()
     new = dict(cur)
+    explicit_mode = "recipient_mode" in body
     if "enabled" in body:
         new["enabled"] = bool(body["enabled"])
     if "weekday" in body:
@@ -4408,11 +4433,34 @@ def _report_mail_save(body):
             raise ApiError("环境不存在")
         new["env"] = eid
     if "recipient_ids" in body:
-        raw = body["recipient_ids"] or []
+        raw = body["recipient_ids"]
+        if raw is None:
+            raw = []
         if not isinstance(raw, list):
             raise ApiError("recipient_ids 必须是数组")
-        valid = {r.get("id") for r in _alert_push_config()["recipients"]}
-        new["recipient_ids"] = [str(x) for x in raw if str(x) in valid]
+        valid = {r.get("id") for r in _alert_push_config()["recipients"]
+                 if r.get("enabled", True)}
+        seen = set()
+        ids = []
+        for x in raw:
+            sx = str(x)
+            if sx in valid and sx not in seen:
+                seen.add(sx)
+                ids.append(sx)
+        new["recipient_ids"] = ids
+    if explicit_mode:
+        mode = str(body.get("recipient_mode") or "").strip().lower()
+        if mode not in ("all", "selected"):
+            raise ApiError("recipient_mode 必须是 all 或 selected")
+        new["recipient_mode"] = mode
+    else:
+        # 旧请求 / 旧客户端未传 recipient_mode：保持旧语义（ids 为空 = 全部启用接收人）
+        if "recipient_ids" in body:
+            new["recipient_mode"] = "selected" if new.get("recipient_ids") else "all"
+        elif new.get("recipient_mode") not in ("all", "selected"):
+            new["recipient_mode"] = "selected" if new.get("recipient_ids") else "all"
+    if new["recipient_mode"] == "selected" and new.get("enabled") and not new.get("recipient_ids"):
+        raise ApiError("请至少选择一个接收人，或把发送范围设为「全部启用接收人」")
     SETTINGS["report_mail"] = new
     save_settings()
     return new
@@ -4421,10 +4469,13 @@ def _report_mail_save(body):
 def _report_mail_targets(cfg):
     ap = _alert_push_config()
     ids = set(cfg.get("recipient_ids") or [])
-    recs = ap["recipients"]
-    if ids:
+    recs = [r for r in ap["recipients"] if r.get("enabled", True)]
+    mode = str(cfg.get("recipient_mode") or "").strip().lower()
+    if mode not in ("all", "selected"):
+        mode = "selected" if ids else "all"
+    if mode == "selected":
         return [r for r in recs if r.get("id") in ids]
-    return [r for r in recs if r.get("enabled", True)]
+    return recs
 
 
 def _report_mail_send():
@@ -8906,7 +8957,9 @@ def _cm_store_save_locked():
     }
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
+    _chmod_private(tmp)
     os.replace(tmp, _CM_FILE)
+    _chmod_private(_CM_FILE)
 
 
 def _cm_store_save():
@@ -11153,7 +11206,9 @@ def _probe_save_store_locked():
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(_PROBE_STORE, f, ensure_ascii=False, separators=(",", ":"))
+        _chmod_private(tmp)
         os.replace(tmp, _PROBE_FILE)
+        _chmod_private(_PROBE_FILE)
     except Exception:
         try:
             if os.path.exists(tmp):
@@ -12605,7 +12660,9 @@ def _change_store_save_locked():
     tmp = CHANGE_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(_CHANGE_STORE, f, ensure_ascii=False, indent=2)
+    _chmod_private(tmp)
     os.replace(tmp, CHANGE_FILE)
+    _chmod_private(CHANGE_FILE)
 
 
 def _change_store_save():
@@ -12624,7 +12681,9 @@ def _change_run_save(run):
     with _CHANGE_RUN_LOCK:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(run, f, ensure_ascii=False, indent=2)
+        _chmod_private(tmp)
         os.replace(tmp, path)
+        _chmod_private(path)
 
 
 def _change_run_load(rid, repair=True):
@@ -14862,7 +14921,9 @@ def _upgrade_store_save_locked():
     tmp = UPGRADE_COMPARE_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(_UPGRADE_COMPARE_STORE, f, ensure_ascii=False, indent=2)
+    _chmod_private(tmp)
     os.replace(tmp, UPGRADE_COMPARE_FILE)
+    _chmod_private(UPGRADE_COMPARE_FILE)
 
 
 def _upgrade_store_save():
@@ -15667,7 +15728,9 @@ def _auth_sessions_save():
         tmp = AUTH_SESSION_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(_AUTH_SESSIONS, f)
+        _chmod_private(tmp)
         os.replace(tmp, AUTH_SESSION_FILE)
+        _chmod_private(AUTH_SESSION_FILE)
     except Exception:
         pass
 
@@ -15729,8 +15792,9 @@ def _visitor_count():
         return len(_VISITORS)
 
 
-def _visitor_cookie(vid):
-    return "%s=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=%d" % (VISITOR_COOKIE, vid, _VISITOR_TTL)
+def _visitor_cookie(vid, secure=False):
+    return "%s=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=%d%s" % (
+        VISITOR_COOKIE, vid, _VISITOR_TTL, "; Secure" if secure else "")
 
 
 def _online_info(include_sessions=True):
@@ -16032,7 +16096,9 @@ def _opt_store_save_locked():
     }
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
+    _chmod_private(tmp)
     os.replace(tmp, _OPT_FILE)
+    _chmod_private(_OPT_FILE)
 
 
 def _opt_store_save():
@@ -20201,7 +20267,9 @@ def _opt_record_save(record, force=False):
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(record, f, ensure_ascii=False)
+            _chmod_private(tmp)
             os.replace(tmp, path)
+            _chmod_private(path)
         except Exception:
             pass
 
@@ -23402,20 +23470,228 @@ def _landing_info():
     }
 
 
+# ---------------------------------------------------- HTTP 安全加固（0.344）
+class _BodyError(Exception):
+    def __init__(self, code, msg):
+        Exception.__init__(self, msg)
+        self.code = code
+        self.msg = msg
+
+
+_JSON_BODY_MAX = 32 * 1024 * 1024
+_HTTP_MAX_CONNECTIONS = max(8, int(os.environ.get("DF_MAX_CONNECTIONS") or 64))
+_LOGIN_MAX_FAILS = 8
+_LOGIN_WINDOW = 600
+_LOGIN_BLOCK = 300
+_LOGIN_FAILS = {}
+_LOGIN_LOCK = threading.Lock()
+
+
+def _client_ip_for_limit(peer, headers):
+    """登录限速的来源 key：仅当连接来自本机反代时信任代理头。
+
+    优先 X-Real-IP（nginx 用 $remote_addr 覆盖，客户端无法伪造）；没有时取
+    X-Forwarded-For 的最后一跳（最靠近本机反代的地址），不取第一跳，避免客户端
+    自填 X-Forwarded-For 绕过限速。
+    """
+    ip = str(peer or "")
+    if ip in ("127.0.0.1", "::1"):
+        real = str(headers.get("X-Real-IP") or "").strip()
+        if real:
+            return real
+        xff = str(headers.get("X-Forwarded-For") or "")
+        parts = [x.strip() for x in xff.split(",") if x.strip()]
+        if parts:
+            return parts[-1]
+    return ip or "unknown"
+
+
+def _login_blocked(key, now=None):
+    now = time.time() if now is None else now
+    with _LOGIN_LOCK:
+        rec = _LOGIN_FAILS.get(key)
+        if not rec:
+            return 0
+        fails, first, blocked = rec
+        if blocked:
+            if blocked > now:
+                return int(blocked - now) + 1
+            _LOGIN_FAILS.pop(key, None)
+            return 0
+        if now - first > _LOGIN_WINDOW:
+            _LOGIN_FAILS.pop(key, None)
+            return 0
+        return 0
+
+
+def _login_fail(key, now=None):
+    now = time.time() if now is None else now
+    with _LOGIN_LOCK:
+        if len(_LOGIN_FAILS) > 500:
+            cutoff = now - _LOGIN_WINDOW
+            for k in [k for k, v in _LOGIN_FAILS.items()
+                      if (v[2] and v[2] <= now) or (not v[2] and v[1] < cutoff)]:
+                _LOGIN_FAILS.pop(k, None)
+        rec = _LOGIN_FAILS.get(key)
+        if not rec or now - rec[1] > _LOGIN_WINDOW:
+            _LOGIN_FAILS[key] = [1, now, 0]
+            return
+        rec[0] += 1
+        if rec[0] >= _LOGIN_MAX_FAILS:
+            rec[2] = now + _LOGIN_BLOCK
+
+
+def _login_success(key):
+    with _LOGIN_LOCK:
+        _LOGIN_FAILS.pop(key, None)
+
+
+def _request_is_https(peer, headers):
+    """仅本机反代声明 X-Forwarded-Proto: https 时认为外部是 HTTPS（用于 Cookie Secure）。"""
+    if str(peer or "") not in ("127.0.0.1", "::1"):
+        return False
+    proto = str(headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+    return proto == "https"
+
+
+def _csrf_reason(peer, headers):
+    """浏览器侧 CSRF 防护：跨站 / 同站子域或 Origin 与 Host 不一致时拒绝。
+
+    CLI / curl 等不带 Origin、Sec-Fetch-Site 的请求不受影响；SameSite=Lax 仍作为基础防护。
+    """
+    sec = str(headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if sec in ("cross-site", "same-site"):
+        return "Sec-Fetch-Site=" + sec
+    origin = str(headers.get("Origin") or "").strip()
+    if not origin:
+        return ""
+    if origin.lower() == "null":
+        return "Origin=null"
+    try:
+        op = urllib.parse.urlparse(origin)
+    except Exception:
+        return "Origin 无效"
+    if op.scheme not in ("http", "https") or not op.hostname:
+        return "Origin 无效"
+    host = str(headers.get("Host") or "").strip().lower()
+    if not host:
+        return "Host 缺失"
+    if op.netloc.lower() == host:
+        return ""
+    oh = op.hostname.lower()
+    if host.startswith("["):
+        hh = host.split("]")[0] + "]"
+        h_port = None
+        rest = host[len(hh):]
+        if rest.startswith(":"):
+            try:
+                h_port = int(rest[1:])
+            except Exception:
+                h_port = None
+    else:
+        parts = host.rsplit(":", 1)
+        hh = parts[0]
+        h_port = None
+        if len(parts) == 2:
+            try:
+                h_port = int(parts[1])
+            except Exception:
+                return "Host 无效"
+    if oh != hh:
+        return "Origin 与 Host 不一致"
+    default_port = 443 if op.scheme == "https" else 80
+    if op.port is not None and h_port is not None and op.port != h_port:
+        return "Origin 与 Host 端口不一致"
+    if h_port is not None and op.port is None and h_port != default_port:
+        return "Origin 与 Host 端口不一致"
+    if op.port is not None and h_port is None and op.port != default_port:
+        return "Origin 与 Host 端口不一致"
+    return ""
+
+
+def _build_http_server(addr, handler):
+    """带并发上限的 ThreadingHTTPServer：超限直接 503，避免无界线程。"""
+    class _Bounded(ThreadingHTTPServer):
+        daemon_threads = True
+        request_queue_size = max(16, min(128, _HTTP_MAX_CONNECTIONS * 2))
+
+        def __init__(self, *a, **kw):
+            ThreadingHTTPServer.__init__(self, *a, **kw)
+            self._conn_sem = threading.BoundedSemaphore(_HTTP_MAX_CONNECTIONS)
+
+        def process_request(self, request, client_address):
+            if not self._conn_sem.acquire(False):
+                try:
+                    request.sendall(b"HTTP/1.0 503 Service Unavailable\r\n"
+                                    b"Content-Type: text/plain; charset=utf-8\r\n"
+                                    b"Content-Length: 18\r\nConnection: close\r\n\r\n"
+                                    b"Service Unavailable")
+                except Exception:
+                    pass
+                try:
+                    request.close()
+                except Exception:
+                    pass
+                return
+            try:
+                ThreadingHTTPServer.process_request(self, request, client_address)
+            except Exception:
+                try:
+                    self._conn_sem.release()
+                except Exception:
+                    pass
+                raise
+
+        def process_request_thread(self, request, client_address):
+            try:
+                ThreadingHTTPServer.process_request_thread(self, request, client_address)
+            finally:
+                try:
+                    self._conn_sem.release()
+                except Exception:
+                    pass
+    return _Bounded(addr, handler)
+
+
 class Handler(BaseHTTPRequestHandler):
+    # 慢连接 / 慢 body 超时（秒）；防止 Slowloris 长期占用线程。
+    timeout = 15
+
     def log_message(self, *args):
         pass
 
+    def _peer_ip(self):
+        try:
+            ca = getattr(self, "client_address", None)
+            return ca[0] if ca else ""
+        except Exception:
+            return ""
+
+    def _hdrs(self):
+        try:
+            return getattr(self, "headers", None) or {}
+        except Exception:
+            return {}
+
+    def _https_request(self):
+        return _request_is_https(self._peer_ip(), self._hdrs())
+
     def _send(self, code, body, ctype="application/json; charset=utf-8", extra_headers=None):
         data = body.encode() if isinstance(body, str) else body
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        for _k, _v in (extra_headers or {}).items():
-            self.send_header(_k, _v)
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Referrer-Policy", "same-origin")
+            for _k, _v in (extra_headers or {}).items():
+                self.send_header(_k, _v)
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
 
     def _cookie_val(self, name):
         raw = self.headers.get("Cookie") or ""
@@ -23437,17 +23713,39 @@ class Handler(BaseHTTPRequestHandler):
         return vid, is_new
 
     def _redirect(self, loc):
-        self.send_response(302)
-        self.send_header("Location", loc)
-        self.send_header("Content-Length", "0")
-        self.end_headers()
+        try:
+            self.send_response(302)
+            self.send_header("Location", loc)
+            self.send_header("Content-Length", "0")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Referrer-Policy", "same-origin")
+            self.end_headers()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
 
     def _json_body(self):
-        n = int(self.headers.get("Content-Length") or 0)
+        raw = self.headers.get("Content-Length")
+        try:
+            n = int(raw) if raw not in (None, "") else 0
+        except Exception:
+            raise _BodyError(400, "Content-Length 无效")
+        if n < 0:
+            raise _BodyError(400, "Content-Length 无效")
+        if n > _JSON_BODY_MAX:
+            self.close_connection = True
+            raise _BodyError(413, "请求体过大（上限 %d MB）" % (_JSON_BODY_MAX // (1024 * 1024)))
         if not n:
             return {}
         try:
-            return json.loads(self.rfile.read(n).decode())
+            data = self.rfile.read(n)
+        except (socket.timeout, TimeoutError):
+            self.close_connection = True
+            raise _BodyError(408, "读取请求体超时")
+        if len(data) < n:
+            raise _BodyError(400, "请求体不完整")
+        try:
+            return json.loads(data.decode("utf-8"))
         except Exception:
             return {}
 
@@ -23491,7 +23789,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/online":
             vid, is_new = self._touch_visitor()
-            extra = {"Set-Cookie": _visitor_cookie(vid)} if is_new else None
+            extra = {"Set-Cookie": _visitor_cookie(vid, self._https_request())} if is_new else None
             # 公开心跳只返回访客数；登录用户额外返回登录会话数（online）
             self._send(200, json.dumps(_online_info(include_sessions=_authed), ensure_ascii=False),
                        extra_headers=extra)
@@ -24409,29 +24707,62 @@ class Handler(BaseHTTPRequestHandler):
         if ctype.startswith("text/html") and rel in _PAGE_FILES:
             vid, is_new = self._touch_visitor()
             if is_new:
-                extra = {"Set-Cookie": _visitor_cookie(vid)}
+                extra = {"Set-Cookie": _visitor_cookie(vid, self._https_request())}
         self._send(200, data, ctype, extra_headers=extra)
 
     # -------- POST
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        # —— 浏览器侧 CSRF 防护（所有 POST，包括登录与原始流上传）；CLI/API 无 Origin/Sec-Fetch 不受影响。
+        _csrf = _csrf_reason(self._peer_ip(), self._hdrs())
+        if _csrf:
+            self._send(403, json.dumps({"ok": False, "error": "跨站请求被拒绝"}, ensure_ascii=False))
+            return
+        # 登录限速在读 body 前检查，避免被刷大请求。
+        login_key = None
+        if path == "/api/login":
+            login_key = _client_ip_for_limit(self._peer_ip(), self._hdrs())
+            wait = _login_blocked(login_key)
+            if wait > 0:
+                self._send(429, json.dumps(
+                    {"ok": False, "error": "登录尝试过于频繁，请 %d 秒后再试" % wait},
+                    ensure_ascii=False), extra_headers={"Retry-After": str(wait)})
+                return
         # 安装包上传走原始二进制流（不解析 JSON）；鉴权在 _opt_pkg_upload 内完成。
         if path == "/api/ops-tools/agent-packages/upload":
             _opt_pkg_upload(self, parsed)
             return
-        body = self._json_body()
+        # 除登录 / 登出外，先鉴权再读取请求体，避免未登录请求占用读取/内存。
+        if path not in ("/api/login", "/api/logout"):
+            if not self._auth_user():
+                self._send(401, json.dumps({"error": "未登录"}, ensure_ascii=False))
+                return
+        try:
+            body = self._json_body()
+        except _BodyError as e:
+            self._send(e.code, json.dumps({"ok": False, "error": e.msg}, ensure_ascii=False))
+            return
 
         if path == "/api/login":
             u = str(body.get("username") or "").strip()
-            p = str(body.get("password") or "")
+            pw = str(body.get("password") or "")
             a = _auth_cfg()
-            if not (u == a.get("username") and p == a.get("password")):
-                self._send(401, json.dumps({"ok": False, "error": "用户名或密码错误"}, ensure_ascii=False))
+            if not (u == a.get("username") and pw == a.get("password")):
+                _login_fail(login_key)
+                wait = _login_blocked(login_key)
+                if wait > 0:
+                    self._send(429, json.dumps(
+                        {"ok": False, "error": "登录尝试过于频繁，请 %d 秒后再试" % wait},
+                        ensure_ascii=False), extra_headers={"Retry-After": str(wait)})
+                else:
+                    self._send(401, json.dumps({"ok": False, "error": "用户名或密码错误"}, ensure_ascii=False))
                 return
+            _login_success(login_key)
             tok = _auth_new_session(u)
+            secure = "; Secure" if self._https_request() else ""
             self._send(200, json.dumps({"ok": True, "username": u}, ensure_ascii=False),
-                       extra_headers={"Set-Cookie": "%s=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=%d" % (AUTH_COOKIE, tok, _AUTH_TTL)})
+                       extra_headers={"Set-Cookie": "%s=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=%d%s" % (AUTH_COOKIE, tok, _AUTH_TTL, secure)})
             return
 
         if path == "/api/logout":
@@ -24440,8 +24771,9 @@ class Handler(BaseHTTPRequestHandler):
                 with _AUTH_LOCK:
                     _AUTH_SESSIONS.pop(tok, None)
                 _auth_sessions_save()
+            secure = "; Secure" if self._https_request() else ""
             self._send(200, json.dumps({"ok": True}, ensure_ascii=False),
-                       extra_headers={"Set-Cookie": "%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" % AUTH_COOKIE})
+                       extra_headers={"Set-Cookie": "%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax%s" % (AUTH_COOKIE, secure)})
             return
 
         if not self._auth_user():
@@ -25212,6 +25544,10 @@ class Handler(BaseHTTPRequestHandler):
     # -------- DELETE
     def do_DELETE(self):
         parsed = urllib.parse.urlparse(self.path)
+        _csrf = _csrf_reason(self._peer_ip(), self._hdrs())
+        if _csrf:
+            self._send(403, json.dumps({"ok": False, "error": "跨站请求被拒绝"}, ensure_ascii=False))
+            return
         if not self._auth_user():
             self._send(401, json.dumps({"error": "未登录"}, ensure_ascii=False))
             return
@@ -25291,9 +25627,29 @@ def _open_browser(url):
         pass
 
 
+def _harden_data_perms():
+    """启动时把已存在的敏感运行时数据文件收紧为 0600（目录权限由安装脚本/部署设置 0700）。"""
+    for p in (SETTINGS_FILE, ENV_FILE, AUTH_SESSION_FILE, _OPT_FILE, _PROBE_FILE,
+              INSPECTION_FILE, CHANGE_FILE, UPGRADE_COMPARE_FILE, _CM_FILE,
+              _CK_FILE, _OPT_INSTALL_KNOWN_HOSTS):
+        _chmod_private(p)
+    for d in (_OPT_INSTALL_RECORD_DIR, _OPT_PKG_DIR, INSPECTION_DIR, CHANGE_RUN_DIR):
+        try:
+            if d and os.path.isdir(d):
+                for fn in os.listdir(d):
+                    fp = os.path.join(d, fn)
+                    if os.path.isfile(fp) and fn.endswith(".json"):
+                        _chmod_private(fp)
+        except Exception:
+            pass
+
+
+_harden_data_perms()
+
+
 if __name__ == "__main__":
     try:
-        _httpd = ThreadingHTTPServer((HOST, PORT), Handler)
+        _httpd = _build_http_server((HOST, PORT), Handler)
     except OSError as _e:
         print(f"DeepFlow dashboard failed to listen on {HOST}:{PORT}: {_e}")
         print("The port is already in use or not permitted. Close the other program or set PORT and try again.")

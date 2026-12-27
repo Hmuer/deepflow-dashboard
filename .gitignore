@@ -17,6 +17,7 @@ inspection_runs/
 data/
 *.log
 *.bak
+*.tmp
 
 # ---------------- Python ----------------
 __pycache__/

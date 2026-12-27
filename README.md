@@ -3,8 +3,9 @@
 > **给接手的 Agent / 开发者**：先读 [`skills/SKILL.md`](skills/SKILL.md) —— 项目全景、页面与 API 清单、数据口径、UI 设计规范、代码约定、踩过的坑、测试与部署方法。  
 > Linux 安装见 [`install.sh`](install.sh) + [`install_README.md`](install_README.md)。  
 > Windows 安装说明见 [`windows/INSTALL_WINDOWS.md`](windows/INSTALL_WINDOWS.md)，安装器与便携版可在 Windows 原生用 `windows/build_windows.ps1` 或在 Linux/WSL2 用 `windows/build_windows.sh` 构建（构建产物不进 Git，发布时作为 Release 附件）；Windows 版含桌面图标、托盘助手和页面内服务管理。
-> 下面这份 README 是早期版本的正文，部分内容已过时（项目后来新增了登录、功能首页、业务全景状态、服务墙、平台运营分析、平台运行状态、资源资产清单、平台运维工具六个独立功能页（分发策略、云资源、采集器升级 / 安装、ClickHouse 容量分析、密钥解密）、开源组件监控、帮助手册、邮件推送/报表推送等）。
-> 版本号见根目录 `VERSION`（当前 0.343，格式 0.<序号>；每次修改末尾 +1 并重新打包上传，详见 `skills/SKILL.md` §0）。
+> 下面这份 README 是早期版本的正文，部分内容已过时（项目后来新增了登录、功能首页、业务全景状态、服务墙、平台运营分析、平台运行状态、资源资产清单、平台运维工具六个独立功能页（分发策略、云资源、采集器升级 / 安装、ClickHouse 容量分析、密钥解密）、开源组件监控、帮助手册、邮件推送/报表推送等）。当前功能清单、接口与口径以 [`skills/SKILL.md`](skills/SKILL.md) 与 [`static/help-content.html`](static/help-content.html) 为准。
+> **安装 / 升级 / 回滚 / 备份 / 安全**见 [`install_README.md`](install_README.md)：Linux 安装脚本自 0.344 起默认只监听 `127.0.0.1:18573`（内网直接访问须显式 `HOST=0.0.0.0`，推荐 nginx 反代 + HTTPS + 防火墙）；安装脚本不再打印默认明文口令，默认账号 `admin`（初始密码见 `install_README.md` §4.1），**首次登录后请立即修改**；升级前必须备份运行时数据与旧安装包、保留 / 核对 systemd unit，不要直接无准备重跑 `install.sh`。
+> 版本号见根目录 `VERSION`（当前 0.344，格式 0.<序号>；每次修改末尾 +1 并重新打包上传，详见 `skills/SKILL.md` §0）。
 
 ## 开发与构建（从仓库克隆）
 
@@ -46,7 +47,7 @@ python server.py
 Get-NetTCPConnection -LocalPort 8787 -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess }
 ```
 
-直接执行 `python server.py` 时只监听 `127.0.0.1`；Linux 安装脚本默认以 `HOST=0.0.0.0` 运行（内网可直接访问），只需本机访问时用 `HOST=127.0.0.1` 安装。没有第三方依赖，只需要 Python 3 标准库（兼容 3.6+，建议 3.10+；本机 `python` 3.11 可用）。
+直接执行 `python server.py` 时只监听 `127.0.0.1`；Linux 安装脚本自 0.344 起默认也只监听 `127.0.0.1`（仅本机），需要直接内网访问时显式传 `sudo HOST=0.0.0.0 PORT=18573 bash install.sh`，并优先改用 nginx 反代 + HTTPS + 防火墙（见 `install_README.md` 第 5、8 节）。没有第三方依赖，只需要 Python 3 标准库（兼容 3.6+，建议 3.10+；本机 `python` 3.11 可用）。
 
 首次启动会从 `DF_BASE` / `DF_USER` / `DF_PASS` 环境变量生成第一个环境（默认是 Demo），
 之后的连接信息都保存在同目录的 `environments.json` 里，**页面上即可新增/切换，不用再改环境变量**。

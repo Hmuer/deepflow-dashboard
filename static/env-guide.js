@@ -38,6 +38,9 @@
         ? '<a class="env-guide-btn env-guide-btn-primary" href="/?setup=env">去创建环境 <span class="env-guide-arrow" aria-hidden="true">→</span></a>'
         : '<button type="button" class="env-guide-btn env-guide-btn-primary" data-env-guide-setup>去添加环境 <span class="env-guide-arrow" aria-hidden="true">→</span></button>')
       + '  <button type="button" class="env-guide-btn env-guide-btn-ghost" data-env-guide-help>查看帮助手册</button>'
+      + (gate && document.getElementById("installPkgManageBtn")
+        ? '<button type="button" class="env-guide-btn env-guide-btn-ghost" data-env-guide-install-pkgs>先管理安装包（无需环境）</button>'
+        : '')
       + (gate ? '<a class="env-guide-link" href="/">先返回工作台</a>' : '')
       + '</div>';
   }
@@ -83,7 +86,13 @@
     if (title) title.id = "envGuideTitle";
     mask.appendChild(art);
     mask.addEventListener("click", (e) => {
-      if (e.target.closest("[data-env-guide-help]")) openHelpFromGuide();
+      if (e.target.closest("[data-env-guide-help]")) {
+        openHelpFromGuide();
+      } else if (e.target.closest("[data-env-guide-install-pkgs]")) {
+        // 安装包管理不依赖 DeepFlow 环境：直接打开安装包弹窗（#installPkgModal z-index 48 高于本引导层 45）。
+        const pkgBtn = document.getElementById("installPkgManageBtn");
+        if (pkgBtn) pkgBtn.click();
+      }
     });
     document.body.appendChild(mask);
     document.body.classList.add("env-guide-open");

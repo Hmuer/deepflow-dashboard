@@ -1,5 +1,23 @@
 # 更新记录
 
+## 0.344 (2026-12-27)
+- **P1 前端修复**：
+  - 无 DeepFlow 环境时安装包管理可用：`#installPkgModal` z-index 45→48（高于空环境引导层 45、低于确认框 50）；`env-guide.js` 在含 `#installPkgManageBtn` 的页面（`/ops-install.html`）增加「先管理安装包（无需环境）」入口，点击直接打开弹窗，确认框仍叠在最上层。
+  - 报表推送接收人：新增「发送给全部启用的接收人」`#rptAllRcpts` 与 `recipient_mode: all|selected`；`selected` 且启用/测试发送时无接收人被前端拦截，`enabled=0` 且不选接收人允许保存关闭；后端 `_report_mail_save` / `_report_mail_targets` 同步区分 all/selected 并兼容旧配置/旧请求（无 mode 时 ids 非空=selected、空=all），显式 selected+启用+无有效接收人返回 400；不再出现“全不选却群发/测试给全部”。
+  - 组件监控：复制 stdout 新增 Clipboard → `execCommand("copy")` 降级与失败提示（输出弹窗内 `#cmOutputMsg` + `#cmMsg`，无未捕获 Promise）；切换环境立即清空旧 KPI/表格/提示，加载失败显式错误空态，切回成功清旧错误。
+  - 运营分析（已回退单页）：错误态补清 `#searchSummary` / `#searchNotes` / `#apiMeta` / `#userUsageErr`，不残留上一窗口/环境数据。
+  - 系统状态巡检：加载失败在标签栏下方显示跨标签可见错误条 `#insLoadError`（`role=alert`），清空 `selectedId`/旧记录并禁用「导出报告」，成功加载隐藏错误条并恢复；`selectRun`/`runInspection` 失败复用错误条。
+- **P1 后端安全 / 权限 / 安装默认**：
+  - HTTP 加固：`Handler.timeout=15`；`_build_http_server` 限制并发连接 64（`DF_MAX_CONNECTIONS`，超限 503）；JSON 请求体上限 32MB（413「请求体过大」）、拒绝负/非法 `Content-Length`（400）、读 body 超时 408；除 `/api/login`、`/api/logout` 与原始流上传外，未登录 POST 在读取 body 前直接 401。
+  - 登录限速：同一来源 10 分钟内连续失败 8 次 → 429 + `Retry-After`（默认锁 5 分钟，成功登录清零；经本机反代时优先 `X-Real-IP`、否则取 XFF 最后一跳，不信任客户端自填第一跳）。
+  - CSRF：所有 POST/DELETE（含登录、安装包上传）校验 `Sec-Fetch-Site`（`cross-site`/`same-site` 拒绝）与 `Origin`↔`Host`（host/端口；`null`/非法拒绝），不通过返回 403「跨站请求被拒绝」；无 `Origin`/`Sec-Fetch-Site` 的 CLI/API 调用不受影响。
+  - 安全响应头：`X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy: same-origin`；本机反代 `X-Forwarded-Proto: https` 时登录/访客 Cookie 加 `Secure`。
+  - 权限收紧：运行时 JSON（settings/environments/sessions/ops_tools/probe/inspections/changes/upgrade_compare/component_monitor/clickhouse/安装记录/巡检记录）写入前 chmod 0600；启动时 `_harden_data_perms()` 收紧已有敏感文件；`install.sh` 设 `APP_DIR` 0700、配置文件 0600。
+  - 默认安装：`install.sh` 默认 `HOST=127.0.0.1`（直接对外须显式 `HOST=0.0.0.0` 并配防火墙/HTTPS/反代），不再打印默认明文口令，只提示默认账号 `admin` 并要求首次登录后立即改密。
+  - `.gitignore` 增加 `*.tmp`（原子写临时文件，避免崩溃残留被误提交）。
+- **P1 升级 / 备份 / 回滚文档**：`install_README.md` 重写升级、备份、回滚、卸载与安全章节（升级前备份命令/恢复步骤、保留旧 tar、显式 `HOST=127.0.0.1`、保留自定义 unit、回滚步骤、权限核查）；`DEPLOY.md` 更新生产部署事实与操作；`README.md`、`skills/SKILL.md`、帮助手册同步安全默认、登录限速/CSRF、权限、P1 行为口径与常见问题；`SKILL.md` 修正 `server.py` 行数、冒烟版本示例等过时项；`dist` 保留最近 3 个 Windows 版本 + 最新 Linux tar（旧包 0.204–0.340 已清理；0.344 发布后保留 0.342–0.344）。
+- **测试**：新增 `tests/test_security_hardening.py`（13 项：CSRF/限速/IP 来源/报表模式/HTTP 头/Cookie Secure/body 上限/负长度/先鉴权/0600/连接上限）与 `tests/test_p1_static.py`（11 项：安全常量、install 默认、`.gitignore`、前端 P1、文档口径）；全量 **228 项通过**；`node --check`（页面内联脚本 + `env-guide.js`/`ops-tools.js`）、`git diff --check`、HTMLParser 校验通过；Playwright 验证浏览器登录（CSRF 放行）、报表 all/selected/空选拦截、运营错误态清理、巡检失败提示/导出禁用、无环境引导层入口与弹窗层级等，0 pageerror / 0 非预期 console error。
+
 ## 0.343 (2026-12-27)
 - **文档/测试修正**：清理 `skills/SKILL.md` 中 0.341 运营分析五标签页的残留描述（`#opsTabs` / `#opsRefreshBtn` / `#opsPaneReport` / hash `#users...` 等），与 0.342 已回退的单页 + 报表推送弹窗实现保持一致；`tests/test_more_tabs_static.py` 增加反向断言，防止 SKILL / help 再残留运营标签页旧口径。
 - 验证：全量 unittest 204 项通过；其他功能与发布物无变化（版本号仅随本次修正递增）。

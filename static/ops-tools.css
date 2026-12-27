@@ -534,8 +534,9 @@
   .script-pre { max-height: 320px; }
   #scriptYaml { max-height: 280px; }
   #scriptNotes { margin-top: 8px; white-space: pre-line; }
-  /* 安装包管理弹窗（#otModal 在其后，确认框层级更高） */
-  #installPkgModal { padding: 48px 20px; z-index: 45; }
+  /* 安装包管理弹窗：z-index 48 高于无环境引导遮罩 .env-guide-mask(45)，低于确认框 #otModal/.modal-mask(50)；
+     DOM 顺序仍在 #otModal 之前，无环境时安装包管理也可在引导层之上正常操作，确认框继续叠在包弹窗之上。 */
+  #installPkgModal { padding: 48px 20px; z-index: 48; }
   .install-pkg-modal { width: min(820px, 96vw); max-width: 100%; max-height: calc(100vh - 96px); display: flex; flex-direction: column; overflow-y: auto; }
   .install-pkg-modal-desc { margin: 8px 0 10px; }
   .install-pkg-drop { border: 1px dashed var(--line2); background: var(--panel2); padding: 16px 12px; text-align: center; cursor: pointer; user-select: none; }

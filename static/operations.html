@@ -126,6 +126,11 @@
   #rptRcpts input.rpt-rcpt { width: 14px; height: 14px; flex: none; margin: 0; padding: 0; accent-color: var(--accent); }
   #rptRcpts .rpt-rcpt-name { color: var(--text); }
   #rptRcpts .rpt-rcpt-mail { color: var(--dim); }
+  .rpt-all-row { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 4px; font-family: var(--mono); font-size: 11.5px; line-height: 1.6; color: var(--text); cursor: pointer; }
+  .rpt-all-row input { width: 14px; height: 14px; flex: none; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
+  #rptRcpts.is-all .rpt-rcpt-row { cursor: default; color: var(--muted); }
+  #rptRcpts.is-all .rpt-rcpt-row:hover { background: transparent; }
+  #rptRcpts input.rpt-rcpt:disabled { cursor: default; }
 </style>
 </head>
 <body>
@@ -303,6 +308,7 @@
         </label>
       </div>
       <h3 style="margin-top:12px">接收人（来自 首页 → 系统设置 → 邮件推送）</h3>
+      <label class="rpt-all-row"><input type="checkbox" id="rptAllRcpts"><span>发送给全部启用的接收人（不逐个勾选）</span></label>
       <div id="rptRcpts"></div>
       <div class="form-actions">
         <span id="rptMsg" class="mono-msg"></span>
@@ -712,6 +718,10 @@
       $("opsSub").textContent = "环境：" + (envName || "-") + " · 加载失败";
       $("kpis").innerHTML = ""; $("teamList").innerHTML = ""; $("userList").innerHTML = ""; $("moduleList").innerHTML = ""; $("apiList").innerHTML = "";
       $("exportSummary").innerHTML = ""; $("exportQueueWrap").innerHTML = ""; $("exportNotes").innerHTML = "";
+      // 错误态下清空所有动态容器，避免残留上一个窗口 / 环境的统计与提示。
+      $("searchSummary").innerHTML = ""; $("searchNotes").innerHTML = "";
+      $("apiMeta").innerHTML = ""; $("apiMeta").title = "";
+      $("userUsageErr").textContent = "";
       showOpsError(msg, missingAdmin);
     } finally {
       if (seq === loadSeq) {
@@ -842,8 +852,15 @@
       if (envs.some((e) => e.id === wantEnv)) $("rptEnv").value = wantEnv;
       const recs = (j.recipients || []).filter((r) => r.enabled !== false);
       const ids = new Set(c.recipient_ids || []);
+      // 兼容旧配置：无 recipient_mode 时，ids 非空 = 仅选中的接收人；为空 = 全部启用接收人。
+      const mode = (c.recipient_mode === "all" || c.recipient_mode === "selected")
+        ? c.recipient_mode
+        : (ids.size ? "selected" : "all");
+      const allOn = mode === "all";
+      $("rptAllRcpts").checked = allOn;
+      $("rptRcpts").classList.toggle("is-all", allOn);
       $("rptRcpts").innerHTML = recs.length
-        ? recs.map((r) => `<label class="rpt-rcpt-row"><input type="checkbox" class="rpt-rcpt" value="${esc(r.id)}" ${ids.size === 0 || ids.has(r.id) ? "checked" : ""}><span class="rpt-rcpt-name">${esc(r.name || "")}</span><span class="rpt-rcpt-mail">&lt;${esc(r.email || "")}&gt;</span></label>`).join("")
+        ? recs.map((r) => `<label class="rpt-rcpt-row"><input type="checkbox" class="rpt-rcpt" value="${esc(r.id)}" ${allOn ? "checked disabled" : (ids.has(r.id) ? "checked" : "")}><span class="rpt-rcpt-name">${esc(r.name || "")}</span><span class="rpt-rcpt-mail">&lt;${esc(r.email || "")}&gt;</span></label>`).join("")
         : '<div class="ops-empty">还没有接收人：请到 首页 → 系统设置 → 邮件推送 添加接收人</div>';
       $("rptFrom").value = j.smtp && j.smtp.configured ? j.smtp.from : "";
       $("rptFrom").placeholder = j.smtp && j.smtp.configured ? "" : "未配置（请到 首页 → 系统设置 → 邮件推送 配置 SMTP）";
@@ -857,11 +874,40 @@
   $("opsSetClose").addEventListener("click", () => showOpsSet(false));
   $("opsSetModal").addEventListener("click", (e) => { if (e.target === $("opsSetModal")) showOpsSet(false); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("opsSetModal").hidden) showOpsSet(false); });
+  // 读取当前发送范围：all = 全部启用接收人；selected = 仅勾选的接收人。
+  // 全不选时不能退化成 recipient_ids: []（旧后端会把空列表当作「全部启用」而群发），必须显式拦截。
+  function rptTargets() {
+    const all = $("rptAllRcpts").checked;
+    return {
+      mode: all ? "all" : "selected",
+      ids: [...document.querySelectorAll(".rpt-rcpt:checked")].map((x) => x.value),
+    };
+  }
+  function rptTargetsInvalid(targets, forTest) {
+    if (targets.mode === "selected" && !targets.ids.length) {
+      // 关闭报表发送时允许不选接收人（避免无法保存“关闭”）；启用报表或测试发送必须有接收人。
+      if (!forTest && $("rptEnabled").value !== "1") return false;
+      $("rptMsg").textContent = "请至少选择一个接收人，或勾选「发送给全部启用的接收人」。";
+      $("rptMsg").className = "mono-msg err-text";
+      return true;
+    }
+    return false;
+  }
+  $("rptAllRcpts").addEventListener("change", () => {
+    const all = $("rptAllRcpts").checked;
+    document.querySelectorAll(".rpt-rcpt").forEach((x) => {
+      if (all) x.checked = true;
+      x.disabled = all;
+    });
+    $("rptRcpts").classList.toggle("is-all", all);
+  });
   $("rptForm").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    const targets = rptTargets();
+    if (rptTargetsInvalid(targets, false)) return;
     const body = { enabled: $("rptEnabled").value === "1", weekday: Number($("rptWeekday").value), time: $("rptTime").value,
       minutes: Number($("rptMinutes").value), env: $("rptEnv").value,
-      recipient_ids: [...document.querySelectorAll(".rpt-rcpt:checked")].map((x) => x.value) };
+      recipient_mode: targets.mode, recipient_ids: targets.ids };
     $("rptMsg").textContent = "保存中…"; $("rptMsg").className = "mono-msg";
     try {
       const r = await fetch("/api/report-mail", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -869,14 +915,17 @@
       if (!j.ok) { $("rptMsg").textContent = "保存失败：" + (j.error || ""); $("rptMsg").className = "mono-msg err-text"; return; }
       $("rptMsg").textContent = "已保存"; $("rptMsg").className = "mono-msg ok-text";
       rptData = j;
+      await loadReportMail();
     } catch (e) { $("rptMsg").textContent = "保存失败：" + e.message; $("rptMsg").className = "mono-msg err-text"; }
   });
   $("rptTest").addEventListener("click", async () => {
+    const targets = rptTargets();
+    if (rptTargetsInvalid(targets, true)) return;
     $("rptMsg").textContent = "保存当前设置并发送测试邮件…"; $("rptMsg").className = "mono-msg";
     try {
       const body = { enabled: $("rptEnabled").value === "1", weekday: Number($("rptWeekday").value), time: $("rptTime").value,
         minutes: Number($("rptMinutes").value), env: $("rptEnv").value,
-        recipient_ids: [...document.querySelectorAll(".rpt-rcpt:checked")].map((x) => x.value) };
+        recipient_mode: targets.mode, recipient_ids: targets.ids };
       const sr = await fetch("/api/report-mail", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const sj = await sr.json();
       if (!sj.ok) { $("rptMsg").textContent = "保存失败：" + (sj.error || ""); $("rptMsg").className = "mono-msg err-text"; return; }

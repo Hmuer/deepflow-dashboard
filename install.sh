@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # DeepFlow Dashboard 一键安装脚本（Linux / systemd）
 # 用法:  sudo bash install.sh
-# 可选环境变量: APP_DIR(默认 /opt/DeepFlow-dashboard) PORT(默认 18573) HOST(默认 0.0.0.0)
+# 可选环境变量: APP_DIR(默认 /opt/DeepFlow-dashboard) PORT(默认 18573) HOST(默认 127.0.0.1)
+#               如需不经反代直接对外访问，显式传 HOST=0.0.0.0 并配置防火墙 / HTTPS。
 #               SERVICE_NAME(默认 deepflow-dashboard) PYTHON_BIN(默认 python3)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="${APP_DIR:-/opt/DeepFlow-dashboard}"
 PORT="${PORT:-18573}"
-HOST="${HOST:-0.0.0.0}"
+HOST="${HOST:-127.0.0.1}"
 SERVICE_NAME="${SERVICE_NAME:-deepflow-dashboard}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 
@@ -37,6 +38,7 @@ PY
 
 echo "[1/3] 安装文件到 $APP_DIR"
 mkdir -p "$APP_DIR" "$APP_DIR/static"
+chmod 700 "$APP_DIR" 2>/dev/null || true
 cp -a "$HERE/server.py" "$HERE/report_render.py" "$HERE/VERSION" "$APP_DIR/"
 cp -a "$HERE/static/." "$APP_DIR/static/"
 if [ -d "$HERE/windows" ]; then cp -a "$HERE/windows" "$APP_DIR/"; fi
@@ -51,7 +53,7 @@ if [ ! -f "$APP_DIR/environments.json" ]; then
 fi
 if [ ! -f "$APP_DIR/settings.json" ]; then
   cp "$HERE/settings.json.example" "$APP_DIR/settings.json"
-  echo "  + 已生成 $APP_DIR/settings.json（默认登录 admin / Yunshan@3302，请尽快修改）"
+  echo "  + 已生成 $APP_DIR/settings.json（默认登录账号 admin，密码见 README / 安装说明；首次登录后请立即修改）"
 fi
 cp -a "$HERE/environments.json.example" "$HERE/settings.json.example" "$APP_DIR/" 2>/dev/null || true
 chmod 600 "$APP_DIR/settings.json" "$APP_DIR/environments.json" 2>/dev/null || true
@@ -105,4 +107,5 @@ echo
 echo "[3/3] 下一步:"
 echo "  1) 编辑 $APP_DIR/environments.json 添加客户 DeepFlow 环境（或登录网页后在 系统设置 → 环境管理 中添加）"
 echo "  2) 登录后到 系统设置 → 邮件推送 配置 SMTP 与接收人"
-echo "  3) 默认登录 admin / Yunshan@3302 —— 请在 系统设置 → 登录密码 里修改"
+echo "  3) 默认登录账号 admin（默认密码见 README / 安装说明）—— 请首次登录后立即到 系统设置 → 登录密码 修改"
+echo "  4) 当前默认只监听 127.0.0.1:$PORT（推荐 nginx 反代 + HTTPS）；如直接对外访问请显式 HOST=0.0.0.0 并配置防火墙/HTTPS"

@@ -29,6 +29,9 @@
   .ev-range button { background: transparent; color: var(--muted); border: 1px solid var(--line2); height: 30px; padding: 0 9px; font-family: var(--mono); font-size: 11px; cursor: pointer; margin-left: 2px; }
   .ev-range button.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
   .ev-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 10px 0 12px; }
+  .ev-load-error { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; padding: 9px 12px; border: 1px solid rgba(255, 100, 112, .7); border-left: 4px solid var(--red); background: rgba(255, 100, 112, .10); font-family: var(--mono); font-size: 11.5px; line-height: 1.7; color: var(--text); word-break: break-word; overflow-wrap: anywhere; }
+  .ev-load-error::before { content: "!"; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--red); color: var(--on-accent); font-weight: 700; font-size: 11px; }
+  .ev-load-error[hidden] { display: none !important; }
   .ev-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
   .ev-kpi { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; }
   .ev-kpi .k { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
@@ -386,6 +389,8 @@
     </div>
   </div>
 
+  <div class="ev-load-error" id="insLoadError" role="alert" hidden></div>
+
   <div class="df-pane" id="insPaneOverview" data-ins-pane="overview" role="tabpanel" aria-labelledby="insTabOverview">
     <div class="ev-card" id="insOverviewCard">
       <div class="ev-card-head">
@@ -654,6 +659,13 @@
     if (opts && opts.writeHash) {
       try { history.replaceState(null, "", "#" + tab); } catch (e) {}
     }
+  }
+  // 跨标签可见的加载错误条：无论当前停在总览 / 明细 / 服务器 / 历史，都能看到失败原因。
+  function setInsLoadError(message) {
+    const el = $("insLoadError");
+    if (!el) return;
+    el.textContent = message || "";
+    el.hidden = !message;
   }
   function setSelectValue(id, value) {
     const sel = $(id); if (!sel) return;
@@ -1073,6 +1085,7 @@
   async function loadInspection() {
     const envId = state.envId;
     const token = ++state.insToken;
+    setInsLoadError("");
     $("envToastText").textContent = "正在加载巡检记录…";
     $("envToast").hidden = false;
     try {
@@ -1096,22 +1109,31 @@
         state.selectedId = run ? run.id : "";
       }
       if (token !== state.insToken) return;
+      setInsLoadError("");
       renderRun(run);
     } catch (e) {
-      if (token === state.insToken) {
-        state.insRun = null;
-        state.history = [];
-        state.historyTotal = 0;
-        state.latestRun = null;
-        renderOverview(null);
-        $("insMeta").textContent = "巡检记录加载失败：" + e.message;
-        $("insConclusion").innerHTML = "";
-        $("insTable").innerHTML = "";
-        $("insServer").innerHTML = "";
-        $("insHistory").innerHTML = "";
-        $("insServerSummary").textContent = "加载失败";
-        $("insHistorySummary").textContent = "加载失败";
-      }
+      if (token !== state.insToken) return;
+      const msg = String((e && e.message) || e || "加载失败");
+      // 失败时彻底清空旧记录与选中态，避免导出旧记录或残留旧窗口数据。
+      state.selectedId = "";
+      state.insRun = null;
+      state.insRunId = "";
+      state.insFilter = "all";
+      state.insQuery = "";
+      state.groupOpen = {};
+      state.history = [];
+      state.historyTotal = 0;
+      state.latestRun = null;
+      state.insConfig = null;
+      state.ssh = {};
+      renderRun(null);
+      setInsLoadError("巡检记录加载失败：" + msg);
+      $("insMeta").textContent = "巡检记录加载失败：" + msg;
+      $("insDetailsSummary").textContent = "加载失败";
+      $("insServerSummary").textContent = "加载失败";
+      $("insHistorySummary").textContent = "加载失败";
+      const env = (state.envs || []).find((x) => x.id === state.envId);
+      $("evSub").textContent = (env ? "环境：" + (env.name || env.id) + " · " : "") + "巡检记录加载失败";
     } finally {
       $("envToast").hidden = true;
     }
@@ -1131,8 +1153,10 @@
       $("insMeta").textContent = "巡检记录不存在或加载失败";
       const hs = $("insHistorySummary");
       if (hs) hs.textContent = "记录不存在或加载失败";
+      setInsLoadError("巡检记录不存在或加载失败");
       return;
     }
+    setInsLoadError("");
     state.selectedId = id;
     renderRun(run);
     openInspectionDetails(true);
@@ -1142,6 +1166,7 @@
     if (!state.envId) return;
     const envId = state.envId;
     btn.disabled = true; btn.textContent = "巡检中…";
+    setInsLoadError("");
     $("envToastText").textContent = "正在执行巡检…";
     $("envToast").hidden = false;
     try {
@@ -1155,6 +1180,7 @@
       await loadInspection();
     } catch (e) {
       $("insMeta").textContent = "巡检失败：" + e.message;
+      setInsLoadError("巡检失败：" + ((e && e.message) || e));
     } finally {
       btn.disabled = false; btn.textContent = "立即巡检";
       $("envToast").hidden = true;

@@ -249,6 +249,7 @@
       <pre class="cm-pre" id="cmOutputStdout"></pre>
       <h4>stderr</h4>
       <pre class="cm-pre" id="cmOutputStderr"></pre>
+      <div class="cm-msg" id="cmOutputMsg" role="status" aria-live="polite"></div>
       <div class="form-actions">
         <button type="button" class="cm-btn" id="cmOutputCopy">复制 stdout</button>
         <button type="button" class="cm-btn primary" id="cmOutputDismiss">关闭</button>
@@ -330,8 +331,63 @@
   }
   function setMsg(id, text, kind) {
     const el = $(id);
+    if (!el) return;
     el.textContent = text || "";
     el.className = "cm-msg" + (kind ? " " + kind : "");
+  }
+  // 复制文本：优先 Clipboard API；不存在或被拒绝时退回临时 textarea + execCommand("copy")。
+  // 永不抛未捕获 Promise，调用方统一 .then/.catch 给出可见提示。
+  function copyTextSafe(text) {
+    const value = String(text == null ? "" : text);
+    const fallback = () => new Promise((resolve, reject) => {
+      const prevFocus = document.activeElement;
+      let ta = null;
+      try {
+        ta = document.createElement("textarea");
+        ta.value = value;
+        ta.setAttribute("readonly", "");
+        ta.setAttribute("aria-hidden", "true");
+        ta.style.position = "fixed";
+        ta.style.top = "-1000px";
+        ta.style.left = "-1000px";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        try { ta.setSelectionRange(0, value.length); } catch (e) {}
+        let ok = false;
+        try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+        if (ok) resolve(); else reject(new Error("copy command failed"));
+      } catch (e) {
+        reject(e || new Error("copy failed"));
+      } finally {
+        if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+        if (prevFocus && prevFocus.focus && document.contains(prevFocus)) {
+          try { prevFocus.focus(); } catch (e) {}
+        }
+      }
+    });
+    let clip = null;
+    try { clip = navigator.clipboard && navigator.clipboard.writeText; } catch (e) { clip = null; }
+    if (typeof clip === "function") {
+      let p = null;
+      try { p = clip.call(navigator.clipboard, value); } catch (e) { p = null; }
+      if (p && typeof p.then === "function") {
+        return p.then(() => undefined).catch(() => fallback());
+      }
+    }
+    return fallback();
+  }
+  // 清空当前环境的旧组件展示（KPI / 表格 / 提示），用于切环境与加载失败态。
+  function clearComponentView(reason, emptyText) {
+    $("cmKpis").innerHTML = '<div class="cm-kpi"><div class="k">当前环境</div><div class="v">—</div><div class="s">' +
+      esc(reason || "加载中…") + "</div></div>";
+    $("cmTable").querySelector("tbody").innerHTML =
+      '<tr><td colspan="6" class="cm-empty">' + esc(emptyText || "正在加载组件…") + "</td></tr>";
+    $("cmNotes").innerHTML = "";
+    $("cmListHint").textContent = "";
+    $("cmCollectAll").disabled = true;
+    $("cmAccessHint").textContent = "";
   }
   function podBadge(st) {
     const s = POD_TEXT[st] ? st : "unknown";
@@ -448,20 +504,27 @@
     renderTable(d);
   }
   async function load(force) {
+    const seq = ++state.reqSeq;
+    setMsg("cmMsg", "");
     if (!state.envId) {
-      $("cmKpis").innerHTML = '<div class="cm-kpi"><div class="k">当前环境</div><div class="v">—</div><div class="s">请先配置 DeepFlow 环境</div></div>';
+      state.data = null;
+      clearComponentView("请先配置 DeepFlow 环境", "请先配置 DeepFlow 环境");
       return;
     }
-    const seq = ++state.reqSeq;
     try {
       const d = await api("/api/component-monitor?env=" + enc(state.envId) +
         (force ? "&refresh=1" : ""));
       if (seq !== state.reqSeq) return;
       state.data = d;
+      setMsg("cmMsg", "");
       render();
     } catch (e) {
       if (seq !== state.reqSeq) return;
-      setMsg("cmMsg", e.message, "err");
+      state.data = null;
+      const msg = String((e && e.message) || e || "加载失败");
+      clearComponentView("加载失败", "组件数据加载失败：" + msg);
+      $("cmListHint").textContent = "加载失败";
+      setMsg("cmMsg", msg, "err");
     }
   }
   async function saveAccess() {
@@ -642,11 +705,13 @@
     $("cmOutputStdout").textContent = r.stdout || "（无 stdout）";
     $("cmOutputStderr").textContent = r.stderr || "（无 stderr）";
     state.outputText = r.stdout || "";
+    setMsg("cmOutputMsg", "");
     $("cmOutputModal").hidden = false;
   }
   function closeOutput() {
     $("cmOutputModal").hidden = true;
     state.outputText = "";
+    setMsg("cmOutputMsg", "");
   }
   function selectTab(name, opts) {
     opts = opts || {};
@@ -715,7 +780,9 @@
       fillEnvOptions();
     } catch (e) {
       $("cmEnvSel").innerHTML = '<option value="">环境加载失败</option>';
-      $("cmMsg").textContent = e.message;
+      state.data = null;
+      clearComponentView("环境加载失败", "环境列表加载失败：" + ((e && e.message) || "未知错误"));
+      setMsg("cmMsg", (e && e.message) || "环境列表加载失败", "err");
       return;
     }
     $("cmEnvSel").addEventListener("change", () => {
@@ -724,6 +791,9 @@
       state.data = null;
       state.editing = "";
       state.accessDirty = false;
+      setMsg("cmMsg", "");
+      setMsg("cmAccessMsg", "");
+      clearComponentView("正在加载当前环境…", "正在加载当前环境的组件数据…");
       load(false);
     });
     $("cmAccessSave").addEventListener("click", saveAccess);
@@ -769,9 +839,13 @@
     });
     $("cmOutputCopy").addEventListener("click", () => {
       const text = state.outputText || "";
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(() => setMsg("cmMsg", "已复制 stdout。", "ok"));
-      }
+      copyTextSafe(text).then(() => {
+        setMsg("cmMsg", "已复制 stdout。", "ok");
+        setMsg("cmOutputMsg", "已复制 stdout。", "ok");
+      }).catch(() => {
+        setMsg("cmMsg", "复制失败，请手动选择文本复制。", "err");
+        setMsg("cmOutputMsg", "复制失败，请手动选择文本复制。", "err");
+      });
     });
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
