@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow · 开源组件监控</title>
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+<style>
+  body { min-height: 100vh; }
+  .cm { max-width: 1500px; margin: 0 auto; padding: 0 28px 16px; min-height: 100vh; display: flex; flex-direction: column; position: relative; z-index: 1; }
+  .cm-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0 12px; border-bottom: 1px solid var(--line2); flex-wrap: wrap; }
+  .cm-brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .cm-brand img { height: 30px; display: block; }
+  .cm-brand .logo-light { display: none; }
+  html[data-theme="light"] .cm-brand .logo-dark { display: none; }
+  html[data-theme="light"] .cm-brand .logo-light { display: block; }
+  .cm-brand .brand-home { display: inline-flex; align-items: center; text-decoration: none; cursor: pointer; }
+  .cm-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .cm-ctl select { background: var(--panel); color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 8px; font-family: var(--mono); font-size: 12px; }
+  .cm-btn { background: transparent; color: var(--text); border: 1px solid var(--line2); min-height: 30px; padding: 0 11px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; }
+  .cm-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .cm-btn:disabled { opacity: .45; cursor: default; }
+  .cm-btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+  .cm-btn.primary:hover { filter: brightness(1.06); color: var(--on-accent); }
+  .cm-btn.small { min-height: 24px; padding: 0 8px; font-size: 10.5px; }
+  .cm-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 10px 0 12px; line-height: 1.65; }
+  .cm-sub code, .cm-desc code, .cm-note code { color: var(--muted); }
+  .cm-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .cm-kpi { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; min-width: 0; }
+  .cm-kpi .k { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .cm-kpi .v { margin-top: 4px; font-size: 25px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  .cm-kpi .s { margin-top: 2px; font-family: var(--mono); font-size: 10px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cm-kpi.warn .v { color: var(--amber); }
+  .cm-kpi.bad .v { color: var(--red); }
+  .cm-card { border: 1px solid var(--line); background: var(--panel); padding: 14px 16px; margin-bottom: 14px; min-width: 0; }
+  .cm-card h3 { margin: 0 0 6px; font-size: 14px; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .cm-card h3::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
+  .cm-desc { font-family: var(--mono); font-size: 10.5px; color: var(--dim); line-height: 1.7; margin: 0 0 10px; }
+  .cm-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+  .cm-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
+  .cm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 0; }
+  .cm-field > span { font-family: var(--mono); font-size: 10.5px; color: var(--dim); letter-spacing: .02em; }
+  .cm-field input[type="text"], .cm-field input[type="number"], .cm-field select, .cm-field textarea {
+    width: 100%; box-sizing: border-box; background: var(--input-bg); color: var(--text);
+    border: 1px solid var(--line2); font-family: var(--mono); font-size: 11.5px; outline: none;
+  }
+  .cm-field input[type="text"], .cm-field input[type="number"], .cm-field select { height: 30px; padding: 0 8px; }
+  .cm-field textarea { padding: 7px 8px; line-height: 1.65; min-height: 96px; resize: vertical; }
+  .cm-field input:focus, .cm-field select:focus, .cm-field textarea:focus { border-color: var(--accent); }
+  .cm-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 9px 0; }
+  .cm-row.end { justify-content: flex-end; }
+  .cm-check { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11px; color: var(--muted); margin: 0; white-space: nowrap; }
+  .cm-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+  .cm-hint { font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.6; }
+  .cm-msg { font-family: var(--mono); font-size: 10.5px; line-height: 1.7; color: var(--dim); min-height: 1em; }
+  .cm-msg.ok { color: var(--green); }
+  .cm-msg.err { color: var(--red); }
+  .cm-msg.warn { color: var(--amber); }
+  .cm-table-wrap { overflow: auto; max-height: 620px; border: 1px solid var(--line); margin-top: 8px; }
+  .cm-table { width: 100%; min-width: 1100px; border-collapse: collapse; font-family: var(--mono); font-size: 11.5px; }
+  .cm-table th { text-align: left; font-weight: 500; color: var(--dim); font-size: 10.5px; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+  .cm-table td { padding: 6px 8px; border-bottom: 1px dashed var(--line); color: var(--muted); vertical-align: top; line-height: 1.55; }
+  .cm-table td.name { color: var(--text); }
+  .cm-table td.detail { min-width: 280px; color: var(--text); word-break: break-word; }
+  .cm-table td.wrap { min-width: 220px; word-break: break-word; }
+  .cm-table td.num { text-align: right; color: var(--accent); white-space: nowrap; }
+  .cm-table th.num { text-align: right; }
+  .cm-table td.dim { color: var(--dim); }
+  .cm-table tr.is-bad td { background: rgba(255,100,112,.05); }
+  .cm-st { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; white-space: nowrap; }
+  .cm-st i { display: block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+  .cm-st.ok { color: var(--green); }
+  .cm-st.warn { color: var(--amber); }
+  .cm-st.bad { color: var(--red); font-weight: 700; }
+  .cm-st.unknown { color: var(--amber); }
+  .cm-st.na { color: var(--dim); }
+  .cm-subline { font-family: var(--mono); font-size: 10px; color: var(--dim); margin-top: 2px; line-height: 1.55; word-break: break-word; }
+  .cm-target { font-family: var(--mono); font-size: 10px; color: var(--dim); margin-top: 2px; line-height: 1.55; word-break: break-word; }
+  .cm-note { font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.7; margin-top: 8px; }
+  .cm-note ul { margin: 0; padding-left: 18px; }
+  .cm-empty { padding: 18px 0; font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .cm-modal-body { margin-top: 10px; }
+  .cm-modal-meta { border: 1px solid var(--line); background: var(--panel2); padding: 8px 10px; margin-bottom: 10px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); line-height: 1.65; word-break: break-word; }
+  .cm-modal-meta b { color: var(--text); font-weight: 500; }
+  .cm-pre { margin: 0; padding: 10px 12px; border: 1px solid var(--line2); background: var(--panel2); color: var(--text); font-family: var(--mono); font-size: 11px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; }
+  .cm-pre + h4 { margin: 12px 0 6px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); font-weight: 500; }
+  .cm-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .cm-flex-pair { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .cm-modal .form-actions { margin-top: 12px; }
+  @media (max-width: 1100px) {
+    .cm-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .cm-grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 760px) {
+    .cm { padding: 0 14px 12px; }
+    .cm-ctl { width: 100%; }
+    .cm-kpis, .cm-grid2, .cm-grid3 { grid-template-columns: 1fr; }
+    .cm-head { align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+<div class="cm">
+  <div class="cm-head">
+    <div class="cm-brand">
+      <a class="brand-home" href="/" title="返回功能首页" aria-label="返回功能首页">
+        <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+      </a>
+      <div class="brand-head">
+        <nav class="crumb" aria-label="面包屑">
+          <a class="crumb-home" href="/" title="返回功能首页">首页</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+        </nav>
+        <h1 class="feature-title" data-feature-nav>开源组件监控</h1>
+      </div>
+    </div>
+    <div class="cm-ctl">
+      <select id="cmEnvSel" title="切换环境"></select>
+      <button type="button" class="cm-btn" id="readmeBtn" title="帮助手册">帮助手册</button>
+      <button type="button" class="cm-btn" data-logout title="退出登录">退出</button>
+    </div>
+  </div>
+
+  <div class="cm-sub">监控 DeepFlow 自己使用的开源组件：先看它们对应的 Kubernetes Pod 状态，再按页面配置的 SSH / kubectl 访问方式执行命令行，查看 MySQL、Redis、ClickHouse、RabbitMQ、Grafana、Kubernetes 等组件的内部运行状态。Pod 状态自动从 DeepFlow 资源清单识别；内部状态命令与访问方式由你配置。</div>
+
+  <div class="cm-kpis" id="cmKpis">
+    <div class="cm-kpi"><div class="k">组件</div><div class="v">—</div><div class="s">加载中</div></div>
+  </div>
+
+  <div class="cm-card">
+    <h3>访问配置（SSH / kubectl）</h3>
+    <p class="cm-desc">所有组件的默认访问方式。组件级配置可覆盖 SSH 主机 / 用户 / 端口；kubectl 与 kubeconfig 路径使用这里的值。需要执行节点可免密 SSH，kubeconfig 文件在<b>执行节点</b>上存在。SSH 模式直接执行完整 shell 命令；kubectl exec 模式进入组件 Pod 执行；kubectl 模式执行 kubectl 参数。</p>
+    <div class="cm-grid3">
+      <label class="cm-field"><span>SSH 执行主机</span><input type="text" id="cmSshHost" placeholder="DeepFlow 节点 / Kubernetes 节点 IP"></label>
+      <label class="cm-field"><span>SSH 用户</span><input type="text" id="cmSshUser" placeholder="root"></label>
+      <label class="cm-field"><span>SSH 端口</span><input type="number" id="cmSshPort" min="1" max="65535" placeholder="22"></label>
+    </div>
+    <div class="cm-grid3" style="margin-top:10px">
+      <label class="cm-field"><span>kubectl 路径</span><input type="text" id="cmKubectl" placeholder="kubectl"></label>
+      <label class="cm-field"><span>kubeconfig 路径（执行节点）</span><input type="text" id="cmKubeconfig" placeholder="/root/.kube/config"></label>
+      <label class="cm-field"><span>Kubernetes context（可选）</span><input type="text" id="cmContext" placeholder="留空使用当前 context"></label>
+    </div>
+    <div class="cm-row">
+      <label class="cm-check"><input type="checkbox" id="cmAutoEnabled"> 启用后台采集</label>
+      <label class="cm-field" style="max-width:160px"><span>采集间隔（秒）</span><input type="number" id="cmInterval" min="30" max="86400" step="30" value="300"></label>
+      <button type="button" class="cm-btn primary" id="cmAccessSave">保存访问配置</button>
+      <span class="cm-hint" id="cmAccessHint"></span>
+    </div>
+    <div class="cm-msg" id="cmAccessMsg"></div>
+    <div class="cm-note">后台采集默认关闭。开启后只采集组件配置中勾选了「启用」的组件；命令可能包含数据库 / Redis 等凭据，配置保存在本机运行时数据文件中，请限制访问。kubectl / kubectl exec 的 SSH 主机、路径与 kubeconfig 必须是平台运行节点可连接的地址，命令在目标节点上执行。</div>
+  </div>
+
+  <div class="cm-card">
+    <h3>组件列表</h3>
+    <div class="cm-row">
+      <button type="button" class="cm-btn primary" id="cmCollectAll">采集全部（已启用）</button>
+      <button type="button" class="cm-btn" id="cmRefresh">刷新</button>
+      <span class="cm-hint" id="cmListHint"></span>
+    </div>
+    <div class="cm-msg" id="cmMsg"></div>
+    <div class="cm-table-wrap">
+      <table class="cm-table" id="cmTable">
+        <thead><tr>
+          <th>组件</th><th>Pod 状态</th><th>内部状态</th><th>访问方式</th><th>最近采集</th><th>操作</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="cm-note" id="cmNotes"></div>
+  </div>
+
+  <div class="cm-foot">DeepFlow · 开源组件监控 · <span class="js-app-version"></span></div>
+</div>
+
+<div class="modal-mask" id="cmConfigModal" hidden>
+  <div class="modal cm-modal" style="width:min(800px,96vw)">
+    <div class="modal-head">
+      <h2 id="cmConfigTitle">配置组件</h2>
+      <button type="button" class="x" id="cmConfigClose" aria-label="关闭">×</button>
+    </div>
+    <div class="cm-modal-body">
+      <div class="cm-modal-meta" id="cmConfigMeta"></div>
+      <div class="cm-grid3">
+        <label class="cm-field"><span>访问方式</span><select id="cmMode"></select></label>
+        <label class="cm-check" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="cmEnabled"> 启用后台采集</label>
+        <label class="cm-field"><span>SSH 主机（留空用访问配置）</span><input type="text" id="cmCompHost" placeholder="留空继承访问配置"></label>
+      </div>
+      <div class="cm-grid3" style="margin-top:10px">
+        <label class="cm-field"><span>SSH 用户（留空继承）</span><input type="text" id="cmCompUser" placeholder="留空继承"></label>
+        <label class="cm-field"><span>SSH 端口（留空继承）</span><input type="number" id="cmCompPort" min="1" max="65535" placeholder="留空继承"></label>
+        <label class="cm-field"><span>采集节点通用提示</span><input type="text" value="kubectl / kubeconfig 使用访问配置" disabled></label>
+      </div>
+      <div class="cm-grid3" id="cmPodFields" style="margin-top:10px">
+        <label class="cm-field"><span>Namespace（留空自动）</span><input type="text" id="cmCompNamespace" placeholder="自动"></label>
+        <label class="cm-field"><span>Pod（留空自动选择运行中 Pod）</span><input type="text" id="cmCompPod" placeholder="自动"></label>
+        <label class="cm-field"><span>Container（可选）</span><input type="text" id="cmCompContainer" placeholder="单容器可留空"></label>
+      </div>
+      <div class="cm-field" style="margin-top:10px">
+        <span id="cmCommandLabel">状态命令</span>
+        <textarea id="cmCommand" rows="5" placeholder=""></textarea>
+      </div>
+      <div class="cm-row">
+        <span class="cm-hint" id="cmCommandHint"></span>
+        <button type="button" class="cm-btn small" id="cmFillDefault">填入当前方式默认命令</button>
+      </div>
+      <div class="cm-msg" id="cmConfigMsg"></div>
+      <div class="form-actions">
+        <button type="button" class="cm-btn" id="cmConfigCancel">取消</button>
+        <button type="button" class="cm-btn" id="cmConfigSave">保存</button>
+        <button type="button" class="cm-btn primary" id="cmConfigSaveCollect">保存并采集</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="cmOutputModal" hidden>
+  <div class="modal cm-modal" style="width:min(900px,96vw)">
+    <div class="modal-head">
+      <h2 id="cmOutputTitle">状态命令输出</h2>
+      <button type="button" class="x" id="cmOutputClose" aria-label="关闭">×</button>
+    </div>
+    <div class="cm-modal-body">
+      <div class="cm-modal-meta" id="cmOutputMeta"></div>
+      <pre class="cm-pre" id="cmOutputStdout"></pre>
+      <h4>stderr</h4>
+      <pre class="cm-pre" id="cmOutputStderr"></pre>
+      <div class="form-actions">
+        <button type="button" class="cm-btn" id="cmOutputCopy">复制 stdout</button>
+        <button type="button" class="cm-btn primary" id="cmOutputDismiss">关闭</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="nav-toast" id="cmToast" hidden role="status" aria-live="polite">
+  <div class="nt-card">
+    <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
+    <div class="nt-texts">
+      <div class="nt-title" id="cmToastText">正在加载开源组件监控…</div>
+      <div class="nt-sub">正在读取 DeepFlow 组件 Pod 并执行配置的状态命令，请稍候…</div>
+    </div>
+    <div class="nt-bar"><i></i></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]
+  ));
+  const enc = encodeURIComponent;
+  const state = {
+    envId: "", envs: [], data: null, editing: "", config: null,
+    reqSeq: 0, outputText: "", loading: false, accessDirty: false,
+    configMode: "", configDefault: "",
+  };
+  const POD_TEXT = { ok: "正常", warn: "需关注", bad: "异常", unknown: "无法检查", na: "未发现" };
+  const MODE_SHORT = {
+    kubectl_exec: "kubectl exec", kubectl: "kubectl", ssh: "SSH",
+  };
+
+  async function api(url, opts) {
+    const r = await fetch(url, Object.assign({ cache: "no-store" }, opts || {}));
+    let j = null;
+    try { j = await r.json(); } catch (e) {}
+    if (r.status === 401) {
+      location.href = "/?login=1";
+      throw new Error("登录已失效");
+    }
+    if (!r.ok) throw new Error((j && (j.error || j.message)) || ("HTTP " + r.status));
+    if (j && j.error) throw new Error(j.error);
+    return j;
+  }
+  function postJSON(url, body) {
+    return api(url, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+  }
+  function fmtInt(v) {
+    const n = Number(v);
+    return isFinite(n) ? Math.round(n).toLocaleString("en-US") : "—";
+  }
+  function fmtTime(ms) {
+    const n = Number(ms);
+    if (!isFinite(n) || n <= 0) return "—";
+    const d = new Date(n);
+    const p = (x) => String(x).padStart(2, "0");
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " +
+      p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+  function fmtDuration(sec) {
+    const n = Number(sec);
+    if (!isFinite(n) || n <= 0) return "—";
+    if (n < 60) return Math.round(n) + " 秒";
+    if (n < 3600) return Math.round(n / 60) + " 分钟";
+    return (n / 3600).toFixed(1) + " 小时";
+  }
+  function loading(on, text) {
+    $("cmToast").hidden = !on;
+    if (text) $("cmToastText").textContent = text;
+  }
+  function setMsg(id, text, kind) {
+    const el = $(id);
+    el.textContent = text || "";
+    el.className = "cm-msg" + (kind ? " " + kind : "");
+  }
+  function podBadge(st) {
+    const s = POD_TEXT[st] ? st : "unknown";
+    return `<span class="cm-st ${s}"><i></i>${esc(POD_TEXT[s])}</span>`;
+  }
+  function resultSummary(r) {
+    if (!r) return '<span class="cm-st na"><i></i>未采集</span>';
+    const cls = r.ok ? "ok" : "bad";
+    return `<span class="cm-st ${cls}"><i></i>${r.ok ? "采集正常" : "采集失败"}</span>`;
+  }
+  function firstLine(text) {
+    const s = String(text || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean)[0] || "";
+    return s.length > 180 ? s.slice(0, 180) + "…" : s;
+  }
+  function fillEnvOptions() {
+    const sel = $("cmEnvSel");
+    sel.innerHTML = state.envs.map((e) => (
+      '<option value="' + esc(e.id) + '">' + esc(e.name || e.id) + "</option>"
+    )).join("");
+    if (state.envId) sel.value = state.envId;
+  }
+  function renderKpis(d) {
+    const k = d.kpis || {};
+    const a = d.auto || {};
+    const autoTxt = a.enabled ? "每 " + fmtDuration(a.interval_seconds) : "未开启";
+    const autoSub = a.enabled
+      ? "上次 " + fmtTime(a.last_auto_at) + (a.next_auto_at ? " · 下次 " + fmtTime(a.next_auto_at) : "")
+      : "在访问配置中开启";
+    const scope = (d.management || {});
+    const scopeTxt = ((scope.clusters || []).join(" / ") || "未识别") + " / " +
+      ((scope.namespaces || []).join(" / ") || "未识别");
+    $("cmKpis").innerHTML = [
+      { k: "组件", v: k.components || 0, s: "已配置 " + (k.configured || 0) + " · 启用后台 " + (k.enabled || 0) },
+      { k: "Pod 正常", v: k.pod_ok || 0, s: "Pod 异常 " + (k.pod_bad || 0) + " · 其他 " + (k.pod_unknown || 0) },
+      { k: "内部采集正常", v: k.internal_ok || 0, s: "退出码为 0", cls: "ok" },
+      { k: "内部采集失败", v: k.internal_bad || 0, s: "未采集 " + (k.internal_none || 0), cls: (k.internal_bad ? "bad" : "") },
+      { k: "后台采集", v: autoTxt, s: autoSub },
+    ].map((x) => '<div class="cm-kpi ' + (x.cls || "") + '"><div class="k">' + esc(x.k) +
+      '</div><div class="v" style="font-size:' + (typeof x.v === "string" ? "14px" : "25px") + '">' +
+      esc(x.v) + '</div><div class="s" title="' + esc(x.s) + '">' + esc(x.s) + "</div></div>").join("");
+    $("cmAccessHint").textContent = "管理范围：" + scopeTxt +
+      "。SSH 执行主机 " + ((d.access || {}).ssh_host || "未配置") + "。";
+  }
+  function renderAccess(d) {
+    const a = d.access || {};
+    $("cmSshHost").value = a.ssh_host || "";
+    $("cmSshUser").value = a.ssh_user || "";
+    $("cmSshPort").value = a.ssh_port || 22;
+    $("cmKubectl").value = a.kubectl || "kubectl";
+    $("cmKubeconfig").value = a.kubeconfig || "/root/.kube/config";
+    $("cmContext").value = a.context || "";
+    $("cmAutoEnabled").checked = !!a.auto_enabled;
+    $("cmInterval").value = a.interval_seconds || 300;
+  }
+  function accessSummary(item) {
+    const c = item.config || {};
+    const mode = MODE_SHORT[c.mode] || c.mode || "—";
+    let second = c.ssh_host || "";
+    if (c.mode === "kubectl_exec") {
+      second = (c.namespace || c.pod_auto_namespace || "?") + " / " +
+        (c.pod || c.pod_auto || "自动 Pod");
+      if (c.container) second += " · " + c.container;
+    } else if (c.mode === "kubectl") {
+      second = c.ssh_host || "执行节点";
+    }
+    return '<span class="cm-target">' + esc(mode + (second ? " · " + second : "")) +
+      (c.enabled ? " · 后台" : "") + "</span>";
+  }
+  function renderTable(d) {
+    const body = $("cmTable").querySelector("tbody");
+    const comps = d.components || [];
+    if (!comps.length) {
+      body.innerHTML = '<tr><td colspan="6" class="cm-empty">没有组件</td></tr>';
+    } else {
+      body.innerHTML = comps.map((c) => {
+        const podSub = c.key === "kubernetes"
+          ? "节点 " + ((c.nodes || {}).ready || 0) + "/" + ((c.nodes || {}).total || 0) +
+            " · Pod " + (c.pod_ok || 0) + "/" + (c.pod_total || 0)
+          : (c.pod_ok || 0) + "/" + (c.pod_total || 0) + " Pod";
+        const podDetail = c.pod_detail || c.detail || "";
+        const result = c.result;
+        const rTxt = result ? (firstLine(result.stdout) || firstLine(result.error) || "（无输出）") : "尚未采集";
+        const podBad = c.pod_state === "bad";
+        return "<tr" + (podBad ? ' class="is-bad"' : "") + ">" +
+          '<td class="name">' + esc(c.label) + '<div class="cm-subline">' +
+          esc(podSub) + "</div>" + (podDetail ? '<div class="cm-subline">' + esc(podDetail) + "</div>" : "") + "</td>" +
+          "<td>" + podBadge(c.pod_state) + (c.pod_bad ? '<div class="cm-subline">异常 ' + fmtInt(c.pod_bad) + " 个</div>" : "") + "</td>" +
+          "<td>" + resultSummary(result) +
+            '<div class="cm-subline">' + esc(rTxt) + "</div>" +
+            (result ? '<div class="cm-subline">退出码 ' + esc(result.exit_code == null ? "—" : result.exit_code) +
+              (result.error ? " · " + esc(result.error) : "") + "</div>" : "") + "</td>" +
+          "<td>" + accessSummary(c) +
+            (c.config && c.config.command ? '<div class="cm-subline">' + esc(c.config.command.slice(0, 140) + (c.config.command.length > 140 ? "…" : "")) + "</div>" : "") + "</td>" +
+          '<td class="dim">' + fmtTime(result && result.at) + "</td>" +
+          "<td>" + '<div class="cm-flex-pair">' +
+            '<button type="button" class="cm-btn small" data-cm-config="' + esc(c.key) + '">配置</button>' +
+            '<button type="button" class="cm-btn small" data-cm-collect="' + esc(c.key) + '">采集</button>' +
+            (result ? '<button type="button" class="cm-btn small" data-cm-output="' + esc(c.key) + '">输出</button>' : "") +
+          "</div></td></tr>";
+      }).join("");
+    }
+    $("cmNotes").innerHTML = ((d.notes || []).length)
+      ? "<ul>" + d.notes.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>"
+      : "";
+    $("cmListHint").textContent = "最后更新 " + fmtTime(d.generated_at) +
+      ((d.dependency_errors || []).length ? " · DeepFlow 资源读取部分失败" : "");
+    $("cmCollectAll").disabled = !(d.kpis && d.kpis.enabled);
+  }
+  function render() {
+    const d = state.data;
+    if (!d) return;
+    renderKpis(d);
+    if (!state.accessDirty) renderAccess(d);
+    renderTable(d);
+  }
+  async function load(force) {
+    if (!state.envId) {
+      $("cmKpis").innerHTML = '<div class="cm-kpi"><div class="k">当前环境</div><div class="v">—</div><div class="s">请先配置 DeepFlow 环境</div></div>';
+      return;
+    }
+    const seq = ++state.reqSeq;
+    try {
+      const d = await api("/api/component-monitor?env=" + enc(state.envId) +
+        (force ? "&refresh=1" : ""));
+      if (seq !== state.reqSeq) return;
+      state.data = d;
+      render();
+    } catch (e) {
+      if (seq !== state.reqSeq) return;
+      setMsg("cmMsg", e.message, "err");
+    }
+  }
+  async function saveAccess() {
+    const btn = $("cmAccessSave");
+    btn.disabled = true;
+    setMsg("cmAccessMsg", "");
+    try {
+      const r = await postJSON("/api/component-monitor/access", {
+        env: state.envId,
+        ssh_host: $("cmSshHost").value,
+        ssh_user: $("cmSshUser").value,
+        ssh_port: Number($("cmSshPort").value || 22),
+        kubectl: $("cmKubectl").value,
+        kubeconfig: $("cmKubeconfig").value,
+        context: $("cmContext").value,
+        auto_enabled: $("cmAutoEnabled").checked,
+        interval_seconds: Number($("cmInterval").value || 300),
+      });
+      state.data = r.view;
+      state.accessDirty = false;
+      render();
+      setMsg("cmAccessMsg", "访问配置已保存。", "ok");
+    } catch (e) {
+      setMsg("cmAccessMsg", e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  async function collect(keys, label) {
+    if (state.loading) return;
+    state.loading = true;
+    loading(true, "正在采集" + (label ? " " + label : "已启用组件") + "…");
+    setMsg("cmMsg", "");
+    try {
+      const body = { env: state.envId };
+      if (keys) body.keys = keys;
+      const r = await postJSON("/api/component-monitor/collect", body);
+      state.data = r.view;
+      render();
+      setMsg("cmMsg", "采集完成。", "ok");
+    } catch (e) {
+      setMsg("cmMsg", e.message, "err");
+      await load();
+    } finally {
+      state.loading = false;
+      loading(false);
+    }
+  }
+  function componentByKey(key) {
+    return ((state.data && state.data.components) || [])
+      .find((c) => c.key === key);
+  }
+  function fillModeOptions(item, selected) {
+    const modes = (item.config && item.config.modes) || [];
+    $("cmMode").innerHTML = modes.map((m) => (
+      '<option value="' + esc(m.id) + '">' + esc(m.label) + "</option>"
+    )).join("");
+    if (selected) $("cmMode").value = selected;
+  }
+  function syncModeFields() {
+    const mode = $("cmMode").value;
+    const exec = mode === "kubectl_exec";
+    $("cmPodFields").hidden = !exec;
+    $("cmCommandLabel").textContent = mode === "kubectl"
+      ? "kubectl 参数（例如 get nodes -o wide）"
+      : (mode === "kubectl_exec"
+        ? "Pod 内的 shell 命令（后端通过 kubectl exec ... -- sh -c 执行）"
+        : "SSH 主机上的 shell 命令");
+    $("cmCommandHint").textContent = mode === "kubectl"
+      ? "这里填写 kubectl 后面的参数，后端会先 SSH 到执行主机再调用 kubectl + kubeconfig。"
+      : (mode === "kubectl_exec"
+        ? "这里填写 Pod 内执行的命令；可留空 Pod 名，后端会从 DeepFlow 当前发现的运行中 Pod 自动选择。"
+        : "这里填写完整 shell 命令；不会自动进入 Pod，请自行写 ssh / mysql / redis-cli 等。");
+  }
+  function openConfig(key) {
+    const item = componentByKey(key);
+    if (!item) return;
+    const cfg = item.config || {};
+    state.editing = key;
+    $("cmConfigTitle").textContent = "配置 · " + (item.label || key);
+    const pods = (item.pods || []).map((p) => p.name).filter(Boolean);
+    $("cmConfigMeta").innerHTML = "Pod 状态：" + esc(POD_TEXT[item.pod_state] || item.pod_state) +
+      (item.pod_total ? " · " + fmtInt(item.pod_ok || 0) + "/" + fmtInt(item.pod_total) + " Pod" : "") +
+      (pods.length ? "<br>当前发现：" + esc(pods.slice(0, 8).join("、") + (pods.length > 8 ? " 等" : "")) : "") +
+      (item.detail ? "<br>" + esc(item.detail) : "");
+    fillModeOptions(item, cfg.mode || cfg.mode_default);
+    state.configMode = $("cmMode").value;
+    state.configDefault = ((item.default_commands || {})[state.configMode]) || cfg.command_default || "";
+    $("cmEnabled").checked = !!cfg.enabled;
+    $("cmCompHost").value = cfg.ssh_host_override || "";
+    $("cmCompUser").value = cfg.ssh_user_override || "";
+    $("cmCompPort").value = cfg.ssh_port_override || "";
+    $("cmCompNamespace").value = cfg.namespace_override || "";
+    $("cmCompPod").value = cfg.pod_override || "";
+    $("cmCompContainer").value = cfg.container_override || "";
+    if ($("cmCompPod").value === "") {
+      $("cmCompPod").placeholder = cfg.pod_auto ? "自动：" + cfg.pod_auto : "自动选择运行中 Pod";
+    }
+    if ($("cmCompNamespace").value === "") {
+      $("cmCompNamespace").placeholder = cfg.pod_auto_namespace
+        ? "自动：" + cfg.pod_auto_namespace : "自动";
+    }
+    $("cmCommand").value = cfg.command || "";
+    $("cmConfigMsg").textContent = "";
+    setMsg("cmConfigMsg", "");
+    syncModeFields();
+    $("cmConfigModal").hidden = false;
+  }
+  function closeConfig() {
+    $("cmConfigModal").hidden = true;
+    state.editing = "";
+  }
+  function modeChanged() {
+    const item = componentByKey(state.editing);
+    const prevDefault = state.configDefault || "";
+    const nextMode = $("cmMode").value;
+    const nextDefault = item ? (((item.default_commands || {})[nextMode]) || "") : "";
+    const cur = $("cmCommand").value;
+    if (!cur.trim() || cur === prevDefault) $("cmCommand").value = nextDefault;
+    state.configMode = nextMode;
+    state.configDefault = nextDefault;
+    syncModeFields();
+  }
+  async function saveComponent(andCollect) {
+    if (!state.editing) return;
+    const btn = andCollect ? $("cmConfigSaveCollect") : $("cmConfigSave");
+    btn.disabled = true;
+    setMsg("cmConfigMsg", "");
+    try {
+      const body = {
+        env: state.envId, key: state.editing,
+        mode: $("cmMode").value,
+        enabled: $("cmEnabled").checked,
+        ssh_host: $("cmCompHost").value,
+        ssh_user: $("cmCompUser").value,
+        ssh_port: $("cmCompPort").value,
+        namespace: $("cmCompNamespace").value,
+        pod: $("cmCompPod").value,
+        container: $("cmCompContainer").value,
+        command: $("cmCommand").value,
+        collect: !!andCollect,
+      };
+      const key = state.editing;
+      const r = await postJSON("/api/component-monitor/save", body);
+      state.data = r.view;
+      render();
+      if (andCollect) {
+        if (r.result && r.result.ok) {
+          setMsg("cmMsg", "采集完成。", "ok");
+          closeConfig();
+          if (r.result) showOutput(key, r.result);
+        } else {
+          setMsg("cmConfigMsg", (r.result && r.result.error) || "采集失败，请查看输出。", "err");
+        }
+      } else {
+        setMsg("cmMsg", "组件配置已保存。", "ok");
+        closeConfig();
+      }
+    } catch (e) {
+      setMsg("cmConfigMsg", e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  function showOutput(key, result) {
+    const item = componentByKey(key);
+    const r = result || (item && item.result);
+    if (!r) return;
+    const label = (item && item.label) || key;
+    $("cmOutputTitle").textContent = "状态命令输出 · " + label;
+    $("cmOutputMeta").innerHTML =
+      "结果：<b>" + esc(r.ok ? "采集正常" : "采集失败") + "</b> · 退出码 " +
+      esc(r.exit_code == null ? "—" : r.exit_code) + " · 耗时 " + esc(r.elapsed_ms || 0) +
+      " ms · 时间 " + esc(fmtTime(r.at)) + "<br>访问方式：" + esc(r.mode_label || r.mode || "") +
+      "<br>目标：" + esc(r.target || "—") +
+      "<br>命令：" + esc(r.command || "") +
+      (r.error ? "<br>错误：" + esc(r.error) : "");
+    $("cmOutputStdout").textContent = r.stdout || "（无 stdout）";
+    $("cmOutputStderr").textContent = r.stderr || "（无 stderr）";
+    state.outputText = r.stdout || "";
+    $("cmOutputModal").hidden = false;
+  }
+  function closeOutput() {
+    $("cmOutputModal").hidden = true;
+    state.outputText = "";
+  }
+  async function init() {
+    try {
+      const j = await api("/api/envs");
+      state.envs = j.envs || [];
+      let wanted = "";
+      const params = new URLSearchParams(location.search);
+      wanted = params.get("env") || "";
+      try { wanted = wanted || localStorage.getItem("df_env_id") || ""; } catch (e) {}
+      if (!state.envs.some((e) => String(e.id) === String(wanted))) {
+        wanted = state.envs.some((e) => String(e.id) === String(j.active)) ? j.active :
+          (state.envs[0] ? state.envs[0].id : "");
+      }
+      state.envId = String(wanted || "");
+      fillEnvOptions();
+    } catch (e) {
+      $("cmEnvSel").innerHTML = '<option value="">环境加载失败</option>';
+      $("cmMsg").textContent = e.message;
+      return;
+    }
+    $("cmEnvSel").addEventListener("change", () => {
+      state.envId = $("cmEnvSel").value;
+      try { localStorage.setItem("df_env_id", state.envId); } catch (e) {}
+      state.data = null;
+      state.editing = "";
+      state.accessDirty = false;
+      load(false);
+    });
+    $("cmAccessSave").addEventListener("click", saveAccess);
+    ["cmSshHost", "cmSshUser", "cmSshPort", "cmKubectl", "cmKubeconfig",
+     "cmContext", "cmAutoEnabled", "cmInterval"].forEach((id) => {
+      $(id).addEventListener("input", () => { state.accessDirty = true; });
+      $(id).addEventListener("change", () => { state.accessDirty = true; });
+    });
+    $("cmRefresh").addEventListener("click", () => {
+      setMsg("cmMsg", "");
+      load(true);
+    });
+    $("cmCollectAll").addEventListener("click", () => collect(null, ""));
+    $("cmTable").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-cm-config],button[data-cm-collect],button[data-cm-output]");
+      if (!b) return;
+      if (b.dataset.cmConfig) openConfig(b.dataset.cmConfig);
+      else if (b.dataset.cmCollect) {
+        const it = componentByKey(b.dataset.cmCollect);
+        collect([b.dataset.cmCollect], (it && it.label) || b.dataset.cmCollect);
+      }
+      else if (b.dataset.cmOutput) showOutput(b.dataset.cmOutput);
+    });
+    $("cmMode").addEventListener("change", modeChanged);
+    $("cmFillDefault").addEventListener("click", () => {
+      const item = componentByKey(state.editing);
+      if (!item) return;
+      const def = ((item.default_commands || {})[$("cmMode").value]) || "";
+      $("cmCommand").value = def;
+      setMsg("cmConfigMsg", def ? "已填入当前访问方式的默认命令。" : "当前访问方式没有默认命令，请手动填写。", def ? "ok" : "warn");
+    });
+    $("cmConfigSave").addEventListener("click", () => saveComponent(false));
+    $("cmConfigSaveCollect").addEventListener("click", () => saveComponent(true));
+    $("cmConfigCancel").addEventListener("click", closeConfig);
+    $("cmConfigClose").addEventListener("click", closeConfig);
+    $("cmConfigModal").addEventListener("click", (e) => {
+      if (e.target === $("cmConfigModal")) closeConfig();
+    });
+    $("cmOutputDismiss").addEventListener("click", closeOutput);
+    $("cmOutputClose").addEventListener("click", closeOutput);
+    $("cmOutputModal").addEventListener("click", (e) => {
+      if (e.target === $("cmOutputModal")) closeOutput();
+    });
+    $("cmOutputCopy").addEventListener("click", () => {
+      const text = state.outputText || "";
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => setMsg("cmMsg", "已复制 stdout。", "ok"));
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      if (!$("cmConfigModal").hidden) closeConfig();
+      else if (!$("cmOutputModal").hidden) closeOutput();
+    });
+    load(false);
+    setInterval(() => {
+      if (document.hidden || $("cmConfigModal").hidden === false || $("cmOutputModal").hidden === false) return;
+      load(false);
+    }, 30000);
+  }
+
+  init();
+})();
+</script>
+<script src="/static/logout.js"></script>
+<script src="/static/presence.js"></script>
+<script src="/static/feature-nav.js"></script>
+<script src="/static/help.js"></script>
+<script src="/static/version.js"></script>
+<script src="/static/env-guide.js"></script>
+</body>
+</html>

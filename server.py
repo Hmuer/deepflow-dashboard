@@ -8491,6 +8491,258 @@ def _build_env_dependency_snapshot(env):
             "未发现的组件可能是外部实例，或当前 DeepFlow 版本未使用 / 命名空间未标注；自动发现结果不会到集群外探测。",
         ],
     }
+
+
+def _cm_component_cleaned(key, body, existing=None):
+    if key not in _EV_DEP_DEFS and key != "kubernetes":
+        raise ApiError("未知组件：%s" % key)
+    body = body if isinstance(body, dict) else {}
+    existing = existing if isinstance(existing, dict) else {}
+    mode = _cm_txt(body.get("mode") if "mode" in body else existing.get("mode"), 30)
+    if mode and mode not in _CM_MODES:
+        raise ApiError("访问方式无效：%s" % mode)
+    def pick(name, maxlen):
+        v = body.get(name) if name in body else existing.get(name)
+        return _cm_txt(v, maxlen)
+    out = {
+        "mode": mode,
+        "namespace": pick("namespace", 253),
+        "pod": pick("pod", 253),
+        "container": pick("container", 253),
+        "command": pick("command", 4000),
+        "ssh_host": pick("ssh_host", 253),
+        "ssh_user": pick("ssh_user", 64),
+        "enabled": _cm_bool(
+            body.get("enabled") if "enabled" in body else existing.get("enabled"), False),
+        "updated_at": _opt_now_ms(),
+    }
+    if out["ssh_host"] and not re.match(r"^[A-Za-z0-9._:\-\[\]]{1,253}$", out["ssh_host"]):
+        raise ApiError("组件执行的 SSH 主机格式无效")
+    if out["ssh_user"] and not re.match(r"^[A-Za-z0-9._-]{1,64}$", out["ssh_user"]):
+        raise ApiError("组件执行的 SSH 用户名格式无效")
+    port_raw = body.get("ssh_port") if "ssh_port" in body else existing.get("ssh_port")
+    if port_raw in (None, ""):
+        out["ssh_port"] = None
+    else:
+        try:
+            out["ssh_port"] = _cm_as_int(port_raw, 22, 1, 65535)
+        except Exception:
+            raise ApiError("组件执行的 SSH 端口必须是数字")
+    if "\n" in out["ssh_host"] or "\n" in out["pod"] or "\n" in out["namespace"]:
+        raise ApiError("主机 / 命名空间 / Pod 字段不能包含换行")
+    return out
+
+
+def _cm_save_access(env, body):
+    env_id = str(env.get("id") or "")
+    with _CM_LOCK:
+        envs = _CM_STORE.setdefault("envs", {})
+        rec = envs.setdefault(env_id, {})
+        clean = _cm_access_cleaned(env, body, rec.get("access") or {})
+        rec["access"] = clean
+        rec["updated_at"] = _opt_now_ms()
+        _cm_store_save_locked()
+    return clean
+
+
+def _cm_save_component(env, key, body):
+    env_id = str(env.get("id") or "")
+    with _CM_LOCK:
+        envs = _CM_STORE.setdefault("envs", {})
+        rec = envs.setdefault(env_id, {})
+        comps = rec.setdefault("components", {})
+        clean = _cm_component_cleaned(key, body, comps.get(key) or {})
+        comps[key] = clean
+        rec["updated_at"] = _opt_now_ms()
+        results = _CM_STORE.setdefault("results", {}).setdefault(env_id, {})
+        results.pop(key, None)
+        _cm_store_save_locked()
+    return clean
+
+
+def _cm_execute(env, key, dep, cfg, access, source):
+    t0 = time.time()
+    mode = (cfg or {}).get("mode") or "ssh"
+    command = (cfg or {}).get("command") or ""
+    host = _cm_txt((cfg or {}).get("ssh_host"), 253)
+    user = _cm_txt((cfg or {}).get("ssh_user"), 64) or "root"
+    port = _cm_as_int((cfg or {}).get("ssh_port"), 22, 1, 65535)
+    result = {
+        "at": _opt_now_ms(), "ok": False, "exit_code": None,
+        "stdout": "", "stderr": "", "elapsed_ms": 0,
+        "mode": mode, "mode_label": _CM_MODE_LABELS.get(mode, mode),
+        "command": command, "source": source, "target": "",
+        "error": "", "truncated": False,
+    }
+    try:
+        if not command.strip():
+            raise ApiError("未配置状态命令")
+        if not host:
+            raise ApiError("未配置 SSH 执行主机（页面「访问配置」或组件级 SSH 主机）")
+        if not re.match(r"^[A-Za-z0-9._:\-\[\]]{1,253}$", host):
+            raise ApiError("SSH 执行主机格式无效：%s" % host)
+        if not re.match(r"^[A-Za-z0-9._-]{1,64}$", user):
+            raise ApiError("SSH 用户名格式无效：%s" % user)
+        if mode in ("kubectl", "kubectl_exec"):
+            kube = {
+                "kubectl": access.get("kubectl") or "kubectl",
+                "kubeconfig": access.get("kubeconfig") or "",
+                "context": access.get("context") or "",
+            }
+            if mode == "kubectl":
+                try:
+                    args = shlex.split(command)
+                except Exception as e:
+                    raise ApiError("命令参数解析失败：%s" % e)
+                if args and os.path.basename(args[0]) == "kubectl":
+                    args = args[1:]
+                if not args:
+                    raise ApiError("kubectl 模式需要 kubectl 参数，例如 get nodes -o wide")
+                remote_cmd = _inspection_kube_command(kube, args)
+                result["target"] = "kubectl " + " ".join(args)
+            else:
+                pod = (cfg or {}).get("pod") or (cfg or {}).get("pod_auto") or ""
+                namespace = (cfg or {}).get("namespace") or ""
+                if not pod:
+                    raise ApiError("没有可用的组件 Pod；请配置 Pod 或确认 DeepFlow 能发现该组件")
+                if not namespace:
+                    raise ApiError("缺少 Kubernetes 命名空间")
+                args = ["-n", namespace, "exec", pod]
+                container = (cfg or {}).get("container") or ""
+                if container:
+                    args += ["-c", container]
+                args += ["--", "sh", "-c", command]
+                remote_cmd = _inspection_kube_command(kube, args)
+                result["target"] = "%s/%s" % (namespace, pod)
+                if container:
+                    result["target"] += "（容器 %s）" % container
+        else:
+            remote_cmd = command
+            result["target"] = "SSH %s" % host
+        res = _inspection_ssh_exec(
+            host, user, port, remote_cmd, timeout=30, max_stdout=60000)
+        result["elapsed_ms"] = res.get("elapsed_ms") or 0
+        result["exit_code"] = res.get("exit_code")
+        result["ok"] = bool(res.get("ok")) and res.get("exit_code") == 0
+        result["stdout"] = (res.get("stdout") or "")[:_CM_OUTPUT_LIMIT]
+        result["stderr"] = (res.get("stderr") or "")[:_CM_OUTPUT_LIMIT]
+        result["truncated"] = bool(res.get("truncated"))
+        if not result["ok"]:
+            result["error"] = (
+                result["stderr"] or result["stdout"] or
+                ("退出码 %s" % result["exit_code"] if res.get("exit_code") is not None else "")
+            )[:1000]
+    except ApiError as e:
+        result["error"] = str(e)[:1000]
+    except Exception as e:
+        result["error"] = str(e)[:1000]
+    if not result["elapsed_ms"]:
+        result["elapsed_ms"] = int((time.time() - t0) * 1000)
+    return result
+
+
+def _cm_collect_env(env, keys=None, source="manual"):
+    env_id = str(env.get("id") or "")
+    with _CM_RUN_LOCK:
+        if env_id in _CM_RUNNING:
+            raise ApiError("当前环境已有组件采集任务在执行，请稍后再试")
+        _CM_RUNNING.add(env_id)
+    try:
+        dep_snap, _ = build_env_dependencies(env)
+        dep_by_key = {}
+        for c in dep_snap.get("components") or []:
+            if isinstance(c, dict) and c.get("key"):
+                dep_by_key[c["key"]] = c
+        k8s_dep = dep_snap.get("kubernetes") or {}
+        rec = _cm_env_record(env_id)
+        stored = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+        access = _cm_access_view(env)
+        keys = list(keys or [])
+        if not keys:
+            keys = [k for k, v in stored.items()
+                    if isinstance(v, dict) and _cm_bool(v.get("enabled"), False)]
+        if not keys:
+            return {}
+        clean_keys = []
+        for k in keys:
+            k = _cm_txt(k, 80)
+            if k and k not in clean_keys:
+                clean_keys.append(k)
+        for k in clean_keys:
+            if k not in _EV_DEP_DEFS and k != "kubernetes":
+                raise ApiError("未知组件：%s" % k)
+
+        def one(key):
+            if key == "kubernetes":
+                dep = {
+                    "key": "kubernetes", "label": "Kubernetes",
+                    "state": k8s_dep.get("state") or "unknown",
+                    "pod_total": 0, "pod_ok": 0, "pod_bad": 0,
+                    "pods": [], "detail": k8s_dep.get("detail") or "",
+                }
+            else:
+                dep = dict(dep_by_key.get(key) or {})
+            cfg = _cm_component_effective(env, key, dep, stored.get(key) or {}, access)
+            return key, _cm_execute(env, key, dep, cfg, access, source)
+
+        results = {}
+        with ThreadPoolExecutor(max_workers=min(4, len(clean_keys))) as ex:
+            futs = [ex.submit(one, k) for k in clean_keys]
+            for f in futs:
+                try:
+                    key, result = f.result()
+                    results[key] = result
+                except Exception as e:
+                    pass
+        with _CM_LOCK:
+            allres = _CM_STORE.setdefault("results", {})
+            er = allres.setdefault(env_id, {})
+            for key, result in results.items():
+                er[key] = result
+            if source == "auto":
+                envs = _CM_STORE.setdefault("envs", {})
+                er2 = envs.setdefault(env_id, {})
+                er2["last_auto_at"] = _opt_now_ms()
+            _cm_store_save_locked()
+        return results
+    finally:
+        with _CM_RUN_LOCK:
+            _CM_RUNNING.discard(env_id)
+
+
+def _cm_auto_loop():
+    time.sleep(15)
+    while True:
+        try:
+            with _CM_LOCK:
+                env_ids = list((_CM_STORE.get("envs") or {}).keys())
+            for env_id in env_ids:
+                rec = _cm_env_record(env_id)
+                access = (rec.get("access") or {})
+                if not _cm_bool(access.get("auto_enabled"), False):
+                    continue
+                interval = _cm_as_int(
+                    access.get("interval_seconds"), _CM_DEFAULT_INTERVAL,
+                    _CM_MIN_INTERVAL, _CM_MAX_INTERVAL)
+                last = rec.get("last_auto_at") or 0
+                if last and _opt_now_ms() - last < interval * 1000:
+                    continue
+                stored = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+                if not any(isinstance(v, dict) and _cm_bool(v.get("enabled"), False)
+                           for v in stored.values()):
+                    continue
+                env = find_env(env_id)
+                if not env or str(env.get("id") or "") != str(env_id):
+                    continue
+                try:
+                    _cm_collect_env(env, None, source="auto")
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        time.sleep(20)
+
+
 def build_env_dependencies(env, refresh=False):
     """返回 (snapshot, cache_hit)。仅缓存成功构建的快照 60 秒。"""
     eid = env.get("id") or ""
@@ -8520,6 +8772,425 @@ def build_env_dependencies(env, refresh=False):
         return snap, False
 
 
+# ---------------------------------------------------- 开源组件监控（独立功能）
+# DeepFlow 管理集群中由 DeepFlow 使用的组件，除了看 Pod 状态，还要按页面配置的
+# 访问方式到组件内部执行命令行查询（MySQL / Redis / ClickHouse / RabbitMQ / Grafana /
+# Kubernetes 等），把命令输出与退出码展示出来。访问配置和最近结果存在
+# DATA_DIR/component_monitor.json；默认不开启后台采集。
+_CM_FILE = os.path.join(DATA_DIR, "component_monitor.json")
+_CM_LOCK = threading.RLock()
+_CM_RUN_LOCK = threading.Lock()
+_CM_RUNNING = set()
+_CM_DEFAULT_INTERVAL = 300
+_CM_MIN_INTERVAL = 30
+_CM_MAX_INTERVAL = 86400
+_CM_OUTPUT_LIMIT = 40000
+_CM_MODES = ("kubectl_exec", "kubectl", "ssh")
+_CM_MODE_LABELS = {
+    "kubectl_exec": "kubectl exec（SSH 到执行节点，进入 Pod 执行命令）",
+    "kubectl": "kubectl（SSH 到执行节点，执行 kubectl 参数）",
+    "ssh": "SSH 命令行（在目标主机执行完整 shell 命令）",
+}
+_CM_DEFAULT_COMMANDS = {
+    "kubernetes": {
+        "kubectl": "get nodes -o wide",
+        "ssh": "kubectl get nodes -o wide",
+    },
+    "mysql": {
+        "kubectl_exec": 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B -e "SELECT VERSION() AS version, @@hostname AS host, @@uptime AS uptime_seconds, @@threads_connected AS threads_connected, @@max_connections AS max_connections, @@read_only AS read_only"',
+        "ssh": 'mysql -N -B -e "SELECT VERSION() AS version, @@hostname AS host, @@uptime AS uptime_seconds, @@threads_connected AS threads_connected, @@max_connections AS max_connections, @@read_only AS read_only"',
+    },
+    "redis": {
+        "kubectl_exec": "redis-cli info server; redis-cli info clients; redis-cli info memory",
+        "ssh": "redis-cli info server; redis-cli info clients; redis-cli info memory",
+    },
+    "clickhouse": {
+        "kubectl_exec": 'clickhouse-client --query "SELECT version() AS version, uptime() AS uptime_seconds, (SELECT count() FROM system.processes) AS active_queries"',
+        "ssh": 'clickhouse-client --query "SELECT version() AS version, uptime() AS uptime_seconds, (SELECT count() FROM system.processes) AS active_queries"',
+    },
+    "rabbitmq": {
+        "kubectl_exec": "rabbitmq-diagnostics -q ping",
+        "ssh": "rabbitmq-diagnostics -q ping",
+    },
+    "grafana": {
+        "kubectl_exec": "wget -qO- http://127.0.0.1:3000/api/health",
+        "ssh": "wget -qO- http://127.0.0.1:3000/api/health",
+    },
+    "kube-state-metrics": {
+        "kubectl_exec": "wget -qO- http://127.0.0.1:8080/metrics | head -20",
+        "ssh": "wget -qO- http://127.0.0.1:8080/metrics | head -20",
+    },
+    "kafka": {
+        "kubectl_exec": "kafka-broker-api-versions.sh --bootstrap-server localhost:9092 | head -20",
+        "ssh": "kafka-broker-api-versions.sh --bootstrap-server localhost:9092 | head -20",
+    },
+    "zookeeper": {
+        "kubectl_exec": "echo ruok | nc 127.0.0.1 2181",
+        "ssh": "echo ruok | nc 127.0.0.1 2181",
+    },
+    "elasticsearch": {
+        "kubectl_exec": "wget -qO- 'http://127.0.0.1:9200/_cluster/health?pretty'",
+        "ssh": "wget -qO- 'http://127.0.0.1:9200/_cluster/health?pretty'",
+    },
+    "influxdb": {
+        "kubectl_exec": "wget -qO- http://127.0.0.1:8086/health",
+        "ssh": "wget -qO- http://127.0.0.1:8086/health",
+    },
+    "prometheus": {
+        "kubectl_exec": "wget -qO- http://127.0.0.1:9090/-/healthy",
+        "ssh": "wget -qO- http://127.0.0.1:9090/-/healthy",
+    },
+    "minio": {
+        "kubectl_exec": "wget -qO- http://127.0.0.1:9000/minio/health/live",
+        "ssh": "wget -qO- http://127.0.0.1:9000/minio/health/live",
+    },
+    "etcd": {
+        "kubectl_exec": "etcdctl endpoint health",
+        "ssh": "etcdctl endpoint health",
+    },
+}
+
+
+def _cm_txt(v, maxlen=300):
+    return str(v if v is not None else "").strip()[:maxlen]
+
+
+def _cm_bool(v, default=False):
+    if v is None:
+        return default
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    s = str(v).strip().lower()
+    if s in ("1", "true", "yes", "on", "y"):
+        return True
+    if s in ("0", "false", "no", "off", "n", ""):
+        return False
+    return default
+
+
+def _cm_as_int(v, default, low, high):
+    try:
+        n = int(v)
+    except Exception:
+        n = default
+    return max(low, min(high, n))
+
+
+def _cm_store_load():
+    data = {"version": 1, "envs": {}, "results": {}}
+    try:
+        with open(_CM_FILE, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            if isinstance(raw.get("envs"), dict):
+                data["envs"] = raw.get("envs") or {}
+            if isinstance(raw.get("results"), dict):
+                data["results"] = raw.get("results") or {}
+    except Exception:
+        pass
+    return data
+
+
+def _cm_store_save_locked():
+    tmp = _CM_FILE + ".tmp"
+    payload = {
+        "version": 1, "envs": _CM_STORE.get("envs") or {},
+        "results": _CM_STORE.get("results") or {},
+        "updated_at": int(time.time() * 1000),
+    }
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False)
+    os.replace(tmp, _CM_FILE)
+
+
+def _cm_store_save():
+    with _CM_LOCK:
+        try:
+            _cm_store_save_locked()
+        except Exception:
+            pass
+
+
+def _cm_env_record(env_id):
+    with _CM_LOCK:
+        rec = (_CM_STORE.get("envs") or {}).get(str(env_id or "")) or {}
+        return json.loads(json.dumps(rec)) if rec else {}
+
+
+def _cm_access_defaults(env):
+    ssh = _inspection_ssh_config(env)
+    kube = _inspection_kube_config(env)
+    host = _cm_txt(env.get("kubeHost"), 253)
+    if not host and ssh.get("extra_hosts"):
+        host = ssh["extra_hosts"][0]
+    return {
+        "ssh_host": host, "ssh_user": ssh.get("user") or "root",
+        "ssh_port": ssh.get("port") or 22,
+        "kubectl": kube.get("kubectl") or "kubectl",
+        "kubeconfig": kube.get("kubeconfig") or "/root/.kube/config",
+        "context": kube.get("context") or "",
+        "auto_enabled": False, "interval_seconds": _CM_DEFAULT_INTERVAL,
+    }
+
+
+def _cm_access_cleaned(env, body, existing=None):
+    existing = existing if isinstance(existing, dict) else {}
+    defaults = _cm_access_defaults(env)
+    body = body if isinstance(body, dict) else {}
+    out = {}
+    for key, maxlen in (("ssh_host", 253), ("ssh_user", 64),
+                        ("kubectl", 500), ("kubeconfig", 500), ("context", 200)):
+        if key in body:
+            out[key] = _cm_txt(body.get(key), maxlen)
+        else:
+            out[key] = _cm_txt(existing.get(key, defaults.get(key)), maxlen)
+    if "ssh_port" in body:
+        out["ssh_port"] = _cm_as_int(body.get("ssh_port"), defaults["ssh_port"], 1, 65535)
+    else:
+        out["ssh_port"] = _cm_as_int(existing.get("ssh_port", defaults["ssh_port"]),
+                                    defaults["ssh_port"], 1, 65535)
+    if "auto_enabled" in body:
+        out["auto_enabled"] = _cm_bool(body.get("auto_enabled"), False)
+    else:
+        out["auto_enabled"] = _cm_bool(existing.get("auto_enabled"), False)
+    if "interval_seconds" in body:
+        out["interval_seconds"] = _cm_as_int(
+            body.get("interval_seconds"), defaults["interval_seconds"],
+            _CM_MIN_INTERVAL, _CM_MAX_INTERVAL)
+    else:
+        out["interval_seconds"] = _cm_as_int(
+            existing.get("interval_seconds", defaults["interval_seconds"]),
+            defaults["interval_seconds"], _CM_MIN_INTERVAL, _CM_MAX_INTERVAL)
+    if out["ssh_host"] and not re.match(r"^[A-Za-z0-9._:\-\[\]]{1,253}$", out["ssh_host"]):
+        raise ApiError("SSH 执行主机格式无效")
+    if out["ssh_user"] and not re.match(r"^[A-Za-z0-9._-]{1,64}$", out["ssh_user"]):
+        raise ApiError("SSH 用户名格式无效")
+    for key, label in (("kubectl", "kubectl 路径"), ("kubeconfig", "kubeconfig 路径"),
+                       ("context", "context")):
+        if "\n" in out[key] or "\r" in out[key]:
+            raise ApiError("%s不能包含换行" % label)
+    if out["kubeconfig"] and not out["kubeconfig"].startswith("/"):
+        raise ApiError("kubeconfig 路径必须是执行节点上的绝对路径")
+    return out
+
+
+def _cm_access_view(env):
+    rec = _cm_env_record(env.get("id"))
+    stored = rec.get("access") if isinstance(rec.get("access"), dict) else {}
+    defaults = _cm_access_defaults(env)
+    out = dict(defaults)
+    for key in ("ssh_host", "ssh_user", "ssh_port", "kubectl", "kubeconfig",
+                "context", "auto_enabled", "interval_seconds"):
+        if key in stored:
+            out[key] = stored.get(key)
+    if not out.get("ssh_host"):
+        out["ssh_host"] = defaults.get("ssh_host") or ""
+    if not out.get("ssh_user"):
+        out["ssh_user"] = defaults.get("ssh_user") or "root"
+    out["auto_enabled"] = _cm_bool(out.get("auto_enabled"), False)
+    out["interval_seconds"] = _cm_as_int(
+        out.get("interval_seconds"), _CM_DEFAULT_INTERVAL,
+        _CM_MIN_INTERVAL, _CM_MAX_INTERVAL)
+    out["saved"] = bool(stored)
+    out["defaults"] = defaults
+    return out
+
+
+def _cm_labels():
+    out = dict(_EV_DEP_DEFS)
+    out["kubernetes"] = "Kubernetes"
+    return out
+
+
+def _cm_default_mode(key, dep):
+    if key == "kubernetes":
+        return "kubectl"
+    if dep and dep.get("pod_total"):
+        return "kubectl_exec"
+    return "ssh"
+
+
+def _cm_default_command(key, mode):
+    return (_CM_DEFAULT_COMMANDS.get(key) or {}).get(mode) or ""
+
+
+def _cm_pick_pod(dep, namespace=""):
+    pods = (dep or {}).get("pods") or []
+    if namespace:
+        pods = [p for p in pods if p.get("namespace") == namespace]
+    for p in pods:
+        if p.get("state") == 1:
+            return p
+    return pods[0] if pods else None
+
+
+def _cm_component_effective(env, key, dep, stored, access):
+    stored = stored if isinstance(stored, dict) else {}
+    mode_default = _cm_default_mode(key, dep)
+    mode = _cm_txt(stored.get("mode"), 30) or mode_default
+    if mode not in _CM_MODES:
+        mode = mode_default
+    pod_auto = _cm_pick_pod(dep, _cm_txt(stored.get("namespace"), 253))
+    namespace = _cm_txt(stored.get("namespace"), 253)
+    if not namespace and pod_auto:
+        namespace = _cm_txt(pod_auto.get("namespace"), 253)
+    pod = _cm_txt(stored.get("pod"), 253)
+    container = _cm_txt(stored.get("container"), 253)
+    command = _cm_txt(stored.get("command"), 4000)
+    if not command:
+        command = _cm_default_command(key, mode)
+    ssh_host = _cm_txt(stored.get("ssh_host"), 253) or access.get("ssh_host") or ""
+    ssh_user = _cm_txt(stored.get("ssh_user"), 64) or access.get("ssh_user") or "root"
+    try:
+        ssh_port = int(stored.get("ssh_port") or access.get("ssh_port") or 22)
+    except Exception:
+        ssh_port = 22
+    return {
+        "mode": mode, "mode_default": mode_default,
+        "command": command, "command_default": _cm_default_command(key, mode),
+        "namespace": namespace, "pod": pod, "pod_auto": (pod_auto or {}).get("name") or "",
+        "pod_auto_namespace": (pod_auto or {}).get("namespace") or "",
+        "container": container,
+        "ssh_host": ssh_host, "ssh_user": ssh_user, "ssh_port": max(1, min(65535, ssh_port)),
+        "namespace_override": _cm_txt(stored.get("namespace"), 253),
+        "pod_override": _cm_txt(stored.get("pod"), 253),
+        "container_override": _cm_txt(stored.get("container"), 253),
+        "ssh_host_override": _cm_txt(stored.get("ssh_host"), 253),
+        "ssh_user_override": _cm_txt(stored.get("ssh_user"), 64),
+        "ssh_port_override": stored.get("ssh_port"),
+        "enabled": _cm_bool(stored.get("enabled"), False) if stored else False,
+        "configured": bool(stored),
+        "updated_at": stored.get("updated_at") or 0,
+        "modes": [{"id": m, "label": _CM_MODE_LABELS[m]} for m in _CM_MODES],
+    }
+
+
+def _cm_store_component(env, key, item):
+    env_id = str(env.get("id") or "")
+    with _CM_LOCK:
+        envs = _CM_STORE.setdefault("envs", {})
+        rec = envs.setdefault(env_id, {})
+        comps = rec.setdefault("components", {})
+        comps[key] = item
+        rec["updated_at"] = int(time.time() * 1000)
+        _cm_store_save_locked()
+
+
+def _cm_get_result(env_id, key):
+    with _CM_LOCK:
+        res = (((_CM_STORE.get("results") or {}).get(str(env_id or "")) or {})
+               .get(key))
+        return json.loads(json.dumps(res)) if isinstance(res, dict) else None
+
+
+def _cm_put_result(env_id, key, result):
+    with _CM_LOCK:
+        allres = _CM_STORE.setdefault("results", {})
+        er = allres.setdefault(str(env_id or ""), {})
+        er[key] = result
+        _cm_store_save_locked()
+
+
+def _cm_view(env, refresh=False):
+    dep_snap, _ = build_env_dependencies(env, refresh=refresh)
+    rec = _cm_env_record(env.get("id"))
+    access = _cm_access_view(env)
+    stored_comps = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+    labels = _cm_labels()
+    dep_by_key = {}
+    for c in dep_snap.get("components") or []:
+        if isinstance(c, dict) and c.get("key"):
+            dep_by_key[c["key"]] = c
+    k8s_dep = dep_snap.get("kubernetes") or {}
+    keys = ["kubernetes"]
+    for key in _EV_DEP_DEFS:
+        if key in dep_by_key or key in stored_comps:
+            keys.append(key)
+    components = []
+    for key in keys:
+        stored = stored_comps.get(key) if isinstance(stored_comps.get(key), dict) else {}
+        if key == "kubernetes":
+            dep = {
+                "key": "kubernetes", "label": "Kubernetes",
+                "state": k8s_dep.get("state") or "unknown",
+                "pod_total": ((k8s_dep.get("pods") or {}).get("total") or 0),
+                "pod_ok": ((k8s_dep.get("pods") or {}).get("running") or 0),
+                "pod_bad": ((k8s_dep.get("pods") or {}).get("abnormal") or 0),
+                "pods": [],
+                "detail": k8s_dep.get("detail") or "",
+                "clusters": k8s_dep.get("clusters") or [],
+                "versions": k8s_dep.get("versions") or [],
+                "nodes": k8s_dep.get("nodes") or {},
+            }
+        else:
+            dep = dict(dep_by_key.get(key) or {
+                "key": key, "label": labels.get(key, key), "state": "na",
+                "pod_total": 0, "pod_ok": 0, "pod_bad": 0, "pods": [], "detail": "",
+            })
+        cfg = _cm_component_effective(env, key, dep, stored, access)
+        result = _cm_get_result(env.get("id"), key)
+        item = {
+            "key": key,
+            "label": "Kubernetes" if key == "kubernetes" else (dep.get("label") or labels.get(key, key)),
+            "pod_state": dep.get("state") or "na",
+            "pod_total": dep.get("pod_total") or 0,
+            "pod_ok": dep.get("pod_ok") or 0,
+            "pod_bad": dep.get("pod_bad") or 0,
+            "pod_detail": dep.get("detail") or "",
+            "pods": dep.get("pods") or [],
+            "detail": dep.get("detail") or "",
+            "clusters": dep.get("clusters") or [],
+            "versions": dep.get("versions") or [],
+            "nodes": dep.get("nodes") or {},
+            "config": cfg,
+            "default_commands": dict(_CM_DEFAULT_COMMANDS.get(key) or {}),
+            "result": result,
+        }
+        components.append(item)
+    kpis = {
+        "components": len(components),
+        "pod_ok": len([c for c in components if c["pod_state"] == "ok"]),
+        "pod_bad": len([c for c in components if c["pod_state"] == "bad"]),
+        "pod_unknown": len([c for c in components
+                            if c["pod_state"] not in ("ok", "bad")]),
+        "internal_ok": len([c for c in components if c.get("result")
+                            and c["result"].get("ok")]),
+        "internal_bad": len([c for c in components if c.get("result")
+                             and not c["result"].get("ok")]),
+        "internal_none": len([c for c in components if not c.get("result")]),
+        "configured": len([c for c in components if c["config"]["configured"]]),
+        "enabled": len([c for c in components if c["config"]["enabled"]]),
+    }
+    last_auto = rec.get("last_auto_at") or 0
+    auto = {
+        "enabled": bool(access.get("auto_enabled")),
+        "interval_seconds": access.get("interval_seconds") or _CM_DEFAULT_INTERVAL,
+        "last_auto_at": last_auto,
+        "next_auto_at": (last_auto + (access.get("interval_seconds") or _CM_DEFAULT_INTERVAL) * 1000)
+        if last_auto else 0,
+        "running": str(env.get("id") or "") in _CM_RUNNING,
+    }
+    return {
+        "environment": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
+        "generated_at": _opt_now_ms(),
+        "access": access,
+        "auto": auto,
+        "components": components,
+        "kpis": kpis,
+        "management": dep_snap.get("management") or {},
+        "dependency_errors": dep_snap.get("errors") or [],
+        "notes": [
+            "Pod 状态仍来自 DeepFlow 资源清单（app:deepflow 标签，限定 DeepFlow 管理集群 / 命名空间）；它不依赖下面的命令访问方式。",
+            "内部状态来自页面配置的命令行结果：退出码 0 记为采集成功，输出原文与退出码会保留；命令输出属于什么含义由你配置的命令决定。",
+            "kubectl_exec / kubectl 模式会先从工作台通过免密 SSH 登录执行主机，再调用 kubectl（需要执行主机上有 kubeconfig 或页面配置的 kubeconfig 路径）；SSH 模式直接在执行主机执行完整 shell 命令。",
+            "后台采集默认关闭；开启后按访问配置的间隔仅采集勾选了「启用」的组件，结果保存到 component_monitor.json。",
+        ],
+    }
+
+
+_CM_STORE = _cm_store_load()
 # ---------------------------------------------------- 资源资产清单（云资源 / Kubernetes / 采集器）
 # 数据来自 deepflow-server 的资源清单接口（v2 资源列表 + v1 vtaps）。这些接口返回当前
 # 资源快照，不是时间序列，所以资源资产清单页不提供时间范围选择；可选环境、刷新并展示生成时间。
@@ -17481,6 +18152,7 @@ _PAGE_FILES = frozenset((
     "index.html", "landing.html", "dashboard.html",
     "business-wall.html", "service-wall.html", "operations.html", "environment.html",
     "probe.html", "npb-check.html", "changes.html", "ops-tools.html",
+    "component-monitor.html",
 ))
 
 
@@ -17712,16 +18384,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
             return
 
-        if path == "/api/env-dependencies":
+        if path == "/api/component-monitor":
             env = find_env(qs.get("env", [None])[0])
             if not env:
                 self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
                 return
             refresh = str(qs.get("refresh", ["0"])[0]).lower() in ("1", "true", "yes")
             try:
-                out, cache_hit = build_env_dependencies(env, refresh=refresh)
-                self._send(200, json.dumps(out, ensure_ascii=False),
-                           extra_headers={"X-Cache": "HIT" if cache_hit else "MISS"})
+                self._send(200, json.dumps(_cm_view(env, refresh=refresh), ensure_ascii=False))
             except ApiError as e:
                 self._send(502, json.dumps({"error": str(e)}, ensure_ascii=False))
             except Exception as e:
@@ -18601,6 +19271,65 @@ class Handler(BaseHTTPRequestHandler):
         if _upgrade_handle_post(self, path, body):
             return
 
+        if path == "/api/component-monitor/access":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                _cm_save_access(env, body)
+                self._send(200, json.dumps({"ok": True, "view": _cm_view(env)}, ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/component-monitor/save":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            key = _cm_txt((body or {}).get("key"), 80)
+            if not key:
+                self._send(400, json.dumps({"ok": False, "error": "缺少组件 key"}, ensure_ascii=False))
+                return
+            try:
+                _cm_save_component(env, key, body)
+                result = None
+                if _cm_bool((body or {}).get("collect"), False):
+                    result = _cm_collect_env(env, [key], source="manual").get(key)
+                self._send(200, json.dumps({
+                    "ok": True, "view": _cm_view(env), "result": result,
+                }, ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/component-monitor/collect":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            raw_keys = body.get("keys")
+            if "key" in body and body.get("key") not in (None, ""):
+                raw_keys = [body.get("key")]
+            if raw_keys is not None and not isinstance(raw_keys, list):
+                self._send(400, json.dumps({"ok": False, "error": "keys 必须是数组"}, ensure_ascii=False))
+                return
+            try:
+                results = _cm_collect_env(env, raw_keys, source="manual")
+                self._send(200, json.dumps({
+                    "ok": True, "results": results, "view": _cm_view(env),
+                }, ensure_ascii=False))
+            except ApiError as e:
+                self._send(409, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
         if path == "/api/ops-tools/npb/import":
             env = find_env(str((body or {}).get("env") or ""))
             if not env:
@@ -19138,6 +19867,7 @@ if __name__ == "__main__":
     threading.Thread(target=_report_mail_loop, daemon=True).start()
     threading.Thread(target=_probe_scheduler_loop, daemon=True).start()
     threading.Thread(target=_inspection_scheduler_loop, daemon=True).start()
+    threading.Thread(target=_cm_auto_loop, daemon=True).start()
     if os.environ.get("DF_OPEN_BROWSER", "").strip() == "1":
         # start.bat 专用：确认端口已成功绑定后再打开浏览器，失败时不会误开页面
         t = threading.Timer(0.4, _open_browser, args=(f"http://127.0.0.1:{PORT}/",))

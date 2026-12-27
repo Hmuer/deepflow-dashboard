@@ -9,7 +9,7 @@ STATIC = os.path.join(ROOT, "static")
 FEATURE_PAGES = [
     "business-wall.html", "dashboard.html", "probe.html", "operations.html", "environment.html",
     "resource.html", "npb-check.html", "inspection.html", "changes.html", "service-wall.html",
-    "ops-tools.html",
+    "ops-tools.html", "component-monitor.html",
 ]
 
 

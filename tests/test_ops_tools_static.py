@@ -33,17 +33,23 @@ class OpsToolsStaticTests(unittest.TestCase):
                 self.assertIn(snippet, html)
         self.assertNotIn('data-tab="components"', html)
 
-    def test_environment_page_shows_deepflow_dependency_monitor(self):
-        env = read_static("environment.html")
+    def test_component_monitor_is_its_own_feature(self):
+        page = read_static("component-monitor.html")
         for text in (
-            "开源组件监控 · DeepFlow 依赖", "evDeps", "evDepsNotes",
-            "/api/env-dependencies",
+            "开源组件监控", "cmKpis", "cmConfigModal", "cmOutputModal",
+            "/api/component-monitor", "kubectl exec", "SSH 模式",
         ):
             with self.subTest(text=text):
-                self.assertIn(text, env)
+                self.assertIn(text, page)
+        env = read_static("environment.html")
+        self.assertNotIn("evDepsCard", env)
+        self.assertNotIn("/api/env-dependencies", env)
         with open(os.path.join(ROOT, "server.py"), "r", encoding="utf-8") as fh:
             src = fh.read()
-        self.assertIn('path == "/api/env-dependencies"', src)
+        self.assertIn('path == "/api/component-monitor"', src)
+        self.assertIn('path == "/api/component-monitor/access"', src)
+        self.assertIn('path == "/api/component-monitor/save"', src)
+        self.assertIn('path == "/api/component-monitor/collect"', src)
         self.assertIn("def build_env_dependencies", src)
 
     def test_npb_policy_tool_uses_csv_only(self):
@@ -57,14 +63,19 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertIn("导出当前环境全部分发策略为 CSV", help_html)
         self.assertNotIn("导出当前环境全部分发策略为 JSON", help_html)
 
-    def test_home_navigation_landing_and_help_list_the_toolbox(self):
+    def test_home_navigation_landing_and_help_list_the_new_features(self):
         self.assertIn('href="/ops-tools.html"', read_static("index.html"))
-        self.assertIn("共 10 项", read_static("index.html"))
+        self.assertIn("共 11 项", read_static("index.html"))
         self.assertIn("平台运维工具箱", read_static("index.html"))
+        self.assertIn('href="/component-monitor.html"', read_static("index.html"))
+        self.assertIn("开源组件监控", read_static("index.html"))
         self.assertIn('href: "/ops-tools.html"', read_static("feature-nav.js"))
+        self.assertIn('href: "/component-monitor.html"', read_static("feature-nav.js"))
         self.assertIn("平台运维工具箱", read_static("landing.html"))
+        self.assertIn("开源组件监控", read_static("landing.html"))
         self.assertIn("平台运维工具箱", read_static("help-content.html"))
-        self.assertIn("共 10 项功能", read_static("landing.html"))
+        self.assertIn("开源组件监控", read_static("help-content.html"))
+        self.assertIn("共 11 项功能", read_static("landing.html"))
 
     def test_toolbox_api_routes_exist(self):
         with open(os.path.join(ROOT, "server.py"), "r", encoding="utf-8") as fh:

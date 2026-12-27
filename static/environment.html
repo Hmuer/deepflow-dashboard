@@ -99,13 +99,6 @@
   .ev-st.unknown { color: var(--amber); }
   .ev-st.na { color: var(--dim); }
   .ev-cloud-sum { font-family: var(--mono); font-size: 11px; color: var(--dim); margin-bottom: 8px; }
-  .ev-dep-sum { font-family: var(--mono); font-size: 11px; color: var(--dim); margin-bottom: 8px; line-height: 1.65; }
-  .ev-dep-sum b { color: var(--text); font-weight: 500; }
-  .ev-dep-pods { font-family: var(--mono); font-size: 10px; color: var(--dim); margin-top: 2px; line-height: 1.5; word-break: break-word; }
-  .ev-dep-note { font-family: var(--mono); font-size: 10px; color: var(--dim); margin-top: 8px; line-height: 1.7; }
-  .ev-dep-note ul { margin: 0; padding-left: 18px; }
-  .ev-dep-table { min-width: 980px; }
-  .ev-dep-table td.detail { min-width: 300px; color: var(--text); }
   .ev-cloud-err { color: var(--amber); white-space: normal; word-break: break-word; }
   .ev-lic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px 14px; margin-bottom: 10px; }
   .ev-lic-item { border: 1px solid var(--line); padding: 8px 10px; min-width: 0; }
@@ -226,13 +219,6 @@
     <div id="evFindings"></div>
   </div>
 
-  <div class="ev-card" id="evDepsCard">
-    <h3>开源组件监控 · DeepFlow 依赖</h3>
-    <div class="desc">自动识别 DeepFlow 自己使用的 MySQL / Redis / ClickHouse / RabbitMQ / Grafana 等组件和 Kubernetes 管理集群状态。只统计 <code>app:deepflow</code> 且带 <code>component:*</code> 标签、位于 DeepFlow 管理命名空间的组件，不会把集群里其他业务的同名数据库算进来；ClickHouse 另通过 <code>v1/ck_version</code> 验证查询引擎连接。</div>
-    <div id="evDeps"></div>
-    <div class="ev-dep-note" id="evDepsNotes"></div>
-  </div>
-
   <div class="ev-card">
     <h3>控制器 / 数据节点监控</h3>
     <div class="desc">deepflow_server_monitor · 进程 CPU% / RSS 是 server 自身占用；主机 load1 / 磁盘是节点整体；主机可用内存% 为窗口均值，来自同机 agent 的 sys_available_memory（无 agent 显示 --）；DeepFlow 内置监控没有主机整体 CPU% 指标</div>
@@ -298,8 +284,7 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const state = { envId: "", minutes: 60, custom: null, agents: [], agQuery: "", agSort: { key: "cpu", dir: -1 }, agPage: 0,
-    depSeq: 0 };
+  const state = { envId: "", minutes: 60, custom: null, agents: [], agQuery: "", agSort: { key: "cpu", dir: -1 }, agPage: 0 };
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   const fmt = (n, d) => (n == null ? "--" : (d == null ? Number(n).toLocaleString("en-US") : Number(n).toFixed(d)));
 
@@ -428,94 +413,6 @@
       `</div>`;
   }
 
-  const DEP_STATE_TEXT = { ok: "正常", warn: "需关注", bad: "异常", unknown: "无法检查", na: "未发现" };
-  function renderDependencies(d) {
-    const el = $("evDeps");
-    const notes = $("evDepsNotes");
-    if (!d) {
-      el.innerHTML = '<div class="ev-empty">未返回依赖组件数据</div>';
-      notes.innerHTML = "";
-      return;
-    }
-    const k = d.kubernetes || {};
-    const comps = d.components || [];
-    const mg = d.management || {};
-    const s = d.summary || {};
-    const clusters = (mg.clusters || []).join(" / ") || "未识别";
-    const namespaces = (mg.namespaces || []).join(" / ") || "未识别";
-    const sum = "DeepFlow 管理范围：" + clusters + " / " + namespaces +
-      " · 组件 " + fmt(s.total == null ? comps.length : s.total) +
-      " · 正常 " + fmt(s.ok == null ? 0 : s.ok) +
-      " · 异常 " + fmt(s.bad == null ? 0 : s.bad) +
-      (s.unknown ? " · 无法检查 " + fmt(s.unknown) : "") +
-      (s.warn ? " · 需关注 " + fmt(s.warn) : "") +
-      (s.na ? " · 未发现 " + fmt(s.na) : "");
-    const stCell = (state) => {
-      const st = DEP_STATE_TEXT[state] || "未知";
-      const cls = ["ok", "warn", "bad", "unknown", "na"].includes(state) ? state : "unknown";
-      return `<span class="ev-st ${cls}"><i></i>${esc(st)}</span>`;
-    };
-    const podsTxt = (pods, total) => {
-      if (!pods || !pods.length) return "";
-      const names = pods.slice(0, 4).map((p) => (p.namespace ? p.namespace + "/" : "") + (p.name || "?"));
-      return `<div class="ev-dep-pods">${esc(names.join("、"))}${(total || 0) > names.length ? ` 等 ${fmt(total)} 个` : ""}</div>`;
-    };
-    const rows = [];
-    if (k && k.label) {
-      const n = k.nodes || {}, p = k.pods || {};
-      const versions = (k.versions || []).join("；");
-      const detail = [k.detail, versions].filter(Boolean).join(" · ");
-      rows.push(`<tr>
-        <td class="name">Kubernetes</td>
-        <td>${stCell(k.state)}</td>
-        <td>${fmt(n.ready == null ? 0 : n.ready)}/${fmt(n.total == null ? 0 : n.total)} 节点 · ${fmt(p.running == null ? 0 : p.running)}/${fmt(p.total == null ? 0 : p.total)} Pod</td>
-        <td class="detail">${esc(detail || "—")}</td>
-        <td>${esc((k.clusters || []).join(" / ") || "—")}</td>
-      </tr>`);
-    }
-    comps.forEach((c) => {
-      rows.push(`<tr>
-        <td class="name">${esc(c.label || c.key)}</td>
-        <td>${stCell(c.state)}</td>
-        <td>${c.pod_total ? fmt(c.pod_ok || 0) + "/" + fmt(c.pod_total) + " Pod" : "—"}</td>
-        <td class="detail">${esc(c.detail || "")}${podsTxt(c.pods, c.pod_total)}</td>
-        <td>${esc(mg.clusters && mg.clusters.length ? mg.clusters.join(" / ") : "—")}${c.pods && c.pods[0] && c.pods[0].namespace ? " / " + esc(c.pods[0].namespace) : ""}</td>
-      </tr>`);
-    });
-    let html = `<div class="ev-dep-sum">${esc(sum)}</div>`;
-    if (!rows.length) {
-      html += '<div class="ev-empty">未识别到 DeepFlow 依赖组件。请确认 DeepFlow 已同步自身管理集群资源，且组件带有 app:deepflow / component:* 标签。</div>';
-    } else {
-      html += `<div class="ev-ins-wrap"><table class="ev-ins-table ev-dep-table"><thead><tr>
-        <th>组件</th><th>状态</th><th>数量</th><th>详情</th><th>范围</th>
-      </tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
-    }
-    if (d.errors && d.errors.length) {
-      html += `<div class="ev-cloud-sum ev-cloud-err">部分依赖数据读取失败：${esc(d.errors.map((e) => e.source + "：" + e.error).join("；"))}</div>`;
-    }
-    el.innerHTML = html;
-    notes.innerHTML = (d.notes && d.notes.length)
-      ? "<ul>" + d.notes.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>"
-      : "";
-  }
-
-  async function loadDependencies() {
-    const seq = ++state.depSeq;
-    $("evDeps").innerHTML = '<div class="ev-empty">正在加载 DeepFlow 依赖组件…</div>';
-    $("evDepsNotes").innerHTML = "";
-    try {
-      const r = await fetch(`/api/env-dependencies?env=${encodeURIComponent(state.envId || "")}`, { cache: "no-store" });
-      const d = await r.json();
-      if (seq !== state.depSeq) return;
-      if (d.error) throw new Error(d.error);
-      renderDependencies(d);
-    } catch (e) {
-      if (seq !== state.depSeq) return;
-      $("evDeps").innerHTML = `<div class="ev-empty">依赖组件加载失败：${esc(e.message)}</div>`;
-      $("evDepsNotes").innerHTML = "";
-    }
-  }
-
   function render(d) {
     const s = d.summary || {};
     $("evKpis").innerHTML = [
@@ -540,12 +437,11 @@
     $("alertAgent").innerHTML = rows((d.alerts || {}).agent, "agent");
     const at = new Date(d.generated_at || Date.now()).toLocaleString();
     $("evSub").textContent = `环境：${(d.environment || {}).name || ""} · ${$("timeLabel").textContent} · 生成于 ${at}`;
-    $("evFootText").textContent = "DeepFlow · 平台运行状态 · 数据源 deepflow_admin / deepflow_tenant（server_monitor / server_monitor_disk / agent_monitor / agent_net / agent_system / agent_free_disk / *_ingester_* / *_agent_* / v1 controllers·analyzers·vtaps·ck_version / v2 domains·pods·pod-nodes·pod-clusters / warrant license）";
+    $("evFootText").textContent = "DeepFlow · 平台运行状态 · 数据源 deepflow_admin / deepflow_tenant（server_monitor / server_monitor_disk / agent_monitor / agent_net / agent_system / agent_free_disk / *_ingester_* / *_agent_* / v1 controllers·analyzers·vtaps / v2 domains·pods·pod-nodes·pod-clusters / warrant license）";
   }
 
   async function load() {
     showLoading();
-    loadDependencies();
     $("envToastText").textContent = "正在加载运行环境数据…";
     $("envToast").hidden = false;
     try {

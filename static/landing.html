@@ -291,7 +291,7 @@
             <div class="lp-hero-note">支持 Linux / Windows 部署 · 当前版本 <span class="js-lp-version">—</span></div>
             <div class="lp-stats">
               <div class="lp-stat"><b>6</b><span>大观测总览</span></div>
-              <div class="lp-stat"><b id="lpStatFeatures">29</b><span>项平台能力</span></div>
+              <div class="lp-stat"><b id="lpStatFeatures">30</b><span>项平台能力</span></div>
               <div class="lp-stat"><b>10</b><span>档时间窗口</span></div>
               <div class="lp-stat"><b>2</b><span>类部署平台</span></div>
             </div>
@@ -448,7 +448,7 @@
         <div>
           <div class="lp-kicker">GET STARTED</div>
           <h2>登录后开始观测</h2>
-          <p>登录后可访问业务观测、运营观测、平台运维三大类共 10 项功能，以及系统设置、报表推送与安装包下载。首次部署完成后，请在首页「系统设置 → 登录密码」修改初始密码。</p>
+          <p>登录后可访问业务观测、运营观测、平台运维三大类共 11 项功能，以及系统设置、报表推送与安装包下载。首次部署完成后，请在首页「系统设置 → 登录密码」修改初始密码。</p>
         </div>
         <div class="lp-cta-actions">
           <a class="lp-btn primary" href="/?login=1" data-login>登录平台</a>
@@ -535,7 +535,8 @@
     { g: "运营洞察", i: "globe", t: "数据输出监控", d: "区分数据搜索输出（SQL API / PromQL API / Trace Completion API / MCP Server）与导出输出（OTel / Prometheus / Kafka）。", b: ["搜索四类 + 导出三类独立汇总", "导出队列 in / out / overwritten / pending", "无记录 ≠ 0；查询失败单独标记"], tags: ["SQL API", "MCP", "Exporter"] },
     { g: "运营洞察", i: "mail", t: "报表推送与邮件告警", d: "按周定时把运营报表以 HTML 邮件正文发送给指定接收人；支持 SMTP SSL / STARTTLS / 无加密与测试发送。", b: ["每周、时间、数据范围与接收人可配", "邮件正文为 HTML，不依赖图片附件", "SMTP 测试与立即测试发送，保留上次错误"], tags: ["定时报表", "HTML 邮件", "SMTP"] },
 
-    { g: "运行环境", i: "server", t: "平台运行状态", d: "控制器 / 数据节点的进程 CPU、内存、load、磁盘，采集器资源占用，以及 DeepFlow 自己使用的 MySQL / Redis / ClickHouse / Kubernetes 等开源组件状态。", b: ["server 与 agent 进程级 CPU / 内存", "节点 load、磁盘使用率与主机可用内存", "从 DeepFlow Pod 标签识别 MySQL / Redis / ClickHouse / RabbitMQ / Grafana / Kubernetes 依赖组件", "告警指标非零标红，瓶颈自动提示"], tags: ["Server", "Agent", "依赖组件"] },
+    { g: "运行环境", i: "server", t: "平台运行状态", d: "控制器 / 数据节点的进程 CPU、内存、load、磁盘，采集器资源占用以及 Server / Agent 告警分析，一屏看清运行环境。", b: ["server 与 agent 进程级 CPU / 内存", "节点 load、磁盘使用率与主机可用内存", "告警指标非零标红，瓶颈自动提示"], tags: ["Server", "Agent", "磁盘"] },
+    { g: "运行环境", i: "terminal", t: "开源组件监控", d: "监控 DeepFlow 使用的 MySQL、Redis、ClickHouse、RabbitMQ、Grafana、Kubernetes 等组件的 Pod 状态；在页面配置 SSH / kubectl 访问方式和状态命令，采集组件内部运行状态。", b: ["自动识别 DeepFlow 管理命名空间的组件 Pod 与 Kubernetes 节点 / Pod 状态", "按组件配置 kubectl exec / kubectl / SSH 命令行", "命令输出、退出码、采集时间与后台采集结果留档"], tags: ["Pod 状态", "命令行采集", "访问配置"] },
     { g: "运行环境", i: "shield", t: "系统状态巡检", d: "按客户巡检模板汇总 23 项 DeepFlow 系统检查，支持手动 / 定时触发（按间隔或每周指定日期）、巡检历史与 HTML 报告导出；可配置服务器免密 SSH 执行巡检命令，以及 DeepFlow 集群 kubeconfig 用 kubectl 检查 K8S 节点与 Pod。", b: ["系统 / web / 监控三组，共 23 项检查", "采集丢包 / 数据丢包、内存增长、重启、eBPF、熔断与授权 / 维保", "手动 / 定时触发（按间隔或每周指定日期）；每次保存历史，便于导出报告", "服务器命令 + DeepFlow 集群 kubeconfig（kubectl）巡检"], tags: ["系统状态巡检", "报告", "SSH", "Kubeconfig"] },
     { g: "运行环境", i: "cpu", t: "告警分析与瓶颈提示", d: "26 项 Server / Agent 告警指标按主机聚合，非零即标红；结合进程 CPU 与 load 规则给出 warn / risk 瓶颈提示。", b: ["server 5 项 + agent 21 项告警指标", "按指标统计涉及主机数", "进程 CPU ≥60 / ≥80、load 按核数折算给出风险"], tags: ["26 项指标", "瓶颈", "风险分级"] },
     { g: "运行环境", i: "search", t: "采集器巡检", d: "面对上万采集器也能快速定位：按 host / IP 搜索、按 CPU 或内存排序、每页 10 条分页。", b: ["搜索不区分大小写，实时过滤", "CPU / 内存列点击切换排序", "显示匹配数量与当前页码"], tags: ["搜索", "排序", "分页"] },
