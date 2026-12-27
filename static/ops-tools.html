@@ -131,7 +131,7 @@
   .agent-result-msg { color: var(--muted); word-break: break-word; }
   .agent-result-meta { margin-top: 2px; font-family: var(--mono); font-size: 10px; color: var(--dim); word-break: break-word; }
   .agent-result-none { color: var(--dim); }
-  .key-layout { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); gap: 14px; align-items: start; }
+  .key-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
   .key-col { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
   .key-col > .ot-card { margin-bottom: 0; }
   .key-result-card { position: sticky; top: 12px; }
@@ -173,8 +173,10 @@
     .key-source-grid { grid-template-columns: 1fr; }
     .key-cmd { font-size: 9.5px; }
   }
-  .npb-layout { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr); gap: 14px; align-items: start; }
-  .npb-layout > .ot-card { margin-bottom: 0; min-width: 0; }
+  .npb-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
+  .npb-layout > .ot-card { margin-bottom: 0; min-width: 0; display: flex; flex-direction: column; }
+  .npb-layout .ot-row { min-height: 30px; }
+  .npb-layout .ot-note { margin-top: auto; min-height: 5.1em; }
   @media (max-width: 1100px) {
     .npb-layout { grid-template-columns: 1fr; }
   }
@@ -252,14 +254,12 @@
         <h3>导出分发策略</h3>
         <p class="ot-desc">导出当前环境全部分发策略为 CSV，策略字段按列展开（42 列），分发点、容器集群、命名空间、工作负载、云主机、VPC、子网、采集器等资源引用写名称并带上下文；可直接用 Excel 打开，也可导入到相同或另一个环境。</p>
         <div class="ot-row">
-          <a class="ot-btn primary" id="npbExportLink" href="#" title="下载当前环境的分发策略 CSV">导出当前环境策略（CSV）</a>
           <a class="ot-btn" href="/api/ops-tools/npb/template" title="下载 CSV 模板">CSV 模板</a>
-        </div>
-        <div class="ot-row">
-          <span class="ot-hint" id="npbPolicyCount">正在读取当前策略数…</span>
-        </div>
-        <div class="ot-row">
           <a class="ot-btn" href="/npb-check.html" title="打开分发链路诊断">打开分发链路诊断</a>
+        </div>
+        <div class="ot-row">
+          <a class="ot-btn primary" id="npbExportLink" href="#" title="下载当前环境的分发策略 CSV">导出当前环境策略（CSV）</a>
+          <span class="ot-hint" id="npbPolicyCount">正在读取当前策略数…</span>
         </div>
         <div class="ot-note">导出文件带 BOM；资源上下文写成 <code>名称 (集群=… / 命名空间=…)</code> 或 <code>名称 (VPC=… / 可用区=…)</code>。跨环境导入前请确认目标环境存在同名资源。</div>
       </div>

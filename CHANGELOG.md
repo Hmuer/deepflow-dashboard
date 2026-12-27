@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.325 (2026-12-27)
+- **对称布局整改**：分发策略导入 / 导出改为严格对称两栏——`.npb-layout` 等宽两列（`repeat(2, minmax(0, 1fr))`）、`align-items: stretch`、两张卡片等高；两侧描述区、两行操作行、底部说明的 y 坐标对齐，说明区 `margin-top:auto` 贴底并设相同 `min-height`。导出侧把「CSV 模板 / 打开分发链路诊断」放到第一行、「导出当前环境策略 / 当前策略数」放到第二行，与导入侧的「文件选择 / 仅演练」「开始导入 / 提示」逐行对应。密钥解密 `.key-layout` 同步改为左右等宽（多卡列总高度允许自然不同）。`skills/SKILL.md` 新增 §4.5「左右对称布局规范」，明确同级双栏必须等宽、单卡对单卡必须等高、操作行 / 底部说明对齐，禁止一边宽一边窄或只给一侧加第三行操作，并给出静态测试与 1440px 浏览器测量验证方法。
+- **验证**：`python3 -m unittest tests.test_ops_tools_static tests.test_npb_csv -v` 通过；Playwright 在 1440px 实测 `.npb-import` / `.npb-export` 均为 685×259、两行操作行 y=256 / 302、底部说明 y=356 / 高 51px，完全对齐；≤1100px 单列；密钥页两列均宽 685px。
+
 ## 0.324 (2026-12-27)
 - **开源组件监控独立为功能页**：从「平台运行状态」中移出（删除依赖组件卡片及 `/api/env-dependencies` 路由），新增 `/component-monitor.html` 和首页「平台运维」列第 5 张卡片；首页共 11 张功能卡、`feature-nav` 11 项、帮助手册与 `skills/SKILL.md` 同步更新。
 - **Pod 状态 + 内部运行状态**：页面继续自动识别 DeepFlow 管理命名空间中的 MySQL / Redis / ClickHouse / RabbitMQ / Grafana / Kubernetes 等组件 Pod 状态；新增按环境配置 SSH 执行主机 / 用户 / 端口、kubectl 路径、kubeconfig 路径与 context，组件级可覆盖 SSH 主机 / 用户 / 端口。每个组件可配置 `kubectl exec`（进入 Pod 执行 shell 命令）、`kubectl`（执行 kubectl 参数）或 `SSH`（执行完整 shell 命令）三种访问方式、Namespace / Pod / Container、状态命令、后台启用开关。

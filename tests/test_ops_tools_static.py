@@ -66,13 +66,20 @@ class OpsToolsStaticTests(unittest.TestCase):
     def test_npb_import_is_left_and_export_is_right(self):
         html = read_static("ops-tools.html")
         self.assertIn(".npb-layout", html)
-        self.assertIn("grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr)", html)
-        pane = html[html.index('id="pane-npb"'):]
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr))", html)
+        self.assertIn(".npb-layout .ot-row { min-height: 30px; }", html)
+        self.assertIn(".npb-layout .ot-note { margin-top: auto; min-height: 5.1em; }", html)
+        self.assertIn(".key-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))", html)
+        pane = html[html.index('id="pane-npb"'):html.index('id="pane-cloud"')]
         import_at = pane.index('class="ot-card npb-import"')
         export_at = pane.index('class="ot-card npb-export"')
         self.assertLess(import_at, export_at)
         self.assertLess(pane.index('id="npbImportBtn"'),
                         pane.index('id="npbExportLink"'))
+        imp = pane[import_at:export_at]
+        exp = pane[export_at:]
+        self.assertEqual(imp.count('class="ot-row"'), exp.count('class="ot-row"'))
+        self.assertEqual(imp.count('class="ot-note"'), exp.count('class="ot-note"'))
 
     def test_npb_import_is_file_only(self):
         html = read_static("ops-tools.html")
