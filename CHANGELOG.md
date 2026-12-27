@@ -1,7 +1,14 @@
 # 更新记录
 
+## 0.318 (2026-12-27)
+- **开源组件监控移到「平台运行状态」并按 DeepFlow 实际依赖重做**：移除工具箱页的「开源组件监控」页签和手工组件表单（工具箱剩 6 项）；在平台运行状态新增「开源组件监控 · DeepFlow 依赖」卡片。后端新增 `GET /api/env-dependencies?env=`（60 秒缓存），从 DeepFlow `v2/pods` 的 `LABEL` 解析 `app:deepflow` + `component:*`，并以存在 `component=deepflow-server` 的集群 / 命名空间作为 DeepFlow 管理范围，识别 MySQL、Redis、ClickHouse、RabbitMQ、Grafana、Kafka、ZooKeeper、Elasticsearch、InfluxDB、Prometheus、MinIO、etcd、Kube State Metrics；不会把集群里其他业务的同名 MySQL / Redis 算进来。Kubernetes 行展示管理集群的节点 Ready / Pod 运行状态（`v2/pod-nodes` / `v2/pods`）；ClickHouse 另用 `v1/ck_version` 验证连接并显示版本。MySQL / Redis / ClickHouse 未发现时保留行并标「未发现」；其他组件只有发现 Pod 才显示。该监控只反映 Pod / 集群状态，不代表 SQL / Redis 连接可用，也不探测集群外实例。
+- 首页「平台运维工具箱」卡片、产品介绍页、帮助手册和 `skills/SKILL.md` 同步：组件监控移到平台运行状态，工具箱描述改为 6 项；旧 `/api/ops-tools/components*` 接口保留兼容但页面不再调用，后台组件探测循环不再启动。新增静态回归检查（工具箱 6 个页签、平台运行状态依赖卡、`/api/env-dependencies` 路由）和 `tests/test_env_dependencies.py`（标签解析、DeepFlow 管理范围识别、其他业务 MySQL 不混入、Kubernetes 节点异常判定）。
+- 本次发布同时包含工作区中已完成的 0.317 改动：分发策略导出 / 导入 / 模板改为 CSV、云平台密钥解密健壮性增强及对应测试。
+
 ## 0.317 (2026-12-27)
-- **云平台密钥解密优化**：参考 `decrypt_secret_key.py` 补齐健壮性。原始明文不是合法 UTF-8 时不再误报为 CA 不匹配，响应新增 `utf8` / `byte_length` / `plaintext_b64`，页面改为展示 Base64 并提示先解码；密文自动去掉全部空白和首尾引号（兼容从数据库 / 终端复制的换行），错误细分为 Base64 非法、解码长度不是 16 字节整数倍、PKCS#7 填充失败（通常是 CA 不一致）；GET 信息接口新增 NIST FIPS-197 AES-256 自检并显示在页面；结果展示 CA 来源与明文字节数，切换页签 / 离开页面自动清除明文，并说明上传文件与粘贴文本的换行差异（浏览器会把 CRLF 归一为 LF）。新增 `tests/test_cloud_key_decrypt.py`，覆盖 NIST 向量、独立 AES 实现生成的 `MD5(ca.crt)` + AES-256-CBC 已知向量、非 UTF-8 明文、错误分类与默认 CA 路径。验证：`python3 tests/test_cloud_key_decrypt.py`；隔离临时 `DF_DATA_DIR` 启动后登录调用 `/api/ops-tools/cloud-key/decrypt` 返回 200 与正确明文；Python 3.6.8 下测试通过。**按用户要求本轮只提交密钥相关改动，未重新打包、未重启服务，等并行会话结束后统一发版。**
+- **云平台密钥解密优化**：参考 `decrypt_secret_key.py` 补齐健壮性。原始明文不是合法 UTF-8 时不再误报为 CA 不匹配，响应新增 `utf8` / `byte_length` / `plaintext_b64`，页面改为展示 Base64 并提示先解码；密文自动去掉全部空白和首尾引号（兼容从数据库 / 终端复制的换行），错误细分为 Base64 非法、解码长度不是 16 字节整数倍、PKCS#7 填充失败（通常是 CA 不一致）；GET 信息接口新增 NIST FIPS-197 AES-256 自检并显示在页面；结果展示 CA 来源与明文字节数，切换页签 / 离开页面自动清除明文，并说明上传文件与粘贴文本的换行差异（浏览器会把 CRLF 归一为 LF）。新增 `tests/test_cloud_key_decrypt.py`，覆盖 NIST 向量、独立 AES 实现生成的 `MD5(ca.crt)` + AES-256-CBC 已知向量、非 UTF-8 明文、错误分类与默认 CA 路径。
+- **分发策略导入 / 导出 / 模板全部改为 CSV**：导出不再输出 JSON，改为固定 42 列的宽表 CSV（策略字段一列一列，带 BOM，附件 `npb-policies-<env>-<时间>.csv`）；分发点、容器集群、命名空间、工作负载、服务、Pod、云主机、VPC、子网、采集器 / 采集器组的引用写资源名称，带上下文的写成 `名称 (集群=… / 命名空间=…)` 或 `名称 (VPC=… / 可用区=…)`，多个值用 `;` 分隔；源环境找不到名称的引用导出为 `ID:<id>` 占位，导入时明确报错而不是静默丢引用。导入只接受 CSV，宽表按列解析后仍按名称在目标环境解析资源 ID，并保留旧版四列 `名称,采集点过滤规则,分发点,流量标签` CSV 的兼容；JSON 导出 / 模板 / 导入移除（粘贴 JSON 或提交对象 / 数组返回明确错误）。模板接口忽略 `format` 参数，始终返回 CSV 模板（含工作负载、云主机两条示例）。页面去掉 JSON 模板按钮，文件选择 / 文案 / 帮助手册 / 产品介绍页 / `skills/SKILL.md` 同步。
+- **验证**：Python 编译通过；导出 → 导入解析 → 资源名称解析 ID 的往返测试通过（pod 上下文、VM 上下文、采集器 / 采集器组、VNI 等）；模板两条示例可解析；旧四列 CSV 仍可导入；JSON 与 `ID:<id>` 占位均返回明确错误；接口导出 `text/csv`、模板 CSV、导入 CSV 文本路径均可用。未连接真实 DeepFlow 环境执行实际创建，按项目约定真实写入需在目标环境另行验证。
 
 ## 0.316 (2026-12-27)
 - **新增「平台运维工具箱」**（`/ops-tools.html`，首页「平台运维」列第 4 张卡，功能下拉第 10 项），把原半自动脚本 / 手工运维动作收进平台，7 个页签：

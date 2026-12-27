@@ -14,11 +14,11 @@ def read_static(name):
 
 
 class OpsToolsStaticTests(unittest.TestCase):
-    def test_toolbox_page_has_seven_tabs_and_shared_scripts(self):
+    def test_toolbox_page_has_six_tabs_and_shared_scripts(self):
         html = read_static("ops-tools.html")
         for label in (
             "分发策略导入导出", "云资源录入", "采集器批量升级", "采集器安装",
-            "开源组件监控", "数据盘 / 库表容量", "云平台密钥解密",
+            "数据盘 / 库表容量", "云平台密钥解密",
         ):
             with self.subTest(label=label):
                 self.assertIn(label, html)
@@ -31,6 +31,31 @@ class OpsToolsStaticTests(unittest.TestCase):
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, html)
+        self.assertNotIn('data-tab="components"', html)
+
+    def test_environment_page_shows_deepflow_dependency_monitor(self):
+        env = read_static("environment.html")
+        for text in (
+            "开源组件监控 · DeepFlow 依赖", "evDeps", "evDepsNotes",
+            "/api/env-dependencies",
+        ):
+            with self.subTest(text=text):
+                self.assertIn(text, env)
+        with open(os.path.join(ROOT, "server.py"), "r", encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertIn('path == "/api/env-dependencies"', src)
+        self.assertIn("def build_env_dependencies", src)
+
+    def test_npb_policy_tool_uses_csv_only(self):
+        html = read_static("ops-tools.html")
+        self.assertIn('href="/api/ops-tools/npb/template"', html)
+        self.assertIn('accept=".csv,text/csv"', html)
+        self.assertIn("仅支持 CSV", html)
+        self.assertNotIn("format=json", html)
+        self.assertNotIn("JSON 模板", html)
+        help_html = read_static("help-content.html")
+        self.assertIn("导出当前环境全部分发策略为 CSV", help_html)
+        self.assertNotIn("导出当前环境全部分发策略为 JSON", help_html)
 
     def test_home_navigation_landing_and_help_list_the_toolbox(self):
         self.assertIn('href="/ops-tools.html"', read_static("index.html"))

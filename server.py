@@ -8160,6 +8160,366 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
     return out
 
 
+# ---------------------------------------------------- DeepFlow 依赖组件（开源组件监控）
+# DeepFlow 的管理集群里，数据库 / 中间件 / 监控组件通常带有：
+#   app:deepflow, component:mysql / redis / clickhouse / rabbitmq / grafana ...
+# 这里从 DeepFlow 资源清单识别 DeepFlow 自己使用的组件，而不是把集群里其他业务的同名
+# MySQL / Redis 也统计进来。Kubernetes 状态取 v2/pod-nodes + v2/pods。
+_EV_DEP_DEFS = OrderedDict((
+    ("mysql", "MySQL"),
+    ("redis", "Redis"),
+    ("clickhouse", "ClickHouse"),
+    ("rabbitmq", "RabbitMQ"),
+    ("grafana", "Grafana"),
+    ("kafka", "Kafka"),
+    ("zookeeper", "ZooKeeper"),
+    ("elasticsearch", "Elasticsearch"),
+    ("influxdb", "InfluxDB"),
+    ("prometheus", "Prometheus"),
+    ("minio", "MinIO"),
+    ("etcd", "etcd"),
+    ("kube-state-metrics", "Kube State Metrics"),
+))
+_EV_DEP_CORE = ("mysql", "redis", "clickhouse")
+_EV_DEP_CACHE = OrderedDict()
+_EV_DEP_CACHE_LOCK = threading.Lock()
+_EV_DEP_LOCKS = {}
+_EV_DEP_TTL = 60.0
+_EV_DEP_CACHE_MAX = 16
+
+
+def _ev_dep_parse_labels(raw):
+    labels = {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            labels[str(k).strip().lower()] = str(v).strip()
+        return labels
+    s = str(raw or "").strip()
+    if not s:
+        return labels
+    if s.startswith("{"):
+        try:
+            j = json.loads(s)
+            if isinstance(j, dict):
+                for k, v in j.items():
+                    labels[str(k).strip().lower()] = str(v).strip()
+                return labels
+        except Exception:
+            pass
+    for part in re.split(r",\s*", s):
+        if ":" not in part:
+            continue
+        k, v = part.split(":", 1)
+        k = k.strip().lower()
+        if k:
+            labels[k] = v.strip()
+    return labels
+
+
+def _ev_dep_is_deepflow(labels):
+    for k in ("app", "app.kubernetes.io/instance", "app.kubernetes.io/name"):
+        if "deepflow" in str(labels.get(k) or "").lower():
+            return True
+    return False
+
+
+def _ev_dep_component(labels):
+    comp = str(labels.get("component")
+               or labels.get("app.kubernetes.io/component")
+               or labels.get("app.kubernetes.io/name") or "").strip().lower()
+    return comp
+
+
+def _ev_dep_pod(p, labels):
+    state = _res_int(p.get("STATE"))
+    if state == 1:
+        state_label = "运行"
+    elif state == 0:
+        state_label = "异常"
+    else:
+        state_label = "未知"
+    return {
+        "name": _res_txt(p, "NAME") or "",
+        "namespace": _res_txt(p, "POD_NAMESPACE_NAME") or "",
+        "cluster": _res_txt(p, "POD_CLUSTER_NAME") or "",
+        "node": _res_txt(p, "POD_NODE_NAME") or "",
+        "ip": _res_txt(p, "POD_IP") or "",
+        "group": _res_txt(p, "POD_GROUP_NAME") or "",
+        "state": state if state in (0, 1) else None,
+        "state_label": state_label,
+        "labels": labels,
+        "component": _ev_dep_component(labels),
+        "is_deepflow": _ev_dep_is_deepflow(labels),
+    }
+
+
+def _ev_dep_pair(pod):
+    return (pod.get("cluster") or "", pod.get("namespace") or "")
+
+
+def _ev_dep_api(env, path):
+    j = env_request(env, path)
+    if isinstance(j, dict):
+        st = j.get("OPT_STATUS")
+        if st and st != "SUCCESS":
+            raise ApiError((j.get("DESCRIPTION") or j.get("ERROR_MESSAGE")
+                            or j.get("OPT_STATUS_CH") or st)[:300])
+        return j.get("DATA")
+    return j
+
+
+def _build_env_dependency_snapshot(env):
+    errors = []
+    paths = (
+        ("pods", "/api/deepflow-server/v2/pods"),
+        ("nodes", "/api/deepflow-server/v2/pod-nodes"),
+        ("clusters", "/api/deepflow-server/v2/pod-clusters"),
+        ("ck", "/api/deepflow-server/v1/ck_version/"),
+    )
+
+    def fetch(item):
+        key, path = item
+        try:
+            return key, _ev_dep_api(env, path), None
+        except Exception as e:
+            return key, None, str(e)[:300]
+
+    got = {}
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for key, data, err in ex.map(fetch, paths):
+            got[key] = data
+            if err:
+                errors.append({"source": key, "error": err})
+    raw_pods = got.get("pods") if isinstance(got.get("pods"), list) else []
+    raw_nodes = got.get("nodes") if isinstance(got.get("nodes"), list) else []
+    raw_clusters = got.get("clusters") if isinstance(got.get("clusters"), list) else []
+    raw_pods = [p for p in raw_pods if isinstance(p, dict) and not p.get("DELETED_AT")]
+    raw_nodes = [p for p in raw_nodes if isinstance(p, dict) and not p.get("DELETED_AT")]
+    raw_clusters = [p for p in raw_clusters if isinstance(p, dict) and not p.get("DELETED_AT")]
+    pod_meta = [_ev_dep_pod(p, _ev_dep_parse_labels(p.get("LABEL"))) for p in raw_pods]
+    management = set()
+    method = ""
+    server_pairs = set(_ev_dep_pair(p) for p in pod_meta
+                       if p.get("component") == "deepflow-server")
+    if server_pairs:
+        management = server_pairs
+        method = "component=deepflow-server"
+    else:
+        counts = Counter(_ev_dep_pair(p) for p in pod_meta
+                         if p.get("is_deepflow")
+                         and p.get("component") in _EV_DEP_DEFS)
+        if counts:
+            best = max(counts.values())
+            management = set(k for k, v in counts.items() if v == best)
+            method = "app=deepflow 的依赖组件（未发现 deepflow-server，取数量最多的命名空间）"
+    clusters_used = sorted(set(pair[0] for pair in management if pair[0]))
+    namespaces_used = sorted(set(pair[1] for pair in management if pair[1]))
+    cluster_ids = set()
+    for p in raw_pods:
+        if _res_txt(p, "POD_CLUSTER_NAME") in clusters_used:
+            cid = p.get("POD_CLUSTER_ID")
+            if cid not in (None, ""):
+                cluster_ids.add(str(cid))
+    for c in raw_clusters:
+        if (_res_txt(c, "NAME", "CLUSTER_NAME") in clusters_used):
+            cid = c.get("ID")
+            if cid not in (None, ""):
+                cluster_ids.add(str(cid))
+
+    # ---- Kubernetes 集群状态（管理集群的节点 / 全部 Pod）
+    nodes = [n for n in raw_nodes
+             if _res_txt(n, "POD_CLUSTER_NAME") in clusters_used]
+    node_ready = [n for n in nodes if _res_int(n.get("STATE")) == 1]
+    node_bad = [n for n in nodes if _res_int(n.get("STATE")) == 0]
+    node_unknown = [n for n in nodes if _res_int(n.get("STATE")) not in (0, 1)]
+    cluster_pods = [p for p in pod_meta if p.get("cluster") in clusters_used]
+    pod_bad = [p for p in cluster_pods if p.get("state") == 0]
+    pod_unknown = [p for p in cluster_pods if p.get("state") not in (0, 1)]
+    k8s_state = "unknown"
+    k8s_detail = ""
+    versions = []
+    for c in raw_clusters:
+        if _res_txt(c, "NAME", "CLUSTER_NAME") in clusters_used:
+            v = _res_txt(c, "VERSION")
+            if v and v not in versions:
+                versions.append(v)
+    if not clusters_used:
+        k8s_detail = "未从 DeepFlow 资源中找到 DeepFlow 管理集群（需要 DeepFlow 已同步自身所在 Kubernetes 集群）"
+    elif (any(e.get("source") == "pods" for e in errors)
+          and any(e.get("source") == "nodes" for e in errors)):
+        k8s_detail = "DeepFlow 的 Pod / 节点资源接口均不可用，无法判断 Kubernetes 状态"
+    elif node_bad or pod_bad:
+        k8s_state = "bad"
+        parts = []
+        if node_bad:
+            parts.append("NotReady 节点 " + "、".join(
+                (_res_txt(n, "NAME", "HOSTNAME") or "?") for n in node_bad[:5]))
+        if pod_bad:
+            parts.append("异常 Pod %d 个（%s）" % (
+                len(pod_bad), "、".join(
+                    "%s/%s" % (p.get("namespace") or "?", p.get("name") or "?")
+                    for p in pod_bad[:5])))
+        k8s_detail = "；".join(parts)
+    elif node_ready and not node_unknown and cluster_pods and not pod_unknown:
+        k8s_state = "ok"
+        k8s_detail = "节点 %d/%d Ready，Pod %d 个运行中" % (
+            len(node_ready), len(nodes), len(cluster_pods))
+    elif nodes and cluster_pods:
+        k8s_state = "warn"
+        k8s_detail = "节点 %d/%d Ready（状态未知 %d 个），Pod %d 个（状态未知 %d 个）" % (
+            len(node_ready), len(nodes), len(node_unknown),
+            len(cluster_pods), len(pod_unknown))
+    elif nodes or cluster_pods:
+        k8s_state = "warn"
+        k8s_detail = "已识别管理集群，但节点 / Pod 资源不完整" + (
+            "（节点 %d 个，Pod %d 个）" % (len(nodes), len(cluster_pods)))
+    else:
+        k8s_detail = "未获取到 DeepFlow 管理集群的节点和 Pod 信息"
+    k8s = {
+        "key": "kubernetes", "label": "Kubernetes",
+        "state": k8s_state, "detail": k8s_detail,
+        "clusters": clusters_used, "versions": versions,
+        "nodes": {"total": len(nodes), "ready": len(node_ready),
+                  "not_ready": [(_res_txt(n, "NAME", "HOSTNAME") or "") for n in node_bad],
+                  "other": max(0, len(nodes) - len(node_ready) - len(node_bad))},
+        "pods": {"total": len(cluster_pods), "running": len(cluster_pods) - len(pod_bad) - len(pod_unknown),
+                 "abnormal": len(pod_bad),
+                 "unknown": len(pod_unknown),
+                 "abnormal_examples": [
+                     "%s/%s" % (p.get("namespace") or "?", p.get("name") or "?")
+                     for p in pod_bad[:10]]},
+        "source": "DeepFlow v2/pod-nodes + v2/pods",
+    }
+
+    # ---- DeepFlow 使用的开源组件（只取管理集群 / 命名空间下 app:deepflow 的 Pod）
+    dep_pods = []
+    for p in pod_meta:
+        if _ev_dep_pair(p) not in management:
+            continue
+        if not p.get("is_deepflow") or p.get("component") not in _EV_DEP_DEFS:
+            continue
+        dep_pods.append(p)
+    by_key = {}
+    for p in dep_pods:
+        by_key.setdefault(p.get("component"), []).append(p)
+    ck_version = got.get("ck") if isinstance(got.get("ck"), (str, int, float)) else ""
+    ck_version = str(ck_version or "").strip()
+    ck_err = ""
+    for e in errors:
+        if e.get("source") == "ck":
+            ck_err = e.get("error") or ""
+            break
+    components = []
+    for key, label in _EV_DEP_DEFS.items():
+        pods = by_key.get(key) or []
+        if not pods and key not in _EV_DEP_CORE:
+            continue
+        pods = sorted(pods, key=lambda x: (
+            0 if x.get("state") == 0 else 1,
+            str(x.get("name") or "").casefold()))
+        bad = [p for p in pods if p.get("state") == 0]
+        unknown = [p for p in pods if p.get("state") not in (0, 1)]
+        state = "na"
+        detail = ""
+        if pods:
+            if bad:
+                state = "bad"
+                detail = "%d 个 Pod，异常 %d 个" % (len(pods), len(bad))
+            elif unknown:
+                state = "unknown"
+                detail = "%d 个 Pod，状态未知 %d 个" % (len(pods), len(unknown))
+            else:
+                state = "ok"
+                detail = "%d 个 Pod 运行中" % len(pods)
+            if key == "clickhouse":
+                if ck_version:
+                    detail += "；DeepFlow 查询引擎版本 %s" % ck_version
+                elif ck_err:
+                    if state == "ok":
+                        state = "warn"
+                    detail += "；v1/ck_version 失败：" + ck_err
+        elif key == "clickhouse":
+            if ck_version:
+                state = "ok"
+                detail = "未在 DeepFlow 组件命名空间发现 Pod；DeepFlow 查询引擎已连接 ClickHouse %s（可能为外部实例）" % ck_version
+            else:
+                state = "unknown"
+                detail = "未发现 ClickHouse Pod；v1/ck_version 也未返回版本" + (
+                    "：" + ck_err if ck_err else "")
+        else:
+            state = "na"
+            detail = "未在 DeepFlow 组件命名空间发现 %s Pod（可能为外部实例或当前版本未使用）" % label
+        component = {
+            "key": key, "label": label, "state": state, "detail": detail,
+            "pod_total": len(pods), "pod_ok": len(pods) - len(bad) - len(unknown),
+            "pod_bad": len(bad), "pod_unknown": len(unknown),
+            "pods": [{
+                "name": p.get("name"), "namespace": p.get("namespace"),
+                "cluster": p.get("cluster"), "node": p.get("node"),
+                "ip": p.get("ip"), "group": p.get("group"),
+                "state": p.get("state"), "state_label": p.get("state_label"),
+            } for p in pods[:20]],
+            "version": ck_version if key == "clickhouse" else "",
+            "source": "DeepFlow Pod 标签（app:deepflow / component:%s）" % key,
+        }
+        if key == "clickhouse" and not pods and ck_version:
+            component["source"] = "DeepFlow v1/ck_version（外部实例）"
+        components.append(component)
+    counts = {k: 0 for k in ("ok", "warn", "bad", "unknown", "na")}
+    for c in components:
+        counts[c.get("state")] = counts.get(c.get("state"), 0) + 1
+    return {
+        "environment": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
+        "generated_at": _opt_now_ms(),
+        "management": {
+            "clusters": clusters_used, "namespaces": namespaces_used,
+            "method": method,
+            "pod_count": len([p for p in pod_meta
+                              if _ev_dep_pair(p) in management]),
+        },
+        "kubernetes": k8s,
+        "components": components,
+        "summary": {
+            "total": len(components), "ok": counts["ok"], "warn": counts["warn"],
+            "bad": counts["bad"], "unknown": counts["unknown"], "na": counts["na"],
+        },
+        "errors": errors,
+        "notes": [
+            "自动识别方式：DeepFlow v2/pods 中 app:deepflow 且带 component:* 标签的 Pod，并限定在存在 component=deepflow-server 的集群 / 命名空间；不会把集群里其他业务的同名 MySQL / Redis 计入。",
+            "Kubernetes 状态来自 DeepFlow 的 v2/pod-nodes 与 v2/pods；不依赖额外的 kubectl / SSH。",
+            "MySQL / Redis 等只显示 Pod 运行状态，不代表 SQL / Redis 连接可用；ClickHouse 另通过 v1/ck_version 验证查询引擎连接。",
+            "未发现的组件可能是外部实例，或当前 DeepFlow 版本未使用 / 命名空间未标注；自动发现结果不会到集群外探测。",
+        ],
+    }
+def build_env_dependencies(env, refresh=False):
+    """返回 (snapshot, cache_hit)。仅缓存成功构建的快照 60 秒。"""
+    eid = env.get("id") or ""
+    key = (eid, _CACHE_CFG_VER)
+    now = time.time()
+    with _EV_DEP_CACHE_LOCK:
+        item = _EV_DEP_CACHE.get(key)
+        if item and not refresh and item["exp"] > now:
+            _EV_DEP_CACHE.move_to_end(key)
+            return item["snap"], True
+    with _EV_DEP_CACHE_LOCK:
+        lock = _EV_DEP_LOCKS.get(eid)
+        if lock is None:
+            lock = threading.Lock()
+            _EV_DEP_LOCKS[eid] = lock
+    with lock:
+        with _EV_DEP_CACHE_LOCK:
+            item = _EV_DEP_CACHE.get(key)
+            if item and not refresh and item["exp"] > time.time():
+                return item["snap"], True
+        snap = _build_env_dependency_snapshot(env)
+        with _EV_DEP_CACHE_LOCK:
+            _EV_DEP_CACHE[key] = {"exp": time.time() + _EV_DEP_TTL, "snap": snap}
+            _EV_DEP_CACHE.move_to_end(key)
+            while len(_EV_DEP_CACHE) > _EV_DEP_CACHE_MAX:
+                _EV_DEP_CACHE.popitem(last=False)
+        return snap, False
+
+
 # ---------------------------------------------------- 资源资产清单（云资源 / Kubernetes / 采集器）
 # 数据来自 deepflow-server 的资源清单接口（v2 资源列表 + v1 vtaps）。这些接口返回当前
 # 资源快照，不是时间序列，所以资源资产清单页不提供时间范围选择；可选环境、刷新并展示生成时间。
@@ -14807,6 +15167,75 @@ _OPT_NPB_PATHS = {
     "vtaps": "/api/deepflow-server/v1/vtaps/",
     "vtap_groups": "/api/deepflow-server/v1/vtap-groups/",
 }
+# 分发策略 CSV 使用同一套列导出 / 模板 / 导入：策略字段一个一列，资源引用写名称，
+# 带上下文的引用写成「名称 (集群=xxx / 命名空间=yyy)」。旧版四列 CSV 仍可导入。
+_OPT_NPB_CSV_COLUMNS = (
+    ("策略名称", "NAME", "name"),
+    ("源类型", "SRC_TYPE", "int"),
+    ("目的类型", "DST_TYPE", "int"),
+    ("源子类型", "SRC_SUB_TYPE", "int"),
+    ("目的子类型", "DST_SUB_TYPE", "int"),
+    ("协议", "PROTOCOL", "int"),
+    ("源端口", "SRC_PORTS", "ports"),
+    ("目的端口", "DST_PORTS", "ports"),
+    ("源IP", "SRC_IP", "list"),
+    ("目的IP", "DST_IP", "list"),
+    ("源VPC", "SRC_EPC_ID", "ref"),
+    ("目的VPC", "DST_EPC_ID", "ref"),
+    ("源云主机", "SRC_VM_ID", "refs"),
+    ("目的云主机", "DST_VM_ID", "refs"),
+    ("源子网", "SRC_VL2_ID", "refs"),
+    ("目的子网", "DST_VL2_ID", "refs"),
+    ("源容器集群", "SRC_POD_CLUSTER_ID", "ref"),
+    ("目的容器集群", "DST_POD_CLUSTER_ID", "ref"),
+    ("源命名空间", "SRC_POD_NAMESPACE_ID", "ref"),
+    ("目的命名空间", "DST_POD_NAMESPACE_ID", "ref"),
+    ("源工作负载", "SRC_POD_GROUP_ID", "refs"),
+    ("目的工作负载", "DST_POD_GROUP_ID", "refs"),
+    ("源工作负载名称", "SRC_POD_GROUP_NAME", "list"),
+    ("目的工作负载名称", "DST_POD_GROUP_NAME", "list"),
+    ("源服务", "SRC_POD_SERVICE_ID", "refs"),
+    ("目的服务", "DST_POD_SERVICE_ID", "refs"),
+    ("源服务名称", "SRC_POD_SERVICE_NAME", "list"),
+    ("目的服务名称", "DST_POD_SERVICE_NAME", "list"),
+    ("源Pod", "SRC_POD_ID", "refs"),
+    ("目的Pod", "DST_POD_ID", "refs"),
+    ("采集器", "VTAP_IDS", "refs"),
+    ("采集器组", "VTAP_GROUP_IDS", "refs"),
+    ("采集器类型", "VTAP_TYPE", "int"),
+    ("分发开关", "DISTRIBUTE", "int"),
+    ("负载切片", "PAYLOAD_SLICE", "int"),
+    ("分发点", "NPB_TUNNEL_ID", "ref"),
+    ("团队ID", "TEAM_ID", "int"),
+    ("方向", "DIRECTION", "int"),
+    ("TAP类型", "TAP_TYPE", "int"),
+    ("业务ID", "BUSINESS_ID", "int"),
+    ("流量标签", "VNI", "vni"),
+    ("状态", "STATE", "int"),
+)
+_OPT_NPB_CSV_ALIASES = {}
+for _label, _field, _kind in _OPT_NPB_CSV_COLUMNS:
+    for _alias in (_label, _field, "%s(%s)" % (_label, _field),
+                   "%s（%s）" % (_label, _field)):
+        _OPT_NPB_CSV_ALIASES[_alias] = _field
+_OPT_NPB_REF_CTX = {
+    "pod_namespaces": ("cluster",),
+    "pod_groups": ("cluster", "namespace"),
+    "pod_services": ("cluster", "namespace"),
+    "pods": ("cluster", "namespace"),
+    "vms": ("epc", "az"),
+    "epcs": ("epc", "az"),
+    "vl2s": ("epc", "az"),
+}
+_OPT_NPB_CTX_LABEL = {
+    "cluster": "集群", "namespace": "命名空间", "epc": "VPC", "az": "可用区",
+}
+_OPT_NPB_CTX_ALIAS = {
+    "集群": "cluster", "cluster": "cluster",
+    "命名空间": "namespace", "namespace": "namespace",
+    "vpc": "epc", "epc": "epc",
+    "可用区": "az", "az": "az",
+}
 
 
 def _opt_as_bool(v, default=False):
@@ -14994,7 +15423,7 @@ def _opt_job_set(job_id, **kw):
             j.update(kw)
 
 
-def _opt_job_add(job_id, item, status, message="", action=""):
+def _opt_job_add(job_id, item, status, message="", action="", extra=None):
     with _OPT_LOCK:
         j = _OPT_JOBS.get(job_id)
         if not j:
@@ -15010,12 +15439,24 @@ def _opt_job_add(job_id, item, status, message="", action=""):
             status = "fail"
         results = j.setdefault("results", [])
         if len(results) < _OPT_JOB_RESULT_KEEP:
-            results.append({
+            row = {
                 "object": _opt_text(item, 180),
                 "action": _opt_text(action, 40),
                 "status": status,
                 "message": _opt_text(message, 500),
-            })
+            }
+            # 可选附加字段（如采集器升级的 lcuuid / 架构 / 目标镜像），
+            # 供前端把结果映射回原采集器行；不能覆盖 object / action / status / message。
+            if isinstance(extra, dict):
+                for k, v in extra.items():
+                    k = str(k if k is not None else "").strip()
+                    if not k or k in row:
+                        continue
+                    if v is None or isinstance(v, (int, float, bool)):
+                        row[k] = v
+                    else:
+                        row[k] = _opt_text(v, 500)
+            results.append(row)
         if int(j["done"]) % 20 == 0:
             try:
                 _opt_store_save_locked()
@@ -15425,30 +15866,117 @@ def _opt_npb_export(env):
             raw = p.get(field)
             vals = raw if isinstance(raw, list) else ([] if raw in (None, "") else [raw])
             names = []
-            missing = False
             for v in vals:
                 e = (by_id.get(res_key) or {}).get(str(v))
                 if not e:
-                    missing = True
-                    break
-                names.append(_opt_npb_ref_value(e, res_key))
-            if missing:
-                continue
+                    # 源环境找不到名称时保留 ID 占位，导入时会明确报错而不是静默丢引用
+                    names.append("ID:%s" % v)
+                else:
+                    names.append(_opt_npb_ref_value(e, res_key))
             refs[field] = names if is_list else (names[0] if names else None)
         if refs:
             item["ref_names"] = refs
         out.append(item)
-    return {
-        "format": "deepflow-dashboard-npb-policies",
-        "version": 1,
-        "env_id": env.get("id"),
-        "env_name": env.get("name") or env.get("id"),
-        "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "policies": out,
-        "lookup_errors": errors,
-        "notes": ("ref_names 记录策略引用的资源名称（工作负载 / 命名空间 / 云主机会带上下文）；"
-                  "导入时按名称在目标环境重新解析成 ID。跨环境导入前请确认目标环境存在同名资源。"),
-    }
+    return out, errors
+
+
+def _opt_npb_ref_text(ref, res_key):
+    if isinstance(ref, dict):
+        name = _opt_text(ref.get("name"), 300)
+        ctx = []
+        for k in _OPT_NPB_REF_CTX.get(res_key, ()):
+            v = _opt_text(ref.get(k), 300)
+            if v:
+                ctx.append("%s=%s" % (_OPT_NPB_CTX_LABEL[k], v))
+        return name + (" (" + " / ".join(ctx) + ")" if ctx else "")
+    return _opt_text(ref, 300)
+
+
+def _opt_npb_ref_from_text(text, res_key, label):
+    token = _opt_text(text, 600)
+    if not token:
+        raise ApiError("%s 引用不能为空" % label)
+    if re.match(r"^ID:\d+$", token):
+        raise ApiError("%s 引用「%s」在导出环境中未解析为资源名称，"
+                       "请改成目标环境中的资源名称" % (label, token))
+    m = re.match(r"^(.*?)\s*\(([^()]*=[^()]*)\)$", token)
+    if not m:
+        return token
+    name = m.group(1).strip()
+    if not name:
+        raise ApiError("%s 引用名称不能为空" % label)
+    ctx = {}
+    for part in re.split(r"\s+/\s+|[;；]", m.group(2)):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" not in part:
+            raise ApiError("%s 引用上下文格式应为「集群=xxx / 命名空间=yyy」：%s"
+                           % (label, token))
+        k, v = part.split("=", 1)
+        key = _OPT_NPB_CTX_ALIAS.get(k.strip().lower()) or _OPT_NPB_CTX_ALIAS.get(k.strip())
+        if not key:
+            raise ApiError("%s 引用上下文标签无法识别：%s" % (label, k.strip()))
+        if key not in _OPT_NPB_REF_CTX.get(res_key, ()):
+            raise ApiError("%s 不支持上下文标签「%s」" % (label, k.strip()))
+        val = v.strip()
+        if not val:
+            raise ApiError("%s 引用上下文「%s」为空" % (label, k.strip()))
+        ctx[key] = val
+    ref = {"name": name}
+    ref.update(ctx)
+    return ref
+
+
+def _opt_npb_csv_row(item):
+    refs = item.get("ref_names") if isinstance(item.get("ref_names"), dict) else {}
+    row = []
+    for label, field, kind in _OPT_NPB_CSV_COLUMNS:
+        raw = item.get(field)
+        if kind == "name":
+            row.append(_opt_text(raw, 300))
+        elif kind in ("ref", "refs"):
+            res_key = _OPT_NPB_REF_SPECS[field][0]
+            if field in refs:
+                v = refs.get(field)
+                if kind == "ref":
+                    row.append(_opt_npb_ref_text(v, res_key)
+                               if v not in (None, "") else "")
+                else:
+                    vals = v if isinstance(v, list) else ([] if v in (None, "") else [v])
+                    row.append("; ".join(_opt_npb_ref_text(x, res_key) for x in vals))
+            else:
+                vals = raw if isinstance(raw, list) else ([] if raw in (None, "") else [raw])
+                row.append("; ".join("ID:%s" % x for x in vals))
+        elif kind == "list":
+            if isinstance(raw, list):
+                row.append("; ".join(str(x) for x in raw))
+            elif raw in (None, ""):
+                row.append("")
+            else:
+                row.append(str(raw))
+        else:
+            if raw is None:
+                row.append("")
+            elif isinstance(raw, (dict, list)):
+                row.append(json.dumps(raw, ensure_ascii=False))
+            else:
+                row.append(str(raw))
+    return row
+
+
+def _opt_npb_csv_text(items):
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow([c[0] for c in _OPT_NPB_CSV_COLUMNS])
+    for item in items or []:
+        w.writerow(_opt_npb_csv_row(item))
+    return "\ufeff" + buf.getvalue()
+
+
+def _opt_npb_export_csv(env):
+    items, _errors = _opt_npb_export(env)
+    return _opt_npb_csv_text(items)
 
 
 def _opt_npb_resolve_one(entries, ref, label):
@@ -15599,19 +16127,111 @@ def _opt_npb_parse_rule(rule):
     return out
 
 
-def _opt_npb_csv_rows(text):
+def _opt_npb_csv_read(text):
     try:
         reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
-        headers = reader.fieldnames or []
-        need = ["名称", "采集点过滤规则", "分发点", "流量标签"]
-        for k in need:
-            if k not in headers:
-                raise ApiError("CSV 缺少必需列：%s（当前列：%s）" % (k, "、".join(headers)))
-        return [dict(r) for r in reader]
-    except ApiError:
-        raise
+        headers = [(h or "").strip() for h in (reader.fieldnames or [])]
+        rows = []
+        for raw in reader:
+            row = {}
+            for k, v in raw.items():
+                row[(k or "").strip()] = v if v is not None else ""
+            rows.append(row)
+        return headers, rows
     except Exception as e:
         raise ApiError("CSV 解析失败：%s" % e)
+
+
+def _opt_npb_csv_header_fields(headers):
+    hmap = {}
+    unknown = []
+    for h in headers:
+        if not h:
+            continue
+        field = _OPT_NPB_CSV_ALIASES.get(h)
+        if not field:
+            unknown.append(h)
+            continue
+        if field in hmap:
+            raise ApiError("CSV 列重复：%s 与 %s 都对应 %s"
+                           % (hmap[field], h, field))
+        hmap[field] = h
+    if unknown:
+        raise ApiError("CSV 存在无法识别的列：%s；请使用 CSV 模板或导出文件"
+                       % "、".join(unknown))
+    return hmap
+
+
+def _opt_npb_csv_int(text, label, minv=None, maxv=None):
+    s = str(text if text is not None else "").strip()
+    if not s:
+        raise ApiError("%s 不能为空" % label)
+    try:
+        n = int(s, 10)
+    except Exception:
+        raise ApiError("%s 必须是整数：%s" % (label, s))
+    if minv is not None and n < minv:
+        raise ApiError("%s 不能小于 %d：%s" % (label, minv, s))
+    if maxv is not None and n > maxv:
+        raise ApiError("%s 不能大于 %d：%s" % (label, maxv, s))
+    return n
+
+
+def _opt_npb_csv_ports(text, label):
+    parts = [x for x in re.split(r"[,\s;；，]+", str(text or "")) if x]
+    out = []
+    for p in parts:
+        out.append(str(_opt_npb_csv_int(p, label, 0, 65535)))
+    return ",".join(out)
+
+
+def _opt_npb_split_list(text):
+    return [x.strip() for x in re.split(r"[;；,，\n]+", str(text or ""))
+            if x.strip()]
+
+
+def _opt_npb_split_refs(text):
+    return [x.strip() for x in re.split(r"[;；\n]+", str(text or ""))
+            if x.strip()]
+
+
+def _opt_npb_csv_row_item(row, hmap):
+    def cell(field):
+        h = hmap.get(field)
+        return row.get(h, "") if h is not None else ""
+
+    name = _opt_text(cell("NAME"), 300)
+    if not name:
+        raise ApiError("策略名称不能为空")
+    item = {"NAME": name}
+    refs = {}
+    for label, field, kind in _OPT_NPB_CSV_COLUMNS:
+        if field == "NAME" or field not in hmap:
+            continue
+        text = str(row.get(hmap[field], "") or "").strip()
+        if not text:
+            continue
+        if kind == "int":
+            item[field] = _opt_npb_csv_int(text, label)
+        elif kind == "ports":
+            item[field] = _opt_npb_csv_ports(text, label)
+        elif kind == "vni":
+            item[field] = str(_opt_npb_csv_int(text, label, 0, 16777215))
+        elif kind == "list":
+            item[field] = _opt_npb_split_list(text)
+        elif kind in ("ref", "refs"):
+            res_key = _OPT_NPB_REF_SPECS[field][0]
+            tokens = _opt_npb_split_refs(text)
+            if kind == "ref":
+                if len(tokens) != 1:
+                    raise ApiError("%s 只能填写一个资源：%s" % (label, text))
+                refs[field] = _opt_npb_ref_from_text(tokens[0], res_key, label)
+            else:
+                refs[field] = [_opt_npb_ref_from_text(x, res_key, label)
+                               for x in tokens]
+    if refs:
+        item["ref_names"] = refs
+    return item
 
 
 def _opt_npb_csv_payload(row, entries):
@@ -15673,72 +16293,60 @@ def _opt_npb_import_payloads(text):
     if not t:
         raise ApiError("导入内容为空")
     if t[0] in "[{":
+        raise ApiError("仅支持 CSV 格式导入；请使用 CSV 模板或本平台导出的 CSV 文件")
+    headers, rows = _opt_npb_csv_read(t)
+    header_set = set(h for h in headers if h)
+    if "采集点过滤规则" in header_set:
+        need = ["名称", "采集点过滤规则", "分发点", "流量标签"]
+        missing = [k for k in need if k not in header_set]
+        if missing:
+            raise ApiError("CSV 缺少必需列：%s（当前列：%s）"
+                           % ("、".join(missing), "、".join(headers)))
+        return "legacy", rows
+    hmap = _opt_npb_csv_header_fields(headers)
+    if "NAME" not in hmap:
+        raise ApiError("CSV 缺少必需列：策略名称（或 NAME）；"
+                       "旧版四列 CSV 需要：名称,采集点过滤规则,分发点,流量标签")
+    items = []
+    for idx, row in enumerate(rows, start=1):
         try:
-            data = json.loads(t)
-        except Exception as e:
-            raise ApiError("JSON 解析失败：%s" % e)
-        if isinstance(data, dict):
-            items = data.get("policies")
-            if items is None:
-                items = data.get("items")
-        else:
-            items = data
-        if not isinstance(items, list):
-            raise ApiError("JSON 需要包含 policies 数组")
-        return "json", items
-    return "csv", _opt_npb_csv_rows(t)
-
-
-def _opt_npb_template_json():
-    pod = _opt_npb_pod_payload(
-        "示例-工作负载分发", ["80", "443"], 0, 0, 0, "", 0, "1")
-    pod.update({
-        "SRC_POD_CLUSTER_ID": None, "SRC_POD_NAMESPACE_ID": None,
-        "SRC_POD_GROUP_ID": [], "SRC_POD_GROUP_NAME": [],
-        "NPB_TUNNEL_ID": None,
-        "ref_names": {
-            "NPB_TUNNEL_ID": "请替换为分发点名称",
-            "SRC_POD_CLUSTER_ID": "请替换为容器集群名称",
-            "SRC_POD_NAMESPACE_ID": {"name": "请替换为命名空间",
-                                     "cluster": "请替换为容器集群名称"},
-            "SRC_POD_GROUP_ID": [{"name": "请替换为工作负载名称",
-                                  "namespace": "请替换为命名空间",
-                                  "cluster": "请替换为容器集群名称"}],
-        },
-    })
-    vm = _opt_npb_vm_payload(
-        "示例-云主机分发", ["80"], None, [], None, "2")
-    vm.update({
-        "ref_names": {
-            "NPB_TUNNEL_ID": "请替换为分发点名称",
-            "SRC_EPC_ID": "请替换为 VPC / EPC 名称",
-            "SRC_VM_ID": [{"name": "请替换为云主机名称",
-                           "epc": "请替换为 VPC / EPC 名称",
-                           "az": "请替换为可用区名称"}],
-        },
-    })
-    return {
-        "format": "deepflow-dashboard-npb-policies",
-        "version": 1,
-        "notes": ("这是分发策略导入模板。按目标环境修改 ref_names 中的资源名称，"
-                  "NAME 改成不重复的策略名；导入时按名称解析为 DeepFlow 资源 ID。"
-                  "也可以直接导入本平台导出的 JSON。"),
-        "policies": [pod, vm],
-    }
+            items.append(_opt_npb_csv_row_item(row, hmap))
+        except ApiError as e:
+            raise ApiError("第 %d 条策略：%s" % (idx, e))
+    return "csv", items
 
 
 def _opt_npb_template_csv():
-    rows = [
-        ["名称", "采集点过滤规则", "分发点", "流量标签"],
-        ["示例-工作负载分发", "端口：80 443 集群：集群名称 工作负载：工作负载名称(命名空间)",
-         "分发点名称", "1"],
-        ["示例-云主机分发", "VPC：VPC名称 (可用区名称) 云服务器：云主机1 云主机2 端口：80 443",
-         "分发点名称", "2"],
-    ]
+    def row(values):
+        return [values.get(field, "") for _label, field, _kind in _OPT_NPB_CSV_COLUMNS]
+
+    common = {
+        "DISTRIBUTE": 1, "TEAM_ID": 1, "DIRECTION": 1, "TAP_TYPE": 3,
+        "BUSINESS_ID": 1, "STATE": 1, "NPB_TUNNEL_ID": "分发点名称",
+    }
+    pod = dict(common)
+    pod.update({
+        "NAME": "示例-工作负载分发", "SRC_TYPE": 3, "SRC_SUB_TYPE": 32,
+        "SRC_PORTS": "80,443",
+        "SRC_POD_CLUSTER_ID": "集群名称",
+        "SRC_POD_NAMESPACE_ID": "命名空间名称 (集群=集群名称)",
+        "SRC_POD_GROUP_ID": "工作负载名称 (集群=集群名称 / 命名空间=命名空间名称)",
+        "VNI": "1",
+    })
+    vm = dict(common)
+    vm.update({
+        "NAME": "示例-云主机分发", "SRC_TYPE": 1, "SRC_SUB_TYPE": 11,
+        "SRC_PORTS": "80",
+        "SRC_EPC_ID": "VPC名称",
+        "SRC_VM_ID": ("云主机1 (VPC=VPC名称 / 可用区=可用区名称); "
+                      "云主机2 (VPC=VPC名称 / 可用区=可用区名称)"),
+        "VNI": "2",
+    })
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
-    for r in rows:
-        w.writerow(r)
+    w.writerow([c[0] for c in _OPT_NPB_CSV_COLUMNS])
+    w.writerow(row(pod))
+    w.writerow(row(vm))
     return "\ufeff" + buf.getvalue()
 
 
@@ -15768,7 +16376,7 @@ def _opt_npb_import_worker(job_id, env, text, dry_run=False, delay=0.2):
     for item in items:
         name = ""
         try:
-            if fmt == "csv":
+            if fmt == "legacy":
                 name = _opt_text((item or {}).get("名称"), 300)
                 payload = _opt_npb_csv_payload(item or {}, entries)
             else:
@@ -16160,6 +16768,40 @@ def _opt_arch_norm(v):
     return s
 
 
+_OPT_IMAGE_KIND_LABEL = {"container": "容器镜像", "host": "非容器镜像"}
+
+
+def _opt_image_kind(name, k8s_image=""):
+    """采集器仓库条目类型：容器镜像 / 非容器（主机）镜像。
+
+    DeepFlow 仓库里容器镜像通常填了 K8S_IMAGE（如
+    hub.example.com/dev/deepflow-agent:v6.6.5886），主机安装包 K8S_IMAGE 为空
+    （如 deepflow-agent-x86-5886）。部分条目只填 NAME，名称带仓库路径、tag
+    或 digest 时也按容器镜像识别。
+    """
+    if _opt_text(k8s_image, 500):
+        return "container"
+    nm = _opt_text(name, 500)
+    if not nm:
+        return "host"
+    if re.search(r"@sha256:[0-9a-fA-F]{8,}", nm):
+        return "container"
+    if "/" in nm:
+        return "container"
+    if re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]*:[A-Za-z0-9_][A-Za-z0-9._-]*$", nm):
+        return "container"
+    return "host"
+
+
+def _opt_agent_image_kind(typ):
+    """采集器类型对应的升级包类型：TYPE 7/8 为容器采集器。"""
+    return "container" if _res_int(typ) in (7, 8) else "host"
+
+
+def _opt_image_kind_label(kind):
+    return _OPT_IMAGE_KIND_LABEL.get(str(kind or ""), str(kind or ""))
+
+
 def _opt_agents_overview(env):
     defs = [
         ("vtaps", "/api/deepflow-server/v1/vtaps/"),
@@ -16191,9 +16833,11 @@ def _opt_agents_overview(env):
             continue
         typ = _res_int(r.get("TYPE"))
         st = _res_int(r.get("STATE"))
+        cur_image = r.get("CURRENT_K8S_IMAGE") or ""
         agents.append({
             "name": nm, "id": r.get("ID"), "lcuuid": r.get("LCUUID") or "",
             "type": typ, "type_label": _VTAP_TYPE_LABEL.get(typ, "未知"),
+            "image_kind": _opt_agent_image_kind(typ),
             "arch": _opt_arch_norm(r.get("ARCH")), "arch_raw": r.get("ARCH") or "",
             "state": st, "state_label": _VTAP_STATE_LABEL.get(st, "未知"),
             "revision": r.get("REVISION") or "",
@@ -16206,7 +16850,8 @@ def _opt_agents_overview(env):
             "cluster": r.get("POD_CLUSTER_NAME") or "",
             "controller": r.get("CONTROLLER_IP") or r.get("CUR_CONTROLLER_IP") or "",
             "os": r.get("OS") or "",
-            "current_k8s_image": r.get("CURRENT_K8S_IMAGE") or "",
+            "current_image": cur_image,
+            "current_k8s_image": cur_image,
             "boot_time": r.get("BOOT_TIME") or 0,
         })
     agents.sort(key=lambda x: str(x.get("name") or "").casefold())
@@ -16215,13 +16860,16 @@ def _opt_agents_overview(env):
         nm = _opt_text(r.get("NAME"), 500)
         if not nm:
             continue
+        k8s_image = r.get("K8S_IMAGE") or ""
+        kind = _opt_image_kind(nm, k8s_image)
         images.append({
             "name": nm, "arch": _opt_arch_norm(r.get("ARCH")),
+            "kind": kind, "kind_label": _opt_image_kind_label(kind),
             "arch_raw": r.get("ARCH") or "", "os": r.get("OS") or "",
             "branch": r.get("BRANCH") or "", "rev_count": r.get("REV_COUNT") or "",
             "revision_num": _opt_rev_num(r.get("REV_COUNT")),
             "commit_id": r.get("COMMIT_ID") or "",
-            "k8s_image": r.get("K8S_IMAGE") or "",
+            "k8s_image": k8s_image,
             "updated_at": r.get("UPDATED_AT") or "",
         })
     images.sort(key=lambda x: (-(x.get("revision_num") or 0), x.get("name") or ""))
@@ -16247,6 +16895,8 @@ def _opt_agents_overview(env):
         })
     host_count = len([a for a in agents if (a.get("type") or 0) <= 6])
     container_count = len([a for a in agents if (a.get("type") or 0) in (7, 8)])
+    host_images = len([i for i in images if i.get("kind") == "host"])
+    container_images = len([i for i in images if i.get("kind") == "container"])
     return {
         "environment": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
         "agents": agents, "images": images, "groups": groups,
@@ -16257,6 +16907,8 @@ def _opt_agents_overview(env):
             "container_agents": container_count,
             "running": len([a for a in agents if a.get("state") == 1]),
             "images": len(images),
+            "host_images": host_images,
+            "container_images": container_images,
         },
         "errors": errors,
         "generated_at": _opt_now_ms(),
@@ -17060,6 +17712,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
             return
 
+        if path == "/api/env-dependencies":
+            env = find_env(qs.get("env", [None])[0])
+            if not env:
+                self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            refresh = str(qs.get("refresh", ["0"])[0]).lower() in ("1", "true", "yes")
+            try:
+                out, cache_hit = build_env_dependencies(env, refresh=refresh)
+                self._send(200, json.dumps(out, ensure_ascii=False),
+                           extra_headers={"X-Cache": "HIT" if cache_hit else "MISS"})
+            except ApiError as e:
+                self._send(502, json.dumps({"error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
+            return
+
         if path == "/api/env-inspection/config":
             self._send(200, json.dumps(_inspection_config(), ensure_ascii=False))
             return
@@ -17141,7 +17809,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
                 return
             try:
-                payload = json.dumps(_opt_npb_export(env), ensure_ascii=False, indent=2)
+                payload = _opt_npb_export_csv(env)
             except ApiError as e:
                 self._send(502, json.dumps({"error": str(e)}, ensure_ascii=False))
                 return
@@ -17149,23 +17817,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
                 return
             safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(env.get("id") or "env"))
-            fn = "npb-policies-%s-%s.json" % (safe, time.strftime("%Y%m%d-%H%M"))
-            self._send(200, payload, "application/json; charset=utf-8",
+            fn = "npb-policies-%s-%s.csv" % (safe, time.strftime("%Y%m%d-%H%M"))
+            self._send(200, payload, "text/csv; charset=utf-8",
                        extra_headers={"Content-Disposition": 'attachment; filename="%s"' % fn})
             return
 
         if path == "/api/ops-tools/npb/template":
-            fmt = (qs.get("format", ["json"])[0] or "json").lower()
-            if fmt in ("csv", "cvs"):
-                text = _opt_npb_template_csv()
-                self._send(200, text, "text/csv; charset=utf-8",
-                           extra_headers={"Content-Disposition":
-                                          'attachment; filename="npb-policies-template.csv"'})
-            else:
-                text = json.dumps(_opt_npb_template_json(), ensure_ascii=False, indent=2)
-                self._send(200, text, "application/json; charset=utf-8",
-                           extra_headers={"Content-Disposition":
-                                          'attachment; filename="npb-policies-template.json"'})
+            self._send(200, _opt_npb_template_csv(), "text/csv; charset=utf-8",
+                       extra_headers={"Content-Disposition":
+                                      'attachment; filename="npb-policies-template.csv"'})
             return
 
         if path == "/api/ops-tools/cloud-options":
@@ -17948,10 +18608,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             raw = body.get("data")
             if isinstance(raw, (dict, list)):
-                raw = json.dumps(raw, ensure_ascii=False)
+                self._send(400, json.dumps({"ok": False, "error": "仅支持 CSV 格式，请上传或粘贴 CSV 内容"}, ensure_ascii=False))
+                return
             text = str(raw or "")
             if not text.strip():
-                self._send(400, json.dumps({"ok": False, "error": "请上传或粘贴 JSON / CSV 内容"}, ensure_ascii=False))
+                self._send(400, json.dumps({"ok": False, "error": "请上传或粘贴 CSV 内容"}, ensure_ascii=False))
                 return
             if len(text.encode("utf-8")) > 2 * 1024 * 1024:
                 self._send(400, json.dumps({"ok": False, "error": "导入文件不能超过 2MB"}, ensure_ascii=False))
@@ -18477,7 +19138,6 @@ if __name__ == "__main__":
     threading.Thread(target=_report_mail_loop, daemon=True).start()
     threading.Thread(target=_probe_scheduler_loop, daemon=True).start()
     threading.Thread(target=_inspection_scheduler_loop, daemon=True).start()
-    threading.Thread(target=_opt_component_loop, daemon=True).start()
     if os.environ.get("DF_OPEN_BROWSER", "").strip() == "1":
         # start.bat 专用：确认端口已成功绑定后再打开浏览器，失败时不会误开页面
         t = threading.Timer(0.4, _open_browser, args=(f"http://127.0.0.1:{PORT}/",))

@@ -118,6 +118,17 @@
   .ot-flex-pair { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .ot-empty { font-family: var(--mono); font-size: 11px; color: var(--dim); padding: 10px 0; }
   .ot-scroll-y { max-height: 320px; overflow: auto; }
+  .agent-toolbar { align-items: flex-end; gap: 8px 10px; margin: 8px 0 4px; }
+  .agent-toolbar .ot-field { max-width: 280px; flex: 1 1 220px; }
+  .agent-toolbar .ot-check { min-height: 30px; }
+  .agent-toolbar #agentSelectCount { flex: 1 1 280px; min-width: 0; }
+  .ot-table th.agent-check, .ot-table td.agent-check { width: 26px; padding-left: 8px; padding-right: 0; }
+  .ot-table td.agent-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); vertical-align: middle; }
+  .ot-table td.agent-cur-image { max-width: 280px; word-break: break-all; }
+  .ot-table td.agent-result { min-width: 210px; max-width: 380px; }
+  .agent-result-msg { color: var(--muted); word-break: break-word; }
+  .agent-result-meta { margin-top: 2px; font-family: var(--mono); font-size: 10px; color: var(--dim); word-break: break-word; }
+  .agent-result-none { color: var(--dim); }
   @media (max-width: 1000px) {
     .ot-grid5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .ot-grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -154,14 +165,13 @@
     </div>
   </div>
 
-  <div class="ot-sub">把平台日常运维动作收在一个入口：分发策略备份与导入、云资源录入、采集器升级 / 安装、开源组件监控、数据盘与数据库表容量、云平台密钥解密。涉及写入或批量升级的动作都先展示确认和任务进度。</div>
+  <div class="ot-sub">把平台日常运维动作收在一个入口：分发策略备份与导入、云资源录入、采集器升级 / 安装、数据盘与数据库表容量、云平台密钥解密。DeepFlow 使用的 MySQL / Redis / ClickHouse / Kubernetes 等开源组件监控已放到「平台运行状态」页。涉及写入或批量升级的动作都先展示确认和任务进度。</div>
 
   <div class="ot-tabs" id="otTabs" role="tablist" aria-label="平台运维工具">
     <button type="button" class="ot-tab active" data-tab="npb" role="tab">分发策略导入导出</button>
     <button type="button" class="ot-tab" data-tab="cloud" role="tab">云资源录入</button>
     <button type="button" class="ot-tab" data-tab="agents" role="tab">采集器批量升级</button>
     <button type="button" class="ot-tab" data-tab="install" role="tab">采集器安装</button>
-    <button type="button" class="ot-tab" data-tab="components" role="tab">开源组件监控</button>
     <button type="button" class="ot-tab" data-tab="storage" role="tab">数据盘 / 库表容量</button>
     <button type="button" class="ot-tab" data-tab="key" role="tab">云平台密钥解密</button>
   </div>
@@ -187,11 +197,10 @@
   <div class="ot-pane" id="pane-npb" data-pane="npb">
     <div class="ot-card">
       <h3>分发策略导出 / 导入 / 模板</h3>
-      <p class="ot-desc">导出当前环境的全部流量分发策略，JSON 中带 <code>ref_names</code>（分发点、容器集群、工作负载、云主机等名称）；导入到相同或另一个环境时按名称重新解析资源 ID。也支持原先半自动脚本的 CSV 列：<code>名称,采集点过滤规则,分发点,流量标签</code>。</p>
+      <p class="ot-desc">导出当前环境的全部流量分发策略为 CSV，策略字段按列展开，分发点、容器集群、命名空间、工作负载、云主机、VPC、子网、采集器等资源引用写名称（带上下文）；导入到相同或另一个环境时按名称重新解析资源 ID。导入同时兼容原先半自动脚本的四列 CSV：<code>名称,采集点过滤规则,分发点,流量标签</code>。</p>
       <div class="ot-row">
-        <a class="ot-btn primary" id="npbExportLink" href="#" title="下载当前环境的分发策略">导出当前环境策略</a>
-        <a class="ot-btn" href="/api/ops-tools/npb/template?format=json" title="下载 JSON 模板">JSON 模板</a>
-        <a class="ot-btn" href="/api/ops-tools/npb/template?format=csv" title="下载 CSV 模板">CSV 模板</a>
+        <a class="ot-btn primary" id="npbExportLink" href="#" title="下载当前环境的分发策略 CSV">导出当前环境策略（CSV）</a>
+        <a class="ot-btn" href="/api/ops-tools/npb/template" title="下载 CSV 模板">CSV 模板</a>
         <a class="ot-btn" href="/npb-check.html" title="打开分发链路诊断">打开分发链路诊断</a>
       </div>
       <div class="ot-row">
@@ -199,16 +208,16 @@
       </div>
       <h4>导入</h4>
       <div class="ot-row">
-        <input type="file" id="npbFile" accept=".json,.csv,application/json,text/csv" class="ot-input" style="max-width:340px">
+        <input type="file" id="npbFile" accept=".csv,text/csv" class="ot-input" style="max-width:340px">
         <label class="ot-check"><input type="checkbox" id="npbDry" checked> 仅演练（校验名称与资源引用，不创建）</label>
       </div>
-      <textarea id="npbText" class="ot-textarea" rows="6" placeholder="或将导出的 JSON / CSV 内容粘贴到这里；选择文件时以文件内容为准。"></textarea>
+      <textarea id="npbText" class="ot-textarea" rows="6" placeholder="或将导出的 CSV / 模板内容粘贴到这里；选择文件时以文件内容为准。"></textarea>
       <div class="ot-row">
         <button type="button" class="ot-btn primary" id="npbImportBtn">开始导入</button>
-        <span class="ot-hint">同名策略默认跳过；导入结果会在上方任务区逐条列出。</span>
+        <span class="ot-hint">仅支持 CSV；同名策略默认跳过；导入结果会在上方任务区逐条列出。</span>
       </div>
       <div class="ot-msg" id="npbMsg"></div>
-      <div class="ot-note">CSV 采集点过滤规则支持：<code>端口：80 443 集群：容器集群 工作负载：工作负载(命名空间)</code>，或 <code>VPC：VPC名称 (可用区) 云服务器：vm1 vm2 端口：80</code>。</div>
+      <div class="ot-note">CSV 中多个值用分号 <code>;</code> 分隔；资源上下文写成 <code>名称 (集群=… / 命名空间=…)</code> 或 <code>名称 (VPC=… / 可用区=…)</code>。旧版四列规则仍可导入：<code>端口：80 443 集群：容器集群 工作负载：工作负载(命名空间)</code> 或 <code>VPC：VPC名称 (可用区) 云服务器：vm1 vm2 端口：80</code>。</div>
     </div>
   </div>
 
@@ -241,7 +250,7 @@
   <div class="ot-pane" id="pane-agents" data-pane="agents" hidden>
     <div class="ot-card">
       <h3>采集器批量升级</h3>
-      <p class="ot-desc">按镜像选择目标版本，只对当前版本低于目标版本的采集器下发升级；默认只处理运行中的非容器采集器。升级接口为 DeepFlow <code>/v1/upgrade/vtap</code>，与 <code>deepflow-ctl agent-upgrade</code> 等价。</p>
+      <p class="ot-desc">按采集器类型选择目标镜像，只对当前版本低于目标版本的采集器下发升级；默认只处理运行中的非容器采集器，可按范围 / 架构 / 状态 / 搜索筛选后全选或逐个勾选。容器采集器显示当前 K8s 镜像并使用容器镜像升级。升级接口为 DeepFlow <code>/v1/upgrade/vtap</code>，与 <code>deepflow-ctl agent-upgrade</code> 等价。</p>
       <div class="ot-kpis" id="agentKpis">
         <div class="ot-kpi"><div class="k">采集器总数</div><div class="v">—</div><div class="s">读取中</div></div>
       </div>
@@ -261,9 +270,13 @@
           <option value="all">全部状态</option>
         </select></label>
       </div>
-      <div class="ot-grid2">
-        <label class="ot-field"><span>x86_64 目标镜像</span><select id="agentImageX86"></select></label>
-        <label class="ot-field"><span>aarch64 目标镜像</span><select id="agentImageArm"></select></label>
+      <div class="ot-grid2" id="agentHostImageGroup">
+        <label class="ot-field"><span>x86_64 目标镜像（非容器）</span><select id="agentImageX86"></select></label>
+        <label class="ot-field"><span>aarch64 目标镜像（非容器）</span><select id="agentImageArm"></select></label>
+      </div>
+      <div class="ot-grid2" id="agentContainerImageGroup" hidden>
+        <label class="ot-field"><span>x86_64 目标镜像（容器）</span><select id="agentImageK8sX86"></select></label>
+        <label class="ot-field"><span>aarch64 目标镜像（容器）</span><select id="agentImageK8sArm"></select></label>
       </div>
       <div class="ot-row">
         <label class="ot-field" style="max-width:160px"><span>每个采集器间隔(秒)</span><input type="number" id="agentDelay" min="0" max="10" step="0.1" value="1"></label>
@@ -272,14 +285,22 @@
       </div>
       <div class="ot-msg" id="agentMsg"></div>
       <div class="ot-kpis" id="agentPreview" style="margin-top:12px"></div>
+      <div class="ot-row agent-toolbar" id="agentToolbar">
+        <label class="ot-field"><span>搜索采集器</span><input type="text" id="agentSearch" placeholder="名称 / 采集器组 / 集群 / 当前镜像" autocomplete="off"></label>
+        <label class="ot-check"><input type="checkbox" id="agentSelectAll"> <span id="agentSelectAllText">全选当前筛选（0）</span></label>
+        <button type="button" class="ot-btn small" id="agentSelectClear">清空选择</button>
+        <button type="button" class="ot-btn small" id="agentSelectDefault" hidden>恢复全选模式</button>
+        <span class="ot-hint" id="agentSelectCount"></span>
+      </div>
       <div class="ot-table-wrap" id="agentTableWrap">
         <table class="ot-table" id="agentTable">
-          <thead><tr><th>采集器</th><th>类型</th><th>架构</th><th>状态</th><th class="num">当前版本</th><th class="num">目标版本</th><th>采集器组</th></tr></thead>
+          <thead><tr><th class="agent-check" aria-label="选择"></th><th>采集器</th><th>类型</th><th>架构</th><th>状态</th><th class="num">当前版本</th><th>当前镜像</th><th class="num">目标版本</th><th>采集器组</th><th>执行结果</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
       <div class="ot-hint" id="agentTableNote"></div>
-      <div class="ot-note">镜像必须已通过 <code>deepflow-ctl repo agent create</code> 上传到 DeepFlow 仓库。批量升级会逐个调用升级接口并等待间隔；如需取消或查看进度请留在本页，任务会写入平台任务记录。平台通过当前环境地址下发，多控制器环境若该地址只指向一台控制器，可能需要按控制器再执行或改用服务器侧 deepflow-ctl。</div>
+      <div class="ot-hint" id="agentResultNote"></div>
+      <div class="ot-note">镜像必须已通过 <code>deepflow-ctl repo agent create</code> 上传到 DeepFlow 仓库。批量升级会逐个调用升级接口并等待间隔；任务进度在顶部任务卡查看，逐条结果回填到下方采集器列表的「执行结果」列。任务会写入平台任务记录；如需取消或查看进度请留在本页。平台通过当前环境地址下发，多控制器环境若该地址只指向一台控制器，可能需要按控制器再执行或改用服务器侧 deepflow-ctl。</div>
     </div>
   </div>
 
@@ -310,46 +331,6 @@
         </div>
         <div class="ot-note" id="installNotes"></div>
       </div>
-    </div>
-  </div>
-
-  <div class="ot-pane" id="pane-components" data-pane="components" hidden>
-    <div class="ot-card">
-      <h3>开源组件监控</h3>
-      <p class="ot-desc">对 MySQL、Redis、ClickHouse、Prometheus、Grafana、Kafka、Nginx 等组件做轻量只读探测：TCP / MySQL 握手 / Redis PING / HTTP 健康检查。启用后的组件由后台每 60 秒探测一次，本页每 30 秒刷新结果。</p>
-      <div class="ot-kpis" id="componentKpis"></div>
-      <div class="ot-row">
-        <button type="button" class="ot-btn" id="componentProbeAll">检测全部</button>
-        <span class="ot-hint">MySQL 只读取握手版本，Redis 发送 PING，HTTP 组件使用健康检查 GET；不会执行写操作。</span>
-      </div>
-      <div class="ot-msg" id="componentMsg"></div>
-      <div class="ot-table-wrap">
-        <table class="ot-table" id="componentTable">
-          <thead><tr><th>组件</th><th>类型 / 地址</th><th>状态</th><th class="num">耗时</th><th>结果</th><th>最近检测</th><th>操作</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <h4 id="componentFormTitle">添加组件</h4>
-      <form id="componentForm" autocomplete="off">
-        <input type="hidden" id="componentId">
-        <div class="ot-grid3">
-          <label class="ot-field"><span>名称</span><input type="text" id="componentName" maxlength="80" required></label>
-          <label class="ot-field"><span>类型</span><select id="componentKind"></select></label>
-          <label class="ot-field"><span>主机 / IP</span><input type="text" id="componentHost" placeholder="127.0.0.1" required></label>
-        </div>
-        <div class="ot-grid3">
-          <label class="ot-field"><span>端口</span><input type="number" id="componentPort" min="1" max="65535" required></label>
-          <label class="ot-field" id="componentPathField"><span>HTTP 路径</span><input type="text" id="componentPath" placeholder="/health"></label>
-          <label class="ot-field"><span>备注</span><input type="text" id="componentNote" maxlength="300"></label>
-        </div>
-        <div class="ot-row">
-          <label class="ot-check" id="componentTlsWrap"><input type="checkbox" id="componentTls"> HTTPS / TLS</label>
-          <label class="ot-check" id="componentInsecureWrap"><input type="checkbox" id="componentInsecure"> 忽略 TLS 证书校验</label>
-          <label class="ot-check"><input type="checkbox" id="componentEnabled" checked> 启用后台探测</label>
-          <button type="submit" class="ot-btn primary" id="componentSaveBtn">添加组件</button>
-          <button type="button" class="ot-btn" id="componentCancelBtn" hidden>取消编辑</button>
-        </div>
-      </form>
     </div>
   </div>
 
@@ -481,7 +462,6 @@
     envs: [], envId: "", envName: "", tab: "npb",
     cloud: null, cloudSeq: 0,
     agents: null, agentSeq: 0,
-    componentsData: null, componentsInitialized: false,
     storageResult: null, storageSeq: 0,
     jobCurrent: null, jobSeq: 0, jobDone: null,
   };
@@ -717,7 +697,7 @@
     });
   }
   function selectTab(name) {
-    if (!["npb", "cloud", "agents", "install", "components", "storage", "key"].includes(name)) {
+    if (!["npb", "cloud", "agents", "install", "storage", "key"].includes(name)) {
       name = "npb";
     }
     const prev = state.tab;
@@ -742,7 +722,6 @@
     else if (name === "cloud") loadCloudOptions();
     else if (name === "agents") loadAgentsData();
     else if (name === "install") loadInstall();
-    else if (name === "components") loadComponents();
     else if (name === "storage") loadStorage();
     else if (name === "key") loadKeyInfo();
   }
@@ -824,7 +803,7 @@
         catch (e) { setMsg("npbMsg", e.message, "err"); return; }
       }
       if (!String(text || "").trim()) {
-        setMsg("npbMsg", "请选择 JSON / CSV 文件，或粘贴导入内容。", "err");
+        setMsg("npbMsg", "请选择 CSV 文件，或粘贴 CSV 内容。", "err");
         return;
       }
       const dry = $("npbDry").checked;
@@ -1273,200 +1252,6 @@
     }
   }
 
-  // ---------------- open-source components ----------------
-  function componentKindMeta(kind) {
-    const kinds = (state.componentsData && state.componentsData.kinds) || [];
-    return kinds.find((k) => k.id === kind) || null;
-  }
-  function currentComponentKind() { return $("componentKind").value || "mysql"; }
-  function syncComponentFields() {
-    const meta = componentKindMeta(currentComponentKind());
-    const http = !!(meta && meta.probe === "http");
-    $("componentPathField").hidden = !http;
-    $("componentTlsWrap").hidden = !http;
-    $("componentInsecureWrap").hidden = !http;
-    if (!http) {
-      $("componentPath").value = "";
-      $("componentTls").checked = false;
-      $("componentInsecure").checked = false;
-    }
-  }
-  function applyComponentDefaults(kind) {
-    const meta = componentKindMeta(kind);
-    if (!meta) return;
-    $("componentPort").value = meta.port || "";
-    $("componentPath").value = meta.probe === "http" ? (meta.path || "") : "";
-    syncComponentFields();
-  }
-  function renderComponentKinds() {
-    const kinds = (state.componentsData && state.componentsData.kinds) || [];
-    const sel = $("componentKind");
-    if (sel.options.length) return;
-    sel.innerHTML = kinds.map((k) => (
-      '<option value="' + esc(k.id) + '">' + esc(k.label) + "</option>"
-    )).join("");
-    if (kinds.length) { sel.value = kinds[0].id; applyComponentDefaults(sel.value); }
-  }
-  function resetComponentForm() {
-    $("componentId").value = "";
-    $("componentName").value = "";
-    $("componentHost").value = "";
-    $("componentNote").value = "";
-    $("componentId").value = "";
-    $("componentEnabled").checked = true;
-    const sel = $("componentKind");
-    if (sel.options.length) sel.value = sel.options[0].value;
-    applyComponentDefaults(sel.value);
-    $("componentFormTitle").textContent = "添加组件";
-    $("componentSaveBtn").textContent = "添加组件";
-    $("componentCancelBtn").hidden = true;
-  }
-  function renderComponents() {
-    const d = state.componentsData;
-    if (!d) return;
-    const s = d.summary || {};
-    $("componentKpis").innerHTML = [
-      ["组件总数", s.total || 0, "已启用 " + (s.enabled || 0)],
-      ["正常", s.up || 0, "最近一次检测成功"],
-      ["需关注", s.warn || 0, "需要认证 / 非预期响应"],
-      ["异常", s.down || 0, "最近一次检测失败"],
-    ].map((k) => '<div class="ot-kpi"><div class="k">' + esc(k[0]) +
-      '</div><div class="v">' + esc(k[1]) + '</div><div class="s">' + esc(k[2]) + "</div></div>").join("");
-    const body = $("componentTable").querySelector("tbody");
-    const comps = d.components || [];
-    if (!comps.length) {
-      body.innerHTML = '<tr><td colspan="7" class="ot-empty">还没有组件。可在下方添加 MySQL、Redis、ClickHouse、Prometheus、Grafana 等。</td></tr>';
-    } else {
-      body.innerHTML = comps.map((c) => {
-        const last = c.last || {};
-        const st = c.enabled ? (last.status || "unknown") : "unknown";
-        const stTxt = !c.enabled ? "未启用" : ({ up: "正常", warn: "需关注", down: "异常", unknown: "未检测" }[st] || "未检测");
-        const cls = st === "up" ? "ot-up" : (st === "warn" ? "ot-warn" : (st === "down" ? "ot-down" : "ot-unknown"));
-        return "<tr>" +
-          '<td class="name">' + esc(c.name) + (c.note ? '<div class="ot-hint">' + esc(c.note) + "</div>" : "") + "</td>" +
-          "<td>" + esc(c.kind_label || c.kind) + " · " + esc(c.host) + ":" + esc(c.port) +
-            (c.probe === "http" ? esc(c.path || "/") : "") + "</td>" +
-          '<td><span class="ot-badge ' + cls + '"><i class="ot-dot"></i>' + stTxt + "</span></td>" +
-          '<td class="num">' + (last.latency_ms != null ? esc(last.latency_ms) + " ms" : "—") + "</td>" +
-          '<td class="wrap">' + esc(last.detail || (c.enabled ? "等待后台检测" : "已停用")) + "</td>" +
-          '<td class="dim">' + esc(fmtTime(last.checked_at)) + "</td>" +
-          '<td><div class="ot-flex-pair">' +
-            '<button type="button" class="ot-btn small" data-comp-edit="' + esc(c.id) + '">编辑</button>' +
-            '<button type="button" class="ot-btn small" data-comp-probe="' + esc(c.id) + '">检测</button>' +
-            '<button type="button" class="ot-btn small danger" data-comp-del="' + esc(c.id) + '">删除</button>' +
-          "</div></td></tr>";
-      }).join("");
-    }
-  }
-  async function loadComponents(silent) {
-    if (!silent) setMsg("componentMsg", "");
-    try {
-      const d = await api("/api/ops-tools/components");
-      state.componentsData = d;
-      renderComponentKinds();
-      if (!state.componentsInitialized) {
-        state.componentsInitialized = true;
-        resetComponentForm();
-      }
-      syncComponentFields();
-      renderComponents();
-    } catch (e) {
-      if (!silent) setMsg("componentMsg", e.message, "err");
-    }
-  }
-  async function saveComponent() {
-    const btn = $("componentSaveBtn");
-    const body = {
-      id: $("componentId").value || "",
-      name: $("componentName").value,
-      kind: currentComponentKind(),
-      host: $("componentHost").value,
-      port: $("componentPort").value,
-      path: $("componentPath").value,
-      tls: $("componentTls").checked,
-      insecure: $("componentInsecure").checked,
-      enabled: $("componentEnabled").checked,
-      note: $("componentNote").value,
-    };
-    btn.disabled = true;
-    try {
-      const d = await postJSON("/api/ops-tools/components/save", body);
-      state.componentsData = d;
-      renderComponents();
-      resetComponentForm();
-      setMsg("componentMsg", "组件已保存。", "ok");
-    } catch (e) {
-      setMsg("componentMsg", e.message, "err");
-    } finally {
-      btn.disabled = false;
-    }
-  }
-  async function componentAction(act, id) {
-    if (act === "edit") {
-      const c = ((state.componentsData && state.componentsData.components) || [])
-        .find((x) => String(x.id) === String(id));
-      if (!c) return;
-      renderComponentKinds();
-      $("componentId").value = c.id;
-      $("componentName").value = c.name || "";
-      $("componentKind").value = c.kind || "mysql";
-      $("componentHost").value = c.host || "";
-      $("componentPort").value = c.port || "";
-      $("componentPath").value = c.path || "";
-      $("componentTls").checked = !!c.tls;
-      $("componentInsecure").checked = !!c.insecure;
-      $("componentEnabled").checked = c.enabled !== false;
-      $("componentNote").value = c.note || "";
-      $("componentFormTitle").textContent = "编辑组件";
-      $("componentSaveBtn").textContent = "保存组件";
-      $("componentCancelBtn").hidden = false;
-      syncComponentFields();
-      $("componentForm").scrollIntoView({ block: "nearest" });
-    } else if (act === "probe") {
-      loading(true, "正在检测组件…");
-      try {
-        const d = await postJSON("/api/ops-tools/components/probe", { ids: [id] });
-        state.componentsData = d;
-        renderComponents();
-        setMsg("componentMsg", "检测完成。", "ok");
-      } catch (e) {
-        setMsg("componentMsg", e.message, "err");
-      } finally {
-        loading(false);
-      }
-    } else if (act === "del") {
-      const c = ((state.componentsData && state.componentsData.components) || [])
-        .find((x) => String(x.id) === String(id));
-      const ok = await confirmAction("删除组件", "确认删除组件「" + ((c && c.name) || id) + "」？", "删除");
-      if (!ok) return;
-      try {
-        const d = await postJSON("/api/ops-tools/components/delete", { id });
-        state.componentsData = d;
-        renderComponents();
-        if ($("componentId").value === id) resetComponentForm();
-        setMsg("componentMsg", "组件已删除。", "ok");
-      } catch (e) {
-        setMsg("componentMsg", e.message, "err");
-      }
-    }
-  }
-  async function probeAllComponents() {
-    const btn = $("componentProbeAll");
-    btn.disabled = true;
-    loading(true, "正在检测全部组件…");
-    try {
-      const d = await postJSON("/api/ops-tools/components/probe", {});
-      state.componentsData = d;
-      renderComponents();
-      setMsg("componentMsg", "全部组件检测完成。", "ok");
-    } catch (e) {
-      setMsg("componentMsg", e.message, "err");
-    } finally {
-      btn.disabled = false;
-      loading(false);
-    }
-  }
-
   // ---------------- storage ----------------
   async function loadStorage() {
     if (!state.envId) { setMsg("stMsg", "请先配置 DeepFlow 环境", "err"); return; }
@@ -1713,19 +1498,6 @@
     $("installDownload").addEventListener("click", () => {
       downloadText("install-deepflow-agent.sh", state.installScript || "", "text/x-shellscript;charset=utf-8");
     });
-    $("componentKind").addEventListener("change", () => {
-      applyComponentDefaults(currentComponentKind());
-    });
-    $("componentForm").addEventListener("submit", (e) => { e.preventDefault(); saveComponent(); });
-    $("componentCancelBtn").addEventListener("click", resetComponentForm);
-    $("componentProbeAll").addEventListener("click", probeAllComponents);
-    $("componentTable").addEventListener("click", (e) => {
-      const b = e.target.closest("button[data-comp-edit],button[data-comp-probe],button[data-comp-del]");
-      if (!b) return;
-      if (b.dataset.compEdit) componentAction("edit", b.dataset.compEdit);
-      else if (b.dataset.compProbe) componentAction("probe", b.dataset.compProbe);
-      else if (b.dataset.compDel) componentAction("del", b.dataset.compDel);
-    });
     $("stSaveBtn").addEventListener("click", saveStorage);
     $("stRunBtn").addEventListener("click", runStorage);
     $("stFilter").addEventListener("input", renderStorage);
@@ -1784,9 +1556,6 @@
       selectTab("npb");
     }
     resumeRunningJob();
-    setInterval(() => {
-      if (!document.hidden && state.tab === "components") loadComponents(true);
-    }, 30000);
   }
 
   init();
