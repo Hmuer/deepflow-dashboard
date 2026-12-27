@@ -7,7 +7,7 @@
 
 ## 0. 版本号与发版纪律（每次改动必做）
 
-- 项目根目录 **`VERSION`** 是唯一版本号来源（单行 `0.x` 形式，从对话第 177 轮起用 `0.177`，当前 `0.344`）；首页页脚显示 `v0.344`，`GET /api/version` 返回 `{"version":"0.344"}`。
+- 项目根目录 **`VERSION`** 是唯一版本号来源（单行 `0.x` 形式，从对话第 177 轮起用 `0.177`，当前 `0.345`）；首页页脚显示 `v0.345`，`GET /api/version` 返回 `{"version":"0.345"}`。
 - **每次对项目做任何修改**（代码 / 静态页 / 文档 / skills）后，必须把 `VERSION` 的末尾数字 **+1**（例如 0.177 → 0.178）；本地 `dashboard/VERSION` 和服务器的 `VERSION` 都要改。版本号格式为 `0.<累计修改序号>`（从对话第 177 轮的 0.177 起算）。
 - **每次修改都必须重新打包并上传**，确保首页「下载安装包」下载的是最新版本：
   1. 把改动同步到 `dist/deepflow-dashboard/`（路径结构与 dashboard 相同；**不要**带真实 `settings.json` / `environments.json` / `sessions.json`，由 `*.example` 模板替代）
@@ -224,6 +224,7 @@ dist/deepflow-dashboard-windows.zip         # Windows 便携包
 - V6 忽略规则（`_v6_app_where`）：c-only（只有客户端条件）→ False、key 含 "ip" → None 忽略、空条件 → False、仅 `pod_cluster` → False。V6 属性值用 `_v6_prefetch_value_names` 缓存 ShowTagValues。
 - `biz == "__unassigned__"`：V7 用 auto_service 差集；V6 用所有可用业务 union 的 `NOT(union)`。V6 全部业务（biz 为空）时 `v6_biz_series` 构建「业务健康 Top」并**加「未归属业务」行**。
 - **选服务 → 实例**：`if service:` 追加 `auto_instance` 分组序列 → `group_mode="instance"`、`table_rows` 变「实例健康 Top」；全部业务也支持只选服务（`where=auto_service='x'`）。
+- **异常事件维度与来源归因（0.345）**：每条 issue 带 `dimension`（`business` / `service` / `instance` / `global`）、`business` / `service` / `instance` 与 `baseline`；`add_episode` / `detect` 透传维度。`attach_contributors` 给聚合级事件附 `contributors`（前 3 个来源，`share` 为相对事件基线的增量占比，`value_label` 为峰值）与 `contributor_dimension`：业务事件归因到服务、服务事件归因到实例；最大来源 <15% 不输出（避免分散流量被硬指认）。选中业务时业务汇总事件现在也进 `issues`（不再只放 `band_issues`），业务事件下钻到服务事件；选中服务时同时检测实例级事件（`auto_instance`，含 `Percentile(rrt,0.95)` 与实例级重传率查询），服务级事件附实例来源。前端 `issueDim` / `issueContributors` 渲染维度标签与来源 chips，业务汇总事件的来源服务可点击筛选；汇总阴影带按 `dimension` 过滤（业务图只画 business、服务图只画该服务 service 事件）。
 - `service_options` 未选业务也返回（全部服务）；业务/服务下拉都用 `makeSearchSelect` 包装（原生 select 仍在 DOM，`.value` setter 被 override 来同步 label）。
 - 资源卡片：`build_http_resources` / `build_mysql_resources` → `/api/http-resources`、`/api/mysql-resources`（都带 biz/service 过滤，走 `_l7_scope_where`）。
   - **l7_flow_log 查询串行化（0.188）**：`_l7_top` 通过 `_l7_env_lock(env)` 按环境加 `RLock`，HTTP / MySQL 两个资源接口共用，同一环境同一时刻只跑 1 条调用日志查询；不再用 `ThreadPoolExecutor`。时间窗口按最多 30 分钟切片（1h → 2 片），长窗口最多 8 片（`_L7_MAX_CHUNKS`），切片串行执行后本机合并。
@@ -582,6 +583,7 @@ dist/deepflow-dashboard-windows.zip         # Windows 便携包
   j = json.load(o.open("http://127.0.0.1:8787/api/env-overview?env=demo&minutes=60"))
   ```
 - 未登录时 `GET /api/envs` 应 401；`GET /` 应 200 产品介绍页（标题含「DeepFlow 工作台」），`GET /api/landing` 200，`GET /api/download-package?platform=linux` 200；已登录 `GET /` 200 功能首页（标题「功能首页」），`GET /landing.html` 302 → `/`；未登录 `GET /dashboard.html` 应 302 → `/?login=1`，`GET /login.html` 也应 302 → `/?login=1`。
+- **验证要点（0.345 异常事件维度 / 归因）**：`python3 -m unittest tests.test_issue_dimensions_static -v`；真实 `b6e28087` + `biz=__unassigned__` 的 `build_report` 应出现 `dimension=business` 的「错误率异常升高」且 `contributors` 按事件基线增量排序（如 mysql / d61381225 …），`issues` 不再把业务汇总事件只放到 `band_issues`；`service=product-catalog` 时同时出现 `service` 与 `instance` 维度事件，服务事件带实例 `contributors`；demo（V6.6.9）仍为 business 维度；页面异常列表出现 `.dim-tag` / `.contrib-tag`，点击业务汇总里的服务来源可下钻到该服务。
 - 在线人数 / 访客数（0.212）：未登录 `GET /api/online` 应 200 且只返回 `visitors`（不返回 `online`），首次请求设置 `df_visitor`（1 年、HttpOnly、SameSite=Lax）；同一 Cookie 重复请求 `visitors` 不变，新 Cookie 再请求 +1，非法 Cookie 会被替换。同一浏览器登录前后访客数不变、`online` 随登录 / 登出增减；`POST /api/login` 后同一浏览器再登录产生新会话，退出只移除当前会话。页面 DOM：首页 `#homeOnline`、`.js-online-count` 文本与接口 `visitors` 一致，title 含访客数 + 登录会话数；`landing.html` 也发 `/api/online` 心跳；后台标签页不发心跳（`presence.js` 用 `document.hidden` 暂停，切回前台立即 ping）。访客活跃只存内存，重启后从下一次页面 / 心跳请求重新计起。
 - 功能下拉：十六个功能页标题都能点击展开 16 项菜单（当前项 `active`），并按 业务观测 / 运营观测 / 运维工具 三组显示分组标题；点其他项直接跳转；Esc / 点击菜单外关闭；`.crumb-home` 与标题 computed color 相同；600px 下菜单不越界（菜单过高时内部滚动）；`feature-nav.js` 不应产生 JS 异常（页面自身的 DeepFlow 数据接口 502 与此无关，验证时区分）。
 - 平台运行状态 · 监测页（不再含巡检）：

@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.345 (2026-12-27)
+- **异常事件维度提示**：每条异常事件新增 `dimension`（`business` / `service` / `instance` / `global`）与 `baseline`，页面在标题前显示「业务维度 / 服务维度 / 实例维度 / 全局维度」标签；业务 / 服务标签仍可点击下钻。
+- **聚合事件来源归因**：选中业务时业务汇总事件不再只隐藏到 `band_issues`，也进入异常事件列表，并附 `contributors`（相对事件基线增量的前 3 个来源，含占比与峰值）；业务事件主要来源为服务、服务事件主要来源为实例。最大来源占比不足 15% 时不输出，避免把分散流量硬指认成单一对象。
+- **服务 → 实例下钻**：选中服务后新增实例级异常检测（`auto_instance`，含实例 P95 与重传率），服务级事件同步列出主要来源实例，事件列表可同时看到服务维度与实例维度。
+- **前端 / 文档**：`app.js` 增加 `issueDim` / `issueContributors` 渲染维度标签与来源 chips，业务汇总里的来源服务可点击筛选；汇总阴影带按维度过滤；`dashboard.html` 提示、帮助手册与 `skills/SKILL.md` 同步口径。新增 `tests/test_issue_dimensions_static.py`。
+- 验证：`python3 -m unittest tests.test_issue_dimensions_static -v`；真实 `b6e28087` + `biz=__unassigned__`：错误率 2.91% 汇总事件的主要来源按增量显示 mysql / d61381225 等；`service=product-catalog` 同时返回 service / instance 维度事件，demo（V6.6.9）保持 business 维度。
+
 ## 0.344 (2026-12-27)
 - **P1 前端修复**：
   - 无 DeepFlow 环境时安装包管理可用：`#installPkgModal` z-index 45→48（高于空环境引导层 45、低于确认框 50）；`env-guide.js` 在含 `#installPkgManageBtn` 的页面（`/ops-install.html`）增加「先管理安装包（无需环境）」入口，点击直接打开弹窗，确认框仍叠在最上层。

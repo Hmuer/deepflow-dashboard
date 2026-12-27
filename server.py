@@ -2031,13 +2031,20 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                                group=("auto_service", "auto_service_id"), top="300", where=where_biz)
     f_proto = POOL.submit(top_by_l7, env, start, end, "12", where=where)
     f_inst_series = None
+    f_inst_net = None
     if service:
         # 选中具体服务后，「服务健康 Top」改为该服务的实例列表（auto_instance）
         f_inst_series = POOL.submit(top_series, env, "flow_metrics", "application",
                                     [("Sum(`request`)", "i_req"), ("Avg(`error_ratio`)", "i_err"),
-                                     ("Avg(`rrt`)", "i_rrt"), ("Sum(`timeout`)", "i_tout")],
+                                     ("Avg(`rrt`)", "i_rrt"), ("Percentile(`rrt`,0.95)", "i_p95"),
+                                     ("Sum(`timeout`)", "i_tout")],
                                     start, end, interval,
                                     group=("auto_instance", "auto_instance_id"), top="150", where=where)
+        f_inst_net = POOL.submit(top_series, env, "flow_metrics", "network",
+                                 [("Avg(`retrans_ratio`)", "n_retrans")],
+                                 start, end, interval,
+                                 group=("auto_instance", "auto_instance_id"), top="150",
+                                 where=where)
     f_nsr = None
     if biz:
         f_nsr = POOL.submit(top_series, env, "flow_metrics", "network",
@@ -2365,6 +2372,7 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
 
     if service:
         _inst = []
+        inst_series = {}
         try:
             for _r in (f_inst_series.result() or []):
                 _nm = _r.get("auto_instance")
@@ -2378,6 +2386,7 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                     continue
                 _er = [p for p in series_from(_hh, "i_err") if p[0] != drop_toi]
                 _rr = [p for p in series_from(_hh, "i_rrt") if p[0] != drop_toi]
+                _p9 = [p for p in series_from(_hh, "i_p95") if p[0] != drop_toi]
                 _to = [p for p in series_from(_hh, "i_tout") if p[0] != drop_toi]
                 _em = dict(_er); _rm = dict(_rr)
                 _errv = sum(_em.get(t, 0) * v for t, v in _rq) / _tot
@@ -2385,12 +2394,30 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                 _inst.append({"name": _nm, "requests": _tot, "error_ratio": _errv,
                               "rrt": _rrtv, "timeouts": sum(v for _, v in _to),
                               "spark": [v for _, v in _rq[-30:]]})
+                inst_series[_nm] = {"req": _rq, "err": _er, "p95": _p9,
+                                    "tout": _to, "retr": []}
         except Exception:
             _inst = []
+            inst_series = {}
         if _inst:
             _inst.sort(key=lambda x: -x["requests"])
             group_mode = "instance"
             table_rows = _inst[:12]
+        if inst_series and f_inst_net:
+            # 实例级重传率只在服务视图查询；失败不影响实例健康表与其它事件
+            try:
+                for _r in (f_inst_net.result() or []):
+                    _nm = _r.get("auto_instance")
+                    if _nm not in inst_series:
+                        continue
+                    _hh = sorted(_r.get("HISTORY") or [], key=lambda x: x.get("toi", 0))
+                    inst_series[_nm]["retr"] = [
+                        p for p in series_from(_hh, "n_retrans")
+                        if p[0] != drop_toi]
+            except Exception:
+                pass
+    else:
+        inst_series = {}
 
     proto_rows = f_proto.result()
     protocols = []
@@ -2450,17 +2477,24 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
             return time.strftime("%m-%d %H:%M", local)
         return time.strftime("%H:%M", local)
 
-    def add_episode(sev, title, metric, pts, run, base, peak, peak_i, fmt, business=None, service=None):
+    def add_episode(sev, title, metric, pts, run, base, peak, peak_i, fmt,
+                    business=None, service=None, instance=None, dimension=None):
         t0, t1 = clock(pts[run[0]][0]), clock(pts[run[-1]][0])
         span = t0 if t0 == t1 else f"{t0}–{t1}"
         ongoing = run[-1] == len(pts) - 1
         add(sev, "now", title, f"{span} {fmt(peak, base)} · {'持续中' if ongoing else '已恢复'}",
             peak, metric)
+        if not dimension:
+            dimension = ("instance" if instance else "service" if service
+                         else "business" if business else "global")
         issues[-1].update({"start": pts[run[0]][0] * 1000, "end": pts[run[-1]][0] * 1000,
                            "peak_at": pts[peak_i][0] * 1000, "ongoing": ongoing,
-                           "business": business, "service": service})
+                           "baseline": base, "dimension": dimension,
+                           "business": business, "service": service,
+                           "instance": instance})
 
-    def detect(err_s, p95_s, req_s, tout_s, retr_s, business=None, service=None):
+    def detect(err_s, p95_s, req_s, tout_s, retr_s,
+               business=None, service=None, instance=None, dimension=None):
         for run, base in episodes(err_s, "high", T["err_ratio"], use_z=True, zmin=T["err_z"]):
             vv = [err_s[i][1] for i in run]
             peak = max(vv)
@@ -2468,7 +2502,9 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                 continue
             add_episode("critical", "错误率异常升高", "error_ratio", err_s, run, base, peak,
                         run[vv.index(peak)],
-                        lambda v, b: f"峰值 {v:.2f}%（基线 {b:.2f}%）", business=business, service=service)
+                        lambda v, b: f"峰值 {v:.2f}%（基线 {b:.2f}%）",
+                        business=business, service=service, instance=instance,
+                        dimension=dimension)
 
         for run, base in episodes(p95_s, "high", T["p95_ratio"]):
             vv = [p95_s[i][1] for i in run]
@@ -2478,7 +2514,8 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
             add_episode("warning", "P95 时延劣化", "p95", p95_s, run, base, peak,
                         run[vv.index(peak)],
                         lambda v, b: f"峰值 {v/1000:.0f} ms（基线 {b/1000:.0f} ms，{v/b:.1f}×）",
-                        business=business, service=service)
+                        business=business, service=service, instance=instance,
+                        dimension=dimension)
 
         for run, base in episodes(req_s, "low", T["req_low"]):
             if base < T["req_min_base"]:
@@ -2487,7 +2524,9 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
             peak = min(vv)
             add_episode("warning", "请求量骤降", "requests", req_s, run, base, peak,
                         run[vv.index(peak)],
-                        lambda v, b: f"最低 {v:,.0f}/min（基线 {b:,.0f}/min）", business=business, service=service)
+                        lambda v, b: f"最低 {v:,.0f}/min（基线 {b:,.0f}/min）",
+                        business=business, service=service, instance=instance,
+                        dimension=dimension)
 
         for run, base in episodes(req_s, "high", T["req_high"]):
             if base < T["req_min_base"]:
@@ -2496,7 +2535,9 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
             peak = max(vv)
             add_episode("warning", "请求量突增", "requests", req_s, run, base, peak,
                         run[vv.index(peak)],
-                        lambda v, b: f"峰值 {v:,.0f}/min（基线 {b:,.0f}/min）", business=business, service=service)
+                        lambda v, b: f"峰值 {v:,.0f}/min（基线 {b:,.0f}/min）",
+                        business=business, service=service, instance=instance,
+                        dimension=dimension)
 
         for run, base in episodes(tout_s, "high", T["tout_ratio"]):
             vv = [tout_s[i][1] for i in run]
@@ -2505,7 +2546,9 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                 continue
             add_episode("critical", "超时数激增", "timeouts", tout_s, run, base, peak,
                         run[vv.index(peak)],
-                        lambda v, b: f"峰值 {v:,.0f}/min（基线 {b:,.0f}/min）", business=business, service=service)
+                        lambda v, b: f"峰值 {v:,.0f}/min（基线 {b:,.0f}/min）",
+                        business=business, service=service, instance=instance,
+                        dimension=dimension)
 
         for run, base in episodes(retr_s, "high", T["retr_ratio"]):
             vv = [retr_s[i][1] for i in run]
@@ -2513,39 +2556,137 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
             if peak > T["retr_min_pct"] / 100.0:
                 add_episode("warning", "TCP 重传率升高", "retrans", retr_s, run, base, peak,
                             run[vv.index(peak)],
-                            lambda v, b: f"峰值 {v*100:.2f}%（基线 {b*100:.2f}%）", business=business, service=service)
+                            lambda v, b: f"峰值 {v*100:.2f}%（基线 {b*100:.2f}%）",
+                            business=business, service=service, instance=instance,
+                            dimension=dimension)
 
     def _trim(pts):
         return [p for p in pts if not drop_toi or p[0] != drop_toi]
 
-    band_issues = []   # 只用于给「业务汇总曲线」画阴影带，不出现在异常事件列表里
+    def _contrib_window(pts, s0, s1):
+        return [(t, v) for t, v in (pts or [])
+                if s0 <= t <= s1 and v is not None]
+
+    def attach_contributors(n0, candidates, src):
+        """给聚合级事件补「主要来源」：业务事件下钻到服务，服务事件下钻到实例。
+
+        统计口径是事件时间段内、相对该事件基线多出来的量（超出基线的错误数 /
+        超时数 / 请求加权时延 / 请求加权重传 / 请求变化），与事件详情里的基线
+        同口径。这样「整体错误率从 0.56% 升到 2.9%」能直接看到构成这部分
+        增量的对象，而不是只看谁的错误率数字最高。结果只取前 3 个，share 为
+        在候选集中的相对贡献占比。
+        """
+        pending = issues[n0:]
+        if not pending or not candidates:
+            return
+        prepared = [(name, ss) for name, ss in candidates if name and ss]
+        if not prepared:
+            return
+        for it in pending:
+            metric = it.get("metric")
+            if metric not in ("error_ratio", "p95", "timeouts", "retrans", "requests"):
+                continue
+            s0 = int((it.get("start") or 0) // 1000)
+            s1 = int((it.get("end") or 0) // 1000)
+            if s1 <= 0 or s1 < s0:
+                continue
+            base = float(it.get("baseline") or 0)
+            rows = []
+            for cname, ss in prepared:
+                req_all = ss.get("req") or []
+                req_win = _contrib_window(req_all, s0, s1)
+                rmap = dict(req_win)
+                peak = 0.0
+                if metric == "error_ratio":
+                    pts = _contrib_window(ss.get("err"), s0, s1)
+                    score = sum((rmap.get(t, 0) or 0) * max(0.0, (v or 0) - base)
+                                for t, v in pts) / 100.0
+                    peak = max([(v or 0) for _, v in pts] or [0])
+                    label = f"峰值 {peak:.2f}%"
+                elif metric == "p95":
+                    pts = _contrib_window(ss.get("p95"), s0, s1)
+                    score = sum((rmap.get(t, 0) or 0) * max(0.0, (v or 0) - base)
+                                for t, v in pts)
+                    peak = max([(v or 0) for _, v in pts] or [0])
+                    label = f"峰值 {peak/1000.0:.0f} ms"
+                elif metric == "timeouts":
+                    pts = _contrib_window(ss.get("tout"), s0, s1)
+                    score = sum(max(0.0, (v or 0) - base) for _, v in pts)
+                    peak = max([(v or 0) for _, v in pts] or [0])
+                    label = f"峰值 {peak:,.0f}/min"
+                elif metric == "retrans":
+                    pts = _contrib_window(ss.get("retr"), s0, s1)
+                    score = sum((rmap.get(t, 0) or 0) * max(0.0, (v or 0) - base)
+                                for t, v in pts)
+                    peak = max([(v or 0) for _, v in pts] or [0])
+                    label = f"峰值 {peak*100:.2f}%"
+                else:  # requests
+                    pts = req_win
+                    drop = (it.get("value") or 0) < (it.get("baseline") or 0)
+                    if drop:
+                        score = sum(max(0.0, base - (v or 0)) for _, v in pts)
+                        peak = min([(v or 0) for _, v in pts] or [0])
+                    else:
+                        score = sum(max(0.0, (v or 0) - base) for _, v in pts)
+                        peak = max([(v or 0) for _, v in pts] or [0])
+                    label = f"峰值 {peak:,.0f}/min"
+                if score > 0:
+                    rows.append((cname, score, peak, label))
+            if not rows:
+                continue
+            rows.sort(key=lambda x: -x[1])
+            total = sum(r[1] for r in rows) or 1.0
+            # 高度分散时（最大来源不足 15%）不硬凑「主要来源」，避免把正常流量
+            # 分布误报成某个服务/实例导致；这类事件仍由各自维度的事件明细呈现。
+            if rows[0][1] * 100.0 / total < 15.0:
+                continue
+            it["contributors"] = [
+                {"name": r[0], "kind": src,
+                 "share": round(r[1] * 100.0 / total, 1),
+                 "value": round(r[2], 2), "value_label": r[3], "metric": metric}
+                for r in rows[:3]
+            ]
+            it["contributor_dimension"] = src
+
+    band_issues = []   # 兼容字段；聚合事件现在也进 issues，前端可按 dimension 画汇总阴影带
     if service:
-        # 服务级筛选：主序列已经是该服务自己的序列，直接检测即可（curve 与事件同口径）
-        detect(err, p95, req, tout, retr, business=biz_name, service=service)
-    elif biz:
-        # 选中业务 + 全部服务：汇总级事件仅对齐汇总曲线阴影带；异常事件列表只列服务级
+        # 服务级筛选：主序列已经是该服务自己的序列；再逐实例检测，服务级事件附实例来源
         _n0 = len(issues)
-        detect(err, p95, req, tout, retr, business=biz_name)
-        band_issues = issues[_n0:]
-        del issues[_n0:]
+        detect(err, p95, req, tout, retr, business=biz_name, service=service,
+               dimension="service")
+        attach_contributors(_n0, list(inst_series.items()), "instance")
+        for _nm, _ss in inst_series.items():
+            detect(_ss["err"], _ss["p95"], _ss["req"], _ss["tout"], _ss["retr"],
+                   business=biz_name, service=service, instance=_nm,
+                   dimension="instance")
+    elif biz:
+        # 选中业务 + 全部服务：先业务汇总事件（附主要来源服务），再服务级事件
+        _n0 = len(issues)
+        detect(err, p95, req, tout, retr, business=biz_name, dimension="business")
+        attach_contributors(_n0, list(svc_series.items()), "service")
         for nm, ss in svc_series.items():
             detect(ss["err"], ss["p95"], ss["req"], ss["tout"], ss["retr"],
-                   business=biz_name, service=nm)
+                   business=biz_name, service=nm, dimension="service")
     elif v6_biz_series:
         # demo 6.6.9 全部业务：按业务系统逐一检测
         for nm, ss in v6_biz_series.items():
-            detect(ss["err"], ss["p95"], ss["req"], ss["tout"], ss["retr"], business=nm)
+            detect(ss["err"], ss["p95"], ss["req"], ss["tout"], ss["retr"],
+                   business=nm, dimension="business")
     elif biz or not biz_map:
         # 选中业务但没拿到服务序列（异常兜底）→ 业务聚合；demo（无业务映射）→ 全局检测
-        detect(err, p95, req, tout, retr, business=biz_name if biz else None)
+        _n0 = len(issues)
+        detect(err, p95, req, tout, retr, business=biz_name if biz else None,
+               dimension="business" if biz else "global")
+        if not biz:
+            attach_contributors(_n0, list(svc_series.items()), "service")
     else:
-        # 未选业务：按业务逐一检测，每条事件标明所属业务
+        # 未选业务：按业务逐一检测，每条事件标明所属业务；业务事件附主要来源服务
         groups = {}
         for it in service_items:
             g = it.get("business") or "未归属业务"
             groups.setdefault(g, []).append(it.get("name"))
 
-        def biz_detect(item):
+        def biz_fetch(item):
             gname, names = item
             qlist = ",".join("'" + str(n).replace("'", "''") + "'" for n in names)
             wh = "auto_service IN (" + qlist + ")"
@@ -2564,10 +2705,17 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                 nhist = []
             ss = {k: _trim(vals(ahist, k)) for k in ("err", "p95", "req", "tout")}
             ss["retr"] = _trim(vals(nhist, "n_retrans"))
-            detect(ss["err"], ss["p95"], ss["req"], ss["tout"], ss["retr"], business=gname)
+            return gname, names, ss
 
         # 复用同一个线程池：7 个业务组 × (application + network) 并发
-        list(POOL.map(biz_detect, list(groups.items())))
+        _biz_results = list(POOL.map(biz_fetch, list(groups.items())))
+        for _gname, _names, _ss in _biz_results:
+            _n0 = len(issues)
+            detect(_ss["err"], _ss["p95"], _ss["req"], _ss["tout"], _ss["retr"],
+                   business=_gname, dimension="business")
+            attach_contributors(
+                _n0, [(n, svc_series.get(n)) for n in _names if n in svc_series],
+                "service")
 
     POOL.shutdown(wait=True)
 
@@ -2590,6 +2738,7 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
         issues[-1]["ongoing"] = True
         issues[-1]["business"] = bname
         issues[-1]["service"] = s.get("name")
+        issues[-1]["dimension"] = "service"
 
     # 进行中的排前面，其次按严重程度，再按发生时间倒序
     order = {"critical": 0, "warning": 1, "info": 2}
@@ -2710,6 +2859,7 @@ def _wall_issue_preview(issues, limit=2):
             "title": i.get("title") or "",
             "detail": i.get("detail") or "",
             "ongoing": bool(i.get("ongoing")),
+            "dimension": i.get("dimension"),
         })
     return out
 
@@ -2911,7 +3061,9 @@ def _service_wall_from_overview(ov):
     按与业务健康看板相同的健康分 / 扣分口径给出状态。正常 / 需关注 / 风险 / 无数据的
     判定与业务全景状态一致，点击服务进入只筛选该服务的业务健康看板。
     """
-    issues_all = ov.get("issues") or []
+    # 业务汇总维度事件没有 service，不归属到某张服务卡片，也不计入服务墙的
+    # 服务级问题数（业务汇总事件看业务全景状态 / 业务健康看板）。
+    issues_all = [i for i in (ov.get("issues") or []) if i.get("service")]
     by_service = {}
     for i in issues_all:
         svc = i.get("service")

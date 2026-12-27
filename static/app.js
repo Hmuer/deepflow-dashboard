@@ -481,7 +481,16 @@
   }
 
   // ---------------------------------------------------------------- render
+  const ISSUE_DIM_LABEL = {
+    business: "业务维度", service: "服务维度", instance: "实例维度", global: "全局维度",
+  };
+  function issueDim(i) {
+    return i.dimension || (i.instance ? "instance" : i.service ? "service"
+      : i.business ? "business" : "global");
+  }
   function issueGroup(i) {
+    if (issueDim(i) === "instance" && i.instance)
+      return i.service ? i.service + " / " + i.instance : i.instance;
     const g = i.service || i.business || "";
     return g && !i.title.includes(g) ? g : "";
   }
@@ -494,8 +503,10 @@
   }
 
   function issueNav(i, d) {
-    if (i.service && state.biz) return { kind: "svc", name: i.service };
-    if (d.group_mode === "business" && i.business && bizIdForName(i.business))
+    if (issueDim(i) === "service" && i.service && state.biz)
+      return { kind: "svc", name: i.service };
+    if (issueDim(i) === "business" && d.group_mode === "business"
+        && i.business && bizIdForName(i.business))
       return { kind: "biz", name: i.business };
     return null;
   }
@@ -503,11 +514,31 @@
   function issueTag(i, d) {
     const g = issueGroup(i);
     if (!g) return "";
+    const dim = issueDim(i);
     let attrs = "";
-    if (i.service && state.biz) attrs = ` data-svc="${esc(i.service)}" title="点击只看该服务"`;
-    else if (d.group_mode === "business" && i.business && bizIdForName(i.business))
+    if (dim === "service" && i.service && state.biz)
+      attrs = ` data-svc="${esc(i.service)}" title="点击只看该服务"`;
+    else if (dim === "business" && d.group_mode === "business"
+             && i.business && !state.biz && bizIdForName(i.business))
       attrs = ` data-biz="${esc(i.business)}" title="点击只看该业务"`;
     return `<span class="biz-tag"${attrs}>${esc(g)}</span>`;
+  }
+
+  function issueContributors(i) {
+    const cs = i.contributors || [];
+    if (!cs.length) return "";
+    const label = cs[0].kind === "instance" ? "主要来源（实例）" : "主要来源（服务）";
+    const chips = cs.map((c) => {
+      // 渲染发生在 renderServiceSelect 之前，serviceOptions 可能还是上一轮的值；
+      // 这里只按维度给出可点击样式，真正的服务是否存在由点击处理函数校验。
+      const link = c.kind === "service" && state.biz;
+      const attrs = link ? ` data-svc="${esc(c.name)}" title="点击只看该服务"` : "";
+      const val = c.value_label
+        ? `<span class="contrib-val">${esc(c.value_label)}</span>` : "";
+      const share = c.share == null ? "" : `<b>${Number(c.share).toFixed(1)}%</b>`;
+      return `<span class="contrib-tag${link ? " is-link" : ""}"${attrs}>${esc(c.name)}${share}${val}</span>`;
+    }).join("");
+    return `<div class="d contrib"><span class="contrib-head">${label}</span>${chips}</div>`;
   }
 
   function renderServiceSelect(d) {
@@ -540,12 +571,14 @@
     box.innerHTML = issues.map((i) => {
       const nav = issueNav(i, d);
       const navAttr = nav ? (nav.kind === "svc" ? ` data-svc="${esc(nav.name)}"` : ` data-biz="${esc(nav.name)}"`) : "";
+      const dim = issueDim(i);
       return `
       <div class="issue ${i.severity}"${navAttr}>
         <div class="icon"></div>
         <div>
-          <div class="t">${issueTag(i, d)}${i.title}</div>
+          <div class="t"><span class="dim-tag dim-${dim}" title="事件检测维度">${ISSUE_DIM_LABEL[dim] || "全局维度"}</span>${issueTag(i, d)}${i.title}</div>
           <div class="d">${i.detail}</div>
+          ${issueContributors(i)}
         </div>
       </div>`;
     }).join("");
@@ -906,12 +939,13 @@
       : sev === "warning"
         ? { color: pal().bandWarn, stroke: pal().retrans }
         : { color: pal().bandInfo, stroke: pal().accent };
-    // 阴影带必须与当前曲线同口径：业务汇总图用服务端另给的汇总级事件 band_issues（不在列表里显示）；
-    // 选中具体服务后，曲线就是该服务自己的序列，显示该服务的事件
+    // 阴影带必须与当前曲线同口径：业务汇总图只画业务维度事件；选中服务后只画该服务
+    // 自己的服务维度事件（实例维度事件在列表里展示，不叠加到服务曲线上避免重复阴影）。
     const bandIssues = (d.issues || []).concat(d.band_issues || []).filter((i) => {
-      if (state.service) return i.service === state.service;
-      if (state.biz) return !i.service;
-      return true;
+      const dim = issueDim(i);
+      if (state.service) return dim === "service" && i.service === state.service;
+      if (state.biz) return dim === "business";
+      return dim === "business" || dim === "global";
     });
     const bandFor = (metrics) => bandIssues
       .filter((i) => metrics.includes(i.metric) && i.start && i.end)
@@ -1699,7 +1733,7 @@
   });
   // 点击异常事件标签：业务标签 → 只看该业务；服务标签 → 只看该服务
   $("issueList").addEventListener("click", (e) => {
-    const tag = e.target.closest(".biz-tag[data-biz], .biz-tag[data-svc], .issue[data-biz], .issue[data-svc]");
+    const tag = e.target.closest(".biz-tag[data-biz], .biz-tag[data-svc], .contrib-tag[data-svc], .issue[data-biz], .issue[data-svc]");
     if (!tag) return;
     if (tag.hasAttribute("data-svc")) {
       const name = tag.getAttribute("data-svc");
