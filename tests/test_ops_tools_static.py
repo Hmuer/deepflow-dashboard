@@ -138,15 +138,22 @@ class OpsToolsStaticTests(unittest.TestCase):
             with self.subTest(page=filename):
                 self.assertIn("<title>DeepFlow · %s</title>" % title, page)
                 self.assertIn(">%s</h1>" % title, page)
-                self.assertIn('id="pane-%s"' % tool, page)
                 self.assertIn('window.OPS_PAGE_TOOL = "%s"' % tool, page)
                 self.assertIn('src="/static/ops-tools.js"', page)
                 self.assertIn('href="/static/ops-tools.css"', page)
                 self.assertNotIn('id="otTabs"', page)
-                self.assertEqual(page.count('class="ot-pane"'), 1)
-                for other, _label, other_tool in tools:
-                    if other_tool != tool:
-                        self.assertNotIn('id="pane-%s"' % other_tool, page)
+                if tool == "install":
+                    # 采集器安装页内部有 节点 / 安装 / 报告 / 脚本 四个标签页（0.339 起）
+                    self.assertIn('id="instTabs"', page)
+                    self.assertEqual(page.count('class="ot-pane"'), 4)
+                    for ipane in ("nodes", "install", "reports", "scripts"):
+                        self.assertIn('data-ipane="%s"' % ipane, page)
+                else:
+                    self.assertIn('id="pane-%s"' % tool, page)
+                    self.assertEqual(page.count('class="ot-pane"'), 1)
+                    for other, _label, other_tool in tools:
+                        if other_tool != tool:
+                            self.assertNotIn('id="pane-%s"' % other_tool, page)
         self.assertTrue(read_static("ops-tools.js"))
         self.assertTrue(read_static("ops-tools.css"))
 

@@ -1,4 +1,4 @@
-"""Static regression guards for collector batch install (non-container, SSH, redesigned UX)."""
+"""Static regression guards for collector install (tabs, node groups, live logs, reports)."""
 
 import os
 import re
@@ -29,216 +29,310 @@ class AgentInstallStaticTests(unittest.TestCase):
         cls.gitignore = read(".gitignore")
 
     # ---------- page / UX ----------
-    def test_page_states_non_container_scope_and_new_flow(self):
+    def test_page_has_four_independent_tabs(self):
         for text in (
-            "采集器安装（仅非容器主机）",
-            "仅非容器 · systemd · rpm / deb",
-            "不支持容器 / K8s / Docker",
-            "按目标架构与包管理器自动匹配同一构建的安装包",
-            "Default（默认组）",
-            "拖拽安装包到此处，或点击选择文件",
-            "支持多选",
-            "粘贴目标 IP",
-            "解析并添加节点",
-            "将默认凭据应用到全部",
-            "清空密码",
-            "清空列表",
-            "检测目标节点",
-            "开始安装",
-            "无法通过 SSH 直连时：生成手动安装脚本",
-            "askpass",
-            "不写入平台数据文件、任务记录与日志",
-            "目标主机需能访问控制器地址与端口",
+            "节点", "安装", "报告", "脚本",
+            "先创建节点组", "节点组只保存 IP / 端口 / 用户名",
+            "不保存登录密码与 sudo 密码",
+            "实时安装日志", "安装报告", "永久保存",
+            "生成手动安装脚本", "Default（默认组）",
+            "本次凭据", "askpass", "不写入平台数据",
             "仅支持密码认证，不支持 SSH 私钥 / 跳板机",
+            "仅支持非容器 systemd 主机（rpm / dpkg）",
         ):
             with self.subTest(text=text):
-                self.assertIn(text, self.page)
+                self.assertTrue(text in self.page, "缺少：%s" % text)
+        for itab in ("nodes", "install", "reports", "scripts"):
+            with self.subTest(itab=itab):
+                self.assertIn('id="instTab%s"' % itab.capitalize(), self.page)
+                self.assertIn('data-itab="%s"' % itab, self.page)
+                self.assertIn('data-ipane="%s"' % itab, self.page)
+                self.assertIn('id="instPane%s"' % itab.capitalize(), self.page)
+        self.assertIn('id="instTabs"', self.page)
+        self.assertEqual(self.page.count('class="ot-pane"'), 4)
+        self.assertEqual(self.page.count('class="inst-sym"'), 4)
+        self.assertNotIn('id="jobCard"', self.page)
+        self.assertNotIn('id="otTabs"', self.page)
 
-    def test_page_removed_version_label_and_old_table(self):
-        page = self.page
+    def test_page_removed_old_target_and_manual_script_dom(self):
         for old in (
-            "版本标签（人工填写）",
-            "安装包版本（人工指定）",
-            "不指定（不自动入组）",
-            "id=\"installPkgVersion\"",
-            "id=\"installVersion\"",
-            "id=\"installPkgUpload\"",
-            "id=\"installPkgCard\"",
-            "id=\"installTargetTable\"",
+            'id="installTargetList"', 'id="installTargetText"',
+            'id="installTargetAdd"', 'id="installTargetCount"',
+            'id="installTargetTable"', 'id="installTargetsCard"',
+            'id="installManualCard"', 'id="installGenBtn"',
+            'id="installYaml"', 'id="installScript"', 'id="installDownload"',
+            'id="installNotes"', 'id="installResult"', 'id="installActionSummary"',
+            'id="installVersion"', 'id="installPkgVersion"',
+            'id="installPkgUpload"', 'id="installPkgCard"',
+            'id="installApplyDefaults"', 'id="installClearPasswords"',
+            'id="installClearTargets"', 'id="installResultSummary"',
         ):
             with self.subTest(old=old):
-                self.assertNotIn(old, page)
-        self.assertNotIn("20035", page)
+                self.assertTrue(old not in self.page, "不应存在：%s" % old)
+        for old_text in ("版本标签（人工填写）", "安装包版本（人工指定）",
+                         "不指定（不自动入组）", "20035"):
+            with self.subTest(old_text=old_text):
+                self.assertNotIn(old_text, self.page)
 
-    def test_page_has_required_install_ids(self):
+    def test_page_node_tab_ids(self):
         for dom_id in (
-            "installCfgCard", "installPackage", "installPkgManageBtn", "installGroup",
-            "installPort", "installControllers", "installControllerInfo",
-            "installForce", "installOverwrite", "installCoverageHint", "installEnvHint",
-            "installTargetsCard", "installTargetCount", "installResultSummary",
-            "installTargetText", "installTargetUser", "installTargetPort",
-            "installTargetPassword", "installTargetSudo", "installTargetAdd",
-            "installApplyDefaults", "installClearPasswords", "installClearTargets",
-            "installTargetMsg", "installTargetList", "installActionSummary",
-            "installCapHint", "installCheckBtn", "installRunBtn", "installMsg",
-            "installManualCard", "installGenBtn", "installScriptMsg", "installResult",
-            "installYaml", "installScript", "installDownload", "installNotes",
-            "installPkgModal", "installPkgModalTitle", "installPkgModalX",
-            "installPkgModalClose", "installPkgDrop", "installPkgFile",
-            "installPkgProgress", "installPkgProgressBar", "installPkgProgressText",
-            "installPkgMsg", "installPkgSummary", "installPkgTable",
+            "instTabNodes", "instPaneNodes", "nodeGroupsCard", "nodeGroupName",
+            "nodeGroupCreate", "nodeGroupMsg", "nodeGroupList", "nodeDetailCard",
+            "nodeCount", "nodeSaveState", "nodeEmpty", "nodeEditor", "nodeGroupTitle",
+            "nodeBulkText", "nodeDefaultPort", "nodeDefaultUser", "nodeBulkAdd",
+            "nodeBulkMsg", "nodeMsg", "nodeList",
         ):
             with self.subTest(dom_id=dom_id):
                 self.assertEqual(self.page.count('id="%s"' % dom_id), 1,
                                  "缺少或重复的页面 ID：%s" % dom_id)
+        self.assertNotIn('id="nodePassword"', self.page)
+        self.assertNotIn("nodeTargetPassword", self.page)
 
-    def test_page_upload_and_target_interactions(self):
-        html = self.html
-        for snippet in (
-            'id="installPkgFile" accept=".rpm,.deb,.zip" multiple hidden',
-            'setRequestHeader("Content-Type", "application/octet-stream")',
-            "xhr.send(file)",
-            '/api/ops-tools/agent-packages/upload?filename=',
-            "data-pkg-delete",
-            "data-target-edit",
-            "data-target-remove",
-            "data-target-done",
-            "install-target",  # 新列表类名前缀
-            "dragenter",
-            "drop",
-            'state.installEditing',
-            "installJobUsesTargetList",
-            "function applyInstallJob",
-            'agent_install: "采集器安装"',
+    def test_page_install_tab_and_live_log_ids(self):
+        for dom_id in (
+            "instTabInstall", "instPaneInstall", "installCfgCard",
+            "installNodeGroup", "installNoGroupHint", "installGoNodes",
+            "installNodeGroupInfo", "installPackage", "installPkgManageBtn",
+            "installGroup", "installPort", "installControllers",
+            "installControllerInfo", "installForce", "installOverwrite",
+            "installPassword", "installSudoPassword", "installCoverageHint",
+            "installEnvHint", "installCapHint", "installLockHint",
+            "installCheckBtn", "installRunBtn", "installMsg",
+            "installLogCard", "installLogStatus", "installLogMeta",
+            "installLogBar", "installLogCounts", "installLogList",
+            "installLogNew", "installLogSummary", "installReportBtn",
         ):
-            with self.subTest(snippet=snippet):
-                self.assertIn(snippet, html)
-        # 上传 URL 不能再带 version 查询参数
-        self.assertNotIn("upload?version=", html)
-        self.assertNotIn("agent-packages/rename", html)
-        self.assertIn("/api/ops-tools/agent-packages/delete", html)
-        self.assertIn("/api/ops-tools/agents/install/check", html)
-        self.assertIn("/api/ops-tools/agents/install/run", html)
-
-    def test_page_build_selection_and_default_group(self):
-        html = self.html
-        for snippet in (
-            "Default（默认组）",
-            "installGroupDisplay",
-            "function renderInstallBuilds",
-            "function installBuildOptionText",
-            "builds",
-            "const build = cur.build",
-        ):
-            with self.subTest(snippet=snippet):
-                self.assertIn(snippet, html)
-        self.assertIn("group,", self.js)
-        self.assertIn("Default 组", self.page)
-        self.assertIn("deepflow-agent", self.js)
-        # 控制器端口默认仍为 30035
+            with self.subTest(dom_id=dom_id):
+                self.assertEqual(self.page.count('id="%s"' % dom_id), 1,
+                                 "缺少或重复的页面 ID：%s" % dom_id)
+        self.assertIn(">检测节点组</button>", self.page)
+        self.assertIn(">开始安装</button>", self.page)
         self.assertIn('id="installPort" min="1" max="65535" value="30035"', self.page)
-        self.assertIn("INSTALL_PORT_DEFAULT = 30035", self.js)
-        self.assertNotIn("不自动入组", self.page)
+        self.assertIn('id="installPassword" autocomplete="new-password"', self.page)
+        self.assertIn('id="installSudoPassword" autocomplete="new-password"', self.page)
+        self.assertIn("不保存登录密码与 sudo 密码", self.page)
+        self.assertIn("只用于本次检测 / 安装，不保存", self.page)
 
-    def test_page_password_handling_has_no_native_dialog_or_storage(self):
+    def test_page_report_tab_ids(self):
+        for dom_id in (
+            "instTabReports", "instPaneReports", "reportListCard", "reportCount",
+            "reportRefreshBtn", "reportMsg", "reportList", "reportDetailCard",
+            "reportDetailRefresh", "reportCopyBtn", "reportDownloadBtn",
+            "reportEmpty", "reportDetail", "reportTitle", "reportStatus",
+            "reportMeta", "reportOverview", "reportResultsTable",
+            "reportLogsWrap", "reportLogsSummary", "reportLogs",
+        ):
+            with self.subTest(dom_id=dom_id):
+                self.assertEqual(self.page.count('id="%s"' % dom_id), 1,
+                                 "缺少或重复的页面 ID：%s" % dom_id)
+        for text in ("永久保存", "不含密码", "下载 JSON", "复制摘要", "逐节点结果", "安装日志"):
+            with self.subTest(text=text):
+                self.assertTrue(text in self.page, "缺少：%s" % text)
+
+    def test_page_script_tab_ids(self):
+        for dom_id in (
+            "instTabScripts", "instPaneScripts", "scriptCfgCard", "scriptGroup",
+            "scriptControllers", "scriptPort", "scriptGenBtn", "scriptMsg",
+            "scriptResultCard", "scriptEmpty", "scriptActions", "scriptResult",
+            "scriptYaml", "scriptContent", "scriptNotes", "scriptCopyYaml",
+            "scriptCopyBtn", "scriptDownloadBtn",
+        ):
+            with self.subTest(dom_id=dom_id):
+                self.assertEqual(self.page.count('id="%s"' % dom_id), 1,
+                                 "缺少或重复的页面 ID：%s" % dom_id)
+        self.assertIn('id="scriptPort" min="1" max="65535" value="30035"', self.page)
+        self.assertIn("不读取节点组与安装包", self.page)
+        self.assertIn("生成手动安装脚本", self.page)
+
+    def test_package_modal_preserved_before_confirm_modal(self):
+        self.assertIn('id="installPkgModal"', self.page)
+        self.assertIn('id="installPkgDrop"', self.page)
+        self.assertIn('id="installPkgFile" accept=".rpm,.deb,.zip" multiple hidden', self.page)
+        self.assertNotIn('id="installPkgVersion"', self.page)
+        self.assertLess(self.page.index('id="installPkgModal"'),
+                        self.page.index('id="otModal"'))
+        self.assertIn('id="installPkgTable"', self.page)
+        self.assertIn('id="installPkgModalClose"', self.page)
+        self.assertIn('id="installPkgProgress"', self.page)
+
+    # ---------- JS wiring ----------
+    def test_js_tabs_nodes_and_install_wiring(self):
+        js = self.js
+        for snippet in (
+            "/api/ops-tools/install-node-groups",
+            "/api/ops-tools/install-node-groups/save",
+            "/api/ops-tools/install-node-groups/delete",
+            "/api/ops-tools/install-records",
+            "/api/ops-tools/agents/install/",
+            'dry ? "check" : "run"',
+            "selectInstallTab",
+            "loadNodeGroups", "renderNodeGroups", "createNodeGroup",
+            "saveNodeGroup", "deleteNodeGroup", "renderNodes",
+            "openNodeEdit", "finishNodeEdit", "flushNodeEdit",
+            "addNodesBulk", "removeNode",
+            "loadInstall", "fillInstallNodeGroupOptions",
+            "renderInstallNodeGroupInfo", "installLockReason",
+            "updateInstallButtons", "installSubmit", "refreshInstallJob",
+            "applyInstallJob", "renderInstallLogView", "renderInstallLogs",
+            "handleInstallFinished", "resetInstallLogView",
+            "loadInstallReports", "renderInstallReportList",
+            "loadInstallReportDetail", "renderInstallReportDetail",
+            "selectInstallReport", "installReportStatus",
+            "installReportResultRows", "installReportSummaryText",
+            "resetInstallReportView", "generateScript", "renderScriptResult",
+            "bindInstallEvents",
+            "logs", "node_group", "password", "sudo_password",
+            "data-ng-pick", "data-ng-delete",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertTrue(snippet in js, "缺少：%s" % snippet)
+        # 挂载/任务守卫
+        self.assertIn("function applyInstallJob", js)
+        self.assertIn("state.jobDone", js)
+        self.assertIn("refreshInstallJob", js)
+        self.assertIn("hashchange", js)
+        for old in ("installTargetList", "installTargetText", "installManualCard",
+                    "installGenBtn", "installApplyDefaults", "installClearPasswords",
+                    "syncInstallJobCard", "installJobUsesTargetList"):
+            with self.subTest(old=old):
+                self.assertTrue(old not in js, "不应存在：%s" % old)
+
+    def test_js_report_download_copy_and_logs(self):
+        js = self.js
+        for snippet in (
+            "install-report-", "Blob", "download",
+            "navigator.clipboard", "installReportStatus",
+            "logs_truncated", "reportLogs", "reportDownloadBtn",
+            "reportCopyBtn", "reportRefreshBtn",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertTrue(snippet in js, "缺少：%s" % snippet)
+
+    def test_js_upload_and_security(self):
         html = self.html
         self.assertIsNone(re.search(r"\b(alert|confirm|prompt)\s*\(", html))
-        self.assertNotIn("localStorage.setItem(\"df_install", html)
         self.assertNotIn("sessionStorage", html)
-        self.assertIn('id="installTargetPassword" autocomplete="new-password"', self.page)
-        self.assertIn('id="installTargetSudo" autocomplete="new-password"', self.page)
-        self.assertIn("clearInstallSecrets", html)
-        self.assertIn("pagehide", html)
-        self.assertIn("askpass", html)
+        self.assertIn('setRequestHeader("Content-Type", "application/octet-stream")', self.js)
+        self.assertIn("xhr.send(file)", self.js)
+        self.assertIn("upload?filename=", self.js)
+        self.assertNotIn("upload?version=", self.js)
+        self.assertNotIn("agent-packages/rename", self.js)
+        self.assertIn("pagehide", self.js)
+        self.assertIn("clearInstallSecrets", self.js)
+        self.assertNotIn("localStorage.setItem(\"df_install", html)
         self.assertNotIn("平台不写入磁盘", html)
-        self.assertNotIn("不会自动登录目标主机执行安装", self.page)
+        self.assertIn("不写入平台数据、任务记录与日志", self.page)
 
-    def test_new_styles_exist(self):
-        for css in (
-            ".install-cfg", ".install-bulk", ".install-node", ".install-action-bar",
-            ".install-pkg-modal", ".install-pkg-drop",
-        ):
-            with self.subTest(css=css):
-                self.assertIn(css, self.css)
+    def test_js_render_job_null_safe_and_install_page_job_kinds(self):
+        js = self.js
+        self.assertIn('const card = $("jobCard");', js)
+        self.assertIn("if (!card) return;", js)
+        # 安装页不再由 resumeRunningJob 恢复任务（改由 refreshInstallJob）
+        self.assertIn('if (PAGE_TOOL === "install") return [];', js)
 
-    # ---------- backend ----------
-    def test_server_routes_and_helpers(self):
-        src = self.server
+    def test_css_symmetric_layout_and_log_styles(self):
+        css = self.css
         for snippet in (
-            'path == "/api/ops-tools/agent-packages"',
-            'path == "/api/ops-tools/agent-packages/upload"',
-            'path == "/api/ops-tools/agent-packages/delete"',
-            '"/api/ops-tools/agents/install/check"',
-            '"/api/ops-tools/agents/install/run"',
-            "def _opt_pkg_upload",
-            "def _opt_pkg_inspect_file",
-            "def _opt_pkg_parse_rpm",
-            "def _opt_pkg_parse_deb",
-            "def _opt_pkg_extract_zip",
-            "def _opt_pkg_build_key",
-            "def _opt_pkg_build_label",
-            "def _opt_pkg_norm",
-            "def _opt_ssh_run",
-            "def _opt_install_start",
-            "def _opt_agent_install_worker",
-            "def _opt_build_remote_install_script",
-            "def _opt_install_config",
-            "_OPT_CONTROLLER_PORT_DEFAULT = 30035",
-            "_OPT_INSTALL_PROBE_SCRIPT",
-            "systemd-detect-virt",
-            "SSH_ASKPASS",
-            "SSH_ASKPASS_REQUIRE",
-            "StrictHostKeyChecking=accept-new",
-            "agent_install",
-            "未提供 sudo 密码",
-            "缺少目标架构",
-            "仅支持非容器",
-            "Default 采集器组",
-            "group_is_default",
-            'body.get("build")',
+            ".inst-sym", "grid-template-columns: repeat(2, minmax(0, 1fr))",
+            ".inst-log-list", ".inst-log-line", ".report-list", ".report-item",
+            ".node-group-list", ".node-group-item", ".node-list", ".node-item",
+            ".inst-status", ".inst-card-foot",
         ):
             with self.subTest(snippet=snippet):
-                self.assertIn(snippet, src)
+                self.assertTrue(snippet in css, "缺少：%s" % snippet)
+        self.assertIn("@media (max-width: 1100px)", css)
+        self.assertIn(".install-pkg-modal", css)
+        self.assertIn(".ot-upload {", css)
+
+    # ---------- backend ----------
+    def test_server_routes_helpers(self):
+        src = self.server
+        for snippet in (
+            '"/api/ops-tools/install-node-groups"',
+            '"/api/ops-tools/install-node-groups/save"',
+            '"/api/ops-tools/install-node-groups/delete"',
+            '"/api/ops-tools/install-records"',
+            '"/api/ops-tools/agent-packages"',
+            '"/api/ops-tools/agent-packages/upload"',
+            '"/api/ops-tools/agent-packages/delete"',
+            '"/api/ops-tools/agents/install/check"',
+            '"/api/ops-tools/agents/install/run"',
+            "def _opt_node_group_save", "def _opt_node_group_delete",
+            "def _opt_node_group_clean", "def _opt_node_group_node_clean",
+            "def _opt_record_create", "def _opt_record_save",
+            "def _opt_record_sync", "def _opt_record_finalize",
+            "def _opt_record_init", "def _opt_record_list", "def _opt_record_get",
+            "def _opt_install_log", "def _opt_install_redact",
+            "def _opt_agent_install_worker", "def _opt_install_start",
+            "def _opt_ssh_run",
+            "_OPT_INSTALL_RECORD_DIR", "_OPT_INSTALL_RECORD_LOG_KEEP = 8000",
+            "_OPT_INSTALL_LOG_KEEP = 3000", "_OPT_INSTALL_RECORD_LIST_LIMIT = 200",
+            "_OPT_NODE_GROUP_MAX = 200",
+            'body.get("node_group")',
+            "请填写本次安装的登录密码（节点组不保存密码）",
+            "节点组不存在或已被删除，请重新选择",
+            "还没有节点，请先在「节点」页添加节点",
+            "该节点组正在被安装 / 检测任务使用，请等待任务结束",
+            "on_line=on_line",
+            "meta[\"node_group\"]",
+            "install_node_groups", "_opt_record_init()",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertTrue(snippet in src, "缺少：%s" % snippet)
         # 版本标签 / rename 已移除
         self.assertNotIn("_opt_pkg_rename", src)
         self.assertNotIn("/api/ops-tools/agent-packages/rename", src)
         self.assertNotIn("_OPT_PKG_VERSION_RE", src)
-        # 上传路由必须在 _json_body() 之前处理原始二进制，否则大文件会被当成 JSON 读取
+        # 原始二进制上传必须在 _json_body() 之前处理
         post_at = src.index("def do_POST(self):")
         upload_at = src.index('if path == "/api/ops-tools/agent-packages/upload":', post_at)
         body_at = src.index("body = self._json_body()", post_at)
         self.assertLess(upload_at, body_at)
 
-    def test_server_does_not_persist_passwords_in_job_meta(self):
+    def test_server_logs_and_records_do_not_persist_passwords(self):
         src = self.server
-        start = src.index("def _opt_install_start(")
-        end = src.index("\n_opt_pkg_init()", start)
-        block = src[start:end]
-        meta_start = block.index("meta = {")
-        meta_end = block.index("}", meta_start)
-        meta = block[meta_start:meta_end]
-        self.assertIn('"build": build', meta)
-        self.assertIn('"label": build_label', meta)
-        self.assertNotIn("password", meta)
-        self.assertNotIn('"targets":', meta)
-        self.assertNotIn("host", meta)
-        self.assertNotIn("sudo", meta)
-        # 任务结果消息对密码做替换脱敏（只替换 >=4 位，避免误伤 x86_64 等文本）
-        self.assertIn("len(sec) >= 4", src)
-        self.assertIn("agent_packages/", self.gitignore)
-        self.assertIn("agent_install_known_hosts", self.gitignore)
+        for snippet in (
+            "def _opt_install_log", "def _opt_record_save",
+            "install_records/", "_opt_install_redact",
+            "logs_truncated", '"status": "running"', "interrupted",
+            "\"jobs\": [dict(j, logs=[]) for j in _OPT_JOBS.values()]",
+            '"install_node_groups": _OPT_STORE.get("install_node_groups") or []',
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertTrue(snippet in src, "缺少：%s" % snippet)
+        # 节点组与记录不写密码字段
+        ng_save = src[src.index("def _opt_node_group_save"):src.index("def _opt_node_group_delete")]
+        self.assertNotIn("password", ng_save)
+        rec_create = src[src.index("def _opt_record_create"):src.index("def _opt_record_counts_from_job")]
+        self.assertNotIn("password", rec_create)
+        self.assertIn('"targets"', rec_create)
+        self.assertIn('"node_group": ng', rec_create)
+        # 日志默认不保存到 ops_tools.json，记录目录已 gitignore
+        self.assertIn("install_records/", self.gitignore)
+        # 节点组删除保护 / 记录中断标记
+        self.assertIn("meta", src[src.index("def _opt_node_group_delete"):src.index("# ---- 永久安装记录")])
+        init_block = src[src.index("def _opt_record_init"):src.index("def _opt_record_summary")]
+        self.assertIn('rec["status"] = "interrupted"', init_block)
 
-    def test_config_default_group_and_build_selection_semantics(self):
+    def test_server_install_start_uses_node_group_and_shared_password(self):
         src = self.server
-        # 未指定组 → name=default / ID=1；写入 SHORT_UUID；缺失时告警且不下发
-        self.assertIn('strip().lower() == "default"', src)
-        self.assertIn('str(cand.get("id") or "").strip() == "1"', src)
-        self.assertIn('group_is_default = group is not None', src)
-        self.assertIn("当前环境未找到 Default 采集器组", src)
-        self.assertIn('if group and group.get("short_uuid"):', src)
-        # build 选择未命中时不回退上传包；缺失提示明确列出当前构建包含的架构/格式
-        self.assertIn("所选安装包不存在或已删除，请重新选择", src)
-        self.assertIn("当前构建包含", src)
+        block = src[src.index("def _opt_install_start("):src.index("\n_opt_pkg_init()\n")]
+        for snippet in (
+            "ng = _opt_node_group_find(ng_id)",
+            "pw = body.get(\"password\")",
+            "sudo_pw = body.get(\"sudo_password\")",
+            '"nodes": [{"host": t["host"], "port": t["port"], "user": t["user"]}',
+            "检测节点组 %s",
+            "批量安装采集器 %s · %s",
+            "meta[\"node_group\"]",
+            "_opt_install_targets_clean(body.get(\"targets\"))",
+            "targets = []",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertTrue(snippet in block, "缺少：%s" % snippet)
+        meta_block = block[block.index("meta = {"):block.index('job = _opt_job_start("agent_install"')]
+        self.assertNotIn("password", meta_block)
+        self.assertNotIn('"targets"', meta_block)
 
     # ---------- legacy aggregator page ----------
     def test_legacy_ops_tools_has_no_install_tab(self):
@@ -248,50 +342,35 @@ class AgentInstallStaticTests(unittest.TestCase):
         self.assertNotIn("installVersion", html)
         self.assertIn("四个工具", html)
         self.assertIn('href="/ops-install.html"', html)
-        self.assertIn('data-tab="npb"', html)
-        self.assertIn('data-tab="cloud"', html)
-        self.assertIn('data-tab="agents"', html)
-        self.assertIn('data-tab="key"', html)
+        for tab in ("npb", "cloud", "agents", "key"):
+            self.assertIn('data-tab="%s"' % tab, html)
         js = self.js
         self.assertIn('location.href = "/ops-install.html"', js)
-        # install 专属事件只在独立安装页绑定
-        self.assertIn('if (PAGE_TOOL === "install")', js)
-        self.assertIn('if (PAGE_TOOL === "install" && state.installPkgModalOpen)', js)
+        self.assertIn('PAGE_TOOL === "install"', js)
 
     # ---------- docs ----------
-    def test_docs_cover_new_model_default_group_and_ux(self):
+    def test_docs_cover_tabs_node_groups_logs_reports(self):
         for text in (
-            "直接选择安装包",
-            "Default（默认组）",
-            "无需填写版本标签",
-            "安装包管理（弹窗）",
-            "拖拽",
-            "多选",
-            "build",
-            "缺少目标架构",
-            "不高于 DeepFlow Server",
-            "四个工具",
-            "agent_install_known_hosts",
-            "askpass",
+            "节点 / 安装 / 报告 / 脚本", "四个标签页", "节点组",
+            "实时安装日志", "安装报告", "永久", "install_records",
+            "install-node-groups", "不保存登录密码",
+            "Default（默认组）", "自动切到「报告」", "askpass",
+            "agent_install_known_hosts", "四个工具",
         ):
             with self.subTest(where="help", text=text):
-                self.assertIn(text, self.help)
+                self.assertTrue(text in self.help, "缺少：%s" % text)
         for text in (
-            "直接选择安装包",
-            "Default（默认组）",
-            "build",
-            "拖拽",
-            "agent_install_known_hosts",
-            "30035",
-            "只支持非容器",
-            "askpass",
+            "四标签页", "节点组", "实时日志", "永久安装记录",
+            "install_records", "install-node-groups", "install-records",
+            "不保存登录密码", "installReportStatus", "clearInstallSecrets",
+            "node_group", "light=1", "interrupted", "logs_truncated",
         ):
             with self.subTest(where="skill", text=text):
-                self.assertIn(text, self.skill)
+                self.assertTrue(text in self.skill, "缺少：%s" % text)
         for doc, name in ((self.index, "index.html"), (self.landing, "landing.html")):
             with self.subTest(doc=name):
-                self.assertIn("直接选择安装包", doc)
-                self.assertIn("Default 组", doc)
+                self.assertIn("节点组", doc)
+                self.assertIn("安装报告", doc)
                 self.assertIn("非容器主机", doc)
         for stale in (
             "版本标签必须人工填写",

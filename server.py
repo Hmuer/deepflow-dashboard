@@ -15977,7 +15977,7 @@ def _opt_jobs_trim_agent_results_locked(env_id=None):
 
 def _opt_store_load():
     data = {"version": 1, "components": [], "storage": {}, "jobs": [],
-            "agent_packages": []}
+            "agent_packages": [], "install_node_groups": []}
     try:
         with open(_OPT_FILE, "r", encoding="utf-8") as f:
             raw = json.load(f)
@@ -15994,6 +15994,9 @@ def _opt_store_load():
             pkgs = raw.get("agent_packages")
             if isinstance(pkgs, list):
                 data["agent_packages"] = [p for p in pkgs if isinstance(p, dict)]
+            ngs = raw.get("install_node_groups")
+            if isinstance(ngs, list):
+                data["install_node_groups"] = [g for g in ngs if isinstance(g, dict)]
     except Exception:
         pass
     with _OPT_LOCK:
@@ -16020,8 +16023,11 @@ def _opt_store_save_locked():
         "version": 1,
         "components": _OPT_STORE.get("components") or [],
         "storage": _OPT_STORE.get("storage") or {},
-        "jobs": list(_OPT_JOBS.values()),
+        # 任务实时日志（logs）只在内存 / 安装记录里保存，不写进 ops_tools.json，
+        # 避免几十个任务的日志把任务文件撑大；安装记录在 install_records/ 永久保存。
+        "jobs": [dict(j, logs=[]) for j in _OPT_JOBS.values()],
         "agent_packages": _OPT_STORE.get("agent_packages") or [],
+        "install_node_groups": _OPT_STORE.get("install_node_groups") or [],
         "updated_at": _opt_now_ms(),
     }
     with open(tmp, "w", encoding="utf-8") as f:
@@ -16043,7 +16049,7 @@ def _opt_job_result_keep(job):
 
 
 def _opt_job_public(job, include_results=True, results_offset=None,
-                    results_limit=None):
+                    results_limit=None, include_logs=True):
     if not job:
         return None
     raw_results = list(job.get("results") or [])
@@ -16100,6 +16106,8 @@ def _opt_job_public(job, include_results=True, results_offset=None,
         "results_offset": offset,
         "results_limit": limit,
         "results_trimmed": trimmed,
+        "logs": list(job.get("logs") or []) if include_logs else [],
+        "logs_total": len(job.get("logs") or []),
         "meta": job.get("meta") or {},
     }
 
@@ -16113,19 +16121,22 @@ def _opt_jobs_list(env_id=None, limit=20, light=False):
     out = []
     for j in jobs:
         if light and (j.get("kind") == "agent_upgrade"):
-            out.append(_opt_job_public(j, include_results=False))
+            out.append(_opt_job_public(j, include_results=False, include_logs=False))
+        elif light and (j.get("kind") == "agent_install"):
+            out.append(_opt_job_public(j, include_logs=False))
         else:
             out.append(_opt_job_public(j))
     return out
 
 
 def _opt_job_get(job_id, include_results=True, results_offset=None,
-                 results_limit=None):
+                 results_limit=None, include_logs=True):
     with _OPT_LOCK:
         job = _OPT_JOBS.get(str(job_id or ""))
         return (_opt_job_public(job, include_results=include_results,
                                 results_offset=results_offset,
-                                results_limit=results_limit)
+                                results_limit=results_limit,
+                                include_logs=include_logs)
                 if job else None)
 
 
@@ -16151,6 +16162,7 @@ def _opt_job_start(kind, env, title, worker, dry_run=False, meta=None):
         "created_at": _opt_now_ms(), "finished_at": 0,
         "total": 0, "done": 0, "success": 0, "skipped": 0, "failed": 0,
         "message": "", "error": "", "results": [], "results_total": 0,
+        "logs": [],
         "meta": meta or {},
     }
     with _OPT_LOCK:
@@ -19230,7 +19242,7 @@ def _opt_install_script(env, body):
         "yaml": yaml_text,
         "script": "\n".join(script_lines) + "\n",
         "notes": [
-            "该脚本只生成安装命令与配置，不会在平台侧自动执行；可改用本页「检测目标节点 / 开始安装」通过 SSH 批量安装。",
+            "该脚本只生成安装命令与配置，不会在平台侧自动执行；可改用「安装」标签页的「检测节点组 / 开始安装」通过 SSH 批量安装。",
             "仅支持非容器主机（systemd + rpm / dpkg）；容器类型采集器请通过 K8s / Docker 方式安装。",
             "安装包需提前传到目标主机；脚本默认读取 /tmp/deepflow-agent.rpm，可按参数传入实际路径（.deb 也可）。",
             "脚本会覆盖 /etc/deepflow-agent.yaml，覆盖前会按时间戳备份。",
@@ -19259,6 +19271,12 @@ _OPT_INSTALL_SSH_CONNECT_TIMEOUT = 8
 _OPT_INSTALL_TRANSFER_TIMEOUT = 300
 _OPT_INSTALL_EXEC_TIMEOUT = 180
 _OPT_CONTROLLER_PORT_DEFAULT = 30035
+_OPT_INSTALL_LOG_KEEP = 3000
+_OPT_INSTALL_RECORD_LOG_KEEP = 8000
+_OPT_INSTALL_LOG_TEXT_MAX = 500
+_OPT_INSTALL_RECORD_DIR = os.path.join(DATA_DIR, "install_records")
+_OPT_INSTALL_RECORD_LIST_LIMIT = 200
+_OPT_NODE_GROUP_MAX = 200
 _OPT_INSTALL_HOST_RE = re.compile(
     r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*"
     r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
@@ -19997,6 +20015,425 @@ def _opt_target_label(t):
     return "%s:%d" % (t.get("host") or "", int(t.get("port") or 22))
 
 
+# ---- 安装目标节点组（只保存 host / port / user，不保存密码）
+def _opt_node_group_public(g):
+    nodes = []
+    for n in (g.get("nodes") or []):
+        if not isinstance(n, dict):
+            continue
+        try:
+            port = int(n.get("port") or 22)
+        except Exception:
+            port = 22
+        nodes.append({"host": str(n.get("host") or ""), "port": port,
+                      "user": str(n.get("user") or "root")})
+    return {
+        "id": g.get("id") or "", "name": g.get("name") or "",
+        "note": g.get("note") or "",
+        "created_at": g.get("created_at") or 0,
+        "updated_at": g.get("updated_at") or 0,
+        "node_count": len(nodes), "nodes": nodes,
+    }
+
+
+def _opt_node_groups_all():
+    with _OPT_LOCK:
+        return [dict(g, nodes=[dict(n) for n in (g.get("nodes") or [])
+                               if isinstance(n, dict)])
+                for g in (_OPT_STORE.get("install_node_groups") or [])
+                if isinstance(g, dict)]
+
+
+def _opt_node_groups_view():
+    groups = [_opt_node_group_public(g) for g in _opt_node_groups_all()]
+    groups.sort(key=lambda g: str(g.get("name") or "").casefold())
+    return {"ok": True, "groups": groups}
+
+
+def _opt_node_group_find(gid):
+    gid = _opt_text(gid, 64)
+    if not gid:
+        return None
+    for g in _opt_node_groups_all():
+        if str(g.get("id") or "") == gid:
+            return g
+    return None
+
+
+def _opt_node_group_node_clean(raw, idx):
+    if not isinstance(raw, dict):
+        raise ApiError("第 %d 个节点格式无效" % (idx + 1))
+    host = str(raw.get("host") or raw.get("ip") or "").strip()
+    h = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    if not h:
+        raise ApiError("第 %d 个节点缺少 IP / 主机名" % (idx + 1))
+    if not _opt_target_host_valid(h):
+        raise ApiError("节点格式无效：%s" % host[:80])
+    try:
+        port = int(raw.get("port") if raw.get("port") not in (None, "") else 22)
+    except Exception:
+        raise ApiError("节点 %s 的 SSH 端口无效" % host[:80])
+    if port < 1 or port > 65535:
+        raise ApiError("节点 %s 的 SSH 端口必须在 1-65535 之间" % host[:80])
+    user = str(raw.get("user") or "root").strip()
+    if not _OPT_INSTALL_USER_RE.match(user):
+        raise ApiError("节点 %s 的用户名格式无效" % host[:80])
+    return {"host": h, "port": port, "user": user}
+
+
+def _opt_node_group_clean(body, existing=None):
+    body = body if isinstance(body, dict) else {}
+    existing = existing if isinstance(existing, dict) else {}
+    name = str(body.get("name") if "name" in body else existing.get("name") or "").strip()
+    if not name:
+        raise ApiError("请填写节点组名称")
+    if len(name) > 64:
+        raise ApiError("节点组名称不能超过 64 个字符")
+    if any(c in name for c in ("\x00", "\n", "\r", "\t")):
+        raise ApiError("节点组名称包含非法字符")
+    note = _opt_text(body.get("note") if "note" in body else existing.get("note"), 200)
+    raw_nodes = body.get("nodes") if "nodes" in body else (existing.get("nodes") or [])
+    if not isinstance(raw_nodes, list):
+        raise ApiError("节点列表格式无效")
+    if len(raw_nodes) > _OPT_NODE_GROUP_MAX:
+        raise ApiError("节点组最多 %d 个节点" % _OPT_NODE_GROUP_MAX)
+    nodes = []
+    seen = set()
+    for i, raw in enumerate(raw_nodes):
+        n = _opt_node_group_node_clean(raw, i)
+        key = "%s:%d" % (n["host"].lower(), n["port"])
+        if key in seen:
+            raise ApiError("节点重复：%s:%d（同一主机端口只需填写一次）" % (n["host"], n["port"]))
+        seen.add(key)
+        nodes.append(n)
+    for g in _opt_node_groups_all():
+        if existing and str(g.get("id") or "") == str(existing.get("id") or ""):
+            continue
+        if str(g.get("name") or "").strip().casefold() == name.casefold():
+            raise ApiError("节点组名称已存在")
+    now = _opt_now_ms()
+    if existing:
+        gid = existing.get("id") or ("ng_" + uuid.uuid4().hex[:10])
+        created = existing.get("created_at") or now
+    else:
+        gid = "ng_" + uuid.uuid4().hex[:10]
+        created = now
+    return {"id": gid, "name": name, "note": note, "created_at": created,
+            "updated_at": now, "nodes": nodes}
+
+
+def _opt_node_group_save(body):
+    body = body if isinstance(body, dict) else {}
+    gid = _opt_text(body.get("id"), 64)
+    with _OPT_LOCK:
+        groups = _OPT_STORE.setdefault("install_node_groups", [])
+        existing = None
+        if gid:
+            existing = next((g for g in groups if str(g.get("id") or "") == gid), None)
+            if not existing:
+                raise ApiError("节点组不存在或已被删除")
+        rec = _opt_node_group_clean(body, existing)
+        if existing is not None:
+            existing.clear()
+            existing.update(rec)
+        else:
+            groups.append(rec)
+        _opt_store_save_locked()
+    return {"ok": True, "group": _opt_node_group_public(rec),
+            "groups": _opt_node_groups_view()["groups"]}
+
+
+def _opt_node_group_delete(gid):
+    gid = _opt_text(gid, 64)
+    if not gid:
+        raise ApiError("缺少节点组 ID")
+    with _OPT_LOCK:
+        for j in _OPT_JOBS.values():
+            if j.get("status") != "running" or j.get("kind") != "agent_install":
+                continue
+            ng = (j.get("meta") or {}).get("node_group") or {}
+            if str(ng.get("id") or "") == gid:
+                raise ApiError("该节点组正在被安装 / 检测任务使用，请等待任务结束")
+        groups = _OPT_STORE.setdefault("install_node_groups", [])
+        rec = next((g for g in groups if str(g.get("id") or "") == gid), None)
+        if not rec:
+            raise ApiError("节点组不存在或已被删除")
+        groups.remove(rec)
+        _opt_store_save_locked()
+    return {"ok": True, "groups": _opt_node_groups_view()["groups"]}
+
+
+# ---- 永久安装记录（每次实际安装一条，含结果与日志；检测不产生记录）
+_OPT_RECORD_LOCK = threading.RLock()
+_OPT_RECORD_SAVE_AT = {}
+
+
+def _opt_install_redact(text, secrets=None):
+    s = str(text or "")
+    for sec in sorted([x for x in (secrets or []) if x], key=len, reverse=True):
+        if len(sec) >= 4:
+            s = s.replace(sec, "***")
+    s = s.replace("\r", " ").replace("\n", " ")
+    s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", s)
+    return s.strip()
+
+
+def _opt_record_path(rid):
+    rid = re.sub(r"[^A-Za-z0-9_.-]", "", str(rid or ""))[:80]
+    return os.path.join(_OPT_INSTALL_RECORD_DIR, rid + ".json") if rid else ""
+
+
+def _opt_record_save(record, force=False):
+    if not isinstance(record, dict):
+        return
+    rid = str(record.get("id") or "")
+    path = _opt_record_path(rid)
+    if not path:
+        return
+    now = _opt_now_ms()
+    with _OPT_RECORD_LOCK:
+        last = _OPT_RECORD_SAVE_AT.get(rid, 0)
+        if not force and now - last < 1000:
+            return
+        _OPT_RECORD_SAVE_AT[rid] = now
+        try:
+            os.makedirs(_OPT_INSTALL_RECORD_DIR, exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(record, f, ensure_ascii=False)
+            os.replace(tmp, path)
+        except Exception:
+            pass
+
+
+def _opt_record_create(job_id, spec):
+    now = _opt_now_ms()
+    env = spec.get("env") or {}
+    cfg = spec.get("config") or {}
+    group = cfg.get("group") or {}
+    ng = spec.get("node_group") or None
+    targets = [{"host": t.get("host"), "port": t.get("port"),
+                "user": t.get("user")}
+               for t in (spec.get("targets") or [])]
+    pkg_meta = {"build": spec.get("build") or "",
+                "label": spec.get("label") or "", "packages": []}
+    for p in (spec.get("packages") or []):
+        pkg_meta["packages"].append({
+            "arch": p.get("arch") or "", "format": p.get("format") or "",
+            "filename": p.get("filename") or "",
+            "pkg_version": p.get("pkg_version") or "",
+            "rev": p.get("rev"), "size": p.get("size") or 0,
+            "sha256": p.get("sha256") or "",
+        })
+    record = {
+        "id": job_id, "job_id": job_id,
+        "title": spec.get("title") or "",
+        "status": "running",
+        "started_at": int(spec.get("started_at") or now),
+        "finished_at": 0, "duration_ms": 0,
+        "env": str(env.get("id") or ""),
+        "env_name": env.get("name") or env.get("id") or "",
+        "operator": spec.get("operator") or "",
+        "node_group": ng,
+        "targets": targets,
+        "package": pkg_meta,
+        "vtap_group": {
+            "name": group.get("name") or "",
+            "short_uuid": group.get("short_uuid") or "",
+            "default": bool(cfg.get("group_default")),
+        },
+        "controllers": list(cfg.get("controllers") or []),
+        "controller_port": cfg.get("controller_port") or _OPT_CONTROLLER_PORT_DEFAULT,
+        "force": bool(spec.get("force")),
+        "overwrite_config": bool(spec.get("overwrite_config")),
+        "warnings": list(spec.get("warnings") or []),
+        "counts": {"total": len(targets), "done": 0, "success": 0,
+                   "skipped": 0, "failed": 0},
+        "results": [], "logs": [], "logs_truncated": False,
+        "message": "", "updated_at": now,
+    }
+    _opt_record_save(record, force=True)
+    return record
+
+
+def _opt_record_counts_from_job(job):
+    return {
+        "total": int(job.get("total") or 0),
+        "done": int(job.get("done") or 0),
+        "success": int(job.get("success") or 0),
+        "skipped": int(job.get("skipped") or 0),
+        "failed": int(job.get("failed") or 0),
+    }
+
+
+def _opt_record_sync(record, job_id, force=False):
+    if not isinstance(record, dict):
+        return
+    with _OPT_LOCK:
+        job = _OPT_JOBS.get(job_id)
+        if not job:
+            return
+        results = [dict(r) for r in (job.get("results") or [])]
+        counts = _opt_record_counts_from_job(job)
+        message = job.get("message") or job.get("error") or ""
+        status = job.get("status") or "running"
+    record["results"] = results
+    record["counts"] = counts
+    if message:
+        record["message"] = _opt_text(message, 500)
+    record["updated_at"] = _opt_now_ms()
+    if status in ("done", "error", "interrupted"):
+        record["status"] = status
+        if not record.get("finished_at"):
+            record["finished_at"] = _opt_now_ms()
+    _opt_record_save(record, force=force)
+
+
+def _opt_record_finalize(record, job_id, status, message=""):
+    if not isinstance(record, dict):
+        return
+    with _OPT_LOCK:
+        job = _OPT_JOBS.get(job_id) or {}
+        results = [dict(r) for r in (job.get("results") or [])]
+        counts = _opt_record_counts_from_job(job)
+    now = _opt_now_ms()
+    record["status"] = status
+    record["finished_at"] = now
+    record["duration_ms"] = max(0, now - int(record.get("started_at") or now))
+    record["results"] = results
+    record["counts"] = counts
+    if message:
+        record["message"] = _opt_text(message, 500)
+    elif not record.get("message"):
+        record["message"] = "任务完成：成功 %s，跳过 %s，失败 %s" % (
+            counts["success"], counts["skipped"], counts["failed"])
+    record["updated_at"] = now
+    _opt_record_save(record, force=True)
+
+
+def _opt_install_log(job_id, record, node, text, level="info", secrets=None):
+    text = _opt_install_redact(text, secrets)
+    if not text:
+        return
+    text = text[:_OPT_INSTALL_LOG_TEXT_MAX]
+    now = _opt_now_ms()
+    lvl = level if level in ("info", "ok", "warn", "error") else "info"
+    node_txt = _opt_text(node, 80)
+    with _OPT_LOCK:
+        job = _OPT_JOBS.get(job_id)
+        if job is not None:
+            logs = job.setdefault("logs", [])
+            if len(logs) < _OPT_INSTALL_LOG_KEEP:
+                seq = int(job.get("log_seq") or 0) + 1
+                job["log_seq"] = seq
+                logs.append({"seq": seq, "ts": now, "node": node_txt,
+                             "level": lvl, "text": text})
+    if record is not None:
+        with _OPT_RECORD_LOCK:
+            rlogs = record.setdefault("logs", [])
+            if len(rlogs) < _OPT_INSTALL_RECORD_LOG_KEEP:
+                seq = int(record.get("log_seq") or 0) + 1
+                record["log_seq"] = seq
+                rlogs.append({"seq": seq, "ts": now, "node": node_txt,
+                              "level": lvl, "text": text})
+            elif not record.get("logs_truncated"):
+                record["logs_truncated"] = True
+            record["updated_at"] = now
+            _opt_record_save(record, force=False)
+
+
+def _opt_record_init():
+    try:
+        os.makedirs(_OPT_INSTALL_RECORD_DIR, exist_ok=True)
+    except Exception:
+        return
+    try:
+        for fn in os.listdir(_OPT_INSTALL_RECORD_DIR):
+            if not fn.endswith(".json") or fn.endswith(".tmp"):
+                continue
+            path = os.path.join(_OPT_INSTALL_RECORD_DIR, fn)
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    rec = json.load(f)
+            except Exception:
+                continue
+            if not isinstance(rec, dict) or rec.get("status") != "running":
+                continue
+            now = _opt_now_ms()
+            rec["status"] = "interrupted"
+            rec["finished_at"] = rec.get("finished_at") or now
+            rec["duration_ms"] = max(0, int(rec["finished_at"]) - int(rec.get("started_at") or rec["finished_at"]))
+            rec["message"] = rec.get("message") or "服务重启后该安装任务中断；已保留中断前的日志与结果"
+            rec["updated_at"] = now
+            _opt_record_save(rec, force=True)
+    except Exception:
+        pass
+
+
+def _opt_record_summary(rec):
+    ng = rec.get("node_group") or {}
+    nodes = ng.get("nodes") or rec.get("targets") or []
+    pkg = rec.get("package") or {}
+    counts = rec.get("counts") or {}
+    return {
+        "id": rec.get("id") or "", "title": rec.get("title") or "",
+        "status": rec.get("status") or "",
+        "started_at": rec.get("started_at") or 0,
+        "finished_at": rec.get("finished_at") or 0,
+        "duration_ms": rec.get("duration_ms") or 0,
+        "env": rec.get("env") or "",
+        "env_name": rec.get("env_name") or "",
+        "operator": rec.get("operator") or "",
+        "node_group": {"id": ng.get("id") or "",
+                       "name": ng.get("name") or "",
+                       "node_count": len(nodes)},
+        "package_label": pkg.get("label") or "",
+        "package_build": pkg.get("build") or "",
+        "total": counts.get("total") or 0,
+        "success": counts.get("success") or 0,
+        "skipped": counts.get("skipped") or 0,
+        "failed": counts.get("failed") or 0,
+        "message": rec.get("message") or "",
+    }
+
+
+def _opt_record_list():
+    records = []
+    try:
+        os.makedirs(_OPT_INSTALL_RECORD_DIR, exist_ok=True)
+        for fn in os.listdir(_OPT_INSTALL_RECORD_DIR):
+            if not fn.endswith(".json") or fn.endswith(".tmp"):
+                continue
+            try:
+                with open(os.path.join(_OPT_INSTALL_RECORD_DIR, fn),
+                          "r", encoding="utf-8") as f:
+                    rec = json.load(f)
+            except Exception:
+                continue
+            if isinstance(rec, dict):
+                records.append(rec)
+    except Exception:
+        pass
+    records.sort(key=lambda r: (int(r.get("started_at") or 0),
+                                str(r.get("id") or "")), reverse=True)
+    return [_opt_record_summary(r) for r in records[:_OPT_INSTALL_RECORD_LIST_LIMIT]]
+
+
+def _opt_record_get(rid):
+    rid = str(rid or "").strip()
+    if not re.match(r"^[A-Za-z0-9_.-]{1,80}$", rid):
+        return None
+    path = _opt_record_path(rid)
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            rec = json.load(f)
+        return rec if isinstance(rec, dict) else None
+    except Exception:
+        return None
+
+
 def _opt_install_pick_format(info):
     has_rpm = bool(info.get("rpm"))
     has_dpkg = bool(info.get("dpkg"))
@@ -20103,7 +20540,7 @@ def _opt_ssh_error_text(res):
 
 
 def _opt_ssh_run(target, command, stdin_bytes=None, stdin_file=None,
-                 timeout=30, max_stdout=8192):
+                 timeout=30, max_stdout=8192, on_line=None, on_err_line=None):
     """通过 OpenSSH 客户端 + SSH_ASKPASS 以密码登录执行远程命令。
 
     密码只写入本次调用创建的 0600 临时文件，由 askpass helper 读取；执行完立即删除。
@@ -20161,8 +20598,9 @@ def _opt_ssh_run(target, command, stdin_bytes=None, stdin_file=None,
         out_chunks = []
         err_chunks = []
 
-        def read_stream(stream, chunks, limit):
+        def read_stream(stream, chunks, limit, line_cb=None):
             total = 0
+            pending = b""
             try:
                 while True:
                     b = stream.read(4096)
@@ -20171,8 +20609,21 @@ def _opt_ssh_run(target, command, stdin_bytes=None, stdin_file=None,
                     if total < limit:
                         chunks.append(b[:limit - total])
                     total += len(b)
+                    if line_cb is not None:
+                        pending += b
+                        while b"\n" in pending:
+                            line, pending = pending.split(b"\n", 1)
+                            try:
+                                line_cb(line.decode("utf-8", "replace").rstrip("\r"))
+                            except Exception:
+                                pass
             except Exception:
                 pass
+            if line_cb is not None and pending:
+                try:
+                    line_cb(pending.decode("utf-8", "replace").rstrip("\r"))
+                except Exception:
+                    pass
 
         def write_stdin():
             try:
@@ -20189,8 +20640,10 @@ def _opt_ssh_run(target, command, stdin_bytes=None, stdin_file=None,
             except Exception:
                 pass
 
-        t_out = threading.Thread(target=read_stream, args=(p.stdout, out_chunks, max_stdout))
-        t_err = threading.Thread(target=read_stream, args=(p.stderr, err_chunks, 4096))
+        t_out = threading.Thread(target=read_stream,
+                                 args=(p.stdout, out_chunks, max_stdout, on_line))
+        t_err = threading.Thread(target=read_stream,
+                                 args=(p.stderr, err_chunks, 4096, on_err_line))
         t_in = threading.Thread(target=write_stdin)
         for th in (t_out, t_err, t_in):
             th.daemon = True
@@ -20224,7 +20677,8 @@ def _opt_ssh_run(target, command, stdin_bytes=None, stdin_file=None,
             shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-def _opt_install_exec_remote(target, script, is_root, sudo_pw="", nopasswd=False):
+def _opt_install_exec_remote(target, script, is_root, sudo_pw="", nopasswd=False,
+                             on_line=None):
     b64 = base64.b64encode(script.encode("utf-8")).decode("ascii")
     inner = "echo %s | base64 -d | bash" % b64
     if is_root:
@@ -20240,7 +20694,10 @@ def _opt_install_exec_remote(target, script, is_root, sudo_pw="", nopasswd=False
         return {"ok": False, "exit_code": None, "stdout": "", "stderr": "",
                 "timed_out": False, "elapsed_ms": 0, "need_sudo": True}
     return _opt_ssh_run(target, remote, stdin_bytes=stdin_bytes,
-                        timeout=_OPT_INSTALL_EXEC_TIMEOUT, max_stdout=16384)
+                        timeout=_OPT_INSTALL_EXEC_TIMEOUT, max_stdout=16384,
+                        on_line=on_line,
+                        on_err_line=(lambda line: on_line("[stderr] " + line))
+                        if on_line else None)
 
 
 def _opt_build_remote_install_script(pkg, remote_pkg, yaml_text, overwrite):
@@ -20315,31 +20772,58 @@ def _opt_remote_install_error(res):
     return "安装失败：" + (_opt_tail_text(text) or ("退出码 %s" % res.get("exit_code")))
 
 
-def _opt_agent_install_node(target, plan, spec):
+def _opt_agent_install_node(target, plan, spec, log=None):
     dry_run = bool(spec.get("dry_run"))
     build_label = spec.get("label") or spec.get("build") or "所选安装包"
     force = bool(spec.get("force"))
     overwrite = bool(spec.get("overwrite_config"))
+
+    def L(text, level="info"):
+        if log is None:
+            return
+        try:
+            log(text, level)
+        except Exception:
+            pass
+
+    L("%s（用户 %s）" % ("开始检测" if dry_run else "开始安装", target.get("user") or "root"))
     probe = _opt_ssh_run(target, _OPT_INSTALL_PROBE_SCRIPT,
                          timeout=_OPT_INSTALL_SSH_TIMEOUT, max_stdout=16384)
     if not probe.get("ok"):
-        return "fail", "SSH 登录 / 探测失败：" + _opt_ssh_error_text(probe)
+        msg = "SSH 登录 / 探测失败：" + _opt_ssh_error_text(probe)
+        L(msg, "error")
+        return "fail", msg
     info = _opt_parse_probe_output(probe.get("stdout") or "")
     if not info.get("probe_done"):
-        return "fail", "目标主机探测输出不完整（需为可用的 Linux 主机，且登录 shell 能执行 POSIX sh）"
-    if info.get("container"):
-        v = info.get("virt") or "容器环境"
-        return "fail", "检测到容器环境（%s），本页仅支持非容器主机；容器类型采集器请通过 K8s / Docker 方式安装" % v
-    if not info.get("systemd"):
-        return "fail", "目标主机未使用 systemd 或缺少 systemctl；当前仅支持 systemd 非容器主机"
+        msg = "目标主机探测输出不完整（需为可用的 Linux 主机，且登录 shell 能执行 POSIX sh）"
+        L(msg, "error")
+        return "fail", msg
     raw_arch = info.get("arch") or ""
     arch = _OPT_ARCH_ALIASES.get(raw_arch.lower(), raw_arch.lower())
-    if arch not in _OPT_INSTALL_ARCHES:
-        return "fail", "目标架构 %s 不在支持范围（当前仅支持 %s）；缺少对应安装包" % (
-            raw_arch or "未知", " / ".join(_OPT_INSTALL_ARCHES))
     fmt = _opt_install_pick_format(info)
+    inst = _opt_installed_info(info.get("installed") or "")
+    svc = (info.get("service") or "").strip()
+    L("探测完成：架构 %s · 包管理器 %s · systemd=%s · 已安装 %s · 服务 %s" % (
+        raw_arch or "未知", fmt or "未知", "是" if info.get("systemd") else "否",
+        inst.get("display") or "未安装", svc or "未知"))
+    if info.get("container"):
+        v = info.get("virt") or "容器环境"
+        msg = "检测到容器环境（%s），本页仅支持非容器主机；容器类型采集器请通过 K8s / Docker 方式安装" % v
+        L(msg, "error")
+        return "fail", msg
+    if not info.get("systemd"):
+        msg = "目标主机未使用 systemd 或缺少 systemctl；当前仅支持 systemd 非容器主机"
+        L(msg, "error")
+        return "fail", msg
+    if arch not in _OPT_INSTALL_ARCHES:
+        msg = "目标架构 %s 不在支持范围（当前仅支持 %s）；缺少对应安装包" % (
+            raw_arch or "未知", " / ".join(_OPT_INSTALL_ARCHES))
+        L(msg, "error")
+        return "fail", msg
     if not fmt:
-        return "fail", "目标主机找不到可用的包管理器（需要 rpm 或 dpkg）"
+        msg = "目标主机找不到可用的包管理器（需要 rpm 或 dpkg）"
+        L(msg, "error")
+        return "fail", msg
     avail = sorted(set("%s/%s" % (p.get("arch"), p.get("format"))
                        for p in (spec.get("packages") or [])))
     pkg = plan.get((arch, fmt))
@@ -20347,31 +20831,41 @@ def _opt_agent_install_node(target, plan, spec):
         same_arch = sorted(set(str(p.get("format") or "") for p in (spec.get("packages") or [])
                                if p.get("arch") == arch and p.get("format")))
         if same_arch:
-            return "fail", "所选安装包 %s 缺少目标架构 %s 的 %s 包（该架构已有：%s；当前构建包含：%s）；请上传对应的 %s 安装包" % (
+            msg = "所选安装包 %s 缺少目标架构 %s 的 %s 包（该架构已有：%s；当前构建包含：%s）；请上传对应的 %s 安装包" % (
                 build_label, arch, fmt, ", ".join(same_arch), ", ".join(avail) or "无", fmt)
-        return "fail", "所选安装包 %s 缺少目标架构 %s 的安装包（需要 %s/%s；当前构建包含：%s）；请上传 %s 架构的安装包" % (
-            build_label, arch, arch, fmt, ", ".join(avail) or "无", arch)
-    inst = _opt_installed_info(info.get("installed") or "")
-    svc = (info.get("service") or "").strip()
+        else:
+            msg = "所选安装包 %s 缺少目标架构 %s 的安装包（需要 %s/%s；当前构建包含：%s）；请上传 %s 架构的安装包" % (
+                build_label, arch, arch, fmt, ", ".join(avail) or "无", arch)
+        L(msg, "error")
+        return "fail", msg
     same = _opt_installed_same(inst, pkg)
     summary = "架构 %s · %s · 包 %s（rev %s）" % (
         arch, fmt, pkg.get("filename") or pkg.get("pkg_version"),
         pkg.get("rev") if pkg.get("rev") is not None else "?")
+    L("匹配安装包：%s" % summary)
     free_kb = info.get("tmp_free_kb")
     if free_kb is not None and free_kb >= 0:
         need_kb = int(pkg.get("size") or 0) // 1024 + 50 * 1024
         if free_kb < need_kb:
-            return "fail", "目标 /tmp 可用空间不足（需要约 %d MB，剩余 %d MB）；%s" % (
+            msg = "目标 /tmp 可用空间不足（需要约 %d MB，剩余 %d MB）；%s" % (
                 need_kb // 1024, free_kb // 1024, summary)
+            L(msg, "error")
+            return "fail", msg
     if same and svc == "active":
         if force:
             if dry_run:
-                return "ok", "%s；已安装同版本且服务运行中，将强制重装" % summary
+                msg = "%s；已安装同版本且服务运行中，将强制重装" % summary
+                L(msg, "ok")
+                return "ok", msg
         else:
             msg = "已安装同版本（%s）且服务运行中" % (inst.get("display") or inst.get("version"))
             if dry_run:
-                return "ok", "%s；%s；检测通过，安装时会跳过（勾选「强制重装」可重装）" % (summary, msg)
-            return "skip", "%s；%s；跳过（勾选「强制重装」可重装）" % (summary, msg)
+                out = "%s；%s；检测通过，安装时会跳过（勾选「强制重装」可重装）" % (summary, msg)
+                L(out, "ok")
+                return "ok", out
+            out = "%s；%s；跳过（勾选「强制重装」可重装）" % (summary, msg)
+            L(out, "info")
+            return "skip", out
     cur_note = ""
     if inst.get("version"):
         cur_note = "；当前已安装 %s" % (inst.get("display") or inst.get("version"))
@@ -20383,94 +20877,167 @@ def _opt_agent_install_node(target, plan, spec):
     elif svc and svc != "inactive":
         cur_note = "；当前服务状态 %s" % svc
     if dry_run:
-        return "ok", "%s；检测通过%s；%s" % (
+        out = "%s；检测通过%s；%s" % (
             summary, cur_note,
             "将写入 /etc/deepflow-agent.yaml（已有配置会先备份）" if overwrite else "将保留已有 /etc/deepflow-agent.yaml")
+        L(out, "ok")
+        return "ok", out
     # 实际安装：先传包并校验 SHA256
     local_path = os.path.join(_OPT_PKG_DIR, os.path.basename(str(pkg.get("stored") or "")))
     if not pkg.get("stored") or not os.path.isfile(local_path):
-        return "fail", "安装包文件丢失（%s），请重新上传" % (pkg.get("filename") or pkg.get("id"))
+        msg = "安装包文件丢失（%s），请重新上传" % (pkg.get("filename") or pkg.get("id"))
+        L(msg, "error")
+        return "fail", msg
     remote_pkg = "/tmp/df-agent-%s.%s" % (uuid.uuid4().hex[:12], str(pkg.get("format") or "pkg"))
+    L("上传安装包 %s 到目标主机 /tmp ..." % (pkg.get("filename") or pkg.get("pkg_version") or ""))
     transfer_cmd = "cat > '%s' && sha256sum '%s'" % (remote_pkg, remote_pkg)
     tr = _opt_ssh_run(target, transfer_cmd, stdin_file=local_path,
                       timeout=_OPT_INSTALL_TRANSFER_TIMEOUT, max_stdout=4096)
     if not tr.get("ok"):
-        return "fail", "传输安装包失败：" + _opt_ssh_error_text(tr)
+        msg = "传输安装包失败：" + _opt_ssh_error_text(tr)
+        L(msg, "error")
+        return "fail", msg
     got = (tr.get("stdout") or "").strip().split()
     remote_sha = got[0] if got else ""
     if remote_sha != pkg.get("sha256"):
         _opt_ssh_run(target, "rm -f '%s'" % remote_pkg, timeout=10, max_stdout=100)
-        return "fail", "目标主机校验安装包 SHA256 不一致（本地 %s，远端 %s），已中止安装" % (
+        msg = "目标主机校验安装包 SHA256 不一致（本地 %s，远端 %s），已中止安装" % (
             (pkg.get("sha256") or "")[:12], (remote_sha or "无")[:16])
+        L(msg, "error")
+        return "fail", msg
+    L("安装包上传完成，SHA256 校验通过（%s）" % (pkg.get("sha256") or "")[:12], "ok")
     is_root = info.get("uid") == 0
     sudo_pw = target.get("sudo_password") or ""
     nopasswd = bool(info.get("sudo_nopasswd"))
     if not is_root and not sudo_pw and not nopasswd:
         _opt_ssh_run(target, "rm -f '%s'" % remote_pkg, timeout=10, max_stdout=100)
-        return "fail", "用户 %s 不是 root，且未提供 sudo 密码（目标也未配置 NOPASSWD）；%s" % (
+        msg = "用户 %s 不是 root，且未提供 sudo 密码（目标也未配置 NOPASSWD）；%s" % (
             target.get("user"), summary)
+        L(msg, "error")
+        return "fail", msg
     script = _opt_build_remote_install_script(pkg, remote_pkg,
                                               (spec.get("config") or {}).get("yaml") or "",
                                               overwrite)
-    ex = _opt_install_exec_remote(target, script, is_root, sudo_pw, nopasswd)
+    L("执行安装脚本：%s 安装 → 备份/写入 /etc/deepflow-agent.yaml → systemctl 启停" % fmt)
+
+    def _on_line(line):
+        tline = str(line or "").strip()
+        if not tline or tline.startswith("DF_"):
+            return
+        L("  " + tline)
+
+    ex = _opt_install_exec_remote(target, script, is_root, sudo_pw, nopasswd,
+                                  on_line=_on_line)
     if not ex.get("ok"):
         _opt_ssh_run(target, "rm -f '%s'" % remote_pkg, timeout=10, max_stdout=100)
-        return "fail", "%s；%s" % (summary, _opt_remote_install_error(ex))
+        err = _opt_remote_install_error(ex)
+        msg = "%s；%s" % (summary, err)
+        L("安装失败：" + err, "error")
+        return "fail", msg
     markers = _opt_parse_markers(ex.get("stdout") or "")
     config_written = markers.get("DF_CONFIG_WRITTEN") == "yes"
     backup = markers.get("DF_BACKUP") or ""
     if markers.get("DF_INSTALL_OK") != "yes":
-        return "fail", "%s；安装脚本未返回成功标记（%s）" % (
+        msg = "%s；安装脚本未返回成功标记（%s）" % (
             summary, _opt_tail_text((ex.get("stdout") or "") + " " + (ex.get("stderr") or "")) or "无输出")
+        L(msg, "error")
+        return "fail", msg
     msg = "%s；安装完成" % summary
     if config_written:
         msg += "，已写入 /etc/deepflow-agent.yaml" + ("（原配置备份：%s）" % backup if backup else "")
     else:
         msg += "，保留已有 /etc/deepflow-agent.yaml" + ("（已备份：%s）" % backup if backup else "")
     msg += "；服务 active"
+    L(msg, "ok")
     return "ok", msg
 
 
 def _opt_agent_install_worker(job_id, spec):
     targets = spec.get("targets") or []
     pkgs = spec.get("packages") or []
+    dry_run = bool(spec.get("dry_run"))
     plan = {}
     for p in pkgs:
         plan[(str(p.get("arch") or ""), str(p.get("format") or ""))] = p
+    record = None
+    if not dry_run:
+        try:
+            record = _opt_record_create(job_id, spec)
+        except Exception:
+            record = None
+    all_secrets = []
+    for t in targets:
+        for sec in (t.get("password") or "", t.get("sudo_password") or ""):
+            if sec and sec not in all_secrets:
+                all_secrets.append(sec)
+    all_secrets.sort(key=len, reverse=True)
     current = _opt_job_get(job_id) or {}
     meta = dict(current.get("meta") or {})
     meta.update({"build": spec.get("build"), "label": spec.get("label"),
                  "package_ids": [p.get("id") for p in pkgs],
                  "target_count": len(targets)})
+    ng = spec.get("node_group") or None
+    if ng:
+        meta["node_group"] = {"id": ng.get("id") or "",
+                              "name": ng.get("name") or "",
+                              "node_count": len(targets)}
     _opt_job_set(job_id, total=len(targets), meta=meta)
-    action = "检测目标" if spec.get("dry_run") else "安装采集器"
+    action = "检测目标" if dry_run else "安装采集器"
+    ng_txt = ("节点组「%s」" % (ng.get("name") or "")) if ng else "手动目标"
+    _opt_install_log(job_id, record, "", "开始%s：%s · 安装包 %s · %s 台" % (
+        "检测" if dry_run else "安装", ng_txt, spec.get("label") or "", len(targets)),
+        "info", all_secrets)
 
     def one(t):
         label = _opt_target_label(t)
         secrets = [t.get("password") or "", t.get("sudo_password") or ""]
 
         def redact(msg):
-            s = str(msg or "")
-            # 消息本身不会拼接密码；这里做替换兜底，跳过过短密码，避免把 x86_64 之类的
-            # 正常文本误替换成 ***（1~3 位密码也不会出现在 ssh / sudo 错误输出中）。
-            for sec in sorted([x for x in secrets if x], key=len, reverse=True):
-                if len(sec) >= 4:
-                    s = s.replace(sec, "***")
-            return re.sub(r"\s+", " ", s).strip()[:400]
+            return _opt_install_redact(msg, secrets)[:400]
+
+        def nlog(text, level="info"):
+            _opt_install_log(job_id, record, label, text, level, secrets)
 
         try:
-            status, msg = _opt_agent_install_node(t, plan, spec)
+            status, msg = _opt_agent_install_node(t, plan, spec, log=nlog)
             _opt_job_add(job_id, label, status, redact(msg), action)
+            lvl = "ok" if status == "ok" else ("info" if status == "skip" else "error")
+            st_txt = {"ok": "成功", "skip": "跳过", "fail": "失败"}.get(status, status)
+            nlog("结果：%s — %s" % (st_txt, msg), lvl)
         except Exception as e:
-            _opt_job_add(job_id, label, "fail", redact(str(e)) or "未知错误", action)
-
-    with ThreadPoolExecutor(max_workers=max(1, min(4, len(targets) or 1))) as ex:
-        futs = [ex.submit(one, t) for t in targets]
-        for f in futs:
+            msg = redact(str(e)) or "未知错误"
+            _opt_job_add(job_id, label, "fail", msg, action)
+            nlog("异常：" + msg, "error")
+        if record is not None:
             try:
-                f.result()
-            except Exception as e:
-                _opt_job_add(job_id, "未知节点", "fail", str(e)[:400], action)
+                _opt_record_sync(record, job_id, force=True)
+            except Exception:
+                pass
+
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, min(4, len(targets) or 1))) as ex:
+            futs = [ex.submit(one, t) for t in targets]
+            for f in futs:
+                try:
+                    f.result()
+                except Exception as e:
+                    _opt_job_add(job_id, "未知节点", "fail", str(e)[:400], action)
+        if record is not None:
+            cnt = {}
+            with _OPT_LOCK:
+                j = _OPT_JOBS.get(job_id) or {}
+                cnt = {"success": j.get("success") or 0, "skipped": j.get("skipped") or 0,
+                       "failed": j.get("failed") or 0}
+            _opt_install_log(job_id, record, "", "任务完成：成功 %s，跳过 %s，失败 %s" % (
+                cnt.get("success"), cnt.get("skipped"), cnt.get("failed")), "ok", all_secrets)
+            _opt_record_finalize(record, job_id, "done")
+    except Exception as e:
+        if record is not None:
+            try:
+                _opt_record_finalize(record, job_id, "error", str(e)[:300])
+            except Exception:
+                pass
+        raise
 
 
 def _opt_install_start(env, body, mode):
@@ -20496,19 +21063,65 @@ def _opt_install_start(env, body, mode):
     if not pkgs:
         raise ApiError("所选安装包不存在或已删除，请重新选择")
     build_label = _opt_pkg_build_label(pkgs)
-    targets = _opt_install_targets_clean(body.get("targets"))
+    ng_id = _opt_text(body.get("node_group"), 64)
+    node_group = None
+    if ng_id:
+        ng = _opt_node_group_find(ng_id)
+        if not ng:
+            raise ApiError("节点组不存在或已被删除，请重新选择")
+        nodes = ng.get("nodes") or []
+        if not nodes:
+            raise ApiError("节点组「%s」还没有节点，请先在「节点」页添加节点" % (ng.get("name") or ""))
+        if len(nodes) > _OPT_INSTALL_MAX_TARGETS:
+            raise ApiError("节点组最多 %d 个节点" % _OPT_INSTALL_MAX_TARGETS)
+        pw = body.get("password")
+        if not isinstance(pw, str) or pw == "":
+            raise ApiError("请填写本次安装的登录密码（节点组不保存密码）")
+        if len(pw) > 1024 or any(c in pw for c in ("\x00", "\n", "\r")):
+            raise ApiError("登录密码无效（过长或包含换行 / NUL）")
+        sudo_pw = body.get("sudo_password")
+        if sudo_pw is None:
+            sudo_pw = ""
+        if not isinstance(sudo_pw, str):
+            raise ApiError("sudo 密码格式无效")
+        if len(sudo_pw) > 1024 or any(c in sudo_pw for c in ("\x00", "\n", "\r")):
+            raise ApiError("sudo 密码无效（过长或包含换行 / NUL）")
+        targets = []
+        for i, n in enumerate(nodes):
+            targets.append(_opt_install_target_clean({
+                "host": n.get("host"), "port": n.get("port"),
+                "user": n.get("user") or "root",
+                "password": pw, "sudo_password": sudo_pw,
+            }, i))
+        node_group = {
+            "id": ng.get("id") or "", "name": ng.get("name") or "",
+            "note": ng.get("note") or "",
+            "nodes": [{"host": t["host"], "port": t["port"], "user": t["user"]}
+                      for t in targets],
+        }
+    else:
+        # 兼容直接传 targets 的旧调用（测试 / 脚本调用）；页面只使用 node_group。
+        targets = _opt_install_targets_clean(body.get("targets"))
     # 先校验本地参数并快速失败，再读取 DeepFlow 的采集器组 / 控制器地址。
     cfg = _opt_install_config(env, body)
     force = _opt_as_bool(body.get("force"), False)
     overwrite_config = _opt_as_bool(body.get("overwrite_config"), True)
     warnings = list(cfg.get("warnings") or [])
+    operator = _opt_text(body.get("_operator"), 64)
+    if node_group:
+        title = ("检测节点组 %s" % node_group["name"]) if dry_run else (
+            "批量安装采集器 %s · %s" % (build_label, node_group["name"]))
+    else:
+        title = ("检测目标节点（不安装）" if dry_run else "批量安装采集器 %s" % build_label)
     spec = {
         "build": build, "label": build_label, "packages": [dict(p) for p in pkgs],
-        "targets": targets, "config": cfg,
+        "targets": targets, "config": cfg, "node_group": node_group,
         "force": force, "overwrite_config": overwrite_config,
-        "dry_run": dry_run,
+        "dry_run": dry_run, "title": title,
+        "env": {"id": env.get("id"), "name": env.get("name") or env.get("id") or ""},
+        "operator": operator, "warnings": warnings,
+        "started_at": _opt_now_ms(),
     }
-    title = ("检测目标节点（不安装）" if dry_run else "批量安装采集器 %s" % build_label)
     meta = {
         "build": build, "label": build_label,
         "package_ids": [p.get("id") for p in pkgs],
@@ -20516,13 +21129,18 @@ def _opt_install_start(env, body, mode):
         "overwrite_config": overwrite_config, "mode": mode,
         "warnings": warnings,
     }
+    if node_group:
+        meta["node_group"] = {"id": node_group["id"], "name": node_group["name"],
+                              "node_count": len(targets)}
     job = _opt_job_start("agent_install", env, title,
                          lambda jid: _opt_agent_install_worker(jid, spec),
                          dry_run=dry_run, meta=meta)
     return {"ok": True, "job": job, "warnings": warnings}
 
 
+
 _opt_pkg_init()
+_opt_record_init()
 
 # ---- 数据盘容量与数据库表大小（通过免密 SSH 在目标存储 / DeepFlow 节点执行命令）
 def _opt_storage_clean(env, body, existing=None):
@@ -23132,6 +23750,28 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             return
 
+        if path == "/api/ops-tools/install-node-groups":
+            try:
+                self._send(200, json.dumps(_opt_node_groups_view(), ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/install-records":
+            try:
+                rid = str((qs.get("id") or [""])[0] or "").strip()
+                if rid:
+                    rec = _opt_record_get(rid)
+                    if not rec:
+                        self._send(404, json.dumps({"ok": False, "error": "安装记录不存在"}, ensure_ascii=False))
+                        return
+                    self._send(200, json.dumps({"ok": True, "record": rec}, ensure_ascii=False))
+                else:
+                    self._send(200, json.dumps({"ok": True, "records": _opt_record_list()}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
         if path == "/api/ops-tools/components":
             self._send(200, json.dumps(_opt_components_view(), ensure_ascii=False))
             return
@@ -23182,7 +23822,7 @@ class Handler(BaseHTTPRequestHandler):
             light = _opt_as_bool(qs.get("light", ["0"])[0], False)
             if jid:
                 if light:
-                    job = _opt_job_get(jid, include_results=False)
+                    job = _opt_job_get(jid, include_results=False, include_logs=False)
                 else:
                     roff = qs.get("results_offset", [None])[0]
                     rlim = qs.get("results_limit", [None])[0]
@@ -24112,11 +24752,33 @@ class Handler(BaseHTTPRequestHandler):
                 return
             mode = "check" if path.endswith("/check") else "install"
             try:
+                body = dict(body or {})
+                body["_operator"] = self._auth_user() or ""
                 out = _opt_install_start(env, body, mode)
                 self._send(200, json.dumps(out, ensure_ascii=False))
             except ApiError as e:
                 code = 409 if "同类任务正在执行中" in str(e) else 400
                 self._send(code, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/install-node-groups/save":
+            try:
+                out = _opt_node_group_save(body or {})
+                self._send(200, json.dumps(out, ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/install-node-groups/delete":
+            try:
+                out = _opt_node_group_delete((body or {}).get("id"))
+                self._send(200, json.dumps(out, ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             except Exception as e:
                 self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             return

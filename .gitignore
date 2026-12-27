@@ -11,6 +11,7 @@ clickhouse_capacity.json
 component_monitor.json
 agent_packages/
 agent_install_known_hosts
+install_records/
 change_runs/
 inspection_runs/
 data/

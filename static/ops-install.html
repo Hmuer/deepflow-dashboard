@@ -39,122 +39,238 @@
     </div>
   </div>
 
-  <div class="ot-sub">选择安装包与采集器组，粘贴目标主机后用 SSH 批量检测并安装 deepflow-agent；平台无法直连时也可生成手动安装脚本。</div>
+  <div class="ot-sub">先在「节点」创建节点组，再到「安装」选择节点组与安装包、填写本次登录密码安装；安装过程实时输出日志，完成后生成永久安装报告。节点组只保存 IP / 端口 / 用户名，不保存密码；无法 SSH 直连时可在「脚本」生成手动安装脚本。</div>
 
-  <div class="ot-job" id="jobCard" hidden role="status" aria-live="polite">
-    <div class="ot-job-head">
-      <b id="jobTitle">批处理任务</b>
-      <span class="ot-pill" id="jobStatus">执行中</span>
-    </div>
-    <div class="ot-job-meta" id="jobMeta"></div>
-    <div class="ot-bar"><i id="jobBar"></i></div>
-    <div class="ot-job-meta" id="jobCounts"></div>
-    <div class="ot-job-meta" id="jobError"></div>
-    <div class="ot-table-wrap" id="jobResultsWrap" hidden>
-      <table class="ot-table" id="jobResultsTable">
-        <thead><tr><th>对象</th><th>动作</th><th>结果</th><th>说明</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div class="ot-hint" id="jobMore"></div>
+  <div class="ot-tabs install-tabs" id="instTabs" role="tablist" aria-label="采集器安装">
+    <button type="button" class="ot-tab" id="instTabNodes" data-itab="nodes" role="tab" aria-selected="false" aria-controls="instPaneNodes">节点</button>
+    <button type="button" class="ot-tab" id="instTabInstall" data-itab="install" role="tab" aria-selected="false" aria-controls="instPaneInstall">安装</button>
+    <button type="button" class="ot-tab" id="instTabReports" data-itab="reports" role="tab" aria-selected="false" aria-controls="instPaneReports">报告</button>
+    <button type="button" class="ot-tab" id="instTabScripts" data-itab="scripts" role="tab" aria-selected="false" aria-controls="instPaneScripts">脚本</button>
   </div>
 
-  <div class="ot-pane" id="pane-install" data-pane="install">
-    <div class="ot-card install-cfg" id="installCfgCard">
-      <div class="install-card-head">
-        <h3>采集器安装（仅非容器主机）</h3>
-        <span class="install-scope-tag">仅非容器 · systemd · rpm / deb</span>
-      </div>
-      <p class="ot-desc">通过 SSH 登录目标主机，按目标架构与包管理器自动匹配同一构建的安装包并安装。只支持非容器主机（物理机 / 虚拟机，systemd + rpm / dpkg）；不支持容器 / K8s / Docker。目标主机需能访问控制器地址与端口，平台运行环境需能 SSH 到目标主机。</p>
-      <div class="install-cfg-row">
-        <div class="ot-field install-pkg-field">
-          <span>安装包</span>
-          <div class="install-pkg-pick">
-            <select id="installPackage" aria-label="安装包"></select>
-            <button type="button" class="ot-btn small" id="installPkgManageBtn">上传安装包</button>
-          </div>
+  <!-- ==================== 节点 ==================== -->
+  <div class="ot-pane" id="instPaneNodes" data-ipane="nodes" role="tabpanel" aria-labelledby="instTabNodes" hidden>
+    <div class="inst-sym">
+      <div class="ot-card inst-card" id="nodeGroupsCard">
+        <div class="install-card-head">
+          <h3>节点组</h3>
+          <span class="install-scope-tag">全局 · 不随环境切换</span>
         </div>
-        <label class="ot-field install-group-field"><span>采集器组</span><select id="installGroup"><option value="">Default（默认组）</option></select></label>
-        <label class="ot-field install-port-field"><span>控制器端口</span><input type="number" id="installPort" min="1" max="65535" value="30035"></label>
+        <p class="ot-desc">先创建节点组，再到「安装」标签页选择节点组。节点组只保存 IP / 端口 / 用户名，<b>不保存登录密码与 sudo 密码</b>；安装时输入本次密码并应用于组内全部节点，需要不同密码的节点请拆成不同节点组。</p>
+        <div class="inst-inline-form">
+          <input type="text" id="nodeGroupName" class="ot-input" maxlength="64" placeholder="节点组名称，如 KVM 生产机" autocomplete="off" spellcheck="false" aria-label="节点组名称">
+          <button type="button" class="ot-btn primary" id="nodeGroupCreate">新建节点组</button>
+        </div>
+        <div class="ot-msg" id="nodeGroupMsg"></div>
+        <div class="ot-label inst-list-label">已有节点组</div>
+        <div class="node-group-list" id="nodeGroupList"></div>
+        <div class="ot-note inst-card-note">节点组节点是 SSH 安装目标，与 DeepFlow 的采集器组（Default 等）不是同一概念；采集器组在「安装」/「脚本」标签页单独选择。节点组保存在平台数据文件中，正在被检测 / 安装任务使用的节点组不可删除。</div>
       </div>
-      <label class="ot-field install-controllers-field"><span>控制器地址（IP / 域名，可逗号分隔）</span><input type="text" id="installControllers" placeholder="10.0.0.1,10.0.0.2" autocomplete="off" spellcheck="false"></label>
-      <div class="ot-controller-list" id="installControllerInfo"></div>
-      <div class="ot-row install-check-row">
-        <label class="ot-check"><input type="checkbox" id="installForce"> 强制重装（已安装同版本也重新安装）</label>
-        <label class="ot-check"><input type="checkbox" id="installOverwrite" checked> 覆盖已有 /etc/deepflow-agent.yaml（原配置先备份）</label>
-      </div>
-      <div class="install-hints">
-        <div class="ot-msg" id="installCoverageHint" hidden></div>
-        <div class="ot-msg" id="installEnvHint"></div>
+      <div class="ot-card inst-card" id="nodeDetailCard">
+        <div class="install-card-head">
+          <h3>节点列表</h3>
+          <span class="install-count" id="nodeCount">0 台</span>
+          <span class="inst-save-state" id="nodeSaveState"></span>
+        </div>
+        <div id="nodeEmpty" class="inst-empty">请先在左侧新建或选择一个节点组，再添加节点。</div>
+        <div id="nodeEditor" hidden>
+          <label class="ot-field node-title-row"><span>节点组名称（可改名，失焦 / Enter 保存）</span><input type="text" id="nodeGroupTitle" maxlength="64" autocomplete="off" spellcheck="false"></label>
+          <div class="node-bulk">
+            <label class="ot-field node-bulk-text"><span>批量添加（每行一个；支持 <code>IP</code>、<code>IP:端口</code>、<code>用户名@IP</code>、<code>用户名@IP:端口</code>，<code>#</code> 为注释）</span>
+              <textarea id="nodeBulkText" class="ot-textarea" rows="3" placeholder="10.0.0.11&#10;10.0.0.12:2222&#10;root@10.0.0.13&#10;admin@10.0.0.14:22"></textarea>
+            </label>
+            <div class="node-bulk-side">
+              <div class="node-bulk-defaults">
+                <label class="ot-field"><span>默认 SSH 端口</span><input type="number" id="nodeDefaultPort" min="1" max="65535" value="22"></label>
+                <label class="ot-field"><span>默认用户名</span><input type="text" id="nodeDefaultUser" value="root" autocomplete="off" spellcheck="false"></label>
+              </div>
+              <div class="node-bulk-ops">
+                <button type="button" class="ot-btn primary" id="nodeBulkAdd">解析并添加节点</button>
+                <span class="ot-hint">每组最多 200 个节点；同一 host:port 去重。</span>
+              </div>
+            </div>
+          </div>
+          <div class="ot-msg" id="nodeBulkMsg"></div>
+          <div class="ot-label inst-list-label">节点（添加 / 编辑 / 移除后即时保存）</div>
+          <div class="ot-msg" id="nodeMsg"></div>
+          <div class="node-list" id="nodeList"></div>
+        </div>
+        <div class="ot-note inst-card-note">节点组节点是安装目标；DeepFlow 的采集器组（Default 等）在「安装」/「脚本」标签页单独选择，勿混淆。编辑节点时按 Enter 或 Esc 保存，校验失败会留在编辑状态。</div>
       </div>
     </div>
+  </div>
 
-    <div class="ot-card install-targets" id="installTargetsCard">
-      <div class="install-card-head">
-        <h3>目标节点</h3>
-        <span class="install-count" id="installTargetCount">共 0 台</span>
-        <span class="install-result-summary" id="installResultSummary"></span>
-      </div>
-      <p class="ot-desc">粘贴目标 IP（每行一个，可 <code>IP</code>、<code>IP:端口</code>、<code>用户名@IP</code>、<code>用户名@IP:端口</code>，支持 <code>#</code> 注释）；仅支持非容器 systemd 主机（物理机 / 虚拟机）。同一主机端口只保留一个，最多 200 个。</p>
-      <div class="install-bulk">
-        <label class="ot-field install-bulk-text">
-          <span>目标列表（每行一个）</span>
-          <textarea id="installTargetText" class="ot-textarea" rows="3" placeholder="10.0.0.11&#10;10.0.0.12:2222&#10;root@10.0.0.13&#10;admin@10.0.0.14:22"></textarea>
-        </label>
-        <div class="install-bulk-creds">
-          <div class="install-cred-grid">
-            <label class="ot-field"><span>默认用户名</span><input type="text" id="installTargetUser" value="root" autocomplete="off" spellcheck="false"></label>
-            <label class="ot-field"><span>默认 SSH 端口</span><input type="number" id="installTargetPort" min="1" max="65535" value="22"></label>
-            <label class="ot-field"><span>默认登录密码</span><input type="password" id="installTargetPassword" autocomplete="new-password" placeholder="用于新添加节点"></label>
-            <label class="ot-field"><span>默认 sudo 密码（可选）</span><input type="password" id="installTargetSudo" autocomplete="new-password" placeholder="未配置 NOPASSWD 时填写"></label>
+  <!-- ==================== 安装 ==================== -->
+  <div class="ot-pane" id="instPaneInstall" data-ipane="install" role="tabpanel" aria-labelledby="instTabInstall" hidden>
+    <div class="inst-sym">
+      <div class="ot-card inst-card install-cfg" id="installCfgCard">
+        <div class="install-card-head">
+          <h3>安装配置</h3>
+          <span class="install-scope-tag">仅非容器 · systemd · rpm / deb</span>
+        </div>
+        <p class="ot-desc">通过 SSH 用本次登录密码登录节点组内全部主机，按目标架构与包管理器自动匹配同一构建的安装包并安装；只支持非容器主机（物理机 / 虚拟机，systemd + rpm / dpkg），不支持容器 / K8s / Docker。目标主机需能访问控制器地址与端口，平台运行环境需能 SSH 到目标主机。</p>
+        <div class="inst-nodegroup-field">
+          <label class="ot-field"><span>目标节点组（来自「节点」标签页）</span><select id="installNodeGroup"><option value="">还没有节点组</option></select></label>
+          <div class="inst-nogroup" id="installNoGroupHint" hidden>
+            <span>还没有节点组，请先到「节点」创建</span>
+            <button type="button" class="ot-btn small" id="installGoNodes">去创建节点组</button>
           </div>
         </div>
-      </div>
-      <div class="ot-row install-target-tools">
-        <button type="button" class="ot-btn primary" id="installTargetAdd">解析并添加节点</button>
-        <button type="button" class="ot-btn small" id="installApplyDefaults">将默认凭据应用到全部</button>
-        <button type="button" class="ot-btn small" id="installClearPasswords">清空密码</button>
-        <button type="button" class="ot-btn small danger" id="installClearTargets">清空列表</button>
-        <span class="ot-hint">默认凭据只用于新添加节点，添加后可逐台编辑。</span>
-      </div>
-      <div class="ot-msg" id="installTargetMsg"></div>
-      <div class="install-node-list" id="installTargetList"></div>
-      <div class="install-action-bar" id="installActionBar">
-        <div class="install-action-info">
-          <div class="install-action-summary" id="installActionSummary">正在加载安装包与平台能力…</div>
+        <div class="inst-chips" id="installNodeGroupInfo" hidden></div>
+        <div class="install-cfg-row">
+          <div class="ot-field install-pkg-field">
+            <span>安装包（按构建选择，自动匹配目标架构 / 格式）</span>
+            <div class="install-pkg-pick">
+              <select id="installPackage" aria-label="安装包"></select>
+              <button type="button" class="ot-btn small" id="installPkgManageBtn">上传安装包</button>
+            </div>
+          </div>
+          <label class="ot-field install-group-field"><span>DeepFlow 采集器组</span><select id="installGroup"><option value="">Default（默认组）</option></select></label>
+          <label class="ot-field install-port-field"><span>控制器端口</span><input type="number" id="installPort" min="1" max="65535" value="30035"></label>
+        </div>
+        <label class="ot-field install-controllers-field"><span>控制器地址（IP / 域名，可逗号分隔）</span><input type="text" id="installControllers" placeholder="10.0.0.1,10.0.0.2" autocomplete="off" spellcheck="false"></label>
+        <div class="ot-controller-list" id="installControllerInfo"></div>
+        <div class="ot-row install-check-row">
+          <label class="ot-check"><input type="checkbox" id="installForce"> 强制重装（已安装同版本也重新安装）</label>
+          <label class="ot-check"><input type="checkbox" id="installOverwrite" checked> 覆盖已有 /etc/deepflow-agent.yaml（原配置先备份）</label>
+        </div>
+        <div class="inst-creds">
+          <div class="inst-creds-title">本次凭据 <span class="ot-hint">只用于本次检测 / 安装，不保存；刷新 / 离开页面即清空</span></div>
+          <div class="inst-cred-grid">
+            <label class="ot-field"><span>登录密码（必填，应用于节点组内全部节点）</span><input type="password" id="installPassword" autocomplete="new-password" placeholder="本次 SSH 登录密码"></label>
+            <label class="ot-field"><span>sudo 密码（可选，未配置 NOPASSWD 时填写）</span><input type="password" id="installSudoPassword" autocomplete="new-password" placeholder="可选，不保存"></label>
+          </div>
+          <div class="ot-hint">节点组不保存密码；密码只随本次请求发送，SSH 认证时临时使用一次性 0600 askpass 文件并立即删除，不写入平台数据、任务记录与日志。</div>
+        </div>
+        <div class="install-hints">
+          <div class="ot-msg" id="installCoverageHint" hidden></div>
+          <div class="ot-msg" id="installEnvHint"></div>
           <div class="install-cap" id="installCapHint"></div>
         </div>
-        <div class="install-action-btns">
-          <button type="button" class="ot-btn" id="installCheckBtn">检测目标节点</button>
-          <button type="button" class="ot-btn primary" id="installRunBtn">开始安装</button>
+        <div class="inst-card-foot">
+          <div class="inst-actions">
+            <button type="button" class="ot-btn" id="installCheckBtn">检测节点组</button>
+            <button type="button" class="ot-btn primary" id="installRunBtn">开始安装</button>
+          </div>
+          <div class="ot-msg" id="installMsg"></div>
+          <div class="inst-lock-hint" id="installLockHint" hidden></div>
+          <div class="ot-note">安全提示：密码只保存在当前页面内存并随检测 / 安装请求发送；不写入平台数据文件、任务记录与安装记录；刷新或离开页面即清空，不写入 localStorage。仅支持密码认证，不支持 SSH 私钥 / 跳板机。目标主机必须能访问所填控制器地址与端口；仅支持非容器 systemd 主机（rpm / dpkg）。</div>
         </div>
       </div>
-      <div class="ot-msg" id="installMsg"></div>
-      <div class="ot-note">安全提示：密码只保存在当前页面内存并随检测 / 安装请求发送；SSH 认证时临时使用一次性 0600 askpass 文件并立即删除；不写入平台数据文件、任务记录与日志；刷新或离开页面即清空，不写入 localStorage。仅支持密码认证，不支持 SSH 私钥 / 跳板机。</div>
+      <div class="ot-card inst-card install-log-card" id="installLogCard">
+        <div class="install-card-head">
+          <h3>实时安装日志</h3>
+          <span class="ot-pill inst-status is-idle" id="installLogStatus">待开始</span>
+        </div>
+        <div class="ot-job-meta" id="installLogMeta">尚未开始任务</div>
+        <div class="ot-bar"><i id="installLogBar"></i></div>
+        <div class="ot-job-meta" id="installLogCounts">进度 0 / 0 · 成功 0 · 跳过 0 · 失败 0</div>
+        <div class="inst-log-wrap">
+          <div class="inst-log-list" id="installLogList"></div>
+          <button type="button" class="inst-log-new" id="installLogNew" hidden>有新日志 ↓</button>
+        </div>
+        <div class="inst-card-foot">
+          <div class="inst-log-summary" id="installLogSummary"></div>
+          <div class="inst-log-actions">
+            <button type="button" class="ot-btn primary" id="installReportBtn" hidden>查看安装报告</button>
+          </div>
+          <div class="ot-note">日志按步骤与远程安装输出实时追加，并按级别着色；检测（不安装）不产生永久记录；开始安装后完成 / 失败 / 中断都会生成永久安装报告，可随时在「报告」标签页查看与下载。</div>
+        </div>
+      </div>
     </div>
+  </div>
 
-    <details class="ot-card" id="installManualCard">
-      <summary>无法通过 SSH 直连时：生成手动安装脚本</summary>
-      <p class="ot-desc">平台无法 SSH 到目标主机（或运行环境缺少 OpenSSH / 版本过低、Windows 部署）时，仍可按上方所选采集器组、控制器地址与端口生成 <code>deepflow-agent.yaml</code> 与 bash 安装脚本，复制到目标主机手动执行。脚本仅用于非容器主机（systemd + rpm / dpkg），安装包需自行上传到目标主机。</p>
-      <div class="ot-row">
-        <button type="button" class="ot-btn" id="installGenBtn">生成安装脚本</button>
-        <span class="ot-hint">安装包需自行上传到目标主机；脚本会备份已有配置。</span>
-      </div>
-      <div class="ot-msg" id="installScriptMsg"></div>
-      <div id="installResult" hidden>
-        <h4>deepflow-agent.yaml</h4>
-        <pre class="ot-pre" id="installYaml"></pre>
-        <div class="ot-row"><button type="button" class="ot-btn small" data-copy="installYaml">复制 YAML</button></div>
-        <h4>安装脚本</h4>
-        <pre class="ot-pre" id="installScript"></pre>
-        <div class="ot-row">
-          <button type="button" class="ot-btn small" data-copy="installScript">复制脚本</button>
-          <button type="button" class="ot-btn small" id="installDownload">下载脚本</button>
+  <!-- ==================== 报告 ==================== -->
+  <div class="ot-pane" id="instPaneReports" data-ipane="reports" role="tabpanel" aria-labelledby="instTabReports" hidden>
+    <div class="inst-sym">
+      <div class="ot-card inst-card" id="reportListCard">
+        <div class="install-card-head">
+          <h3>安装记录</h3>
+          <span class="install-count" id="reportCount">0 条</span>
+          <button type="button" class="ot-btn small inst-head-btn" id="reportRefreshBtn">刷新</button>
         </div>
-        <div class="ot-note" id="installNotes"></div>
+        <p class="ot-desc">每次「开始安装」都会永久保存一条记录（含逐节点结果与日志，不含密码）；检测不产生记录。记录按开始时间倒序保存，可随时查看、复制摘要或下载 JSON。</p>
+        <div class="ot-msg" id="reportMsg"></div>
+        <div class="report-list" id="reportList"></div>
+        <div class="ot-note inst-card-note">记录永久保存在服务器数据目录 <code>DATA_DIR/install_records/</code>，不自动清理；服务重启时仍在执行的记录会标记为「已中断」并保留已有结果与日志。记录保存节点组与安装包快照，之后删除节点组 / 安装包不影响历史报告。</div>
       </div>
-      <div class="ot-note">脚本读取上方「采集器组 / 控制器地址 / 控制器端口」（默认 30035），不读取目标节点列表与安装包选择；未指定采集器组时写入 Default 组；仅用于非容器主机，安装包需自行上传到目标主机。</div>
-    </details>
+      <div class="ot-card inst-card" id="reportDetailCard">
+        <div class="install-card-head">
+          <h3>安装报告</h3>
+          <span class="inst-head-actions">
+            <button type="button" class="ot-btn small" id="reportDetailRefresh" title="刷新当前报告" disabled>刷新</button>
+            <button type="button" class="ot-btn small" id="reportCopyBtn" disabled>复制摘要</button>
+            <button type="button" class="ot-btn small primary" id="reportDownloadBtn" disabled>下载 JSON</button>
+          </span>
+        </div>
+        <div class="inst-empty" id="reportEmpty">从左侧选择一条安装记录查看报告</div>
+        <div id="reportDetail" hidden>
+          <div class="report-head">
+            <div class="report-title" id="reportTitle"></div>
+            <div class="report-head-meta">
+              <span class="ot-pill inst-status is-idle" id="reportStatus">—</span>
+              <span class="ot-job-meta" id="reportMeta"></span>
+            </div>
+          </div>
+          <div class="report-overview" id="reportOverview"></div>
+          <h4 class="inst-subhead">逐节点结果</h4>
+          <div class="ot-table-wrap report-results-wrap">
+            <table class="ot-table" id="reportResultsTable">
+              <thead><tr><th>节点</th><th>用户</th><th>结果</th><th>说明</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <details class="inst-log-details" id="reportLogsWrap" open>
+            <summary id="reportLogsSummary">安装日志（0 条）</summary>
+            <div class="inst-log-list report-logs" id="reportLogs"></div>
+          </details>
+        </div>
+        <div class="ot-note inst-card-note">报告只读；逐节点结果按节点组节点顺序匹配，额外结果也一并显示。日志最多渲染最后 3000 条，历史记录日志上限 8000 条（超出会标记截断）；完整内容可下载 JSON 查看。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 脚本 ==================== -->
+  <div class="ot-pane" id="instPaneScripts" data-ipane="scripts" role="tabpanel" aria-labelledby="instTabScripts" hidden>
+    <div class="inst-sym">
+      <div class="ot-card inst-card" id="scriptCfgCard">
+        <div class="install-card-head">
+          <h3>脚本参数</h3>
+          <span class="install-scope-tag">手动兜底 · 非容器主机</span>
+        </div>
+        <p class="ot-desc">平台无法 SSH 到目标主机（或运行环境缺少 OpenSSH / 版本过低、Windows 部署）时，可按所选 DeepFlow 采集器组、控制器地址与端口生成 <code>deepflow-agent.yaml</code> 与 bash 安装脚本，复制到目标主机手动执行。脚本仅用于非容器主机（systemd + rpm / dpkg），不读取节点组与安装包。</p>
+        <div class="inst-grid2">
+          <label class="ot-field"><span>DeepFlow 采集器组</span><select id="scriptGroup"><option value="">Default（默认组）</option></select></label>
+          <label class="ot-field"><span>控制器端口</span><input type="number" id="scriptPort" min="1" max="65535" value="30035"></label>
+        </div>
+        <label class="ot-field inst-controllers-field"><span>控制器地址（IP / 域名，可逗号分隔；可填 NAT IP 或域名）</span><input type="text" id="scriptControllers" placeholder="10.0.0.1,10.0.0.2" autocomplete="off" spellcheck="false"></label>
+        <div class="ot-row inst-script-ops">
+          <button type="button" class="ot-btn primary" id="scriptGenBtn">生成手动安装脚本</button>
+          <span class="ot-hint">未指定采集器组时写入 Default 组。</span>
+        </div>
+        <div class="ot-msg" id="scriptMsg"></div>
+        <div class="ot-note inst-card-note">脚本读取上方 DeepFlow 采集器组 / 控制器地址 / 端口，不读取节点组与安装包选择；安装包需自行上传到目标主机（脚本默认参数为 <code>/tmp/deepflow-agent.rpm</code>）。脚本会备份已有配置并执行 systemd enable / restart，平台不会自动执行。</div>
+      </div>
+      <div class="ot-card inst-card" id="scriptResultCard">
+        <div class="install-card-head">
+          <h3>安装脚本与配置</h3>
+          <span class="inst-head-actions" id="scriptActions" hidden>
+            <button type="button" class="ot-btn small" id="scriptCopyYaml" data-copy="scriptYaml">复制 YAML</button>
+            <button type="button" class="ot-btn small" id="scriptCopyBtn" data-copy="scriptContent">复制脚本</button>
+            <button type="button" class="ot-btn small primary" id="scriptDownloadBtn">下载脚本</button>
+          </span>
+        </div>
+        <div class="inst-empty" id="scriptEmpty">设置参数后点击「生成手动安装脚本」</div>
+        <div id="scriptResult" hidden>
+          <h4 class="inst-subhead">deepflow-agent.yaml</h4>
+          <pre class="ot-pre" id="scriptYaml"></pre>
+          <h4 class="inst-subhead">安装脚本</h4>
+          <pre class="ot-pre script-pre" id="scriptContent"></pre>
+          <div class="ot-note" id="scriptNotes"></div>
+        </div>
+        <div class="ot-note inst-card-note">生成后请先核对 <code>controller-ips</code> / <code>controller-port</code> 与 <code>vtap-group-id-request</code>（采集器组 SHORT_UUID）；未指定采集器组时写入 Default 组，Default 组读取失败时会在左栏给出告警并回退为不写入该字段。</div>
+      </div>
+    </div>
   </div>
 
   <div class="ot-foot">DeepFlow · 采集器安装 · <span class="js-app-version"></span></div>

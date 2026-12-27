@@ -11,6 +11,7 @@ import struct
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 import zipfile
 from unittest import mock
@@ -626,6 +627,341 @@ class AgentInstallStartTests(unittest.TestCase):
                     server._opt_install_start(self._env(), dict(body, build=""), "check")
         finally:
             server._OPT_STORE["agent_packages"] = old or []
+
+
+class AgentInstallNodeGroupTests(unittest.TestCase):
+    def setUp(self):
+        self._old_groups = server._OPT_STORE.get("install_node_groups")
+        server._OPT_STORE["install_node_groups"] = []
+
+    def tearDown(self):
+        server._OPT_STORE["install_node_groups"] = self._old_groups or []
+
+    def test_node_group_crud_and_validation(self):
+        out = server._opt_node_group_save({
+            "name": "KVM 生产机", "note": "第一批",
+            "nodes": [
+                {"host": "10.0.0.1", "port": 22, "user": "root"},
+                {"host": "10.0.0.2", "port": 2222, "user": "deploy"},
+            ],
+        })
+        gid = out["group"]["id"]
+        self.assertTrue(gid.startswith("ng_"))
+        self.assertEqual(out["group"]["node_count"], 2)
+        self.assertEqual(out["group"]["nodes"][1]["port"], 2222)
+        # 无密码字段（节点组不保存密码）
+        self.assertNotIn("password", out["group"])
+        self.assertNotIn("password", out["group"]["nodes"][0])
+        self.assertEqual(len(server._opt_node_groups_view()["groups"]), 1)
+
+        # 更新节点与改名
+        out2 = server._opt_node_group_save({
+            "id": gid, "name": "KVM 生产机-改",
+            "nodes": [{"host": "10.0.0.1", "port": 22, "user": "root"}],
+        })
+        self.assertEqual(out2["group"]["name"], "KVM 生产机-改")
+        self.assertEqual(out2["group"]["node_count"], 1)
+        self.assertEqual(out2["group"]["created_at"], out["group"]["created_at"])
+
+        # 重名（不区分大小写）、空名、重复主机端口、非法 host/user/port
+        with self.assertRaises(server.ApiError) as ctx:
+            server._opt_node_group_save({"name": "kvm 生产机-改", "nodes": []})
+        self.assertIn("已存在", str(ctx.exception))
+        with self.assertRaises(server.ApiError):
+            server._opt_node_group_save({"name": "  ", "nodes": []})
+        with self.assertRaises(server.ApiError) as ctx:
+            server._opt_node_group_save({"name": "x", "nodes": [
+                {"host": "10.0.0.1", "port": 22, "user": "root"},
+                {"host": "10.0.0.1", "port": 22, "user": "root"},
+            ]})
+        self.assertIn("重复", str(ctx.exception))
+        for i, bad in enumerate((
+            {"host": "bad host", "port": 22, "user": "root"},
+            {"host": "10.0.0.1", "port": 0, "user": "root"},
+            {"host": "10.0.0.1", "port": 22, "user": "root user"},
+        )):
+            with self.subTest(bad=bad):
+                with self.assertRaises(server.ApiError):
+                    server._opt_node_group_save({"name": "bad-%d" % i, "nodes": [bad]})
+
+        # 删除
+        res = server._opt_node_group_delete(gid)
+        self.assertEqual(res["groups"], [])
+        with self.assertRaises(server.ApiError):
+            server._opt_node_group_delete(gid)
+
+    def test_node_group_delete_blocked_while_running_job_uses_it(self):
+        out = server._opt_node_group_save({"name": "running-group", "nodes": []})
+        gid = out["group"]["id"]
+        job_id = "opt_test_running_group"
+        server._OPT_JOBS[job_id] = {
+            "id": job_id, "kind": "agent_install", "status": "running",
+            "meta": {"node_group": {"id": gid, "name": "running-group"}},
+        }
+        try:
+            with self.assertRaises(server.ApiError) as ctx:
+                server._opt_node_group_delete(gid)
+            self.assertIn("正在被安装 / 检测任务使用", str(ctx.exception))
+        finally:
+            server._OPT_JOBS.pop(job_id, None)
+        res = server._opt_node_group_delete(gid)
+        self.assertEqual(res["groups"], [])
+
+
+class AgentInstallRecordTests(unittest.TestCase):
+    def setUp(self):
+        self._old_groups = server._OPT_STORE.get("install_node_groups")
+        self._old_pkgs = server._OPT_STORE.get("agent_packages")
+        server._OPT_STORE["install_node_groups"] = []
+        server._OPT_STORE["agent_packages"] = []
+        self._rec_dir = server._OPT_INSTALL_RECORD_DIR
+        self._old_jobs = list(server._OPT_JOBS.keys())
+        shutil.rmtree(self._rec_dir, ignore_errors=True)
+        os.makedirs(self._rec_dir, exist_ok=True)
+        server._OPT_RECORD_SAVE_AT.clear()
+
+    def tearDown(self):
+        for jid in list(server._OPT_JOBS.keys()):
+            if jid not in self._old_jobs:
+                server._OPT_JOBS.pop(jid, None)
+        server._OPT_STORE["install_node_groups"] = self._old_groups or []
+        server._OPT_STORE["agent_packages"] = self._old_pkgs or []
+        shutil.rmtree(self._rec_dir, ignore_errors=True)
+
+    def _spec(self, dry_run=False):
+        return {
+            "build": "rev:12231", "label": "1.0-12231",
+            "packages": [{"id": "pkg_a", "arch": "x86_64", "format": "deb",
+                          "pkg_version": "1.0-12231", "rev": 12231,
+                          "filename": "deepflow-agent-1.0-12231.systemd.deb",
+                          "size": 100, "sha256": "abc123"}],
+            "targets": [
+                {"host": "10.0.0.1", "port": 22, "user": "root",
+                 "password": "SuperSecret!", "sudo_password": "SudoSecret!"},
+                {"host": "10.0.0.2", "port": 22, "user": "root",
+                 "password": "SuperSecret!", "sudo_password": ""},
+            ],
+            "node_group": {"id": "ng_test", "name": "KVM 生产机", "note": "",
+                           "nodes": [{"host": "10.0.0.1", "port": 22, "user": "root"},
+                                     {"host": "10.0.0.2", "port": 22, "user": "root"}]},
+            "config": {
+                "group": {"id": 1, "name": "default", "short_uuid": "g-default"},
+                "group_default": True, "controllers": ["10.0.0.9"],
+                "controller_port": 30035, "yaml": "controller-ips:\n  - 10.0.0.9\n",
+            },
+            "force": False, "overwrite_config": True, "dry_run": dry_run,
+            "title": "批量安装采集器 1.0-12231 · KVM 生产机",
+            "env": {"id": "e1", "name": "测试环境"},
+            "operator": "admin", "warnings": [], "started_at": 1000,
+        }
+
+    def _run_job(self, spec, node_results):
+        saved = {"calls": []}
+
+        def fake_node(target, plan, sp, log=None):
+            saved["calls"].append(target["host"])
+            if log:
+                log("开始步骤 %s" % target["host"], "info")
+                log("使用密码 %s 连接" % target["password"], "info")
+            st, msg = node_results[target["host"]]
+            if log:
+                log("结果消息 %s" % msg, "ok" if st == "ok" else "error")
+            return st, msg
+
+        job = None
+        with mock.patch.object(server, "_opt_agent_install_node", side_effect=fake_node):
+            job = server._opt_job_start(
+                "agent_install", {"id": "e1", "name": "测试环境"},
+                spec["title"],
+                lambda jid: server._opt_agent_install_worker(jid, spec),
+                dry_run=bool(spec.get("dry_run")), meta={"build": spec["build"]})
+            for _ in range(200):
+                cur = server._opt_job_get(job["id"])
+                if cur and cur.get("status") != "running":
+                    break
+                time.sleep(0.02)
+        return job["id"], saved
+
+    def test_install_job_creates_permanent_record_with_logs_and_no_passwords(self):
+        spec = self._spec(dry_run=False)
+        jid, saved = self._run_job(spec, {
+            "10.0.0.1": ("ok", "安装完成；服务 active"),
+            "10.0.0.2": ("skip", "已安装同版本且服务运行中；跳过"),
+        })
+        self.assertEqual(sorted(saved["calls"]), ["10.0.0.1", "10.0.0.2"])
+        job = server._opt_job_get(jid)
+        self.assertEqual(job["status"], "done")
+        self.assertTrue(job.get("logs"), "job 应带实时 logs")
+        self.assertIn("开始安装", " ".join(l["text"] for l in job["logs"]))
+
+        rec = server._opt_record_get(jid)
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["id"], jid)
+        self.assertEqual(rec["status"], "done")
+        self.assertEqual(rec["node_group"]["name"], "KVM 生产机")
+        self.assertEqual(rec["targets"], [
+            {"host": "10.0.0.1", "port": 22, "user": "root"},
+            {"host": "10.0.0.2", "port": 22, "user": "root"},
+        ])
+        self.assertEqual(rec["vtap_group"]["name"], "default")
+        self.assertTrue(rec["vtap_group"]["default"])
+        self.assertEqual(rec["controllers"], ["10.0.0.9"])
+        self.assertEqual(rec["counts"], {"total": 2, "done": 2, "success": 1,
+                                         "skipped": 1, "failed": 0})
+        self.assertEqual([r["status"] for r in rec["results"]], ["ok", "skip"])
+        self.assertTrue(rec["logs"])
+        self.assertTrue(rec["finished_at"] >= rec["started_at"])
+        self.assertFalse(rec["logs_truncated"])
+        # 密码不进入记录 / 日志 / 任务 meta
+        blob = json.dumps({"record": rec, "job": job}, ensure_ascii=False)
+        self.assertNotIn("SuperSecret!", blob)
+        self.assertNotIn("SudoSecret!", blob)
+        self.assertNotIn("password", json.dumps(rec.get("targets"), ensure_ascii=False))
+        self.assertNotIn("password", json.dumps(rec.get("node_group"), ensure_ascii=False))
+        self.assertIn("***", " ".join(l["text"] for l in rec["logs"]))
+
+        # 永久记录列表摘要
+        lst = server._opt_record_list()
+        self.assertEqual(len(lst), 1)
+        self.assertEqual(lst[0]["id"], jid)
+        self.assertEqual(lst[0]["package_label"], "1.0-12231")
+        self.assertEqual(lst[0]["node_group"]["node_count"], 2)
+        self.assertEqual(lst[0]["success"], 1)
+        self.assertEqual(lst[0]["skipped"], 1)
+
+    def test_failed_nodes_still_saved_as_done_record(self):
+        spec = self._spec(dry_run=False)
+        jid, _ = self._run_job(spec, {
+            "10.0.0.1": ("fail", "检测到容器环境（docker）"),
+            "10.0.0.2": ("fail", "SSH 登录 / 探测失败"),
+        })
+        rec = server._opt_record_get(jid)
+        self.assertEqual(rec["status"], "done")
+        self.assertEqual(rec["counts"]["failed"], 2)
+        self.assertEqual(rec["counts"]["success"], 0)
+        self.assertTrue(any(l["level"] == "error" for l in rec["logs"]))
+
+    def test_check_job_does_not_create_permanent_record(self):
+        spec = self._spec(dry_run=True)
+        jid, _ = self._run_job(spec, {
+            "10.0.0.1": ("ok", "检测通过"),
+            "10.0.0.2": ("ok", "检测通过"),
+        })
+        self.assertIsNone(server._opt_record_get(jid))
+        self.assertEqual(server._opt_record_list(), [])
+        job = server._opt_job_get(jid)
+        self.assertTrue(job.get("logs"), "检测任务也有实时日志")
+
+    def test_light_job_list_hides_install_logs(self):
+        spec = self._spec(dry_run=True)
+        jid, _ = self._run_job(spec, {"10.0.0.1": ("ok", "ok"), "10.0.0.2": ("ok", "ok")})
+        light = [j for j in server._opt_jobs_list("e1", 20, light=True) if j["id"] == jid]
+        self.assertEqual(light[0]["logs"], [])
+        full = server._opt_job_get(jid)
+        self.assertTrue(full["logs"])
+
+    def test_running_record_marked_interrupted_on_startup(self):
+        rec = {
+            "id": "opt_interrupted_test", "job_id": "opt_interrupted_test",
+            "title": "批量安装采集器 x", "status": "running",
+            "started_at": 1000, "finished_at": 0, "duration_ms": 0,
+            "logs": [{"seq": 1, "ts": 1001, "node": "10.0.0.1", "level": "info",
+                      "text": "开始安装"}],
+            "results": [], "counts": {"total": 1, "done": 0, "success": 0,
+                                      "skipped": 0, "failed": 0},
+            "targets": [{"host": "10.0.0.1", "port": 22, "user": "root"}],
+        }
+        server._opt_record_save(rec, force=True)
+        server._opt_record_init()
+        got = server._opt_record_get("opt_interrupted_test")
+        self.assertEqual(got["status"], "interrupted")
+        self.assertGreater(got["finished_at"], 0)
+        self.assertEqual(len(got["logs"]), 1)
+
+
+class AgentInstallStartNodeGroupTests(unittest.TestCase):
+    def setUp(self):
+        self._old_groups = server._OPT_STORE.get("install_node_groups")
+        self._old_pkgs = server._OPT_STORE.get("agent_packages")
+        server._OPT_STORE["install_node_groups"] = []
+        server._OPT_STORE["agent_packages"] = [
+            {"id": "pkg_a", "name": "deepflow-agent", "arch": "x86_64",
+             "format": "rpm", "pkg_version": "1.0-12231", "rev": 12231,
+             "stored": "a.rpm", "size": 100},
+        ]
+
+    def tearDown(self):
+        server._OPT_STORE["install_node_groups"] = self._old_groups or []
+        server._OPT_STORE["agent_packages"] = self._old_pkgs or []
+
+    def _rows(self, env, path):
+        if "vtap-groups" in path:
+            return [{"ID": 1, "NAME": "default", "SHORT_UUID": "g-default"}]
+        return [{"IP": "10.0.0.9"}]
+
+    def _group(self):
+        return server._opt_node_group_save({
+            "name": "KVM 生产机",
+            "nodes": [{"host": "10.0.0.1", "port": 22, "user": "root"},
+                      {"host": "10.0.0.2", "port": 2222, "user": "deploy"}],
+        })["group"]
+
+    def test_start_uses_node_group_shared_password_and_default_group(self):
+        g = self._group()
+        captured = {}
+
+        def fake_job_start(kind, env, title, worker, dry_run=False, meta=None):
+            captured.update({"kind": kind, "title": title, "meta": meta,
+                             "dry_run": dry_run})
+            return {"id": "opt_fake", "kind": kind, "title": title, "meta": meta}
+
+        body = {
+            "node_group": g["id"], "password": "SharedSecret!",
+            "sudo_password": "SharedSudo!", "build": "rev:12231",
+            "controllers": ["10.0.0.9"], "group": "",
+            "force": True, "overwrite_config": False,
+        }
+        with mock.patch.object(server, "_opt_df_rows", side_effect=self._rows), \
+                mock.patch.object(server, "_opt_install_capabilities",
+                                  return_value={"ready": True}), \
+                mock.patch.object(server, "_opt_job_start", side_effect=fake_job_start):
+            out = server._opt_install_start({"id": "e1", "name": "env"}, body, "check")
+        self.assertTrue(out["ok"])
+        self.assertEqual(captured["kind"], "agent_install")
+        self.assertEqual(captured["title"], "检测节点组 KVM 生产机")
+        self.assertEqual(captured["meta"]["node_group"],
+                         {"id": g["id"], "name": "KVM 生产机", "node_count": 2})
+        self.assertEqual(captured["meta"]["target_count"], 2)
+        self.assertNotIn("password", json.dumps(captured["meta"]))
+        self.assertNotIn("SharedSecret!", json.dumps(captured["meta"]))
+
+    def test_start_rejects_missing_or_empty_group_and_missing_password(self):
+        g = self._group()
+        base = {"node_group": g["id"], "password": "SharedSecret!",
+                "build": "rev:12231", "controllers": ["10.0.0.9"]}
+        with mock.patch.object(server, "_opt_df_rows", side_effect=self._rows), \
+                mock.patch.object(server, "_opt_install_capabilities",
+                                  return_value={"ready": True}):
+            with self.assertRaises(server.ApiError) as ctx:
+                server._opt_install_start({"id": "e1"}, dict(base, node_group="ng_missing"), "check")
+            self.assertIn("节点组不存在", str(ctx.exception))
+            with self.assertRaises(server.ApiError) as ctx:
+                server._opt_install_start({"id": "e1"}, dict(base, node_group=""), "check")
+            self.assertIn("至少填写一个目标节点", str(ctx.exception))
+            with self.assertRaises(server.ApiError) as ctx:
+                server._opt_install_start({"id": "e1"}, dict(base, password=""), "check")
+            self.assertIn("请填写本次安装的登录密码", str(ctx.exception))
+            with self.assertRaises(server.ApiError) as ctx:
+                server._opt_install_start({"id": "e1"}, dict(base, password="a\nb"), "check")
+            self.assertIn("登录密码无效", str(ctx.exception))
+        # 空节点组
+        empty = server._opt_node_group_save({"name": "空组", "nodes": []})["group"]
+        with mock.patch.object(server, "_opt_df_rows", side_effect=self._rows), \
+                mock.patch.object(server, "_opt_install_capabilities",
+                                  return_value={"ready": True}):
+            with self.assertRaises(server.ApiError) as ctx:
+                server._opt_install_start({"id": "e1"}, dict(base, node_group=empty["id"]), "check")
+            self.assertIn("还没有节点", str(ctx.exception))
 
 
 if __name__ == "__main__":
