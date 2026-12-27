@@ -133,6 +133,17 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertTrue(read_static("ops-tools.js"))
         self.assertTrue(read_static("ops-tools.css"))
 
+    def test_home_is_three_horizontal_rows(self):
+        html = read_static("index.html")
+        self.assertIn(".home-cols { display: flex; flex-direction: column;", html)
+        self.assertIn(".home-col-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));", html)
+        self.assertIn('<h3 id="home-type-assure-title">运维工具</h3>', html)
+        self.assertIn("按业务观测、运营观测、运维工具三排组织", html)
+        nav = read_static("feature-nav.js")
+        self.assertIn('group: "运维工具"', nav)
+        self.assertNotIn('group: "平台运维"', nav)
+        self.assertIn("运维工具三大类共 16 项功能", read_static("landing.html"))
+
     def test_toolbox_api_routes_exist(self):
         with open(os.path.join(ROOT, "server.py"), "r", encoding="utf-8") as fh:
             src = fh.read()

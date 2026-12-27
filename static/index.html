@@ -39,7 +39,7 @@
   .home-stat > span { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); letter-spacing: .06em; white-space: nowrap; }
   .home-online-dot { width: 6px; height: 6px; background: var(--green); animation: home-online-pulse 2.4s ease-in-out infinite; }
   @keyframes home-online-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-  .home-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin: 24px 0 30px; animation: home-rise .35s ease both; }
+  .home-cols { display: flex; flex-direction: column; gap: 28px; margin: 24px 0 30px; animation: home-rise .35s ease both; }
   @keyframes home-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
   .home-col { min-width: 0; display: flex; flex-direction: column; }
   .home-col-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--line2); }
@@ -48,7 +48,7 @@
   .home-col-head h3 { margin: 0; font-family: var(--display); font-size: 17px; font-weight: 600; letter-spacing: .02em; color: var(--text); }
   .home-col-count { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
   .home-col-desc { flex-basis: 100%; margin: 1px 0 0; font-size: 11.5px; line-height: 1.65; color: var(--dim); }
-  .home-col-list { display: flex; flex-direction: column; gap: 10px; }
+  .home-col-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; align-items: stretch; }
   .home-tile { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 13px 13px 12px; border: 1px solid var(--line); background: linear-gradient(180deg, var(--panel2), var(--panel)); color: inherit; text-decoration: none; cursor: pointer; transition: border-color .18s, transform .18s, box-shadow .18s; }
   .home-tile::before { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 1px; background: var(--accent); opacity: 0; transition: opacity .18s; }
   .home-tile:hover, .home-tile:focus-visible { border-color: var(--accent-line); transform: translateY(-2px); box-shadow: 0 14px 34px var(--shadow); }
@@ -95,7 +95,8 @@
     .home-title { font-size: 26px; }
   }
   @media (max-width: 760px) {
-    .home-cols { grid-template-columns: 1fr; gap: 22px; }
+    .home-cols { gap: 22px; }
+    .home-col-list { grid-template-columns: 1fr; gap: 8px; }
     .home-tile p { min-height: 0; }
   }
   @media (max-width: 640px) {
@@ -162,7 +163,7 @@
     <div class="home-hero-copy">
       <div class="home-kicker">DEEPFLOW CONSOLE</div>
       <h2 class="home-title">功能首页 <span class="home-count">共 16 项</span></h2>
-      <p class="home-lead">按业务观测、运营观测、平台运维三类组织；先选一类，再进入具体功能。</p>
+      <p class="home-lead">按业务观测、运营观测、运维工具三排组织；每排横向展示功能卡片，先选一排，再进入具体功能。</p>
     </div>
     <div class="home-stats">
       <div class="home-stat"><b>3</b><span>功能类型</span></div>
@@ -256,7 +257,7 @@
     <section class="home-col" id="home-type-assure" aria-labelledby="home-type-assure-title">
       <div class="home-col-head">
         <span class="home-col-idx">03</span>
-        <h3 id="home-type-assure-title">平台运维</h3>
+        <h3 id="home-type-assure-title">运维工具</h3>
         <span class="home-col-count">10 项</span>
         <p class="home-col-desc">分发链路、合规巡检、版本变更、六项运维工具与组件监控</p>
       </div>
