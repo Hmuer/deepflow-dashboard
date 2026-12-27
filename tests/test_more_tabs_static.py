@@ -36,9 +36,9 @@ class MoreTabsStaticTests(unittest.TestCase):
                 self.assertTrue(snippet in self.css, "缺少共享 tab 样式：" + snippet)
         self.assertIn("@media (max-width: 600px)", self.css)
 
-    def test_all_four_pages_reuse_shared_tab_component(self):
-        for name, page in (("inspection", self.insp), ("operations", self.ops),
-                           ("component-monitor", self.cm), ("ops-storage", self.ck)):
+    def test_three_pages_reuse_shared_tab_component(self):
+        for name, page in (("inspection", self.insp), ("component-monitor", self.cm),
+                           ("ops-storage", self.ck)):
             with self.subTest(page=name):
                 self.assertIn('class="df-tabbar', page)
                 self.assertIn('class="df-tabs"', page)
@@ -48,6 +48,9 @@ class MoreTabsStaticTests(unittest.TestCase):
                 self.assertIn('role="tab"', page)
                 self.assertIn('role="tabpanel"', page)
                 self.assertIn("hashchange", page if name != "ops-storage" else self.ck_js + page)
+        # 平台运营分析已在 0.342 回退为原单页 + 报表推送弹窗，不使用共享标签组件
+        self.assertNotIn("df-tabbar", self.ops)
+        self.assertNotIn("df-pane", self.ops)
 
     # ---------- inspection ----------
     def test_inspection_tabs_and_actions(self):
@@ -82,37 +85,30 @@ class MoreTabsStaticTests(unittest.TestCase):
         self.assertIn("openInspectionDetails", page)
         self.assertIn("setInsTab(\"details\"", page)
 
-    # ---------- operations ----------
-    def test_operations_tabs_and_report_inline(self):
+    # ---------- operations (0.342 reverted to single page + report modal) ----------
+    def test_operations_reverted_to_single_page_and_modal(self):
         page = self.ops
-        for val in ("users", "features", "api", "output", "report"):
-            with self.subTest(tab=val):
-                self.assertIn('data-ops-tab="%s"' % val, page)
-                self.assertIn('data-ops-pane="%s"' % val, page)
-        for dom_id in ("opsTabUsers", "opsTabFeatures", "opsTabApi", "opsTabOutput", "opsTabReport",
-                       "opsPaneUsers", "opsPaneFeatures", "opsPaneApi", "opsPaneOutput", "opsPaneReport",
-                       "opsTabs", "kpis", "envSel", "rangeBtns", "opsRefreshBtn", "opsSetBtn",
-                       "rptForm", "rptBody", "rptEnv", "rptSave", "rptTest", "userList", "moduleList",
-                       "apiCard", "exportCard", "opsSetModal", "opsError"):
+        # 不再有 0.341 的页面内标签结构
+        for gone in ("df-tabbar", "df-tabs", "df-pane", "data-ops-tab", "opsPane", "opsTabs",
+                     "opsRefreshBtn", "selectOpsTab", "opsSetGoReport"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, page)
+        # 恢复 0.340 的单页 + 报表明细弹窗结构
+        for dom_id in ("opsSetBtn", "opsSetModal", "opsSetClose", "rptForm", "rptEnv", "rptSave",
+                       "rptTest", "rptMsg", "kpis", "userList", "moduleList", "apiCard",
+                       "exportCard", "envSel", "rangeBtns", "opsError", "opsFoot"):
             with self.subTest(dom_id=dom_id):
                 self.assertEqual(page.count('id="%s"' % dom_id), 1, "缺少或重复 ID：" + dom_id)
-        # 全局筛选/KPI 在标签栏之外；报表推送表单直接在 report pane 内（不复制 DOM）
-        self.assertLess(page.index('id="kpis"'), page.index('class="df-tabbar'))
-        self.assertLess(page.index('class="df-tabbar'), page.index('id="opsPaneUsers"'))
-        report_pane = page[page.index('id="opsPaneReport"'):]
-        self.assertIn('id="rptForm"', report_pane)
-        rpt_at = page.index('id="rptForm"')
-        self.assertGreater(rpt_at, page.index('id="opsPaneReport"'))
-        self.assertLess(rpt_at, page.index('id="opsFoot"'))
-        # 顶部按钮直达报表推送标签；旧弹窗只作兼容壳
-        self.assertIn('$("opsSetBtn").addEventListener("click", () => selectOpsTab("report"))', page)
-        # 标签/hash 逻辑
-        for snippet in ("function selectOpsTab", "function syncOpsTabFromHash",
-                        "selectOpsTab(\"users\"", "hashchange", "replaceState", "OPS_TABS"):
-            with self.subTest(snippet=snippet):
-                self.assertTrue(snippet in page, "运营页缺少：" + snippet)
-        # 隐藏 pane 中图表/CSS 宽度在切换后重绘（调用现有 render/同步函数）
-        self.assertIn("opsPane", page)
+        # 环境 / 时间 / KPI / 各分析卡片同页；rptForm 在 opsSetModal 内
+        self.assertLess(page.index('id="kpis"'), page.index('class="ops-grid"'))
+        modal_at = page.index('id="opsSetModal"')
+        self.assertGreater(page.index('id="rptForm"'), modal_at)
+        # 顶部按钮打开弹窗（不是切标签）
+        self.assertIn('$("opsSetBtn").addEventListener("click", () => showOpsSet(true))', page)
+        self.assertIn("function showOpsSet(show)", page)
+        self.assertIn('$("rptForm").addEventListener("submit"', page)
+        self.assertIn("moduleUserSel", page)
+        self.assertIn("apiUserSel", page)
 
     # ---------- component monitor ----------
     def test_component_monitor_tabs(self):
@@ -180,17 +176,17 @@ class MoreTabsStaticTests(unittest.TestCase):
     def test_docs_describe_new_tabs(self):
         for text in (
             "巡检总览", "巡检明细", "服务器巡检", "巡检历史",
-            "用户活跃度", "功能使用", "API Top", "数据输出", "报表推送",
+            "用户活跃度", "功能使用", "API 调用 Top", "数据输出", "报表推送",
             "组件状态", "访问配置", "容量总览", "节点", "库表排行", "分区分布", "采集配置",
-            "URL hash", "默认",
+            "URL hash", "默认", "0.342 回退", "运营总览页右上角「报表推送」按钮",
         ):
             with self.subTest(where="help", text=text):
                 self.assertTrue(text in self.help, "帮助缺少：" + text)
         for text in (
             "巡检总览", "巡检明细", "服务器巡检", "巡检历史",
-            "用户活跃度", "功能使用", "API Top", "数据输出", "报表推送",
+            "用户活跃度", "功能使用", "API 调用 Top", "数据输出", "报表推送",
             "组件状态", "访问配置", "容量总览", "库表排行", "分区分布", "采集配置",
-            ".df-tabbar", "df-tabs", "0.341", "验证要点",
+            ".df-tabbar", "df-tabs", "0.342", "验证要点", "平台运营分析已回退单页",
         ):
             with self.subTest(where="skill", text=text):
                 self.assertTrue(text in self.skill, "SKILL 缺少：" + text)

@@ -44,6 +44,8 @@
   .ops-kpi { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; }
   .ops-kpi .k { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
   .ops-kpi .v { margin-top: 4px; font-size: 26px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  .ops-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+  @media (max-width: 980px) { .ops-grid { grid-template-columns: 1fr; } }
   .ops-card { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px 14px; min-width: 0; }
   .ops-card h3 { margin: 0 0 8px; font-size: 14px; letter-spacing: .04em; display: flex; align-items: center; flex-wrap: wrap; row-gap: 6px; gap: 8px; }
   .ops-card h3::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
@@ -124,22 +126,6 @@
   #rptRcpts input.rpt-rcpt { width: 14px; height: 14px; flex: none; margin: 0; padding: 0; accent-color: var(--accent); }
   #rptRcpts .rpt-rcpt-name { color: var(--text); }
   #rptRcpts .rpt-rcpt-mail { color: var(--dim); }
-
-  /* 标签页：基础样式来自 style.css 的 .df-tabbar/.df-tabs/.df-tab/.df-tab-actions/.df-pane，这里只做本页微调 */
-  .ops .df-pane { margin-bottom: 14px; }
-  .ops-tabbar { margin-top: 2px; }
-  .df-tab-actions .ops-set-btn { height: 28px; padding: 0 9px; }
-  /* 报表推送：表单固定放在「报表推送」标签页；弹窗内原有 .modal form 规则不适用于卡片，这里补同等样式。 */
-  .ops-report-card form label { display: block; font-family: var(--mono); font-size: 10px; color: var(--dim); margin-bottom: 10px; letter-spacing: .02em; }
-  .ops-report-card form input, .ops-report-card form select {
-    width: 100%; margin-top: 5px; background: var(--input-bg); color: var(--text);
-    border: 1px solid var(--line2); border-radius: 0; padding: 7px 9px;
-    font-family: var(--mono); font-size: 11px; outline: none;
-  }
-  .ops-report-card form input:focus, .ops-report-card form select:focus { border-color: var(--accent); }
-  .ops-report-card form h3 { display: block; margin: 18px 0 8px; font-family: var(--mono); font-size: 10.5px; letter-spacing: .06em; color: var(--dim); font-weight: 500; }
-  .ops-report-card form h3::before { display: none; }
-  .ops-report-card .modal-tip { margin: 0 0 12px; }
 </style>
 </head>
 <body>
@@ -191,7 +177,7 @@
           </div>
         </div>
       </div>
-      <button type="button" id="opsSetBtn" class="ops-set-btn" title="打开「报表推送」标签页">报表推送</button>
+      <button type="button" id="opsSetBtn" class="ops-set-btn" title="报表推送">报表推送</button>
       <button type="button" data-logout class="ops-set-btn" title="退出登录">退出</button>
     </div>
   </div>
@@ -211,22 +197,8 @@
   </div>
   <div class="ops-kpis" id="kpis"></div>
 
-  <div class="df-tabbar ops-tabbar">
-    <div class="df-tabs" id="opsTabs" role="tablist" aria-label="平台运营分析视图">
-      <button type="button" class="df-tab active" id="opsTabUsers" data-ops-tab="users" role="tab" aria-selected="true" aria-controls="opsPaneUsers">用户活跃度</button>
-      <button type="button" class="df-tab" id="opsTabFeatures" data-ops-tab="features" role="tab" aria-selected="false" aria-controls="opsPaneFeatures" tabindex="-1">功能使用</button>
-      <button type="button" class="df-tab" id="opsTabApi" data-ops-tab="api" role="tab" aria-selected="false" aria-controls="opsPaneApi" tabindex="-1">API Top</button>
-      <button type="button" class="df-tab" id="opsTabOutput" data-ops-tab="output" role="tab" aria-selected="false" aria-controls="opsPaneOutput" tabindex="-1">数据输出</button>
-      <button type="button" class="df-tab" id="opsTabReport" data-ops-tab="report" role="tab" aria-selected="false" aria-controls="opsPaneReport" tabindex="-1">报表推送</button>
-    </div>
-    <div class="df-tab-actions">
-      <button type="button" id="opsRefreshBtn" class="ops-set-btn" title="重新加载当前环境与时间范围的运营数据">刷新</button>
-    </div>
-  </div>
-
-  <!-- ==================== 用户活跃度 ==================== -->
-  <div class="df-pane" id="opsPaneUsers" data-ops-pane="users" role="tabpanel" aria-labelledby="opsTabUsers">
-    <div class="ops-card" id="userActiveCard">
+  <div class="ops-grid">
+    <div class="ops-card">
       <h3>用户活跃度</h3>
       <div class="desc">活跃次数来自 active 表 · 功能 / API 次数来自 apientry</div>
       <div class="ops-two">
@@ -243,11 +215,7 @@
       </div>
       <div class="ops-empty" id="userUsageErr" style="color:var(--red)"></div>
     </div>
-  </div>
-
-  <!-- ==================== 功能使用 ==================== -->
-  <div class="df-pane" id="opsPaneFeatures" data-ops-pane="features" role="tabpanel" aria-labelledby="opsTabFeatures" hidden>
-    <div class="ops-card" id="featureCard">
+    <div class="ops-card">
       <h3>功能使用情况
         <span class="ops-filter"><label for="moduleUserSel">用户</label>
           <select id="moduleUserSel" title="按用户筛选功能访问（只影响本卡片，KPI 仍为全量；只列出有功能访问记录的用户）"><option value="">全部用户</option></select>
@@ -258,92 +226,29 @@
     </div>
   </div>
 
-  <!-- ==================== API Top ==================== -->
-  <div class="df-pane" id="opsPaneApi" data-ops-pane="api" role="tabpanel" aria-labelledby="opsTabApi" hidden>
-    <div class="ops-card" id="apiCard">
-      <h3>API 调用 Top
-        <span class="ops-filter"><label for="apiUserSel">用户</label>
-          <select id="apiUserSel" title="按用户筛选 API 调用（只影响本卡片，KPI 仍为全量；只列出有 API 调用记录的用户）"><option value="">全部用户</option></select>
-        </span>
-      </h3>
-      <div class="desc" title="功能按 tag.app_name 与接口路径归类，数据表取 tag.db / tag.table；未上报不代表未访问。SQL / PromQL / MCP 的请求体不入指标，无法拆出具体表；MCP 是 API 访问通道，不是 exporter。">按 用户 × 功能 × 数据表 × API 组合取 Top20 · 数据表未上报不代表未访问</div>
-      <div class="ops-api-meta" id="apiMeta"></div>
-      <div id="apiList"></div>
-    </div>
+  <div class="ops-card" id="apiCard" style="margin-bottom:14px">
+    <h3>API 调用 Top
+      <span class="ops-filter"><label for="apiUserSel">用户</label>
+        <select id="apiUserSel" title="按用户筛选 API 调用（只影响本卡片，KPI 仍为全量；只列出有 API 调用记录的用户）"><option value="">全部用户</option></select>
+      </span>
+    </h3>
+    <div class="desc" title="功能按 tag.app_name 与接口路径归类，数据表取 tag.db / tag.table；未上报不代表未访问。SQL / PromQL / MCP 的请求体不入指标，无法拆出具体表；MCP 是 API 访问通道，不是 exporter。">按 用户 × 功能 × 数据表 × API 组合取 Top20 · 数据表未上报不代表未访问</div>
+    <div class="ops-api-meta" id="apiMeta"></div>
+    <div id="apiList"></div>
   </div>
 
-  <!-- ==================== 数据输出 ==================== -->
-  <div class="df-pane" id="opsPaneOutput" data-ops-pane="output" role="tabpanel" aria-labelledby="opsTabOutput" hidden>
-    <div class="ops-card" id="exportCard">
-      <h3>数据输出监控</h3>
-      <div class="desc">数据搜索输出（API / MCP）与导出输出（Exporter）；固定展示，无记录不显示 0，查询失败单独提示。</div>
+  <div class="ops-card" id="exportCard" style="margin-bottom:14px">
+    <h3>数据输出监控</h3>
+    <div class="desc">数据搜索输出（API / MCP）与导出输出（Exporter）；固定展示，无记录不显示 0，查询失败单独提示。</div>
 
-      <div class="ops-card-sub" style="margin-top:12px">数据搜索输出 · API / MCP</div>
-      <div class="ops-push" id="searchSummary"></div>
-      <div class="ops-exp-notes" id="searchNotes"></div>
+    <div class="ops-card-sub" style="margin-top:12px">数据搜索输出 · API / MCP</div>
+    <div class="ops-push" id="searchSummary"></div>
+    <div class="ops-exp-notes" id="searchNotes"></div>
 
-      <div class="ops-card-sub" style="margin-top:14px">导出输出 · Exporter</div>
-      <div class="ops-push" id="exportSummary"></div>
-      <div id="exportQueueWrap"></div>
-      <div class="ops-exp-notes" id="exportNotes"></div>
-    </div>
-  </div>
-
-  <!-- ==================== 报表推送 ==================== -->
-  <div class="df-pane" id="opsPaneReport" data-ops-pane="report" role="tabpanel" aria-labelledby="opsTabReport" hidden>
-    <div class="ops-card ops-report-card" id="opsReportCard">
-      <h3>报表推送</h3>
-      <div id="rptBody">
-        <p class="modal-tip">每周定时把「平台运营分析」按所选环境和数据范围生成 HTML 邮件正文报表（含页面上的全部数据：KPI、用户活跃度、功能使用情况、API 调用 Top、数据输出监控），通过首页「邮件推送」配置的 SMTP 发件邮箱发送给所选接收人。</p>
-        <form id="rptForm" autocomplete="off">
-          <div class="row2">
-            <label>启用报表发送
-              <select id="rptEnabled"><option value="0">关闭</option><option value="1">开启</option></select>
-            </label>
-            <label>环境
-              <select id="rptEnv"></select>
-            </label>
-          </div>
-          <div class="row3">
-            <label>每周
-              <select id="rptWeekday">
-                <option value="0">周一</option><option value="1">周二</option><option value="2">周三</option>
-                <option value="3">周四</option><option value="4">周五</option><option value="5">周六</option><option value="6">周日</option>
-              </select>
-            </label>
-            <label>时间
-              <input type="time" id="rptTime">
-            </label>
-            <label>数据范围
-              <select id="rptMinutes">
-                <option value="15">最近 15 分钟</option>
-                <option value="30">最近 30 分钟</option>
-                <option value="60">最近 1 小时</option>
-                <option value="180">最近 3 小时</option>
-                <option value="360">最近 6 小时</option>
-                <option value="720">最近 12 小时</option>
-                <option value="1440">最近 1 天</option>
-                <option value="10080">最近 7 天</option>
-                <option value="43200">最近 30 天</option>
-              </select>
-            </label>
-          </div>
-          <div class="row2">
-            <label>发件邮箱（来自 首页 → 系统设置 → 邮件推送）
-              <input id="rptFrom" readonly>
-            </label>
-          </div>
-          <h3 style="margin-top:12px">接收人（来自 首页 → 系统设置 → 邮件推送）</h3>
-          <div id="rptRcpts"></div>
-          <div class="form-actions">
-            <span id="rptMsg" class="mono-msg"></span>
-            <button type="button" id="rptTest" class="ghost">测试发送</button>
-            <button type="submit" id="rptSave" class="primary">保存设置</button>
-          </div>
-          <div id="rptStatus" class="modal-tip" style="margin-top:6px"></div>
-        </form>
-      </div>
-    </div>
+    <div class="ops-card-sub" style="margin-top:14px">导出输出 · Exporter</div>
+    <div class="ops-push" id="exportSummary"></div>
+    <div id="exportQueueWrap"></div>
+    <div class="ops-exp-notes" id="exportNotes"></div>
   </div>
 
   <div class="ops-foot" id="opsFoot">
@@ -352,18 +257,60 @@
   </div>
 </div>
 
-<!-- 兼容保留：报表推送设置已改为页面内「报表推送」标签页，顶部 #opsSetBtn 直接切到该标签。
-     此弹窗默认隐藏，不再作为报表推送入口；保留 #opsSetModal / #opsSetClose 供旧逻辑或外部调用兜底。 -->
 <div class="modal-mask" id="opsSetModal" hidden>
-  <div class="modal" style="width:520px">
+  <div class="modal" style="width:720px">
     <div class="modal-head">
       <h2>报表推送</h2>
       <button class="x" id="opsSetClose">×</button>
     </div>
-    <p class="modal-tip">报表推送设置已移至页面内的「报表推送」标签页：启用开关、发送环境、每周时间、数据范围、接收人与发件邮箱都在该标签页内直接查看、保存或测试发送。</p>
-    <div class="form-actions">
-      <button type="button" id="opsSetGoReport" class="primary">前往「报表推送」</button>
-    </div>
+    <p class="modal-tip">每周定时把「平台运营分析」按所选环境和数据范围生成 HTML 邮件正文报表（含页面上的全部数据：KPI、用户活跃度、功能使用情况、API 调用 Top、数据输出监控），通过首页「邮件推送」配置的 SMTP 发件邮箱发送给所选接收人。</p>
+    <form id="rptForm" autocomplete="off">
+      <div class="row2">
+        <label>启用报表发送
+          <select id="rptEnabled"><option value="0">关闭</option><option value="1">开启</option></select>
+        </label>
+        <label>环境
+          <select id="rptEnv"></select>
+        </label>
+      </div>
+      <div class="row3">
+        <label>每周
+          <select id="rptWeekday">
+            <option value="0">周一</option><option value="1">周二</option><option value="2">周三</option>
+            <option value="3">周四</option><option value="4">周五</option><option value="5">周六</option><option value="6">周日</option>
+          </select>
+        </label>
+        <label>时间
+          <input type="time" id="rptTime">
+        </label>
+        <label>数据范围
+          <select id="rptMinutes">
+            <option value="15">最近 15 分钟</option>
+            <option value="30">最近 30 分钟</option>
+            <option value="60">最近 1 小时</option>
+            <option value="180">最近 3 小时</option>
+            <option value="360">最近 6 小时</option>
+            <option value="720">最近 12 小时</option>
+            <option value="1440">最近 1 天</option>
+            <option value="10080">最近 7 天</option>
+            <option value="43200">最近 30 天</option>
+          </select>
+        </label>
+      </div>
+      <div class="row2">
+        <label>发件邮箱（来自 首页 → 系统设置 → 邮件推送）
+          <input id="rptFrom" readonly>
+        </label>
+      </div>
+      <h3 style="margin-top:12px">接收人（来自 首页 → 系统设置 → 邮件推送）</h3>
+      <div id="rptRcpts"></div>
+      <div class="form-actions">
+        <span id="rptMsg" class="mono-msg"></span>
+        <button type="button" id="rptTest" class="ghost">测试发送</button>
+        <button type="submit" id="rptSave" class="primary">保存设置</button>
+      </div>
+      <div id="rptStatus" class="modal-tip" style="margin-top:6px"></div>
+    </form>
   </div>
 </div>
 
@@ -383,9 +330,7 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const state = { envId: "", minutes: 1440, data: null, custom: null, moduleUser: "", apiUser: "", tab: "users" };
-  const OPS_TABS = ["users", "features", "api", "output", "report"];
-  const OPS_TAB_PANES = { users: "opsPaneUsers", features: "opsPaneFeatures", api: "opsPaneApi", output: "opsPaneOutput", report: "opsPaneReport" };
+  const state = { envId: "", minutes: 1440, data: null, custom: null, moduleUser: "", apiUser: "" };
   let loadSeq = 0;
   let fullLoading = false;
   let scopedBusy = 0;
@@ -739,69 +684,6 @@
     try { if (typeof sel.showPicker === "function") sel.showPicker(); } catch (e) {}
   }
 
-  // ---------------- 页面内标签页（用户活跃度 / 功能使用 / API Top / 数据输出 / 报表推送）
-  // hash 深链：#users（默认）/ #features / #api / #output / #report；非法或空 hash 回落到 users。
-  function opsTabFromHash() {
-    const raw = String(location.hash || "").replace(/^#/, "").toLowerCase();
-    return OPS_TABS.includes(raw) ? raw : "users";
-  }
-  function syncOpsTabFromHash() {
-    const raw = String(location.hash || "").replace(/^#/, "").toLowerCase();
-    if (!raw || OPS_TABS.includes(raw)) { selectOpsTab(opsTabFromHash(), { keepHash: true }); return; }
-    selectOpsTab("users"); // 非法 hash 归一化为 #users
-  }
-  function selectOpsTab(name, opts) {
-    opts = opts || {};
-    const tab = OPS_TABS.includes(name) ? name : "users";
-    const prev = state.tab;
-    state.tab = tab;
-    document.querySelectorAll("#opsTabs .df-tab[data-ops-tab]").forEach((b) => {
-      const on = b.dataset.opsTab === tab;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-selected", on ? "true" : "false");
-      b.tabIndex = on ? 0 : -1;
-    });
-    OPS_TABS.forEach((t) => {
-      const pane = $(OPS_TAB_PANES[t]);
-      if (pane) pane.hidden = t !== tab;
-    });
-    if (!opts.keepHash) {
-      try { if (location.hash !== "#" + tab) history.replaceState(null, "", "#" + tab); } catch (e) {}
-    }
-    if (tab === "report") ensureReportLoaded();
-    // 本页排行条、列表、表格均为纯 CSS 布局，没有依赖容器宽度的 SVG/Canvas 图表；
-    // 切到可见后用缓存数据重绘一次，确保 hidden 期间初始化的搜索下拉与横向滚动列表布局正确（不发起请求）。
-    if (prev !== tab && state.data && tab !== "report") {
-      render(state.data);
-      syncApiHeight();
-    } else if (tab === "api") {
-      syncApiHeight();
-    }
-  }
-  function initOpsTabs() {
-    const tabs = $("opsTabs");
-    tabs.addEventListener("click", (e) => {
-      const b = e.target.closest("button[data-ops-tab]");
-      if (b) selectOpsTab(b.dataset.opsTab);
-    });
-    tabs.addEventListener("keydown", (e) => {
-      if (["ArrowLeft", "ArrowRight", "Home", "End"].indexOf(e.key) < 0) return;
-      const btns = Array.from(tabs.querySelectorAll(".df-tab"));
-      if (!btns.length) return;
-      e.preventDefault();
-      let i = btns.indexOf(document.activeElement);
-      if (i < 0) i = Math.max(0, btns.findIndex((b) => b.dataset.opsTab === state.tab));
-      if (e.key === "ArrowLeft") i = (i - 1 + btns.length) % btns.length;
-      else if (e.key === "ArrowRight") i = (i + 1) % btns.length;
-      else if (e.key === "Home") i = 0;
-      else i = btns.length - 1;
-      btns[i].focus();
-      selectOpsTab(btns[i].dataset.opsTab);
-    });
-    window.addEventListener("hashchange", syncOpsTabFromHash);
-    syncOpsTabFromHash();
-  }
-
   async function load() {
     const seq = ++loadSeq;
     scopeSeq.module += 1;
@@ -829,8 +711,6 @@
       const envName = $("envSel")?.selectedOptions?.[0]?.textContent || "";
       $("opsSub").textContent = "环境：" + (envName || "-") + " · 加载失败";
       $("kpis").innerHTML = ""; $("teamList").innerHTML = ""; $("userList").innerHTML = ""; $("moduleList").innerHTML = ""; $("apiList").innerHTML = "";
-      $("userUsageErr").textContent = ""; $("apiMeta").innerHTML = "";
-      $("searchSummary").innerHTML = ""; $("searchNotes").innerHTML = "";
       $("exportSummary").innerHTML = ""; $("exportQueueWrap").innerHTML = ""; $("exportNotes").innerHTML = "";
       showOpsError(msg, missingAdmin);
     } finally {
@@ -898,7 +778,6 @@
 
   $("opsErrorRetry").addEventListener("click", () => load());
   $("opsErrorSwitch").addEventListener("click", focusOpsEnvSelect);
-  $("opsRefreshBtn").addEventListener("click", () => load());
   $("moduleUserSel").addEventListener("change", (e) => { state.moduleUser = e.target.value; loadScoped("module"); });
   $("apiUserSel").addEventListener("change", (e) => { state.apiUser = e.target.value; loadScoped("api"); });
 
@@ -941,20 +820,13 @@
     load();
   });
 
-  // ---------------- 报表推送（页面内「报表推送」标签页；设置弹窗仅兼容保留）
+  // ---------------- 系统设置 · 报表发送
   let rptData = null;
-  let rptLoaded = false;
-  let rptLoading = null;
   function showOpsSet(show) {
     $("opsSetModal").hidden = !show;
-  }
-  // 首次切到「报表推送」标签时懒加载配置；后续切换不重复请求，保留未保存的编辑。
-  function ensureReportLoaded() {
-    if (rptLoaded || rptLoading) return;
-    rptLoading = loadReportMail().finally(() => { rptLoading = null; });
+    if (show) loadReportMail();
   }
   async function loadReportMail() {
-    $("rptStatus").textContent = "正在加载报表推送设置…";
     try {
       const j = await (await fetch("/api/report-mail", { cache: "no-store" })).json();
       rptData = j;
@@ -979,14 +851,9 @@
       st.push("上次发送：" + (c.last_sent ? new Date(c.last_sent * 1000).toLocaleString() : "从未发送"));
       if (c.last_error) st.push("上次错误：" + c.last_error);
       $("rptStatus").textContent = st.join(" · ");
-      rptLoaded = true;
-    } catch (e) {
-      rptLoaded = false;
-      $("rptStatus").textContent = "加载设置失败：" + e.message;
-    }
+    } catch (e) { $("rptStatus").textContent = "加载设置失败：" + e.message; }
   }
-  $("opsSetBtn").addEventListener("click", () => selectOpsTab("report"));
-  $("opsSetGoReport").addEventListener("click", () => { showOpsSet(false); selectOpsTab("report"); });
+  $("opsSetBtn").addEventListener("click", () => showOpsSet(true));
   $("opsSetClose").addEventListener("click", () => showOpsSet(false));
   $("opsSetModal").addEventListener("click", (e) => { if (e.target === $("opsSetModal")) showOpsSet(false); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("opsSetModal").hidden) showOpsSet(false); });
@@ -1026,7 +893,6 @@
     dfMakeSearchSelect($("moduleUserSel"), { placeholder: "搜索用户…" });
     dfMakeSearchSelect($("apiUserSel"), { placeholder: "搜索用户…" });
   }
-  initOpsTabs();
   syncTimeInputs();
   showOpsLoading("正在加载运营数据…");
   (async () => { try { await loadEnvs(); } catch (e) {} load(); })();
