@@ -14,14 +14,16 @@ def read_static(name):
 
 
 class OpsToolsStaticTests(unittest.TestCase):
-    def test_toolbox_page_has_six_tabs_and_shared_scripts(self):
+    def test_toolbox_page_has_five_legacy_tabs_and_shared_scripts(self):
         html = read_static("ops-tools.html")
         for label in (
             "分发策略导入导出", "云资源录入", "采集器批量升级", "采集器安装",
-            "数据盘 / 库表容量", "云平台密钥解密",
+            "云平台密钥解密",
         ):
             with self.subTest(label=label):
                 self.assertIn(label, html)
+        self.assertNotIn('data-tab="storage"', html)
+        self.assertIn('href="/ops-storage.html"', html)
         for snippet in (
             'class="feature-title" data-feature-nav',
             'id="readmeBtn"', "data-logout", 'src="/static/feature-nav.js"',
@@ -106,6 +108,14 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertIn("开源组件监控", read_static("landing.html"))
         self.assertIn("开源组件监控", read_static("help-content.html"))
         self.assertIn("共 16 项功能", read_static("landing.html"))
+        # 数据盘 / 库表容量页面已升级为 ClickHouse 容量分析
+        for text in ("ClickHouse 容量分析",):
+            self.assertIn(text, read_static("index.html"))
+            self.assertIn(text, read_static("landing.html"))
+            self.assertIn(text, read_static("help-content.html"))
+            self.assertIn(text, read_static("feature-nav.js"))
+            self.assertNotIn("数据盘 / 库表容量", read_static("index.html"))
+            self.assertNotIn("数据盘 / 库表容量", read_static("feature-nav.js"))
 
     def test_six_tools_are_independent_pages(self):
         tools = [
@@ -113,7 +123,7 @@ class OpsToolsStaticTests(unittest.TestCase):
             ("ops-cloud.html", "云资源录入", "cloud"),
             ("ops-agents.html", "采集器批量升级", "agents"),
             ("ops-install.html", "采集器安装", "install"),
-            ("ops-storage.html", "数据盘 / 库表容量", "storage"),
+            ("ops-storage.html", "ClickHouse 容量分析", "storage"),
             ("ops-key.html", "云平台密钥解密", "key"),
         ]
         for filename, title, tool in tools:
@@ -153,10 +163,44 @@ class OpsToolsStaticTests(unittest.TestCase):
             "/api/ops-tools/cloud/import", "/api/ops-tools/agents",
             "/api/ops-tools/agents/upgrade", "/api/ops-tools/agents/install",
             "/api/ops-tools/components", "/api/ops-tools/storage",
+            "/api/ops-tools/clickhouse", "/api/ops-tools/clickhouse/save",
+            "/api/ops-tools/clickhouse/test", "/api/ops-tools/clickhouse/run",
+            "/api/ops-tools/clickhouse/partitions",
             "/api/ops-tools/cloud-key", "/api/ops-tools/jobs",
         ):
             with self.subTest(route=route):
                 self.assertIn(route, src)
+
+    def test_clickhouse_capacity_page_has_expected_ui_and_no_mysql_ssh(self):
+        page = read_static("ops-storage.html")
+        for snippet in (
+            "ClickHouse 容量分析", "ckNodes", "ckAddNodeBtn", "ckSaveBtn",
+            "ckTestBtn", "ckRunBtn", "ckKpis", "ckTrendWrap", "ckTable",
+            "ckPartitionCard", "ckIncludeSystem", "ckSchedule", "ckInterval",
+            "ckRetention", 'window.OPS_PAGE_TOOL = "storage"',
+            'src="/static/ops-tools.js"', 'href="/static/ops-tools.css"',
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, page)
+        self.assertNotIn("MySQL 表", page)
+        self.assertNotIn("SSH 用户", page)
+        self.assertNotIn("stHost", page)
+        self.assertNotIn("stMysqlCmd", page)
+        self.assertNotIn("stClickhouseCmd", page)
+        js = read_static("ops-tools.js")
+        for snippet in (
+            "/api/ops-tools/clickhouse?env=",
+            "/api/ops-tools/clickhouse/save",
+            "/api/ops-tools/clickhouse/test",
+            "/api/ops-tools/clickhouse/run",
+            "/api/ops-tools/clickhouse/partitions",
+            "renderCkOverview", "renderCkTrend", "renderCkTables",
+            "loadCkPartitions", "bindCkEvents",
+        ):
+            with self.subTest(js=snippet):
+                self.assertIn(snippet, js)
+        self.assertNotIn("loadStorage", js)
+        self.assertNotIn("saveStorage", js)
 
 
 if __name__ == "__main__":

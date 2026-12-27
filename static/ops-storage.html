@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>DeepFlow · 数据盘 / 库表容量</title>
+<title>DeepFlow · ClickHouse 容量分析</title>
 <script>
 (function () {
   var c = "auto";
@@ -29,7 +29,7 @@
           <a class="crumb-home" href="/" title="返回功能首页">首页</a>
           <span class="crumb-sep" aria-hidden="true">/</span>
         </nav>
-        <h1 class="feature-title" data-feature-nav>数据盘 / 库表容量</h1>
+        <h1 class="feature-title" data-feature-nav>ClickHouse 容量分析</h1>
       </div>
     </div>
     <div class="ot-ctl">
@@ -39,83 +39,144 @@
     </div>
   </div>
 
-  <div class="ot-sub">通过免密 SSH 在目标环境执行磁盘、MySQL、ClickHouse 容量查询命令，查看数据盘和库表占用。</div>
-
-  <div class="ot-job" id="jobCard" hidden role="status" aria-live="polite">
-    <div class="ot-job-head">
-      <b id="jobTitle">批处理任务</b>
-      <span class="ot-pill" id="jobStatus">执行中</span>
-    </div>
-    <div class="ot-job-meta" id="jobMeta"></div>
-    <div class="ot-bar"><i id="jobBar"></i></div>
-    <div class="ot-job-meta" id="jobCounts"></div>
-    <div class="ot-job-meta" id="jobError"></div>
-    <div class="ot-table-wrap" id="jobResultsWrap" hidden>
-      <table class="ot-table" id="jobResultsTable">
-        <thead><tr><th>对象</th><th>动作</th><th>结果</th><th>说明</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div class="ot-hint" id="jobMore"></div>
-  </div>
+  <div class="ot-sub">直接查询 DeepFlow 集群每个 ClickHouse 节点的 HTTP 接口，汇总库表容量、TTL 老化策略、分区分布与增长趋势；不采集 MySQL，也不依赖 SSH。</div>
 
   <div class="ot-pane" id="pane-storage" data-pane="storage">
     <div class="ot-card">
-      <h3>数据盘容量与数据库表大小</h3>
-      <p class="ot-desc">通过免密 SSH 在存储 / DeepFlow 节点上执行只读命令：<code>df</code> 查看挂载点容量，MySQL 的 <code>information_schema</code> 与 ClickHouse 的 <code>system.parts</code> 查看表大小。命令可在下方修改。</p>
-      <div class="ot-grid3">
-        <label class="ot-field"><span>执行主机</span><input type="text" id="stHost" placeholder="10.0.0.1"></label>
-        <label class="ot-field"><span>SSH 用户</span><input type="text" id="stUser" placeholder="root"></label>
-        <label class="ot-field"><span>SSH 端口</span><input type="number" id="stPort" min="1" max="65535" value="22"></label>
-      </div>
-      <label class="ot-field" style="margin-top:10px"><span>数据盘 / df 命令</span><textarea id="stDiskCmd" class="ot-textarea" rows="2"></textarea></label>
-      <label class="ot-field" style="margin-top:10px"><span>MySQL 表大小命令（表格 TSV）</span><textarea id="stMysqlCmd" class="ot-textarea" rows="3"></textarea></label>
-      <label class="ot-field" style="margin-top:10px"><span>ClickHouse 表大小命令（表格 TSV）</span><textarea id="stClickhouseCmd" class="ot-textarea" rows="3"></textarea></label>
-      <div class="ot-row">
-        <button type="button" class="ot-btn" id="stSaveBtn">保存配置</button>
-        <button type="button" class="ot-btn primary" id="stRunBtn">开始采集</button>
-        <span class="ot-hint" id="stHint"></span>
-      </div>
-      <div class="ot-msg" id="stMsg"></div>
-      <div class="ot-note">MySQL 命令默认使用节点上已有的 <code>~/.my.cnf</code> / 环境凭据；如把密码直接写进命令会保存在本机 ops_tools 配置中，请谨慎。ClickHouse 命令默认调用本机 <code>clickhouse-client</code>，容器环境可改成 <code>kubectl exec ... -- clickhouse-client ...</code>。</div>
-      <div id="stResult" hidden>
-        <div class="ot-row" style="justify-content:space-between">
-          <h4 style="margin:12px 0 6px">采集结果</h4>
-          <input type="text" id="stFilter" class="ot-input" style="max-width:280px" placeholder="按数据库 / 表 / 挂载点过滤">
+      <h3>ClickHouse 集群配置</h3>
+      <p class="ot-desc">一个 DeepFlow 集群可配置多个 ClickHouse 节点。平台分别查询每个节点的 <code>system.parts</code>、<code>system.tables</code>、<code>system.disks</code> 后按数据库 / 表汇总。适用于每个节点保存各自 server 写入数据的分片部署；若节点之间是副本关系，请只保留每个分片的一个节点，否则合计会重复计算。</p>
+      <div class="ot-grid3 ck-conn-grid">
+        <label class="ot-field"><span>ClickHouse 用户名</span><input type="text" id="ckUser" placeholder="default" autocomplete="off"></label>
+        <label class="ot-field"><span>密码</span><input type="password" id="ckPass" placeholder="留空保持已保存密码" autocomplete="new-password"></label>
+        <div class="ck-check-col">
+          <label class="ot-check"><input type="checkbox" id="ckInsecure"> HTTPS 忽略证书校验（自签名证书）</label>
+          <label class="ot-check"><input type="checkbox" id="ckIncludeSystem"> 包含 system 库（查询日志等）</label>
+          <label class="ot-check" id="ckClearPassWrap" hidden><input type="checkbox" id="ckClearPass"> 清除已保存密码</label>
         </div>
-        <div class="ot-msg" id="stSshMsg"></div>
-        <div class="ot-grid2">
-          <div>
-            <h4>数据盘挂载点</h4>
-            <div class="ot-table-wrap">
-              <table class="ot-table" id="stDiskTable">
-                <thead><tr><th>挂载点</th><th>文件系统</th><th class="num">容量</th><th class="num">已用</th><th class="num">可用</th><th class="num">使用率</th></tr></thead>
-                <tbody></tbody>
-              </table>
-            </div>
+      </div>
+      <div class="ck-node-head">
+        <span class="ot-label">ClickHouse 节点（IP / 主机名 + HTTP 端口）</span>
+        <button type="button" class="ot-btn small" id="ckAddNodeBtn">+ 添加节点</button>
+      </div>
+      <div class="ck-node-rows" id="ckNodes"></div>
+      <div class="ot-note">默认 HTTP 端口 <code>8123</code>、HTTPS 端口 <code>8443</code>；原生 TCP <code>9000</code> 端口不能直接使用。ClickHouse 在 k8s 中如只有 ClusterIP，请用 NodePort / Ingress / <code>kubectl port-forward</code> 暴露 HTTP 接口。密码只保存在平台本机运行时数据中，接口不回显；建议使用只读账号。</div>
+      <details class="ck-adv">
+        <summary>采集与历史设置</summary>
+        <div class="ot-grid3" style="margin-top:8px">
+          <label class="ot-check"><input type="checkbox" id="ckSchedule"> 启用定时采集</label>
+          <label class="ot-field"><span>采集间隔（分钟，5-1440）</span><input type="number" id="ckInterval" min="5" max="1440" value="60"></label>
+          <label class="ot-field"><span>趋势历史保留（天，1-365）</span><input type="number" id="ckRetention" min="1" max="365" value="30"></label>
+        </div>
+        <div class="ot-note">定时采集由平台后台执行，每个环境独立保存最近结果和容量快照；快照从首次采集开始积累，用于计算 24 小时 / 7 天净增长与剩余天数估算。</div>
+      </details>
+      <div class="ot-row">
+        <button type="button" class="ot-btn" id="ckSaveBtn">保存配置</button>
+        <button type="button" class="ot-btn" id="ckTestBtn">测试连接</button>
+        <button type="button" class="ot-btn primary" id="ckRunBtn">立即采集</button>
+        <span class="ot-hint" id="ckHint"></span>
+      </div>
+      <div class="ot-msg" id="ckMsg"></div>
+      <div class="ck-test-list" id="ckTestResult" hidden></div>
+    </div>
+
+    <div class="ot-card ck-empty" id="ckEmpty" hidden>
+      <div class="ot-empty" id="ckEmptyText">尚未配置 ClickHouse 节点。请填写用户名、密码并添加节点后保存，再点击「立即采集」。</div>
+    </div>
+
+    <div id="ckResult" hidden>
+      <div class="ot-card">
+        <div class="ck-result-head">
+          <h3>容量总览</h3>
+          <div class="ot-row ck-result-tools">
+            <span class="ot-hint" id="ckGenerated"></span>
+            <button type="button" class="ot-btn small" id="ckRefreshBtn">刷新</button>
           </div>
-          <div>
-            <h4>MySQL 表</h4>
-            <div class="ot-table-wrap">
-              <table class="ot-table" id="stMysqlTable">
-                <thead><tr><th>数据库</th><th>表</th><th class="num">行数（估算）</th><th class="num">大小</th></tr></thead>
-                <tbody></tbody>
-              </table>
-            </div>
-            <h4>ClickHouse 表</h4>
-            <div class="ot-table-wrap">
-              <table class="ot-table" id="stChTable">
-                <thead><tr><th>数据库</th><th>表</th><th class="num">行数</th><th class="num">大小</th><th class="num">part 数</th></tr></thead>
-                <tbody></tbody>
-              </table>
-            </div>
+        </div>
+        <div class="ot-kpis ck-kpis" id="ckKpis"></div>
+        <div class="ck-insights" id="ckInsights"></div>
+        <div class="ck-warnings" id="ckWarnings"></div>
+      </div>
+
+      <div class="ot-card">
+        <h3>容量趋势 <span class="ck-sub" id="ckTrendMeta"></span></h3>
+        <div class="ot-row ck-trend-tools">
+          <label class="ot-field ck-trend-pick"><span>趋势对象</span><select id="ckTrendSelect" class="ot-select"></select></label>
+          <label class="ot-check"><input type="checkbox" id="ckTrendPoints"> 显示数据点</label>
+        </div>
+        <div class="ck-chart-wrap" id="ckTrendWrap"><div class="ot-empty">暂无趋势数据</div></div>
+        <details class="ck-adv" id="ckHistoryDetails">
+          <summary>历史快照（最近 24 次）</summary>
+          <div class="ot-table-wrap">
+            <table class="ot-table" id="ckHistoryTable">
+              <thead><tr><th>采集时间</th><th class="num">数据总量</th><th class="num">磁盘剩余</th><th>节点</th><th>触发</th><th>完整性</th></tr></thead>
+              <tbody></tbody>
+            </table>
           </div>
+        </details>
+      </div>
+
+      <div class="ot-card">
+        <h3>节点容量 <span class="ck-sub" id="ckNodeMeta"></span></h3>
+        <div class="ot-table-wrap">
+          <table class="ot-table ck-node-table" id="ckNodeTable">
+            <thead><tr><th>节点</th><th>状态</th><th>版本 / 主机名</th><th>分片 / 副本</th><th class="num">数据量</th><th class="num">占比</th><th>本地磁盘</th><th class="num">使用率</th><th class="num">耗时</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="ot-card">
+        <h3>库表容量排行</h3>
+        <div class="ot-row ck-table-tools">
+          <input type="text" id="ckSearch" class="ot-input" placeholder="搜索数据库 / 表 / 引擎">
+          <select id="ckDbFilter" class="ot-select" title="按数据库筛选"></select>
+          <select id="ckTableSort" class="ot-select" title="排序方式">
+            <option value="size">按大小降序</option>
+            <option value="growth">按近 24h 增长降序</option>
+            <option value="ttl">按 TTL 保留天数升序</option>
+            <option value="name">按名称</option>
+          </select>
+          <label class="ot-check"><input type="checkbox" id="ckOnlyNoTtl"> 仅看无 TTL / TTL 异常</label>
+          <span class="ot-hint" id="ckTableCount"></span>
+        </div>
+        <h4>按数据库汇总</h4>
+        <div class="ot-table-wrap ck-db-wrap">
+          <table class="ot-table" id="ckDbTable">
+            <thead><tr><th>数据库</th><th class="num">表数</th><th class="num">数据量</th><th>占比</th><th class="num">行数</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <h4>表明细</h4>
+        <div class="ot-table-wrap ck-table-wrap">
+          <table class="ot-table ck-table" id="ckTable">
+            <thead><tr><th>数据库 / 表</th><th class="num">大小</th><th class="num">行数</th><th>分区 / 数据时间范围</th><th>TTL 老化策略</th><th>增长 / 趋势</th><th>节点分布</th><th>操作</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="ot-note">TTL 保留天数来自表 DDL 中的 <code>TTL</code> 表达式；数据时间范围与预计删除时间来自 <code>system.parts</code>。增长趋势来自平台定时 / 手动采集保存的快照；首次接入需积累至少 20 小时（7 天趋势需 6 天）才显示 24h / 7 天净增长。</div>
+      </div>
+
+      <div class="ot-card" id="ckPartitionCard" hidden>
+        <div class="ck-result-head">
+          <h3 id="ckPartitionTitle">分区分布</h3>
+          <button type="button" class="ot-btn small" id="ckPartitionClose">关闭</button>
+        </div>
+        <div class="ot-row">
+          <label class="ot-check"><input type="checkbox" id="ckPartitionByDay" checked> 按天汇总</label>
+          <span class="ot-hint" id="ckPartitionMeta"></span>
+        </div>
+        <div class="ck-chart-wrap" id="ckPartitionChart"></div>
+        <div class="ot-table-wrap ck-partition-table-wrap">
+          <table class="ot-table" id="ckPartitionTable">
+            <thead><tr><th>分区</th><th>时间范围</th><th class="num">大小</th><th class="num">行数</th><th class="num">part 数</th><th>节点分布</th></tr></thead>
+            <tbody></tbody>
+          </table>
         </div>
       </div>
     </div>
   </div>
 
-  <div class="ot-foot">DeepFlow · 数据盘 / 库表容量 · <span class="js-app-version"></span></div>
+  <div class="ot-foot">DeepFlow · ClickHouse 容量分析 · <span class="js-app-version"></span></div>
 </div>
 
 <div class="modal-mask" id="otModal" hidden>
@@ -137,7 +198,7 @@
     <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
     <div class="nt-texts">
       <div class="nt-title" id="otToastText">正在处理…</div>
-      <div class="nt-sub">正在读取 / 写入 DeepFlow 或目标主机，请稍候…</div>
+      <div class="nt-sub">正在读取 / 写入 ClickHouse 节点，请稍候…</div>
     </div>
     <div class="nt-bar"><i></i></div>
   </div>

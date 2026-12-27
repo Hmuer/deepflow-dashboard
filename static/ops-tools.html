@@ -39,16 +39,15 @@
     </div>
   </div>
 
-  <div class="ot-sub">把平台日常运维动作收在一个入口：分发策略备份与导入、云资源录入、采集器升级 / 安装、数据盘与数据库表容量、云平台密钥解密。DeepFlow 使用的 MySQL / Redis / ClickHouse / Kubernetes 等开源组件监控是独立的「开源组件监控」功能页。涉及写入或批量升级的动作都先展示确认和任务进度。</div>
+  <div class="ot-sub">把平台日常运维动作收在一个入口：分发策略备份与导入、云资源录入、采集器升级 / 安装、云平台密钥解密。数据库容量已升级为独立的「ClickHouse 容量分析」功能页；开源组件监控也是独立功能页。涉及写入或批量升级的动作都先展示确认和任务进度。</div>
 
-  <div class="ot-note" id="opsLegacyNotice">六个工具现已拆为 03 平台运维下的独立功能页：<a href="/ops-npb.html">分发策略导入导出</a>、<a href="/ops-cloud.html">云资源录入</a>、<a href="/ops-agents.html">采集器批量升级</a>、<a href="/ops-install.html">采集器安装</a>、<a href="/ops-storage.html">数据盘 / 库表容量</a>、<a href="/ops-key.html">云平台密钥解密</a>。本页保留为兼容聚合入口，首页与功能菜单不再列出。</div>
+  <div class="ot-note" id="opsLegacyNotice">六个工具现已拆为 03 平台运维下的独立功能页：<a href="/ops-npb.html">分发策略导入导出</a>、<a href="/ops-cloud.html">云资源录入</a>、<a href="/ops-agents.html">采集器批量升级</a>、<a href="/ops-install.html">采集器安装</a>、<a href="/ops-storage.html">ClickHouse 容量分析</a>、<a href="/ops-key.html">云平台密钥解密</a>。本页保留其余五个工具的兼容聚合入口，首页与功能菜单不再列出。</div>
 
   <div class="ot-tabs" id="otTabs" role="tablist" aria-label="平台运维工具">
     <button type="button" class="ot-tab active" data-tab="npb" role="tab">分发策略导入导出</button>
     <button type="button" class="ot-tab" data-tab="cloud" role="tab">云资源录入</button>
     <button type="button" class="ot-tab" data-tab="agents" role="tab">采集器批量升级</button>
     <button type="button" class="ot-tab" data-tab="install" role="tab">采集器安装</button>
-    <button type="button" class="ot-tab" data-tab="storage" role="tab">数据盘 / 库表容量</button>
     <button type="button" class="ot-tab" data-tab="key" role="tab">云平台密钥解密</button>
   </div>
 
@@ -147,7 +146,7 @@
   <div class="ot-pane" id="pane-agents" data-pane="agents" hidden>
     <div class="ot-card">
       <h3>采集器批量升级</h3>
-      <p class="ot-desc">按采集器类型选择目标镜像，只对当前版本低于目标版本的采集器下发升级；默认只处理运行中的非容器采集器，可按范围 / 架构 / 状态 / 搜索筛选后全选或逐个勾选。容器采集器显示当前 K8s 镜像并使用容器镜像升级。升级接口为 DeepFlow <code>/v1/upgrade/vtap</code>，与 <code>deepflow-ctl agent-upgrade</code> 等价。</p>
+      <p class="ot-desc">按采集器类型选择目标镜像，只对当前版本低于目标版本的采集器下发升级；默认只处理运行中的非容器采集器。列表按筛选条件分页读取，「全选当前筛选」作用于筛选命中的全部采集器（不只当前页）；发起前会计算并展示已选、将升级 / 会生效、跳过和不会生效数量。容器采集器显示当前 K8s 镜像并使用容器镜像升级。升级接口为 DeepFlow <code>/v1/upgrade/vtap</code>，与 <code>deepflow-ctl agent-upgrade</code> 等价。</p>
       <div class="ot-kpis" id="agentKpis">
         <div class="ot-kpi"><div class="k">采集器总数</div><div class="v">—</div><div class="s">读取中</div></div>
       </div>
@@ -182,6 +181,10 @@
       </div>
       <div class="ot-msg" id="agentMsg"></div>
       <div class="ot-kpis" id="agentPreview" style="margin-top:12px"></div>
+      <div class="agent-plan" id="agentPlanWrap">
+        <div class="agent-preview-detail" id="agentPreviewDetail"></div>
+        <div class="ot-msg" id="agentPlanMsg"></div>
+      </div>
       <div class="ot-row agent-toolbar" id="agentToolbar">
         <label class="ot-field"><span>搜索采集器</span><input type="text" id="agentSearch" placeholder="名称 / 采集器组 / 集群 / 当前镜像" autocomplete="off"></label>
         <label class="ot-check"><input type="checkbox" id="agentSelectAll"> <span id="agentSelectAllText">全选当前筛选（0）</span></label>
@@ -195,9 +198,21 @@
           <tbody></tbody>
         </table>
       </div>
+      <div class="ot-row agent-pager" id="agentPager">
+        <button type="button" class="ot-btn small" id="agentPrevBtn">上一页</button>
+        <span class="ot-hint" id="agentPageInfo">第 1 / 1 页</span>
+        <button type="button" class="ot-btn small" id="agentNextBtn">下一页</button>
+        <label class="ot-check"><span>每页</span><select id="agentPageSize" class="ot-select agent-page-size">
+          <option value="50">50</option>
+          <option value="100" selected>100</option>
+          <option value="200">200</option>
+        </select></label>
+        <label class="ot-check"><span>跳至</span><input type="number" id="agentPageJump" class="ot-input agent-page-jump" min="1" step="1" value="1"><span>页</span></label>
+        <button type="button" class="ot-btn small" id="agentPageGo">跳转</button>
+      </div>
       <div class="ot-hint" id="agentTableNote"></div>
       <div class="ot-hint" id="agentResultNote"></div>
-      <div class="ot-note">镜像必须已通过 <code>deepflow-ctl repo agent create</code> 上传到 DeepFlow 仓库。批量升级会逐个调用升级接口并等待间隔；任务进度在顶部任务卡查看，逐条结果回填到下方采集器列表的「执行结果」列。任务会写入平台任务记录；如需取消或查看进度请留在本页。平台通过当前环境地址下发，多控制器环境若该地址只指向一台控制器，可能需要按控制器再执行或改用服务器侧 deepflow-ctl。</div>
+      <div class="ot-note">镜像必须已通过 <code>deepflow-ctl repo agent create</code> 上传到 DeepFlow 仓库。批量升级会逐个调用升级接口并等待间隔；任务进度在顶部任务卡查看，逐条结果分块回填到下方采集器列表的「执行结果」列。任务会写入平台任务记录；如需查看进度请留在本页。平台通过当前环境地址下发，多控制器环境若该地址只指向一台控制器，可能需要按控制器再执行或改用服务器侧 deepflow-ctl。</div>
     </div>
   </div>
 
@@ -302,62 +317,6 @@
       </div>
       <div class="ot-note">脚本读取上方「采集器组 / 控制器地址 / 控制器端口」（默认 30035），不读取目标节点列表；仅用于非容器主机，安装包需自行上传到目标主机。</div>
     </details>
-  </div>
-
-  <div class="ot-pane" id="pane-storage" data-pane="storage" hidden>
-    <div class="ot-card">
-      <h3>数据盘容量与数据库表大小</h3>
-      <p class="ot-desc">通过免密 SSH 在存储 / DeepFlow 节点上执行只读命令：<code>df</code> 查看挂载点容量，MySQL 的 <code>information_schema</code> 与 ClickHouse 的 <code>system.parts</code> 查看表大小。命令可在下方修改。</p>
-      <div class="ot-grid3">
-        <label class="ot-field"><span>执行主机</span><input type="text" id="stHost" placeholder="10.0.0.1"></label>
-        <label class="ot-field"><span>SSH 用户</span><input type="text" id="stUser" placeholder="root"></label>
-        <label class="ot-field"><span>SSH 端口</span><input type="number" id="stPort" min="1" max="65535" value="22"></label>
-      </div>
-      <label class="ot-field" style="margin-top:10px"><span>数据盘 / df 命令</span><textarea id="stDiskCmd" class="ot-textarea" rows="2"></textarea></label>
-      <label class="ot-field" style="margin-top:10px"><span>MySQL 表大小命令（表格 TSV）</span><textarea id="stMysqlCmd" class="ot-textarea" rows="3"></textarea></label>
-      <label class="ot-field" style="margin-top:10px"><span>ClickHouse 表大小命令（表格 TSV）</span><textarea id="stClickhouseCmd" class="ot-textarea" rows="3"></textarea></label>
-      <div class="ot-row">
-        <button type="button" class="ot-btn" id="stSaveBtn">保存配置</button>
-        <button type="button" class="ot-btn primary" id="stRunBtn">开始采集</button>
-        <span class="ot-hint" id="stHint"></span>
-      </div>
-      <div class="ot-msg" id="stMsg"></div>
-      <div class="ot-note">MySQL 命令默认使用节点上已有的 <code>~/.my.cnf</code> / 环境凭据；如把密码直接写进命令会保存在本机 ops_tools 配置中，请谨慎。ClickHouse 命令默认调用本机 <code>clickhouse-client</code>，容器环境可改成 <code>kubectl exec ... -- clickhouse-client ...</code>。</div>
-      <div id="stResult" hidden>
-        <div class="ot-row" style="justify-content:space-between">
-          <h4 style="margin:12px 0 6px">采集结果</h4>
-          <input type="text" id="stFilter" class="ot-input" style="max-width:280px" placeholder="按数据库 / 表 / 挂载点过滤">
-        </div>
-        <div class="ot-msg" id="stSshMsg"></div>
-        <div class="ot-grid2">
-          <div>
-            <h4>数据盘挂载点</h4>
-            <div class="ot-table-wrap">
-              <table class="ot-table" id="stDiskTable">
-                <thead><tr><th>挂载点</th><th>文件系统</th><th class="num">容量</th><th class="num">已用</th><th class="num">可用</th><th class="num">使用率</th></tr></thead>
-                <tbody></tbody>
-              </table>
-            </div>
-          </div>
-          <div>
-            <h4>MySQL 表</h4>
-            <div class="ot-table-wrap">
-              <table class="ot-table" id="stMysqlTable">
-                <thead><tr><th>数据库</th><th>表</th><th class="num">行数（估算）</th><th class="num">大小</th></tr></thead>
-                <tbody></tbody>
-              </table>
-            </div>
-            <h4>ClickHouse 表</h4>
-            <div class="ot-table-wrap">
-              <table class="ot-table" id="stChTable">
-                <thead><tr><th>数据库</th><th>表</th><th class="num">行数</th><th class="num">大小</th><th class="num">part 数</th></tr></thead>
-                <tbody></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
   </div>
 
   <div class="ot-pane" id="pane-key" data-pane="key" hidden>

@@ -20607,6 +20607,1857 @@ def _opt_storage_run(env, cfg):
     return result
 
 
+# ---- ClickHouse 集群容量分析
+# 通过各节点 HTTP 接口（默认 8123 / HTTPS 8443）读取 system.parts / system.tables /
+# system.disks，按 DeepFlow 分片部署把各节点数据相加；不支持 MySQL，也不依赖 SSH。
+# 配置、最近结果与容量快照写入 DATA_DIR/clickhouse_capacity.json（运行时数据，不打包）。
+_CK_FILE = os.path.join(DATA_DIR, "clickhouse_capacity.json")
+_CK_LOCK = threading.RLock()
+_CK_RUN_LOCK = threading.Lock()
+_CK_STORE = None
+_CK_DEFAULT_HTTP_PORT = 8123
+_CK_DEFAULT_HTTPS_PORT = 8443
+_CK_MAX_NODES = 32
+_CK_SNAPSHOT_MAX = 2000
+_CK_SNAPSHOT_TABLES_MAX = 200
+_CK_QUERY_TIMEOUT = 12
+_CK_SYSTEM_DBS = ("system", "information_schema", "INFORMATION_SCHEMA")
+_CK_INTERVAL_DEFAULT = 60
+_CK_RETENTION_DEFAULT = 30
+_CK_HISTORY_POINTS = 240
+_CK_HISTORY_TABLES = 30
+
+
+def _ck_copy(obj):
+    try:
+        return json.loads(json.dumps(obj, ensure_ascii=False))
+    except Exception:
+        return obj
+
+
+def _ck_store_ensure():
+    global _CK_STORE
+    with _CK_LOCK:
+        if _CK_STORE is None:
+            _ck_store_load()
+        return _CK_STORE
+
+
+def _ck_store_load():
+    global _CK_STORE
+    data = {"version": 1, "configs": {}, "snapshots": {}, "latest": {}, "meta": {}}
+    try:
+        with open(_CK_FILE, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            for key in ("configs", "snapshots", "latest", "meta"):
+                val = raw.get(key)
+                if isinstance(val, dict):
+                    data[key] = val
+    except FileNotFoundError:
+        pass
+    except Exception:
+        pass
+    with _CK_LOCK:
+        _CK_STORE = data
+    return data
+
+
+def _ck_store_save_locked():
+    tmp = _CK_FILE + ".tmp"
+    store = _CK_STORE if isinstance(_CK_STORE, dict) else {}
+    payload = {
+        "version": 1,
+        "configs": store.get("configs") or {},
+        "snapshots": store.get("snapshots") or {},
+        "latest": store.get("latest") or {},
+        "meta": store.get("meta") or {},
+        "updated_at": _opt_now_ms(),
+    }
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False)
+    try:
+        os.chmod(tmp, 0o600)
+    except Exception:
+        pass
+    os.replace(tmp, _CK_FILE)
+
+
+def _ck_node_key(host, port):
+    h = str(host or "").strip()
+    if ":" in h and not h.startswith("["):
+        h = "[" + h + "]"
+    return "%s:%s" % (h, int(port))
+
+
+def _ck_parse_node_scheme(raw):
+    s = str(raw or "").strip().lower()
+    return s if s in ("http", "https") else ""
+
+
+def _ck_parse_node_host(raw):
+    h = str(raw or "").strip()
+    if h.startswith("[") and h.endswith("]"):
+        h = h[1:-1]
+    if not h or len(h) > 253:
+        raise ApiError("节点 IP / 主机名不能为空且长度不超过 253")
+    if re.search(r"[\s/?#@]", h):
+        raise ApiError("节点地址格式无效：%s" % h[:80])
+    if ":" in h:
+        try:
+            ipaddress.ip_address(h)
+        except Exception:
+            raise ApiError("节点 IPv6 地址格式无效：%s" % h[:80])
+    else:
+        if not re.match(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$", h):
+            raise ApiError("节点地址格式无效：%s" % h[:80])
+    return h
+
+
+def _ck_parse_node_item(item, default_scheme=None):
+    scheme = ""
+    host = ""
+    port_raw = None
+    name = ""
+    if isinstance(item, dict):
+        raw_scheme = item.get("scheme")
+        if raw_scheme not in (None, ""):
+            scheme = _ck_parse_node_scheme(raw_scheme)
+            if not scheme:
+                raise ApiError("节点协议只能是 http 或 https：%s" % str(raw_scheme)[:40])
+        else:
+            scheme = _ck_parse_node_scheme(default_scheme)
+        host = item.get("host")
+        port_raw = item.get("port")
+        name = _opt_text(item.get("name"), 80)
+    elif isinstance(item, str):
+        s = item.strip()
+        if not s:
+            return None
+        parsed = urllib.parse.urlparse(s if "://" in s else ("//" + s))
+        if parsed.scheme and ("://" in s):
+            scheme = _ck_parse_node_scheme(parsed.scheme)
+            if not scheme:
+                raise ApiError("节点协议只能是 http 或 https：%s" % s[:80])
+        host = parsed.hostname or ""
+        port_raw = parsed.port
+        if parsed.path and parsed.path not in ("", "/"):
+            raise ApiError("节点地址不需要带路径：%s" % s[:80])
+        name = ""
+    else:
+        raise ApiError("节点格式无效")
+    if not str(host or "").strip():
+        # UI 里新增但未填写的空行直接忽略。
+        return None
+    host = _ck_parse_node_host(host)
+    if not scheme:
+        if default_scheme and not _ck_parse_node_scheme(default_scheme):
+            raise ApiError("节点协议只能是 http 或 https：%s" % str(default_scheme)[:40])
+        scheme = _ck_parse_node_scheme(default_scheme) or "http"
+    if port_raw in (None, ""):
+        port = _CK_DEFAULT_HTTPS_PORT if scheme == "https" else _CK_DEFAULT_HTTP_PORT
+    else:
+        try:
+            port = int(port_raw)
+        except Exception:
+            raise ApiError("节点 %s 的端口必须是数字" % host)
+        if port < 1 or port > 65535:
+            raise ApiError("节点 %s 的端口必须在 1-65535 之间" % host)
+    return {
+        "key": _ck_node_key(host, port),
+        "name": name or host,
+        "scheme": scheme,
+        "host": host,
+        "port": port,
+    }
+
+
+def _ck_parse_nodes(raw, default_scheme=None):
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        items = [x.strip() for x in re.split(r"[\r\n;；]+", raw) if x.strip()]
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        raise ApiError("nodes 必须是节点数组")
+    out = []
+    seen = {}
+    for item in items:
+        node = _ck_parse_node_item(item, default_scheme=default_scheme)
+        if not node:
+            continue
+        # 同一 host:port 用不同协议也算重复，避免重复统计。
+        if node["key"] in seen:
+            raise ApiError("节点重复：%s（%s）" % (node["key"], node["name"]))
+        seen[node["key"]] = True
+        out.append(node)
+        if len(out) > _CK_MAX_NODES:
+            raise ApiError("节点数量不能超过 %d 个" % _CK_MAX_NODES)
+    return out
+
+
+def _ck_default_config():
+    return {
+        "username": "default", "password": "", "nodes": [], "insecure": False,
+        "include_system": False, "schedule_enabled": True,
+        "interval_minutes": _CK_INTERVAL_DEFAULT,
+        "retention_days": _CK_RETENTION_DEFAULT, "updated_at": 0,
+    }
+
+
+def _ck_public_config(cfg):
+    cfg = cfg if isinstance(cfg, dict) else {}
+    nodes = []
+    for n in cfg.get("nodes") or []:
+        if not isinstance(n, dict):
+            continue
+        nodes.append({
+            "key": n.get("key") or _ck_node_key(n.get("host"), n.get("port") or 8123),
+            "name": n.get("name") or n.get("host") or "",
+            "scheme": n.get("scheme") or "http",
+            "host": n.get("host") or "",
+            "port": int(n.get("port") or 8123),
+        })
+    return {
+        "username": cfg.get("username") or "default",
+        "password_set": bool(cfg.get("password")),
+        "nodes": nodes,
+        "insecure": bool(cfg.get("insecure")),
+        "include_system": bool(cfg.get("include_system")),
+        "schedule_enabled": bool(cfg.get("schedule_enabled", True)),
+        "interval_minutes": int(cfg.get("interval_minutes") or _CK_INTERVAL_DEFAULT),
+        "retention_days": int(cfg.get("retention_days") or _CK_RETENTION_DEFAULT),
+        "updated_at": cfg.get("updated_at") or 0,
+    }
+
+
+def _ck_config_from_body(env, body, existing=None):
+    body = body if isinstance(body, dict) else {}
+    existing = existing if isinstance(existing, dict) else {}
+    if "username" in body:
+        username = _opt_text(body.get("username"), 128) or "default"
+    else:
+        username = _opt_text(existing.get("username"), 128) or "default"
+    if re.search(r"[\x00-\x1f\x7f]", username):
+        raise ApiError("ClickHouse 用户名包含非法字符")
+    password = existing.get("password") or ""
+    if "password" in body and body.get("password") is not None:
+        password = str(body.get("password") or "")[:512]
+    if _opt_as_bool(body.get("clear_password"), False):
+        password = ""
+    default_scheme = _ck_parse_node_scheme(body.get("scheme")) or None
+    nodes_raw = body.get("nodes") if "nodes" in body else existing.get("nodes")
+    nodes = _ck_parse_nodes(nodes_raw, default_scheme=default_scheme)
+    if not nodes:
+        raise ApiError("至少配置一个 ClickHouse 节点")
+    insecure = (_opt_as_bool(body.get("insecure"), bool(existing.get("insecure")))
+                if "insecure" in body else bool(existing.get("insecure")))
+    include_system = (_opt_as_bool(body.get("include_system"), bool(existing.get("include_system")))
+                      if "include_system" in body else bool(existing.get("include_system")))
+    schedule_enabled = (_opt_as_bool(body.get("schedule_enabled"), bool(existing.get("schedule_enabled", True)))
+                        if "schedule_enabled" in body else bool(existing.get("schedule_enabled", True)))
+    try:
+        interval = int(body.get("interval_minutes") if "interval_minutes" in body
+                       else existing.get("interval_minutes") or _CK_INTERVAL_DEFAULT)
+    except Exception:
+        raise ApiError("采集间隔必须是数字")
+    if interval < 5 or interval > 1440:
+        raise ApiError("采集间隔必须在 5-1440 分钟之间")
+    try:
+        retention = int(body.get("retention_days") if "retention_days" in body
+                        else existing.get("retention_days") or _CK_RETENTION_DEFAULT)
+    except Exception:
+        raise ApiError("历史保留天数必须是数字")
+    if retention < 1 or retention > 365:
+        raise ApiError("历史保留天数必须在 1-365 天之间")
+    return {
+        "username": username,
+        "password": password,
+        "nodes": nodes,
+        "insecure": insecure,
+        "include_system": include_system,
+        "schedule_enabled": schedule_enabled,
+        "interval_minutes": interval,
+        "retention_days": retention,
+        "updated_at": existing.get("updated_at") or 0,
+    }
+
+
+def _opt_ck_stored_config(env):
+    eid = str((env or {}).get("id") or "")
+    with _CK_LOCK:
+        store = _ck_store_ensure()
+        cfg = (store.get("configs") or {}).get(eid)
+        return _ck_copy(cfg) if isinstance(cfg, dict) else {}
+
+
+def _opt_ck_config_save(env, body):
+    eid = str(env.get("id") or "")
+    existing = _opt_ck_stored_config(env)
+    cfg = _ck_config_from_body(env, body, existing)
+    cfg["updated_at"] = _opt_now_ms()
+    with _CK_LOCK:
+        store = _ck_store_ensure()
+        store.setdefault("configs", {})[eid] = cfg
+        meta = store.setdefault("meta", {}).setdefault(eid, {})
+        meta["config_updated_at"] = cfg["updated_at"]
+        _ck_store_save_locked()
+    return cfg
+
+
+# ---------- ClickHouse HTTP 查询 ----------
+def _ck_url_host(host):
+    h = str(host or "").strip()
+    if ":" in h and not h.startswith("["):
+        return "[" + h + "]"
+    return h
+
+
+def _ck_num(v, default=0):
+    if v is None or v == "":
+        return default
+    try:
+        return int(float(v))
+    except Exception:
+        return default
+
+
+def _ck_float(v, default=0.0):
+    if v is None or v == "":
+        return default
+    try:
+        return float(v)
+    except Exception:
+        return default
+
+
+def _ck_error_text(body):
+    s = re.sub(r"\s+", " ", str(body or "")).strip()
+    if not s:
+        return ""
+    if "AUTHENTICATION_FAILED" in s or "Authentication failed" in s:
+        return "认证失败（用户名或密码错误，或用户无权限）"
+    m = re.search(r"DB::Exception:\s*(.+?)(?:\s*\(version\s+[^)]*\))?$", s)
+    if m:
+        s = m.group(1)
+    if len(s) > 360:
+        s = s[:360] + "…"
+    return s
+
+
+def _ck_query(node, cfg, sql, params=None, timeout=None):
+    """执行一条返回 FORMAT JSON 的 ClickHouse 只读查询。"""
+    scheme = node.get("scheme") or "http"
+    host = node.get("host") or ""
+    port = int(node.get("port") or (8443 if scheme == "https" else 8123))
+    url = "%s://%s:%d/" % (scheme, _ck_url_host(host), port)
+    if params:
+        qs = urllib.parse.urlencode({("param_" + str(k)): v for k, v in params.items()})
+        url += "?" + qs
+    headers = {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Accept": "application/json",
+        "User-Agent": "DeepFlow-Dashboard/" + (_app_version() or "unknown"),
+    }
+    username = cfg.get("username") or "default"
+    password = cfg.get("password") or ""
+    token = base64.b64encode((username + ":" + password).encode("utf-8")).decode("ascii")
+    headers["Authorization"] = "Basic " + token
+    req = urllib.request.Request(url, data=sql.encode("utf-8"), headers=headers, method="POST")
+    ctx = None
+    if scheme == "https":
+        ctx = ssl._create_unverified_context() if cfg.get("insecure") else ssl.create_default_context()
+    kwargs = {"timeout": timeout or _CK_QUERY_TIMEOUT}
+    if ctx is not None:
+        kwargs["context"] = ctx
+    try:
+        with urllib.request.urlopen(req, **kwargs) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read().decode("utf-8", "replace")
+        except Exception:
+            pass
+        msg = _ck_error_text(body) or str(e.reason or ("HTTP %s" % e.code))
+        if e.code in (401, 403) and "认证" not in msg:
+            msg = "认证失败（HTTP %s）：%s" % (e.code, msg)
+        if port == 9000 and "认证" not in msg:
+            msg += "（9000 通常是原生 TCP 端口，本工具使用 HTTP 接口，请改填 8123 / 8443 或对应 NodePort）"
+        raise ApiError(msg)
+    except urllib.error.URLError as e:
+        reason = getattr(e, "reason", None) or e
+        msg = "连接失败：%s" % reason
+        if isinstance(reason, ssl.SSLError) or "certificate" in str(reason).lower():
+            msg = "TLS 证书校验失败：%s；如为自签名证书，可勾选「HTTPS 忽略证书校验」或改用 http" % reason
+        if port == 9000:
+            msg += "（9000 通常是原生 TCP 端口，本工具使用 HTTP 接口，请改填 8123 / 8443 或对应 NodePort）"
+        raise ApiError(msg)
+    except Exception as e:
+        msg = "查询失败：%s" % (str(e)[:300] or type(e).__name__)
+        if port == 9000:
+            msg += "（9000 通常是原生 TCP 端口，本工具使用 HTTP 接口，请改填 8123 / 8443 或对应 NodePort）"
+        raise ApiError(msg)
+    text = raw.decode("utf-8", "replace")
+    try:
+        data = json.loads(text)
+    except Exception:
+        raise ApiError("ClickHouse 返回不是合法 JSON：%s" % text[:200].replace("\n", " "))
+    if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+        raise ApiError("ClickHouse 返回格式异常")
+    return data
+
+
+def _ck_available_columns(node, cfg):
+    sql = ("SELECT table, name FROM system.columns WHERE database = 'system' "
+           "AND table IN ('parts', 'tables', 'disks') FORMAT JSON")
+    j = _ck_query(node, cfg, sql)
+    out = {"parts": set(), "tables": set(), "disks": set()}
+    for row in j.get("data") or []:
+        t = str(row.get("table") or "")
+        if t in out:
+            out[t].add(str(row.get("name") or ""))
+    return out
+
+
+def _ck_sql_literal(s):
+    return "'" + str(s).replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+def _ck_parse_time(raw):
+    s = str(raw or "").strip()
+    if not s or s.startswith("1970-01-01"):
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+        try:
+            return time.mktime(time.strptime(s[:19] if "T" in s or " " in s else s, fmt))
+        except Exception:
+            pass
+    return None
+
+
+def _ck_fmt_ts(ts):
+    if not ts:
+        return ""
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
+    except Exception:
+        return ""
+
+
+def _ck_parse_partition_time(partition):
+    p = str(partition or "").strip()
+    if not p:
+        return None
+    patterns = (
+        (r"^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})", "%Y-%m-%d %H:%M:%S"),
+        (r"^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$", "%Y-%m-%d %H:%M"),
+        (r"^(\d{4})-(\d{2})-(\d{2})$", "%Y-%m-%d"),
+        (r"^(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?(\d{2})?$", None),
+        (r"^(\d{4})(\d{2})$", None),
+        (r"^(\d{4})$", None),
+    )
+    for pat, fmt in patterns:
+        m = re.match(pat, p)
+        if not m:
+            continue
+        try:
+            if fmt:
+                return time.mktime(time.strptime(p[:19], fmt))
+            g = m.groups()
+            if len(g) == 6 and g[3] is not None:
+                return time.mktime(time.strptime("%s-%s-%s %s:%s:%s" % (
+                    g[0], g[1], g[2], g[3], g[4] or "00", g[5] or "00"), "%Y-%m-%d %H:%M:%S"))
+            if len(g) >= 3 and g[2] is not None:
+                return time.mktime(time.strptime("%s-%s-%s" % (g[0], g[1], g[2]), "%Y-%m-%d"))
+            if len(g) == 2:
+                return time.mktime(time.strptime("%s-%s-01" % (g[0], g[1]), "%Y-%m-%d"))
+            if len(g) == 1:
+                return time.mktime(time.strptime("%s-01-01" % g[0], "%Y-%m-%d"))
+        except Exception:
+            return None
+    return None
+
+
+def _ck_partition_granularity(partition_key):
+    pk = str(partition_key or "").lower()
+    if not pk:
+        return "none"
+    if any(x in pk for x in ("toyyyymmdd", "tostartofday", "tostartofhour", "tostartofminute",
+                             "tostartoftenminute", "tostartofinterval", "tostartofweek",
+                             "toyyyymmddhh", "tohour", "todate")):
+        return "fine"
+    if any(x in pk for x in ("toyyyymm", "tostartofmonth", "toyyyy")):
+        return "month"
+    return "other"
+
+
+def _ck_split_ttl_rules(clause):
+    parts = []
+    buf = []
+    depth = 0
+    quote = ""
+    for ch in str(clause or ""):
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            buf.append(ch)
+        elif ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            parts.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+    if "".join(buf).strip():
+        parts.append("".join(buf).strip())
+    return [p for p in parts if p]
+
+
+def _ck_parse_ttl(create_sql, engine_full=""):
+    """从 DDL / engine_full 解析 TTL 规则；DeepFlow 默认 TTL time + toIntervalHour(N)。"""
+    text = str(create_sql or "").strip() or str(engine_full or "").strip()
+    clause = ""
+    m = re.search(r"\bTTL\s+(.+?)(?=\s+SETTINGS\b|$)", text, re.S | re.I)
+    if not m:
+        m = re.search(r"\bTTL\s+(.+?)(?=\s+SETTINGS\b|$)", str(engine_full or ""), re.S | re.I)
+    if m:
+        clause = re.sub(r"\s+", " ", m.group(1)).strip().rstrip(",")
+    out = {
+        "text": clause,
+        "rules": [],
+        "has_ttl": bool(clause),
+        "has_delete": False,
+        "delete_hours": None,
+        "delete_days": None,
+        "move_hours": None,
+        "move_to": "",
+        "has_move": False,
+        "only_drop_parts": bool(re.search(r"ttl_only_drop_parts\s*=\s*1", text, re.I)),
+    }
+    if not clause:
+        return out
+    units = {"second": 1.0 / 3600.0, "minute": 1.0 / 60.0, "hour": 1.0,
+             "day": 24.0, "week": 168.0, "month": 720.0, "year": 8760.0}
+    delete_hours = []
+    move_hours = []
+    for raw in _ck_split_ttl_rules(clause):
+        rule = {"raw": raw, "column": "", "interval_hours": None, "interval_text": "",
+                "action": "DELETE", "target": ""}
+        ci = re.search(r"([A-Za-z_][A-Za-z0-9_.]*(?:\s*\([^)]*\))?)\s*\+", raw)
+        if ci:
+            rule["column"] = ci.group(1).strip()
+        im = re.search(r"toInterval(Second|Minute|Hour|Day|Week|Month|Year)\(\s*(\d+)\s*\)", raw, re.I)
+        if not im:
+            im = re.search(r"INTERVAL\s+(\d+)\s+(Second|Minute|Hour|Day|Week|Month|Year)", raw, re.I)
+            if im:
+                n, unit = im.group(1), im.group(2)
+            else:
+                n, unit = None, None
+        else:
+            unit, n = im.group(1), im.group(2)
+        if n is not None and unit:
+            try:
+                hours = float(n) * units.get(unit.lower(), 0.0)
+                rule["interval_hours"] = round(hours, 2)
+                rule["interval_text"] = "%s %s" % (n, unit.lower())
+            except Exception:
+                pass
+        if re.search(r"\bTO\s+(DISK|VOLUME|S3|HDFS|AZURE|GCS)\b", raw, re.I):
+            rule["action"] = "MOVE"
+            tm = re.search(r"\bTO\s+(?:DISK|VOLUME|S3|HDFS|AZURE|GCS)\s+'?([^'\s]+)'?", raw, re.I)
+            if tm:
+                rule["target"] = tm.group(1)
+        elif re.search(r"\bRECOMPRESS\b", raw, re.I):
+            rule["action"] = "RECOMPRESS"
+        elif re.search(r"\bGROUP\s+BY\b", raw, re.I):
+            rule["action"] = "GROUP BY"
+        elif re.search(r"\bWHERE\b", raw, re.I):
+            rule["action"] = "DELETE WHERE"
+        out["rules"].append(rule)
+        if rule["action"] in ("DELETE", "DELETE WHERE") and rule["interval_hours"] is not None:
+            delete_hours.append(rule["interval_hours"])
+        if rule["action"] == "MOVE" and rule["interval_hours"] is not None:
+            move_hours.append(rule["interval_hours"])
+            if not out["move_to"] and rule["target"]:
+                out["move_to"] = rule["target"]
+    if delete_hours:
+        out["has_delete"] = True
+        out["delete_hours"] = max(delete_hours)
+        out["delete_days"] = round(out["delete_hours"] / 24.0, 2)
+    if move_hours:
+        out["has_move"] = True
+        out["move_hours"] = min(move_hours)
+    return out
+
+
+def _ck_effective_time(row, prefix):
+    """优先使用 ClickHouse 返回的 Unix 时间戳，避免服务端 / 浏览器时区不一致。"""
+    for key in (prefix + "_ts", prefix + "_date_ts"):
+        v = _ck_num(row.get(key))
+        if v > 0:
+            return float(v), _ck_fmt_ts(v)
+    t = _ck_parse_time(row.get(prefix + "_time"))
+    if t:
+        return t, _ck_fmt_ts(t)
+    d = _ck_parse_time(row.get(prefix + "_date"))
+    if d:
+        return d, _ck_fmt_ts(d)
+    part = row.get("min_partition" if prefix == "min" else "max_partition") or ""
+    p = _ck_parse_partition_time(part)
+    if p:
+        return p, _ck_fmt_ts(p)
+    return None, str(part or "")
+
+
+def _ck_table_meta_from_row(row):
+    ddl = str(row.get("create_table_query") or row.get("engine_full") or "")
+    ttl = _ck_parse_ttl(row.get("create_table_query"), row.get("engine_full"))
+    return {
+        "engine": str(row.get("engine") or ""),
+        "engine_full": str(row.get("engine_full") or "")[:4000],
+        "ddl": ddl[:4000],
+        "partition_key": str(row.get("partition_key") or ""),
+        "sorting_key": str(row.get("sorting_key") or ""),
+        "storage_policy": str(row.get("storage_policy") or ""),
+        "ttl": ttl,
+        "ttl_known": bool(row.get("create_table_query") or row.get("engine_full")),
+    }
+
+
+def _ck_parse_disks(rows):
+    disks = []
+    for row in rows or []:
+        total = _ck_num(row.get("total_space"))
+        free = _ck_num(row.get("free_space"))
+        if total < 0:
+            total = 0
+        if free < 0:
+            free = 0
+        if free > total and total > 0:
+            free = total
+        dtype = str(row.get("type") or "Local")
+        used = max(0, total - free)
+        pct = round(used * 100.0 / total, 2) if total > 0 else None
+        disks.append({
+            "name": str(row.get("name") or ""),
+            "path": str(row.get("path") or ""),
+            "type": dtype,
+            "total_bytes": total,
+            "free_bytes": free,
+            "used_bytes": used,
+            "use_pct": pct,
+            "unreserved_bytes": _ck_num(row.get("unreserved_space"), free),
+            "keep_free_bytes": _ck_num(row.get("keep_free_space")),
+        })
+    return disks
+
+
+def _ck_disk_summary(disks):
+    local = [d for d in (disks or []) if (d.get("type") or "Local").lower() == "local" and d.get("total_bytes")]
+    if not local:
+        local = [d for d in (disks or []) if d.get("total_bytes")]
+    total = sum(d.get("total_bytes") or 0 for d in local)
+    free = sum(d.get("free_bytes") or 0 for d in local)
+    used = max(0, total - free)
+    return {
+        "disk_total_bytes": total,
+        "disk_free_bytes": free,
+        "disk_used_bytes": used,
+        "disk_use_pct": round(used * 100.0 / total, 2) if total else None,
+    }
+
+
+def _ck_collect_node(node, cfg):
+    start = time.time()
+    out = {
+        "key": node.get("key") or _ck_node_key(node.get("host"), node.get("port") or 8123),
+        "name": node.get("name") or node.get("host") or "",
+        "scheme": node.get("scheme") or "http",
+        "host": node.get("host") or "",
+        "port": int(node.get("port") or 8123),
+        "ok": False, "error": "", "version": "", "hostname": "", "timezone": "",
+        "disks": [], "disk_error": "", "tables": [], "tables_meta_error": "",
+        "macros": {}, "cluster": None, "elapsed_ms": 0,
+    }
+    try:
+        info = _ck_query(node, cfg, "SELECT version() AS version, hostName() AS hostname, timezone() AS timezone FORMAT JSON")
+        if info.get("data"):
+            r = info["data"][0]
+            out["version"] = str(r.get("version") or "")
+            out["hostname"] = str(r.get("hostname") or "")
+            out["timezone"] = str(r.get("timezone") or "")
+        cols = _ck_available_columns(node, cfg)
+        pcols = cols.get("parts") or set()
+        tcols = cols.get("tables") or set()
+        dcols = cols.get("disks") or set()
+        for req in ("database", "table", "bytes_on_disk", "rows", "partition", "active"):
+            if pcols and req not in pcols:
+                raise ApiError("system.parts 缺少列 %s（ClickHouse 版本可能不兼容）" % req)
+        # 磁盘
+        try:
+            if "name" in dcols and "free_space" in dcols and "total_space" in dcols:
+                dsel = ["name", "free_space", "total_space"]
+                for c in ("path", "type", "unreserved_space", "keep_free_space"):
+                    if c in dcols:
+                        dsel.append(c)
+                dj = _ck_query(node, cfg, "SELECT %s FROM system.disks FORMAT JSON" % ", ".join(dsel))
+                out["disks"] = _ck_parse_disks(dj.get("data") or [])
+            else:
+                out["disk_error"] = "system.disks 不可用或缺少列"
+        except Exception as e:
+            out["disk_error"] = str(e)[:300]
+        # 表 DDL / TTL
+        meta_map = {}
+        try:
+            tsel = ["database", "name", "engine"]
+            for c in ("engine_full", "create_table_query", "partition_key", "sorting_key", "storage_policy"):
+                if c in tcols:
+                    tsel.append(c)
+            where = ""
+            if not cfg.get("include_system"):
+                where = " WHERE database NOT IN (%s)" % ", ".join(_ck_sql_literal(x) for x in _CK_SYSTEM_DBS)
+            tj = _ck_query(node, cfg, "SELECT %s FROM system.tables%s FORMAT JSON" % (", ".join(tsel), where))
+            for r in tj.get("data") or []:
+                key = "%s.%s" % (r.get("database") or "", r.get("name") or "")
+                meta_map[key] = _ck_table_meta_from_row(r)
+        except Exception as e:
+            out["tables_meta_error"] = str(e)[:300]
+        # 表大小（只统计 active part）
+        sel = [
+            "database", "table",
+            "sum(bytes_on_disk) AS bytes",
+            "sum(rows) AS rows",
+            "count() AS parts",
+            "uniqExact(partition) AS partition_count",
+            "min(partition) AS min_partition",
+            "max(partition) AS max_partition",
+        ]
+        if "engine" in pcols:
+            sel.append("engine")
+        if "data_compressed_bytes" in pcols:
+            sel.append("sum(data_compressed_bytes) AS compressed_bytes")
+        if "data_uncompressed_bytes" in pcols:
+            sel.append("sum(data_uncompressed_bytes) AS uncompressed_bytes")
+        if "min_time" in pcols:
+            sel.append("min(min_time) AS range_min_time")
+            sel.append("minIf(toUnixTimestamp(min_time), toUnixTimestamp(min_time) > 0) AS range_min_ts")
+        if "max_time" in pcols:
+            sel.append("max(max_time) AS range_max_time")
+            sel.append("max(toUnixTimestamp(max_time)) AS range_max_ts")
+        if "min_date" in pcols:
+            sel.append("min(min_date) AS range_min_date")
+            sel.append("minIf(toUnixTimestamp(min_date), toUnixTimestamp(min_date) > 0) AS range_min_date_ts")
+        if "max_date" in pcols:
+            sel.append("max(max_date) AS range_max_date")
+            sel.append("max(toUnixTimestamp(max_date)) AS range_max_date_ts")
+        if "delete_ttl_info_min" in pcols:
+            sel.append("min(delete_ttl_info_min) AS delete_ttl_min")
+            sel.append("minIf(toUnixTimestamp(delete_ttl_info_min), toUnixTimestamp(delete_ttl_info_min) > 0) AS delete_ttl_min_ts")
+        if "delete_ttl_info_max" in pcols:
+            sel.append("max(delete_ttl_info_max) AS delete_ttl_max")
+            sel.append("max(toUnixTimestamp(delete_ttl_info_max)) AS delete_ttl_max_ts")
+        eff_min = None
+        if "min_time" in pcols and "min_date" in pcols:
+            eff_min = "if(min_time > toDateTime('2000-01-01 00:00:00'), min_time, toDateTime(min_date))"
+        elif "min_time" in pcols:
+            eff_min = "min_time"
+        elif "min_date" in pcols:
+            eff_min = "toDateTime(min_date)"
+        if eff_min:
+            sel.append("sumIf(bytes_on_disk, %s >= now() - INTERVAL 1 DAY) AS bytes_24h" % eff_min)
+            sel.append("sumIf(bytes_on_disk, %s >= now() - INTERVAL 7 DAY) AS bytes_7d" % eff_min)
+        where = " WHERE active = 1"
+        if not cfg.get("include_system"):
+            where += " AND database NOT IN (%s)" % ", ".join(_ck_sql_literal(x) for x in _CK_SYSTEM_DBS)
+        sql = ("SELECT %s FROM system.parts%s GROUP BY database, table%s ORDER BY bytes DESC FORMAT JSON"
+               % (", ".join(sel), where, (", engine" if "engine" in pcols else "")))
+        pj = _ck_query(node, cfg, sql)
+        tables = []
+        for r in pj.get("data") or []:
+            db = str(r.get("database") or "")
+            tbl = str(r.get("table") or "")
+            if not db or not tbl:
+                continue
+            meta = meta_map.get("%s.%s" % (db, tbl)) or {}
+            ttl = meta.get("ttl") or _ck_parse_ttl("")
+            time_row = {
+                "min_ts": r.get("range_min_ts"), "max_ts": r.get("range_max_ts"),
+                "min_date_ts": r.get("range_min_date_ts"), "max_date_ts": r.get("range_max_date_ts"),
+                "min_time": r.get("range_min_time"), "max_time": r.get("range_max_time"),
+                "min_date": r.get("range_min_date"), "max_date": r.get("range_max_date"),
+                "min_partition": r.get("min_partition"), "max_partition": r.get("max_partition"),
+            }
+            min_ts, min_raw = _ck_effective_time(time_row, "min")
+            max_ts, max_raw = _ck_effective_time(time_row, "max")
+            del_min_ts = _ck_num(r.get("delete_ttl_min_ts")) or None
+            if not del_min_ts:
+                del_min_ts = _ck_parse_time(r.get("delete_ttl_min"))
+            del_max_ts = _ck_num(r.get("delete_ttl_max_ts")) or None
+            if not del_max_ts:
+                del_max_ts = _ck_parse_time(r.get("delete_ttl_max"))
+            tables.append({
+                "key": "%s.%s" % (db, tbl),
+                "database": db,
+                "table": tbl,
+                "engine": str(r.get("engine") or meta.get("engine") or ""),
+                "bytes": _ck_num(r.get("bytes")),
+                "rows": _ck_num(r.get("rows")),
+                "parts": _ck_num(r.get("parts")),
+                "partition_count": _ck_num(r.get("partition_count")),
+                "compressed_bytes": _ck_num(r.get("compressed_bytes")),
+                "uncompressed_bytes": _ck_num(r.get("uncompressed_bytes")),
+                "bytes_24h": _ck_num(r.get("bytes_24h")),
+                "bytes_7d": _ck_num(r.get("bytes_7d")),
+                "min_partition": str(r.get("min_partition") or ""),
+                "max_partition": str(r.get("max_partition") or ""),
+                "data_min_ts": min_ts,
+                "data_max_ts": max_ts,
+                "data_min": min_raw,
+                "data_max": max_raw,
+                "delete_ttl_min": _ck_fmt_ts(del_min_ts) if del_min_ts else "",
+                "delete_ttl_max": _ck_fmt_ts(del_max_ts) if del_max_ts else "",
+                "delete_ttl_min_ts": del_min_ts,
+                "delete_ttl_max_ts": del_max_ts,
+                "partition_key": meta.get("partition_key") or "",
+                "sorting_key": meta.get("sorting_key") or "",
+                "storage_policy": meta.get("storage_policy") or "",
+                "ddl": meta.get("ddl") or "",
+                "ttl": ttl,
+                "ttl_known": bool(meta.get("ttl_known")),
+                "is_system": db in _CK_SYSTEM_DBS,
+            })
+        out["tables"] = tables
+        # 分片 / 副本信息（可选，失败不影响采集）
+        try:
+            mj = _ck_query(node, cfg, "SELECT macro, substitution FROM system.macros FORMAT JSON")
+            macros = {}
+            for r in mj.get("data") or []:
+                mk = str(r.get("macro") or "").lower()
+                if mk in ("shard", "replica", "cluster"):
+                    macros[mk] = str(r.get("substitution") or "")
+            out["macros"] = macros
+        except Exception:
+            pass
+        try:
+            cj = _ck_query(node, cfg, (
+                "SELECT cluster, shard_num, replica_num, host_name, host_address, port, is_local "
+                "FROM system.clusters FORMAT JSON"))
+            best = None
+            rows = cj.get("data") or []
+            host_l = str(node.get("host") or "").lower()
+            for r in rows:
+                ha = str(r.get("host_address") or "").lower()
+                hn = str(r.get("host_name") or "").lower()
+                il = str(r.get("is_local") or "").lower() in ("1", "true")
+                if il or (host_l and (host_l == ha or host_l == hn)):
+                    best = r
+                    if il:
+                        break
+            if best:
+                # 单机默认 cluster（只有本机一行）不代表集群分片关系；
+                # 只有多节点 cluster 配置或 macros 中的 shard 才能用于副本判断。
+                cluster_name = str(best.get("cluster") or "")
+                same_cluster = [r for r in rows if str(r.get("cluster") or "") == cluster_name]
+                has_macro_shard = bool((out.get("macros") or {}).get("shard"))
+                if len(same_cluster) > 1 or has_macro_shard:
+                    out["cluster"] = {
+                        "cluster": cluster_name,
+                        "shard_num": _ck_num(best.get("shard_num")),
+                        "replica_num": _ck_num(best.get("replica_num")),
+                        "host_name": str(best.get("host_name") or ""),
+                        "host_address": str(best.get("host_address") or ""),
+                    }
+        except Exception:
+            pass
+        out["ok"] = True
+    except Exception as e:
+        out["error"] = str(e)[:600]
+    out["elapsed_ms"] = int((time.time() - start) * 1000)
+    return out
+
+
+def _ck_collect_cluster(env, cfg):
+    nodes = cfg.get("nodes") or []
+    if not nodes:
+        raise ApiError("请先配置 ClickHouse 节点")
+    results = [None] * len(nodes)
+
+    def one(idx, node):
+        try:
+            results[idx] = _ck_collect_node(node, cfg)
+        except Exception as e:
+            results[idx] = {
+                "key": node.get("key") or _ck_node_key(node.get("host"), node.get("port") or 8123),
+                "name": node.get("name") or node.get("host") or "",
+                "scheme": node.get("scheme") or "http",
+                "host": node.get("host") or "",
+                "port": int(node.get("port") or 8123),
+                "ok": False, "error": str(e)[:600], "version": "", "hostname": "",
+                "timezone": "", "disks": [], "disk_error": "", "tables": [],
+                "tables_meta_error": "", "macros": {}, "cluster": None, "elapsed_ms": 0,
+            }
+
+    workers = min(8, max(1, len(nodes)))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        list(ex.map(lambda pair: one(pair[0], pair[1]), list(enumerate(nodes))))
+    result = _ck_build_result(env, cfg, results)
+    return result
+
+
+def _ck_build_result(env, cfg, node_results, now_ts=None):
+    now = float(time.time() if now_ts is None else now_ts)
+    now_ms = int(now * 1000)
+    total_nodes = len(node_results)
+    ok_count = len([n for n in node_results if n.get("ok")])
+    errors = [{"key": n.get("key"), "host": n.get("host"), "port": n.get("port"),
+               "error": n.get("error") or "查询失败"} for n in node_results if not n.get("ok")]
+    # 节点口径的统一字段
+    for n in node_results:
+        n["data_bytes"] = sum(t.get("bytes") or 0 for t in (n.get("tables") or []))
+        n["data_rows"] = sum(t.get("rows") or 0 for t in (n.get("tables") or []))
+        n["table_count"] = len(n.get("tables") or [])
+        dsum = _ck_disk_summary(n.get("disks"))
+        n["disk_total_bytes"] = dsum["disk_total_bytes"]
+        n["disk_free_bytes"] = dsum["disk_free_bytes"]
+        n["disk_used_bytes"] = dsum["disk_used_bytes"]
+        n["disk_use_pct"] = dsum["disk_use_pct"]
+        n["shard_label"] = ""
+        macros = n.get("macros") or {}
+        cl = n.get("cluster") or {}
+        shard = macros.get("shard")
+        replica = macros.get("replica")
+        cluster_name = macros.get("cluster") or cl.get("cluster") or ""
+        if shard is None and cl:
+            shard = cl.get("shard_num")
+        if replica is None and cl:
+            replica = cl.get("replica_num")
+        if shard is not None:
+            n["shard"] = shard
+            n["replica"] = replica
+            n["shard_cluster"] = cluster_name
+            n["shard_label"] = "shard %s%s" % (
+                shard, (" / replica %s" % replica) if replica is not None else "")
+    tables = {}
+    db_map = {}
+    for n in node_results:
+        if not n.get("ok"):
+            continue
+        nk = n.get("key") or ""
+        for t in n.get("tables") or []:
+            key = t.get("key") or ("%s.%s" % (t.get("database"), t.get("table")))
+            cur = tables.get(key)
+            if not cur:
+                cur = {
+                    "key": key, "database": t.get("database") or "",
+                    "table": t.get("table") or "", "engine": t.get("engine") or "",
+                    "bytes": 0, "rows": 0, "parts": 0, "partition_count": 0,
+                    "compressed_bytes": 0, "uncompressed_bytes": 0,
+                    "bytes_24h": 0, "bytes_7d": 0,
+                    "node_bytes": {}, "node_rows": {},
+                    "data_min": "", "data_max": "", "data_min_ts": None, "data_max_ts": None,
+                    "min_partition": "", "max_partition": "",
+                    "delete_ttl_min": "", "delete_ttl_max": "",
+                    "delete_ttl_min_ts": None, "delete_ttl_max_ts": None,
+                    "partition_key": "", "sorting_key": "", "storage_policy": "",
+                    "ddl": "", "ttl": t.get("ttl") or _ck_parse_ttl(""),
+                    "ttl_known": bool(t.get("ttl_known")),
+                    "is_system": bool(t.get("is_system")),
+                    "engine_mixed": False, "ttl_mixed": False,
+                }
+                tables[key] = cur
+            cur["bytes"] += t.get("bytes") or 0
+            cur["rows"] += t.get("rows") or 0
+            cur["parts"] += t.get("parts") or 0
+            cur["partition_count"] += t.get("partition_count") or 0
+            cur["compressed_bytes"] += t.get("compressed_bytes") or 0
+            cur["uncompressed_bytes"] += t.get("uncompressed_bytes") or 0
+            cur["bytes_24h"] += t.get("bytes_24h") or 0
+            cur["bytes_7d"] += t.get("bytes_7d") or 0
+            if t.get("bytes"):
+                cur["node_bytes"][nk] = (cur["node_bytes"].get(nk) or 0) + (t.get("bytes") or 0)
+            if t.get("rows"):
+                cur["node_rows"][nk] = (cur["node_rows"].get(nk) or 0) + (t.get("rows") or 0)
+            eng = t.get("engine") or ""
+            if eng:
+                if not cur["engine"]:
+                    cur["engine"] = eng
+                elif cur["engine"] != eng:
+                    cur["engine_mixed"] = True
+            ttl = t.get("ttl") or {}
+            if t.get("ttl_known"):
+                if not cur.get("ttl_known"):
+                    cur["ttl_known"] = True
+                    cur["ttl"] = ttl
+                elif ttl.get("has_ttl"):
+                    if not (cur["ttl"] or {}).get("has_ttl"):
+                        cur["ttl"] = ttl
+                    elif (cur["ttl"] or {}).get("text") != ttl.get("text"):
+                        cur["ttl_mixed"] = True
+            for f in ("partition_key", "sorting_key", "storage_policy"):
+                if not cur[f] and t.get(f):
+                    cur[f] = t.get(f)
+            if not cur["ddl"] and t.get("ddl"):
+                cur["ddl"] = t.get("ddl")
+            # 时间范围取各节点最早 / 最晚
+            ts = t.get("data_min_ts")
+            if ts and (cur["data_min_ts"] is None or ts < cur["data_min_ts"]):
+                cur["data_min_ts"] = ts
+                cur["data_min"] = t.get("data_min") or ""
+            ts = t.get("data_max_ts")
+            if ts and (cur["data_max_ts"] is None or ts > cur["data_max_ts"]):
+                cur["data_max_ts"] = ts
+                cur["data_max"] = t.get("data_max") or ""
+            if not cur["min_partition"] or str(t.get("min_partition") or "") < cur["min_partition"]:
+                cur["min_partition"] = t.get("min_partition") or cur["min_partition"]
+            if not cur["max_partition"] or str(t.get("max_partition") or "") > cur["max_partition"]:
+                cur["max_partition"] = t.get("max_partition") or cur["max_partition"]
+            ts = t.get("delete_ttl_min_ts")
+            if ts and (cur["delete_ttl_min_ts"] is None or ts < cur["delete_ttl_min_ts"]):
+                cur["delete_ttl_min_ts"] = ts
+                cur["delete_ttl_min"] = t.get("delete_ttl_min") or ""
+            ts = t.get("delete_ttl_max_ts")
+            if ts and (cur["delete_ttl_max_ts"] is None or ts > cur["delete_ttl_max_ts"]):
+                cur["delete_ttl_max_ts"] = ts
+                cur["delete_ttl_max"] = t.get("delete_ttl_max") or ""
+            d = db_map.setdefault(cur["database"], {"database": cur["database"],
+                                                   "bytes": 0, "rows": 0, "parts": 0,
+                                                   "table_count": 0, "is_system": cur["is_system"]})
+            d["bytes"] += t.get("bytes") or 0
+            d["rows"] += t.get("rows") or 0
+            d["parts"] += t.get("parts") or 0
+            d["is_system"] = d["is_system"] and cur["is_system"]
+    for _t in tables.values():
+        _d = db_map.get(_t["database"])
+        if _d is not None:
+            _d["table_count"] += 1
+    total_bytes = sum(t.get("bytes") or 0 for t in tables.values())
+    total_rows = sum(t.get("rows") or 0 for t in tables.values())
+    ttl_tables = 0
+    no_ttl_tables = 0
+    ttl_unknown_tables = 0
+    no_ttl_bytes = 0
+    no_ttl_names = []
+    ttl_overdue = []
+    ttl_stale = []
+    replicated_tables = []
+    for t in tables.values():
+        t["share"] = round((t.get("bytes") or 0) * 100.0 / total_bytes, 2) if total_bytes else 0
+        ttl = t.get("ttl") or {}
+        t["replicated"] = "replicated" in (t.get("engine") or "").lower()
+        if t["replicated"]:
+            replicated_tables.append(t)
+        ret_days = ttl.get("delete_days")
+        t["retention_days"] = ret_days
+        t["has_ttl"] = bool(ttl.get("has_ttl"))
+        t["ttl_status"] = "none"
+        t["ttl_oldest_exceeds"] = False
+        t["ttl_delete_overdue"] = False
+        if not t.get("ttl_known"):
+            t["ttl_status"] = "unknown"
+            ttl_unknown_tables += 1
+        elif ttl.get("has_ttl"):
+            ttl_tables += 1
+            if ttl.get("has_delete"):
+                t["ttl_status"] = "ok"
+                if ret_days and t.get("data_min_ts"):
+                    age_days = (now - t["data_min_ts"]) / 86400.0
+                    t["data_age_days"] = round(age_days, 2)
+                    if age_days > ret_days + 2:
+                        t["ttl_oldest_exceeds"] = True
+                        t["ttl_status"] = "stale"
+                        ttl_stale.append(t)
+                # 预计删除时间已过 6 小时仍未删除，才判定为清理滞后（整分区删除策略下删除时间可能延后）。
+                if t.get("delete_ttl_min_ts") and t["delete_ttl_min_ts"] < now - 6 * 3600:
+                    t["ttl_delete_overdue"] = True
+                    t["ttl_status"] = "overdue"
+                    ttl_overdue.append(t)
+            elif ttl.get("has_move"):
+                t["ttl_status"] = "move_only"
+            else:
+                t["ttl_status"] = "unknown"
+        elif t.get("ttl_known"):
+            no_ttl_tables += 1
+            no_ttl_bytes += t.get("bytes") or 0
+            if not t.get("is_system"):
+                no_ttl_names.append(t.get("key") or "")
+        # 压缩比
+        if t.get("compressed_bytes") and t.get("uncompressed_bytes"):
+            t["compression_ratio"] = round(t["uncompressed_bytes"] * 1.0 / t["compressed_bytes"], 2)
+        else:
+            t["compression_ratio"] = None
+        # 日均写入估算：仅对按小时 / 天分区的表；DeepFlow flow 表为小时分区。
+        gran = _ck_partition_granularity(t.get("partition_key"))
+        t["partition_granularity"] = gran
+        est_daily = None
+        basis = ""
+        if gran == "fine" and (t.get("bytes_7d") or t.get("bytes_24h")):
+            span_days = 7.0
+            if t.get("data_min_ts"):
+                span_days = max(1.0 / 24.0, min(7.0, (now - t["data_min_ts"]) / 86400.0))
+            if ret_days:
+                span_days = min(span_days, max(0.25, ret_days))
+            if span_days >= 0.25 and t.get("bytes_7d"):
+                est_daily = (t.get("bytes_7d") or 0) / span_days
+                basis = "7d"
+            elif t.get("bytes_24h"):
+                est_daily = float(t.get("bytes_24h") or 0)
+                basis = "24h"
+        t["est_daily_bytes"] = round(est_daily) if est_daily is not None else None
+        t["est_daily_basis"] = basis
+        t["steady_bytes_est"] = round(est_daily * ret_days) if (est_daily and ret_days) else None
+    tables_sorted = sorted(tables.values(), key=lambda x: (-(x.get("bytes") or 0), x.get("key") or ""))
+    for t in tables_sorted:
+        t["node_share"] = {
+            k: (round(v * 100.0 / t["bytes"], 2) if t.get("bytes") else 0)
+            for k, v in (t.get("node_bytes") or {}).items()
+        }
+    databases = []
+    for d in db_map.values():
+        d["share"] = round((d.get("bytes") or 0) * 100.0 / total_bytes, 2) if total_bytes else 0
+        databases.append(d)
+    databases.sort(key=lambda x: (-(x.get("bytes") or 0), x.get("database") or ""))
+    # 磁盘汇总
+    disk_total = sum(n.get("disk_total_bytes") or 0 for n in node_results if n.get("ok"))
+    disk_free = sum(n.get("disk_free_bytes") or 0 for n in node_results if n.get("ok"))
+    disk_used = max(0, disk_total - disk_free)
+    disk_pct = round(disk_used * 100.0 / disk_total, 2) if disk_total else None
+    ok_nodes = [n for n in node_results if n.get("ok")]
+    largest_node = max(ok_nodes, key=lambda x: x.get("data_bytes") or 0) if ok_nodes else None
+    top_table = tables_sorted[0] if tables_sorted else None
+    top_db = databases[0] if databases else None
+    summary = {
+        "node_count": total_nodes, "ok_node_count": ok_count,
+        "failed_node_count": total_nodes - ok_count,
+        "total_bytes": total_bytes, "total_rows": total_rows,
+        "table_count": len(tables_sorted), "database_count": len(databases),
+        "disk_total_bytes": disk_total, "disk_free_bytes": disk_free,
+        "disk_used_bytes": disk_used, "disk_use_pct": disk_pct,
+        "ttl_table_count": ttl_tables, "no_ttl_table_count": no_ttl_tables,
+        "ttl_unknown_table_count": ttl_unknown_tables,
+        "no_ttl_bytes": no_ttl_bytes, "ttl_overdue_count": len(ttl_overdue),
+        "ttl_stale_count": len(ttl_stale),
+        "replicated_table_count": len(replicated_tables),
+        "system_included": bool(cfg.get("include_system")),
+        "top_table": ({"database": top_table.get("database"), "table": top_table.get("table"),
+                       "key": top_table.get("key"), "bytes": top_table.get("bytes"),
+                       "share": top_table.get("share")} if top_table else None),
+        "top_database": ({"database": top_db.get("database"), "bytes": top_db.get("bytes"),
+                          "share": top_db.get("share")} if top_db else None),
+        "largest_node": ({"key": largest_node.get("key"), "bytes": largest_node.get("data_bytes"),
+                          "share": round((largest_node.get("data_bytes") or 0) * 100.0 / total_bytes, 2)
+                          if total_bytes else 0} if largest_node else None),
+    }
+    # 警告
+    warnings = []
+    if ok_count == 0:
+        warnings.append("所有 ClickHouse 节点均查询失败，未获取到容量数据。")
+    elif ok_count < total_nodes:
+        warnings.append("仅 %d/%d 个节点查询成功，合计为部分节点数据，容量可能被低估。" % (ok_count, total_nodes))
+    # 分片 / 副本
+    shard_groups = {}
+    for n in ok_nodes:
+        if n.get("shard") is not None:
+            sk = "%s/%s" % (n.get("shard_cluster") or "", n.get("shard"))
+            shard_groups.setdefault(sk, []).append(n)
+    shard_dup = False
+    for sk, group in shard_groups.items():
+        if len(group) > 1:
+            shard_dup = True
+            names = "、".join([str(x.get("name") or x.get("key")) for x in group])
+            warnings.append("节点 %s 属于同一分片（%s），若它们是副本，按节点相加会重复计算；请只保留每个分片的一个节点。" % (names, sk))
+    if replicated_tables and not shard_dup:
+        warnings.append("检测到 %d 个 Replicated 引擎表；按当前节点全部相加。若配置的节点包含同一分片的多个副本，合计会重复计算，请只保留一个副本。" % len(replicated_tables))
+    # 完全相同的节点数据（疑似副本）
+    sigs = {}
+    for n in ok_nodes:
+        fp = tuple(sorted((t.get("database"), t.get("table"), t.get("bytes"), t.get("rows"), t.get("parts"))
+                          for t in (n.get("tables") or [])))
+        if fp:
+            sigs.setdefault(fp, []).append(n)
+    if not shard_dup:
+        for fp, group in sigs.items():
+            if len(group) > 1:
+                names = "、".join([str(x.get("name") or x.get("key")) for x in group])
+                warnings.append("节点 %s 的表数据完全一致，疑似同一分片的副本；按节点相加会重复计算，请确认部署形态。" % names)
+                break
+    # TTL
+    if no_ttl_names:
+        top_no = sorted(no_ttl_names)[:6]
+        warnings.append("%d 个非系统表未设置 TTL，合计 %s，数据可能持续增长（如：%s）。" % (
+            len(no_ttl_names), _ck_fmt_bytes(no_ttl_bytes), "、".join(top_no) + (" 等" if len(no_ttl_names) > 6 else "")))
+    if ttl_overdue:
+        names = "、".join([t.get("key") or "" for t in ttl_overdue[:5]])
+        warnings.append("%d 个表的预计 TTL 删除时间已过但仍未清理，请检查 TTL / 清理任务：%s%s。" % (
+            len(ttl_overdue), names, " 等" if len(ttl_overdue) > 5 else ""))
+    if ttl_stale:
+        names = "、".join([t.get("key") or "" for t in ttl_stale[:5]])
+        warnings.append("%d 个表的最早数据早于 TTL 保留期（可能是历史遗留数据或整分区删除策略导致）：%s%s。" % (
+            len(ttl_stale), names, " 等" if len(ttl_stale) > 5 else ""))
+    # 磁盘
+    for n in ok_nodes:
+        pct = n.get("disk_use_pct")
+        if pct is not None and pct >= 90:
+            warnings.append("节点 %s 磁盘使用率 %.1f%%，已超过 90%%，请尽快清理或扩容。" % (n.get("name") or n.get("key"), pct))
+        elif pct is not None and pct >= 80:
+            warnings.append("节点 %s 磁盘使用率 %.1f%%，接近 80%%，请关注容量。" % (n.get("name") or n.get("key"), pct))
+    if total_nodes and ok_count and total_bytes == 0:
+        warnings.append("节点连接成功，但未查询到任何 active 表数据；请确认 ClickHouse 用户是否有 system.parts 读取权限，或是否过滤掉了全部数据库。")
+    result = {
+        "ok": ok_count > 0,
+        "partial": 0 < ok_count < total_nodes,
+        "generated_at": now_ms,
+        "environment": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
+        "node_keys": [n.get("key") for n in node_results],
+        "nodes": node_results,
+        "databases": databases,
+        "tables": tables_sorted,
+        "summary": summary,
+        "warnings": warnings,
+        "errors": errors,
+        "include_system": bool(cfg.get("include_system")),
+        "node_count": total_nodes,
+        "ok_node_count": ok_count,
+    }
+    return result
+
+
+def _ck_fmt_bytes(n):
+    try:
+        x = float(n or 0)
+    except Exception:
+        return "0 B"
+    units = ["B", "KB", "MB", "GB", "TB", "PB"]
+    i = 0
+    while x >= 1024 and i < len(units) - 1:
+        x /= 1024.0
+        i += 1
+    if i == 0:
+        return "%d B" % int(x)
+    return ("%.2f" if x < 100 else "%.1f") % x + " " + units[i]
+
+
+def _ck_make_snapshot(result):
+    summary = result.get("summary") or {}
+    tables = {}
+    for t in (result.get("tables") or [])[:_CK_SNAPSHOT_TABLES_MAX]:
+        tables[t.get("key") or ""] = {
+            "bytes": t.get("bytes") or 0,
+            "rows": t.get("rows") or 0,
+            "parts": t.get("parts") or 0,
+        }
+    return {
+        "ts": int(result.get("generated_at") or _opt_now_ms()),
+        "trigger": result.get("trigger") or "manual",
+        "complete": bool(result.get("ok") and not result.get("partial") and not result.get("errors")),
+        "ok_nodes": result.get("ok_node_count") or 0,
+        "total_nodes": result.get("node_count") or 0,
+        "node_keys": list(result.get("node_keys") or []),
+        "total_bytes": summary.get("total_bytes") or 0,
+        "total_rows": summary.get("total_rows") or 0,
+        "disk_total_bytes": summary.get("disk_total_bytes") or 0,
+        "disk_free_bytes": summary.get("disk_free_bytes") or 0,
+        "nodes": [{"key": n.get("key"), "bytes": n.get("data_bytes") or 0,
+                   "rows": n.get("data_rows") or 0, "ok": bool(n.get("ok"))}
+                  for n in (result.get("nodes") or [])],
+        "tables": tables,
+        "tables_truncated": len(result.get("tables") or []) > _CK_SNAPSHOT_TABLES_MAX,
+    }
+
+
+def _ck_prune_snapshots(snaps, retention_days, now_ms):
+    cutoff = int(now_ms) - int(retention_days or _CK_RETENTION_DEFAULT) * 86400 * 1000
+    out = [s for s in (snaps or []) if int(s.get("ts") or 0) >= cutoff]
+    if len(out) > _CK_SNAPSHOT_MAX:
+        out = out[-_CK_SNAPSHOT_MAX:]
+    return out
+
+
+def _ck_store_result(env, cfg, result):
+    eid = str(env.get("id") or "")
+    now_ms = int(result.get("generated_at") or _opt_now_ms())
+    snap = _ck_make_snapshot(result)
+    with _CK_LOCK:
+        store = _ck_store_ensure()
+        meta = store.setdefault("meta", {}).setdefault(eid, {})
+        meta["last_attempt_at"] = now_ms
+        meta["last_trigger"] = result.get("trigger") or "manual"
+        if result.get("ok"):
+            store.setdefault("latest", {})[eid] = _ck_copy(result)
+            snaps = list((store.get("snapshots") or {}).get(eid) or [])
+            if snaps and int(snaps[-1].get("ts") or 0) >= now_ms - 1000:
+                snaps[-1] = snap
+            else:
+                snaps.append(snap)
+            snaps = _ck_prune_snapshots(snaps, int(cfg.get("retention_days") or _CK_RETENTION_DEFAULT), now_ms)
+            store.setdefault("snapshots", {})[eid] = snaps
+            meta["last_collect_at"] = now_ms
+            if result.get("partial"):
+                errs = result.get("errors") or []
+                meta["last_error"] = ("部分节点失败：" + (errs[0].get("error") if errs else "未知错误"))[:400]
+            else:
+                meta["last_error"] = ""
+        else:
+            errs = result.get("errors") or []
+            meta["last_error"] = ("采集失败：" + (errs[0].get("error") if errs else "未知错误"))[:400]
+        _ck_store_save_locked()
+
+
+def _opt_ck_collect_and_store(env, cfg, trigger="manual"):
+    with _CK_RUN_LOCK:
+        result = _ck_collect_cluster(env, cfg)
+        result["trigger"] = trigger
+        _ck_store_result(env, cfg, result)
+        return result
+
+
+def _ck_test_node(node, cfg):
+    start = time.time()
+    out = {
+        "key": node.get("key") or _ck_node_key(node.get("host"), node.get("port") or 8123),
+        "name": node.get("name") or node.get("host") or "",
+        "scheme": node.get("scheme") or "http",
+        "host": node.get("host") or "",
+        "port": int(node.get("port") or 8123),
+        "ok": False, "error": "", "version": "", "hostname": "", "timezone": "",
+        "disk_total_bytes": 0, "disk_free_bytes": 0, "disk_used_bytes": 0,
+        "disk_use_pct": None, "elapsed_ms": 0,
+    }
+    try:
+        info = _ck_query(node, cfg, "SELECT version() AS version, hostName() AS hostname, timezone() AS timezone FORMAT JSON")
+        if info.get("data"):
+            r = info["data"][0]
+            out["version"] = str(r.get("version") or "")
+            out["hostname"] = str(r.get("hostname") or "")
+            out["timezone"] = str(r.get("timezone") or "")
+        cols = _ck_available_columns(node, cfg)
+        dcols = cols.get("disks") or set()
+        if "name" in dcols and "free_space" in dcols and "total_space" in dcols:
+            dsel = ["name", "free_space", "total_space"]
+            for c in ("path", "type", "unreserved_space", "keep_free_space"):
+                if c in dcols:
+                    dsel.append(c)
+            dj = _ck_query(node, cfg, "SELECT %s FROM system.disks FORMAT JSON" % ", ".join(dsel))
+            disks = _ck_parse_disks(dj.get("data") or [])
+            out.update(_ck_disk_summary(disks))
+            out["disks"] = disks
+        out["ok"] = True
+    except Exception as e:
+        out["error"] = str(e)[:600]
+    out["elapsed_ms"] = int((time.time() - start) * 1000)
+    return out
+
+
+def _opt_ck_test(env, body):
+    body = body if isinstance(body, dict) else {}
+    existing = _opt_ck_stored_config(env)
+    cfg = _ck_config_from_body(env, body, existing)
+    nodes = cfg.get("nodes") or []
+    results = [None] * len(nodes)
+
+    def one(idx, node):
+        try:
+            results[idx] = _ck_test_node(node, cfg)
+        except Exception as e:
+            results[idx] = {
+                "key": node.get("key"), "name": node.get("name"), "scheme": node.get("scheme"),
+                "host": node.get("host"), "port": node.get("port"), "ok": False,
+                "error": str(e)[:600], "version": "", "hostname": "", "timezone": "",
+                "disk_total_bytes": 0, "disk_free_bytes": 0, "disk_used_bytes": 0,
+                "disk_use_pct": None, "elapsed_ms": 0,
+            }
+
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(nodes)))) as ex:
+        list(ex.map(lambda pair: one(pair[0], pair[1]), list(enumerate(nodes))))
+    ok_count = len([r for r in results if r.get("ok")])
+    return {
+        "ok": ok_count > 0,
+        "nodes": results,
+        "ok_count": ok_count,
+        "node_count": len(results),
+        "generated_at": _opt_now_ms(),
+    }
+
+
+# ---------- 趋势 / 视图 ----------
+def _ck_downsample(snaps, max_points):
+    snaps = sorted([s for s in (snaps or []) if s.get("ts")], key=lambda x: int(x.get("ts") or 0))
+    if len(snaps) <= max_points:
+        return snaps, False
+    t0 = int(snaps[0].get("ts") or 0)
+    t1 = int(snaps[-1].get("ts") or 0)
+    span = max(1, t1 - t0)
+    width = span / float(max_points)
+    out = []
+    last_bucket = None
+    for s in snaps:
+        b = int((int(s.get("ts") or 0) - t0) / width)
+        if b == last_bucket and out:
+            out[-1] = s
+        else:
+            out.append(s)
+            last_bucket = b
+    if len(out) > max_points:
+        out = out[-max_points:]
+    return out, True
+
+
+def _ck_find_base(snaps, ref_ts, target_hours, min_hours):
+    target = ref_ts - target_hours * 3600 * 1000
+    earliest = ref_ts - min_hours * 3600 * 1000
+    cands = [s for s in snaps if int(s.get("ts") or 0) <= earliest
+             and int(s.get("ts") or 0) <= ref_ts]
+    if not cands:
+        return None
+    return min(cands, key=lambda s: abs(int(s.get("ts") or 0) - target))
+
+
+def _ck_growth_for(ref, base24, base7, key):
+    out = {"delta_24h": None, "delta_7d": None, "avg_daily": None, "basis": "",
+           "as_of": int(ref.get("ts") or 0)}
+    if base24:
+        t = int(base24.get("ts") or 0)
+        days = max(1.0 / 24.0, (int(ref.get("ts") or 0) - t) / 86400000.0)
+        if key is None:
+            a = int(ref.get("total_bytes") or 0)
+            b = int(base24.get("total_bytes") or 0)
+        else:
+            a = int(((ref.get("tables") or {}).get(key) or {}).get("bytes") or 0)
+            b = int(((base24.get("tables") or {}).get(key) or {}).get("bytes") or 0)
+        out["delta_24h"] = a - b
+        out["base_24h_ts"] = t
+        out["_days_24h"] = days
+    if base7:
+        t = int(base7.get("ts") or 0)
+        days = max(1.0 / 24.0, (int(ref.get("ts") or 0) - t) / 86400000.0)
+        if key is None:
+            a = int(ref.get("total_bytes") or 0)
+            b = int(base7.get("total_bytes") or 0)
+        else:
+            a = int(((ref.get("tables") or {}).get(key) or {}).get("bytes") or 0)
+            b = int(((base7.get("tables") or {}).get(key) or {}).get("bytes") or 0)
+        out["delta_7d"] = a - b
+        out["base_7d_ts"] = t
+        out["_days_7d"] = days
+    if out.get("delta_7d") is not None:
+        out["avg_daily"] = round(out["delta_7d"] / out.get("_days_7d", 7.0), 2)
+        out["basis"] = "7d"
+    elif out.get("delta_24h") is not None:
+        out["avg_daily"] = round(out["delta_24h"] / out.get("_days_24h", 1.0), 2)
+        out["basis"] = "24h"
+    # 不把内部天数返回给前端
+    out.pop("_days_24h", None)
+    out.pop("_days_7d", None)
+    return out
+
+
+def _ck_compute_growth(latest, snaps, node_keys, meta, now_ms):
+    notes = []
+    complete = [s for s in snaps if s.get("complete")]
+    if not complete:
+        return {"cluster": {"delta_24h": None, "delta_7d": None, "avg_daily": None,
+                            "basis": "", "as_of": 0, "days_left": None},
+                "tables": {},
+                "note": "还没有完整采集快照（所有节点成功）；趋势从下一次完整采集开始积累。",
+                "as_of": 0}
+    ref = complete[-1]
+    ref_ts = int(ref.get("ts") or 0)
+    base24 = _ck_find_base(complete, ref_ts, 24, 20)
+    base7 = _ck_find_base(complete, ref_ts, 168, 144)
+    cluster = _ck_growth_for(ref, base24, base7, None)
+    cluster["days_left"] = None
+    free = int(ref.get("disk_free_bytes") or 0)
+    if cluster.get("avg_daily") and cluster["avg_daily"] > 0 and free > 0:
+        cluster["days_left"] = round(free / cluster["avg_daily"], 1)
+    tables = {}
+    for key in ((ref.get("tables") or {}).keys()):
+        tables[key] = _ck_growth_for(ref, base24, base7, key)
+    if not base24 and not base7:
+        notes.append("已有 1 个完整快照；趋势需要至少 20 小时以上的历史快照。")
+    elif not base7:
+        notes.append("当前仅有 24 小时级趋势；7 天趋势需至少 6 天历史。")
+    return {"cluster": cluster, "tables": tables, "note": "；".join(notes),
+            "as_of": ref_ts, "ref": ref}
+
+
+def _ck_history_view(snaps, latest, node_keys, meta):
+    matching = list(snaps or [])
+    out = {
+        "points": [], "from": 0, "to": 0, "count": 0, "total_count": len(matching),
+        "tables": [], "node_keys": list(node_keys or []),
+        "downsampled": False, "note": "", "retention_days": 0,
+    }
+    if not matching:
+        out["note"] = "节点配置变更后暂无匹配的历史快照；下一次采集后会重新开始记录趋势。"
+        return out
+    latest_tables = (latest or {}).get("tables") or []
+    top_keys = [t.get("key") for t in latest_tables[:_CK_HISTORY_TABLES] if t.get("key")]
+    if not top_keys:
+        last = matching[-1]
+        top_keys = sorted((last.get("tables") or {}).keys(),
+                          key=lambda k: -((last.get("tables") or {}).get(k) or {}).get("bytes", 0))[:_CK_HISTORY_TABLES]
+    points_src, downsampled = _ck_downsample(matching, _CK_HISTORY_POINTS)
+    points = []
+    for s in points_src:
+        node_bytes = {}
+        for n in s.get("nodes") or []:
+            if not n.get("ok"):
+                continue
+            node_bytes[n.get("key") or ""] = n.get("bytes") or 0
+        tables = {}
+        src_tables = s.get("tables") or {}
+        for k in top_keys:
+            tables[k] = (src_tables.get(k) or {}).get("bytes") or 0
+        points.append({
+            "ts": int(s.get("ts") or 0),
+            "trigger": s.get("trigger") or "",
+            "total_bytes": int(s.get("total_bytes") or 0),
+            "total_rows": int(s.get("total_rows") or 0),
+            "disk_total_bytes": int(s.get("disk_total_bytes") or 0),
+            "disk_free_bytes": int(s.get("disk_free_bytes") or 0),
+            "complete": bool(s.get("complete")),
+            "ok_nodes": int(s.get("ok_nodes") or 0),
+            "total_nodes": int(s.get("total_nodes") or 0),
+            "node_bytes": node_bytes,
+            "tables": tables,
+        })
+    out["points"] = points
+    out["from"] = points[0]["ts"] if points else 0
+    out["to"] = points[-1]["ts"] if points else 0
+    out["count"] = len(points)
+    out["downsampled"] = downsampled
+    out["tables"] = top_keys
+    if len(matching) < 2:
+        out["note"] = "已采集 %d 次；趋势图至少需要 2 次采集（默认每 60 分钟一次）。" % len(matching)
+    elif downsampled:
+        out["note"] = "历史共 %d 个快照，趋势图已降采样为 %d 个点。" % (len(matching), len(points))
+    return out
+
+
+def _ck_build_insights(latest):
+    out = []
+    s = latest.get("summary") or {}
+    g = s.get("growth") or {}
+    if latest.get("config_stale"):
+        out.append({"level": "err", "text": "节点配置已变更，当前展示的是上次采集结果；请重新点击「立即采集」刷新。"})
+    nodes = latest.get("nodes") or []
+    ok_nodes = [n for n in nodes if n.get("ok")]
+    if ok_nodes:
+        out.append({"level": "info", "text": "有效节点 %d/%d；数据总量 %s，共 %d 个表、%d 个库。" % (
+            len(ok_nodes), len(nodes), _ck_fmt_bytes(s.get("total_bytes")), s.get("table_count") or 0,
+            s.get("database_count") or 0)})
+    top = s.get("top_table")
+    if top:
+        out.append({"level": "info", "text": "最大表 %s 占用 %s（占总量 %.1f%%）；最大库 %s 占用 %s。" % (
+            top.get("key"), _ck_fmt_bytes(top.get("bytes")), top.get("share") or 0,
+            (s.get("top_database") or {}).get("database") or "—",
+            _ck_fmt_bytes((s.get("top_database") or {}).get("bytes") or 0))})
+    if s.get("disk_total_bytes"):
+        pct = s.get("disk_use_pct")
+        lvl = "err" if (pct or 0) >= 90 else ("warn" if (pct or 0) >= 80 else "info")
+        out.append({"level": lvl, "text": "节点本地磁盘已用 %s / %s（%.1f%%），剩余 %s。" % (
+            _ck_fmt_bytes(s.get("disk_used_bytes")), _ck_fmt_bytes(s.get("disk_total_bytes")),
+            pct or 0, _ck_fmt_bytes(s.get("disk_free_bytes")))})
+    if g.get("basis"):
+        parts = []
+        if g.get("delta_24h") is not None:
+            parts.append("近 24h 净变化 %s%s" % ("+" if g["delta_24h"] >= 0 else "", _ck_fmt_bytes(abs(g["delta_24h"]))))
+        if g.get("delta_7d") is not None:
+            parts.append("近 7 天净变化 %s%s" % ("+" if g["delta_7d"] >= 0 else "", _ck_fmt_bytes(abs(g["delta_7d"]))))
+        if g.get("days_left") is not None:
+            parts.append("按当前净增长估算约 %.1f 天用满剩余磁盘" % g["days_left"])
+        elif g.get("avg_daily") is not None and g["avg_daily"] <= 0:
+            parts.append("当前净增长不为正，按现有趋势不会用满磁盘")
+        if parts:
+            out.append({"level": "info", "text": "；".join(parts) + "（基于完整快照）。"})
+    else:
+        out.append({"level": "info", "text": "增长趋势：%s" % (latest.get("history_note") or "启用定时采集或多次立即采集后开始积累。")})
+    ttl_text = "TTL 覆盖：%d 个表设置了 TTL，%d 个表未设置 TTL（合计 %s）" % (
+        s.get("ttl_table_count") or 0, s.get("no_ttl_table_count") or 0,
+        _ck_fmt_bytes(s.get("no_ttl_bytes")))
+    if s.get("ttl_unknown_table_count"):
+        ttl_text += "，%d 个表 TTL 未知" % s.get("ttl_unknown_table_count")
+    out.append({"level": "info", "text": ttl_text + "。"})
+    return out
+
+
+def _opt_ck_view(env):
+    eid = str(env.get("id") or "")
+    now_ms = _opt_now_ms()
+    with _CK_LOCK:
+        store = _ck_store_ensure()
+        cfg = _ck_copy((store.get("configs") or {}).get(eid) or {})
+        latest = _ck_copy((store.get("latest") or {}).get(eid) or None)
+        snaps = _ck_copy((store.get("snapshots") or {}).get(eid) or [])
+        meta = dict((store.get("meta") or {}).get(eid) or {})
+    public_cfg = _ck_public_config(cfg)
+    out = {
+        "environment": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
+        "configured": bool(cfg.get("nodes")),
+        "config": public_cfg,
+        "latest": None,
+        "history": {"points": [], "from": 0, "to": 0, "count": 0, "total_count": 0,
+                    "tables": [], "node_keys": [], "downsampled": False, "note": ""},
+        "insights": [],
+        "meta": {
+            "last_collect_at": meta.get("last_collect_at") or 0,
+            "last_attempt_at": meta.get("last_attempt_at") or 0,
+            "last_trigger": meta.get("last_trigger") or "",
+            "last_error": meta.get("last_error") or "",
+            "snapshot_count": len(snaps),
+            "schedule_enabled": bool(public_cfg["schedule_enabled"]),
+            "interval_minutes": public_cfg["interval_minutes"],
+            "retention_days": public_cfg["retention_days"],
+            "generated_at": now_ms,
+        },
+    }
+    if not out["configured"]:
+        return out
+    node_keys = [n.get("key") for n in public_cfg["nodes"]]
+    matching = [s for s in snaps if list(s.get("node_keys") or []) == node_keys]
+    if latest:
+        if list(latest.get("node_keys") or []) != node_keys:
+            latest["config_stale"] = True
+            latest["history_note"] = "节点配置与上次采集不一致，历史趋势未套用。"
+            latest["growth"] = {"delta_24h": None, "delta_7d": None, "avg_daily": None,
+                                "basis": "", "as_of": 0, "days_left": None}
+            latest["insights"] = _ck_build_insights(latest)
+        else:
+            growth = _ck_compute_growth(latest, matching, node_keys, meta, now_ms)
+            latest["growth"] = growth.get("cluster") or {}
+            latest["history_note"] = growth.get("note") or ""
+            latest["growth_as_of"] = growth.get("as_of") or 0
+            gtables = growth.get("tables") or {}
+            for t in latest.get("tables") or []:
+                t["growth"] = gtables.get(t.get("key")) or {
+                    "delta_24h": None, "delta_7d": None, "avg_daily": None, "basis": "", "as_of": 0}
+            latest.setdefault("summary", {})["growth"] = latest["growth"]
+            latest["summary"]["days_left"] = latest["growth"].get("days_left")
+            latest["summary"]["history_points"] = len(matching)
+            latest["summary"]["snapshot_count"] = len(snaps)
+            latest["insights"] = _ck_build_insights(latest)
+        out["latest"] = latest
+        out["insights"] = latest.get("insights") or []
+    out["history"] = _ck_history_view(matching, latest, node_keys, meta)
+    out["history"]["retention_days"] = int(public_cfg.get("retention_days") or _CK_RETENTION_DEFAULT)
+    return out
+
+
+def _opt_ck_partitions(env, database, table):
+    cfg = _opt_ck_stored_config(env)
+    if not cfg or not cfg.get("nodes"):
+        raise ApiError("请先保存 ClickHouse 节点配置")
+    db = _opt_text(database, 256)
+    tbl = _opt_text(table, 256)
+    if not db or not tbl:
+        raise ApiError("缺少数据库名或表名")
+    if re.search(r"[\x00-\x1f\x7f]", db + tbl):
+        raise ApiError("数据库名 / 表名包含非法字符")
+    nodes = cfg.get("nodes") or []
+    results = [None] * len(nodes)
+
+    def one(idx, node):
+        try:
+            cols = _ck_available_columns(node, cfg)
+            pcols = cols.get("parts") or set()
+            sel = ["partition", "sum(bytes_on_disk) AS bytes", "sum(rows) AS rows",
+                   "count() AS parts"]
+            if "min_time" in pcols:
+                sel.append("min(min_time) AS range_min_time")
+                sel.append("minIf(toUnixTimestamp(min_time), toUnixTimestamp(min_time) > 0) AS range_min_ts")
+            if "max_time" in pcols:
+                sel.append("max(max_time) AS range_max_time")
+                sel.append("max(toUnixTimestamp(max_time)) AS range_max_ts")
+            if "min_date" in pcols:
+                sel.append("min(min_date) AS range_min_date")
+                sel.append("minIf(toUnixTimestamp(min_date), toUnixTimestamp(min_date) > 0) AS range_min_date_ts")
+            if "max_date" in pcols:
+                sel.append("max(max_date) AS range_max_date")
+                sel.append("max(toUnixTimestamp(max_date)) AS range_max_date_ts")
+            sql = ("SELECT %s FROM system.parts WHERE active = 1 AND database = {database:String} "
+                   "AND table = {table:String} GROUP BY partition ORDER BY partition FORMAT JSON"
+                   % ", ".join(sel))
+            j = _ck_query(node, cfg, sql, params={"database": db, "table": tbl})
+            parts = []
+            for r in j.get("data") or []:
+                prow = {
+                    "min_time": r.get("range_min_time"), "max_time": r.get("range_max_time"),
+                    "min_date": r.get("range_min_date"), "max_date": r.get("range_max_date"),
+                    "min_ts": r.get("range_min_ts"), "max_ts": r.get("range_max_ts"),
+                    "min_date_ts": r.get("range_min_date_ts"), "max_date_ts": r.get("range_max_date_ts"),
+                    "min_partition": r.get("partition"), "max_partition": r.get("partition"),
+                }
+                min_ts, min_raw = _ck_effective_time(prow, "min")
+                max_ts, max_raw = _ck_effective_time(prow, "max")
+                part = str(r.get("partition") or "")
+                if min_ts is None:
+                    min_ts = _ck_parse_partition_time(part)
+                    if min_ts is not None:
+                        min_raw = _ck_fmt_ts(min_ts)
+                if max_ts is None:
+                    max_ts = min_ts
+                    max_raw = min_raw
+                parts.append({
+                    "partition": part,
+                    "bytes": _ck_num(r.get("bytes")),
+                    "rows": _ck_num(r.get("rows")),
+                    "parts": _ck_num(r.get("parts")),
+                    "min_time": min_raw,
+                    "max_time": max_raw,
+                    "time_ts": min_ts,
+                    "end_ts": max_ts,
+                })
+            results[idx] = {
+                "key": node.get("key"), "name": node.get("name") or node.get("host"),
+                "scheme": node.get("scheme"), "host": node.get("host"),
+                "port": node.get("port"), "ok": True, "error": "", "partitions": parts,
+            }
+        except Exception as e:
+            results[idx] = {
+                "key": node.get("key"), "name": node.get("name") or node.get("host"),
+                "scheme": node.get("scheme"), "host": node.get("host"),
+                "port": node.get("port"), "ok": False, "error": str(e)[:600],
+                "partitions": [],
+            }
+
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(nodes)))) as ex:
+        list(ex.map(lambda pair: one(pair[0], pair[1]), list(enumerate(nodes))))
+    merged = {}
+    for nr in results:
+        if not nr or not nr.get("ok"):
+            continue
+        for p in nr.get("partitions") or []:
+            key = p.get("partition") or ""
+            cur = merged.get(key)
+            if not cur:
+                cur = {"partition": key, "bytes": 0, "rows": 0, "parts": 0,
+                       "min_time": "", "max_time": "", "time_ts": None, "end_ts": None,
+                       "node_bytes": {}}
+                merged[key] = cur
+            cur["bytes"] += p.get("bytes") or 0
+            cur["rows"] += p.get("rows") or 0
+            cur["parts"] += p.get("parts") or 0
+            if p.get("bytes"):
+                cur["node_bytes"][nr.get("key") or ""] = (
+                    cur["node_bytes"].get(nr.get("key") or "") or 0) + (p.get("bytes") or 0)
+            ts = p.get("time_ts")
+            if ts is not None and (cur["time_ts"] is None or ts < cur["time_ts"]):
+                cur["time_ts"] = ts
+                cur["min_time"] = p.get("min_time") or ""
+            ts = p.get("end_ts")
+            if ts is not None and (cur["end_ts"] is None or ts > cur["end_ts"]):
+                cur["end_ts"] = ts
+                cur["max_time"] = p.get("max_time") or ""
+    partitions = sorted(merged.values(), key=lambda x: (x.get("time_ts") or 0, x.get("partition") or ""))
+    truncated = False
+    if len(partitions) > 5000:
+        partitions = partitions[-5000:]
+        truncated = True
+    days_map = {}
+    for p in partitions:
+        day = ""
+        if p.get("time_ts"):
+            day = time.strftime("%Y-%m-%d", time.localtime(p["time_ts"]))
+        elif p.get("min_time"):
+            day = str(p.get("min_time"))[:10]
+        if not day:
+            day = "未知"
+        d = days_map.setdefault(day, {"date": day, "bytes": 0, "rows": 0, "parts": 0, "partitions": 0})
+        d["bytes"] += p.get("bytes") or 0
+        d["rows"] += p.get("rows") or 0
+        d["parts"] += p.get("parts") or 0
+        d["partitions"] += 1
+    days = sorted(days_map.values(), key=lambda x: x.get("date") or "")
+    ok_count = len([r for r in results if r and r.get("ok")])
+    total_bytes = sum(p.get("bytes") or 0 for p in partitions)
+    total_rows = sum(p.get("rows") or 0 for p in partitions)
+    table_meta = {}
+    with _CK_LOCK:
+        store = _ck_store_ensure()
+        latest = (store.get("latest") or {}).get(str(env.get("id") or "")) or {}
+    for t in latest.get("tables") or []:
+        if t.get("database") == db and t.get("table") == tbl:
+            table_meta = _ck_copy(t)
+            break
+    return {
+        "ok": ok_count > 0,
+        "partial": 0 < ok_count < len(results),
+        "database": db,
+        "table": tbl,
+        "nodes": [{"key": r.get("key"), "name": r.get("name"), "host": r.get("host"),
+                   "port": r.get("port"), "ok": bool(r.get("ok")), "error": r.get("error") or ""}
+                  for r in results],
+        "partitions": partitions,
+        "days": days,
+        "total_bytes": total_bytes,
+        "total_rows": total_rows,
+        "partition_count": len(partitions),
+        "truncated": truncated,
+        "time_from": partitions[0].get("min_time") if partitions else "",
+        "time_to": partitions[-1].get("max_time") if partitions else "",
+        "table_meta": table_meta,
+        "generated_at": _opt_now_ms(),
+    }
+
+
+def _ck_scheduler_tick(now_ts=None):
+    now = float(time.time() if now_ts is None else now_ts)
+    with _CK_LOCK:
+        store = _ck_store_ensure()
+        configs = _ck_copy(store.get("configs") or {})
+        metas = _ck_copy(store.get("meta") or {})
+    envs = {str(e.get("id")): e for e in (STORE.get("envs") or [])}
+    for eid, cfg in configs.items():
+        if not isinstance(cfg, dict) or not cfg.get("schedule_enabled") or not cfg.get("nodes"):
+            continue
+        env = envs.get(str(eid))
+        if not env:
+            continue
+        interval = int(cfg.get("interval_minutes") or _CK_INTERVAL_DEFAULT) * 60
+        meta = metas.get(eid) or {}
+        last = float(meta.get("last_attempt_at") or 0) / 1000.0
+        if last and now - last < interval:
+            continue
+        try:
+            with _CK_RUN_LOCK:
+                result = _ck_collect_cluster(env, cfg)
+                result["trigger"] = "schedule"
+                _ck_store_result(env, cfg, result)
+        except Exception as e:
+            with _CK_LOCK:
+                st = _ck_store_ensure()
+                m = st.setdefault("meta", {}).setdefault(str(eid), {})
+                m["last_attempt_at"] = _opt_now_ms()
+                m["last_error"] = ("定时采集失败：" + str(e))[:400]
+                m["last_trigger"] = "schedule"
+                try:
+                    _ck_store_save_locked()
+                except Exception:
+                    pass
+            print("scheduled clickhouse collection failed for %s: %s" % (eid, str(e)[:200]))
+
+
+def _ck_scheduler_loop():
+    while True:
+        try:
+            _ck_scheduler_tick()
+        except Exception as e:
+            print("clickhouse scheduler error: %s" % str(e)[:200])
+        time.sleep(30)
+
+
+_ck_store_load()
+
+
 # ---- 云平台密钥解密（DeepFlow 控制器使用 MD5(ca.crt) 作为 AES-256-CBC 密钥）
 def _opt_key_info():
     path = _OPT_CLOUD_CA_PATH
@@ -21115,6 +22966,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, json.dumps(_opt_storage_view(env), ensure_ascii=False))
             except Exception as e:
                 self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/clickhouse":
+            env = find_env(qs.get("env", [None])[0])
+            if not env:
+                self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                self._send(200, json.dumps(_opt_ck_view(env), ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/clickhouse/partitions":
+            env = find_env(qs.get("env", [None])[0])
+            if not env:
+                self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                d = _opt_ck_partitions(
+                    env, qs.get("database", [""])[0], qs.get("table", [""])[0])
+                self._send(200, json.dumps(d, ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             return
 
         if path == "/api/ops-tools/cloud-key":
@@ -22168,6 +24045,63 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             return
 
+        if path == "/api/ops-tools/clickhouse/save":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                cfg = _opt_ck_config_save(env, body)
+                self._send(200, json.dumps({"ok": True,
+                                            "config": _ck_public_config(cfg),
+                                            "view": _opt_ck_view(env)},
+                                           ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/clickhouse/test":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                self._send(200, json.dumps(_opt_ck_test(env, body), ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/clickhouse/run":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                has_fields = any(k in body for k in (
+                    "username", "password", "clear_password", "nodes", "scheme",
+                    "insecure", "include_system", "schedule_enabled",
+                    "interval_minutes", "retention_days"))
+                if has_fields:
+                    cfg = _opt_ck_config_save(env, body)
+                else:
+                    cfg = _opt_ck_stored_config(env)
+                    if not cfg:
+                        raise ApiError("请先配置 ClickHouse 节点")
+                result = _opt_ck_collect_and_store(env, cfg, trigger="manual")
+                self._send(200, json.dumps({"ok": bool(result.get("ok")),
+                                            "result": result,
+                                            "view": _opt_ck_view(env)},
+                                           ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
         if path == "/api/ops-tools/cloud-key/decrypt":
             try:
                 self._send(200, json.dumps(_opt_key_decrypt(body), ensure_ascii=False))
@@ -22530,6 +24464,7 @@ if __name__ == "__main__":
     threading.Thread(target=_probe_scheduler_loop, daemon=True).start()
     threading.Thread(target=_inspection_scheduler_loop, daemon=True).start()
     threading.Thread(target=_cm_auto_loop, daemon=True).start()
+    threading.Thread(target=_ck_scheduler_loop, daemon=True).start()
     if os.environ.get("DF_OPEN_BROWSER", "").strip() == "1":
         # start.bat 专用：确认端口已成功绑定后再打开浏览器，失败时不会误开页面
         t = threading.Timer(0.4, _open_browser, args=(f"http://127.0.0.1:{PORT}/",))

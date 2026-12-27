@@ -16,7 +16,7 @@
     { href: "/ops-cloud.html", label: "云资源录入", group: "运维工具" },
     { href: "/ops-agents.html", label: "采集器批量升级", group: "运维工具" },
     { href: "/ops-install.html", label: "采集器安装", group: "运维工具" },
-    { href: "/ops-storage.html", label: "数据盘 / 库表容量", group: "运维工具" },
+    { href: "/ops-storage.html", label: "ClickHouse 容量分析", group: "运维工具" },
     { href: "/ops-key.html", label: "云平台密钥解密", group: "运维工具" },
     { href: "/component-monitor.html", label: "开源组件监控", group: "运维工具" },
   ];

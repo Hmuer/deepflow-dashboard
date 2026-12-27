@@ -222,3 +222,116 @@
     .install-target-defaults { grid-template-columns: 1fr; }
     #installTargetTable { min-width: 840px; }
   }
+  /* ---- ClickHouse 容量分析 ---- */
+  .ck-conn-grid { align-items: end; }
+  .ck-check-col { display: flex; flex-direction: column; gap: 6px; justify-content: center; min-height: 30px; }
+  .ck-check-col .ot-check { white-space: normal; line-height: 1.45; }
+  .ck-node-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 14px 0 6px; flex-wrap: wrap; }
+  .ck-node-rows { display: flex; flex-direction: column; gap: 6px; }
+  .ck-node-row { display: grid; grid-template-columns: minmax(100px, 1fr) 92px minmax(180px, 1.6fr) 96px auto; gap: 8px; align-items: center; }
+  .ck-node-row .ot-input, .ck-node-row .ot-select { height: 30px; }
+  .ck-node-row .ck-node-port { text-align: right; }
+  .ck-adv { margin-top: 10px; }
+  .ck-adv > summary { cursor: pointer; font-family: var(--mono); font-size: 10.5px; color: var(--accent); }
+  .ck-adv .ot-note { margin-top: 6px; }
+  .ck-empty { border-style: dashed; }
+  .ck-result-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .ck-result-head h3 { margin-bottom: 0; }
+  .ck-result-tools { margin: 0; }
+  .ck-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .ck-kpi-bad .v, .ck-kpi-bad .k { color: var(--red); }
+  .ck-kpi-warn .v, .ck-kpi-warn .k { color: var(--amber); }
+  .ck-insights { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+  .ck-insight, .ck-warning { display: flex; align-items: flex-start; gap: 7px; font-family: var(--mono); font-size: 10.5px; line-height: 1.65; color: var(--muted); }
+  .ck-insight > i { flex: none; width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--accent); }
+  .ck-insight.ck-warn > i { background: var(--amber); }
+  .ck-insight.ck-err > i { background: var(--red); }
+  .ck-insight.ck-ok > i { background: var(--green); }
+  .ck-insight.ck-warn span { color: var(--amber); }
+  .ck-insight.ck-err span { color: var(--red); }
+  .ck-warnings { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 8px; }
+  .ck-warn-head { font-family: var(--mono); font-size: 10px; color: var(--amber); margin-bottom: 4px; letter-spacing: .04em; }
+  .ck-warning b { flex: none; color: var(--amber); font-size: 11px; line-height: 1.5; }
+  .ck-warning span { color: var(--muted); }
+  .ck-sub { font-family: var(--mono); font-size: 9.5px; color: var(--dim); font-weight: 400; line-height: 1.55; }
+  .ck-dim { color: var(--dim); }
+  .ck-trend-tools { align-items: flex-end; }
+  .ck-trend-pick { flex: 0 1 320px; max-width: 100%; }
+  .ck-trend-pick select { width: 100%; }
+  .ck-chart-wrap { margin-top: 8px; border: 1px solid var(--line); background: var(--panel2); padding: 8px 8px 4px; overflow: hidden; }
+  .ck-chart { display: block; width: 100%; height: auto; }
+  .ck-chart-grid { stroke: var(--line); stroke-width: 1; }
+  .ck-chart-label { fill: var(--dim); font-family: var(--mono); font-size: 10px; }
+  .ck-chart-area { fill: var(--accent); opacity: .12; }
+  .ck-chart-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .ck-chart-dot { fill: var(--accent); stroke: var(--panel2); stroke-width: 1.5; }
+  .ck-chart-dot.is-partial { fill: var(--amber); }
+  .ck-bar { fill: var(--accent); opacity: .78; }
+  .ck-bar:hover { opacity: 1; }
+  .ck-node-table { min-width: 1100px; }
+  .ck-node-table td { vertical-align: top; }
+  .ck-node-err { margin-top: 3px; font-family: var(--mono); font-size: 10px; color: var(--red); line-height: 1.5; word-break: break-word; }
+  .ck-disk-line { font-family: var(--mono); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  .ck-minibar { height: 4px; background: var(--soft-fill); margin-top: 4px; overflow: hidden; min-width: 100px; }
+  .ck-minibar i { display: block; height: 100%; background: var(--accent); }
+  .ck-table-tools { align-items: center; gap: 8px; }
+  .ck-table-tools .ot-input { max-width: 240px; }
+  .ck-table-tools .ot-select { max-width: 220px; }
+  .ck-db-wrap { max-height: 260px; }
+  .ck-table-wrap { max-height: 620px; }
+  .ck-table { min-width: 1380px; }
+  .ck-table td { vertical-align: top; }
+  .ck-tbl-name { white-space: nowrap; }
+  .ck-size { color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .ck-share { display: flex; align-items: center; gap: 6px; min-width: 110px; margin-top: 3px; }
+  .ck-share-track { flex: 1; height: 4px; background: var(--soft-fill); overflow: hidden; }
+  .ck-share-track i { display: block; height: 100%; background: var(--accent); }
+  .ck-share span { font-family: var(--mono); font-size: 9.5px; color: var(--dim); white-space: nowrap; }
+  .ck-time-range { white-space: nowrap; color: var(--text); }
+  .ck-ttl-badge { display: inline-block; border: 1px solid var(--line2); padding: 1px 6px; font-family: var(--mono); font-size: 9.5px; line-height: 1.6; margin-bottom: 3px; }
+  .ck-ttl-badge.ck-ok { color: var(--green); border-color: var(--green); }
+  .ck-ttl-badge.ck-warn { color: var(--amber); border-color: var(--amber); }
+  .ck-ttl-badge.ck-bad { color: var(--red); border-color: var(--red); }
+  .ck-ttl-badge.ck-dim { color: var(--dim); border-color: var(--line2); }
+  .ck-ttl-raw { font-family: var(--mono); font-size: 9.5px; color: var(--muted); line-height: 1.5; word-break: break-all; max-width: 300px; margin-bottom: 2px; }
+  .ck-ttl-sub { font-family: var(--mono); font-size: 9px; color: var(--dim); line-height: 1.5; max-width: 300px; }
+  .ck-growth { display: flex; flex-direction: column; gap: 3px; min-width: 110px; }
+  .ck-growth-text { display: flex; flex-direction: column; gap: 1px; font-family: var(--mono); font-size: 9.5px; }
+  .ck-delta.is-up { color: var(--amber); }
+  .ck-delta.is-down { color: var(--green); }
+  .ck-spark { display: block; overflow: visible; }
+  .ck-spark-line { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+  .ck-spark-dot { fill: var(--accent); }
+  .ck-nodebar { display: flex; height: 8px; min-width: 110px; max-width: 220px; background: var(--soft-fill); overflow: hidden; margin-top: 2px; }
+  .ck-node-seg { display: block; height: 100%; }
+  .ck-row-active td { background: var(--accent-soft); }
+  .ck-row-active td.name { color: var(--accent); }
+  .ck-test-list { margin-top: 8px; border: 1px solid var(--line2); background: var(--panel2); padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; }
+  .ck-test-head { font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-bottom: 2px; }
+  .ck-test-item { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-family: var(--mono); font-size: 10.5px; line-height: 1.55; }
+  .ck-test-item b { color: var(--text); font-weight: 500; }
+  .ck-test-item.is-bad { color: var(--red); }
+  .ck-test-item .ck-sub { display: inline; }
+  .ck-partition-table-wrap { max-height: 360px; }
+  .ck-partition-table-wrap table { min-width: 820px; }
+  @media (max-width: 1200px) {
+    .ck-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .ck-node-row { grid-template-columns: minmax(90px, 1fr) 88px minmax(150px, 1.4fr) 88px auto; }
+  }
+  @media (max-width: 900px) {
+    .ck-node-row { grid-template-columns: 1fr 88px 88px auto; }
+    .ck-node-row .ck-node-name { grid-column: 1 / -1; }
+    .ck-node-row .ck-node-host { grid-column: 1 / 2; }
+  }
+  @media (max-width: 760px) {
+    .ck-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ck-node-row { grid-template-columns: 1fr 86px; }
+    .ck-node-row .ck-node-host, .ck-node-row .ck-node-port { grid-column: 1 / 2; }
+    .ck-node-row .ck-node-scheme { grid-column: 2 / 3; grid-row: 2; }
+    .ck-node-row [data-ck-remove] { grid-column: 2 / 3; }
+    .ck-node-row .ck-node-name { grid-column: 1 / -1; }
+    .ck-table-tools .ot-input, .ck-table-tools .ot-select { max-width: none; width: 100%; }
+    .ck-result-tools { width: 100%; justify-content: space-between; }
+    .ck-chart-wrap { overflow-x: auto; }
+    .ck-chart { min-width: 620px; }
+  }
