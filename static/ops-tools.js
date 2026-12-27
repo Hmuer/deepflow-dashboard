@@ -11,10 +11,18 @@
     envs: [], envId: "", envName: "", tab: "npb",
     cloud: null, cloudSeq: 0,
     agents: null, agentSeq: 0,
+    agentFilters: { scope: "host", arch: "", state_scope: "running", q: "" },
+    agentPage: 1, agentPageSize: 100, agentPages: 1,
+    agentMatched: 0, agentTotal: 0, agentLoading: false, agentListError: "",
+    agentSelectMode: "all", agentSelected: new Map(), agentExcluded: new Map(),
+    agentSearch: "", agentSearchTimer: null,
+    agentPreview: null, agentPreviewKey: "", agentPreviewLoadingKey: "",
+    agentPreviewSeq: 0, agentPreviewLoading: false, agentPreviewError: "",
+    agentPreviewTimer: null, agentPlanEpoch: 0,
     agentJob: null, agentJobSeq: 0,
-    agentResults: { byId: {}, byName: {} },
-    agentJobSelected: new Set(), agentJobSelectedId: "",
-    agentSelectMode: "all", agentSelected: new Set(), agentSearch: "",
+    agentJobResults: [], agentResults: { byId: {}, byName: {} },
+    agentJobResultsId: "", agentJobResultsLoading: false, agentJobResultsError: "",
+    agentJobResultsPromise: null,
     ck: null, ckSeq: 0, ckPartition: null, ckPartitionSeq: 0,
     ckDb: "", ckSearch: "", ckNodeColors: {}, ckNodeNames: {},
     installPkgs: null, installPkgSeq: 0, installPkgBusy: false, installPkgError: "",
@@ -200,12 +208,23 @@
       // 采集器升级的结果直接回填到采集器列表的「执行结果」列，任务卡不再单独渲染结果表。
       $("jobResultsWrap").hidden = true;
       body.innerHTML = "";
+      const produced = Number(job.results_total != null ? job.results_total
+        : (job.done != null ? job.done : 0));
+      const available = Number(job.results_available != null ? job.results_available : produced);
+      const keep = job.results_keep != null && job.results_keep !== "" ? Number(job.results_keep) : null;
+      const trimmed = !!job.results_trimmed || (available === 0 && produced > 0);
       if (job.status === "running") {
-        $("jobMore").textContent = "执行结果会显示在「采集器批量升级」页签的采集器列表「执行结果」列，并随任务进度实时更新；任务卡只显示进度。";
-      } else if (results.length) {
-        $("jobMore").textContent = "执行结果见「采集器批量升级」页签的采集器列表「执行结果」列" +
-          (job.results_total && job.results_total > results.length
-            ? "（任务记录最多保留 2000 条逐条结果，本次共 " + job.results_total + " 条）" : "") + "。";
+        $("jobMore").textContent = "执行结果会显示在「采集器批量升级」页签的采集器列表「执行结果」列，并随任务进度分块加载；任务卡只显示进度。";
+      } else if (produced > 0) {
+        let extra = "";
+        if (trimmed) {
+          extra = "（该任务逐条结果已清理，本次共 " + fmtInt(produced) + " 条）";
+        } else if (keep != null) {
+          extra = "（任务记录最多保留 " + fmtInt(keep) + " 条逐条结果，本次共 " + fmtInt(produced) + " 条）";
+        } else {
+          extra = "（本次共 " + fmtInt(produced) + " 条）";
+        }
+        $("jobMore").textContent = "执行结果见「采集器批量升级」页签的采集器列表「执行结果」列" + extra + "。";
       } else {
         $("jobMore").textContent = "本次任务没有逐条结果；可在「采集器批量升级」页签的采集器列表查看采集器当前状态。";
       }
@@ -235,7 +254,10 @@
     if (!job) return;
     state.jobCurrent = job;
     renderJob(job);
-    if (isAgentJob(job)) applyAgentJob(job);
+    if (isAgentJob(job)) {
+      applyAgentJob(job);
+      await syncAgentJobResults(job);
+    }
     if (isInstallJob(job)) applyInstallJob(job);
     const seq = ++state.jobSeq;
     let doneHandled = false;
@@ -255,14 +277,18 @@
     async function tick() {
       if (seq !== state.jobSeq) return;
       try {
-        const r = await api("/api/ops-tools/jobs?id=" + enc(job.id));
+        const r = await api("/api/ops-tools/jobs?id=" + enc(job.id) +
+          (isAgentJob(job) ? "&light=1" : ""));
         if (seq !== state.jobSeq) return;
         const j = r.job;
-        if (isAgentJob(j) && j.env && state.envId && String(j.env) !== String(state.envId)) return;
+        if (isAgentJob(j) && j.env && String(j.env) !== String(state.envId || "")) return;
         if (isInstallJob(j) && j.env && state.envId && String(j.env) !== String(state.envId)) return;
         state.jobCurrent = j;
         renderJob(j);
-        if (isAgentJob(j)) applyAgentJob(j);
+        if (isAgentJob(j)) {
+          applyAgentJob(j);
+          await syncAgentJobResults(j);
+        }
         if (isInstallJob(j)) applyInstallJob(j);
         if (j.status === "running") {
           setTimeout(tick, 1000);
@@ -379,7 +405,7 @@
     const allowed = pageJobKinds();
     if (allowed && !allowed.length) return;
     try {
-      const d = await api("/api/ops-tools/jobs?env=" + enc(state.envId) + "&limit=40");
+      const d = await api("/api/ops-tools/jobs?env=" + enc(state.envId) + "&limit=40&light=1");
       const runningList = (d.jobs || []).filter((x) => x.status === "running");
       runningList.sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
       const running = allowed
@@ -743,17 +769,152 @@
     return String(q).toLowerCase().split(/\s+/).filter(Boolean)
       .every((t) => hay.indexOf(t) >= 0);
   }
-  function agentSelection() {
-    const d = state.agents;
-    const all = (d && d.agents) || [];
-    const scope = $("agentScope").value;
-    const arch = $("agentArch").value;
-    const stScope = $("agentStateScope").value;
-    const matched = all.filter((a) => agentMatches(a, scope, arch, stScope, state.agentSearch || ""));
-    const selected = state.agentSelectMode === "all"
-      ? matched.slice()
-      : matched.filter((a) => state.agentSelected.has(agentKey(a)));
-    return { all, matched, selected };
+  function agentPick(a) {
+    return {
+      id: String((a && a.lcuuid) || ""),
+      name: String((a && a.name) || ""),
+    };
+  }
+  function agentHasDom() {
+    return !!($("agentTable") && $("agentKpis") && $("agentPreview"));
+  }
+  function readAgentFilters() {
+    const scopeEl = $("agentScope");
+    const archEl = $("agentArch");
+    const stEl = $("agentStateScope");
+    const qEl = $("agentSearch");
+    return {
+      scope: scopeEl ? (scopeEl.value || "host") : (state.agentFilters.scope || "host"),
+      arch: archEl ? (archEl.value || "") : (state.agentFilters.arch || ""),
+      state_scope: stEl ? (stEl.value || "running") : (state.agentFilters.state_scope || "running"),
+      q: String((qEl ? qEl.value : state.agentSearch) || "").trim(),
+    };
+  }
+  function agentImagesPayload(scope) {
+    const out = { host: {}, container: {} };
+    if (scope !== "container") {
+      const hx = $("agentImageX86") ? $("agentImageX86").value : "";
+      const ha = $("agentImageArm") ? $("agentImageArm").value : "";
+      if (hx) out.host.x86_64 = hx;
+      if (ha) out.host.aarch64 = ha;
+    }
+    if (scope !== "host") {
+      const kx = $("agentImageK8sX86") ? $("agentImageK8sX86").value : "";
+      const ka = $("agentImageK8sArm") ? $("agentImageK8sArm").value : "";
+      if (kx) out.container.x86_64 = kx;
+      if (ka) out.container.aarch64 = ka;
+    }
+    return out;
+  }
+  function agentSelectionPayload() {
+    const f = readAgentFilters();
+    const body = {
+      env: state.envId,
+      scope: f.scope,
+      arch: f.arch,
+      state_scope: f.state_scope,
+      q: f.q,
+      selection_mode: state.agentSelectMode === "custom" ? "custom" : "all",
+      images: agentImagesPayload(f.scope),
+    };
+    if (state.agentSelectMode === "custom") {
+      const vals = Array.from(state.agentSelected.values());
+      body.agents = vals.map((v) => v.name).filter(Boolean);
+      body.agent_ids = vals.map((v) => v.id).filter(Boolean);
+    } else if (state.agentSelectMode === "exclude") {
+      const vals = Array.from(state.agentExcluded.values());
+      body.exclude_agents = vals.map((v) => v.name).filter(Boolean);
+      body.exclude_ids = vals.map((v) => v.id).filter(Boolean);
+    }
+    return body;
+  }
+  function agentPlanKey() {
+    const f = readAgentFilters();
+    const imgs = agentImagesPayload(f.scope);
+    let sel = "a";
+    if (state.agentSelectMode === "custom") {
+      sel = "c:" + Array.from(state.agentSelected.keys()).join(",");
+    } else if (state.agentSelectMode === "exclude") {
+      sel = "e:" + Array.from(state.agentExcluded.keys()).join(",");
+    }
+    return [
+      state.envId || "", String(state.agentPlanEpoch || 0), f.scope, f.arch, f.state_scope, f.q,
+      state.agentSelectMode, sel,
+      imgs.host.x86_64 || "", imgs.host.aarch64 || "",
+      imgs.container.x86_64 || "", imgs.container.aarch64 || "",
+    ].join("|");
+  }
+  function agentPageRowChecked(a) {
+    const key = agentKey(a);
+    if (state.agentSelectMode === "all") return true;
+    if (state.agentSelectMode === "exclude") return !state.agentExcluded.has(key);
+    return state.agentSelected.has(key);
+  }
+  function agentCounts() {
+    const key = agentPlanKey();
+    const fresh = !!(state.agentPreview && state.agentPreviewKey === key &&
+      !state.agentPreviewLoading && !state.agentPreviewError);
+    const p = fresh ? state.agentPreview : null;
+    const sel = p && p.selection ? p.selection : null;
+    const counts = p && p.counts ? p.counts : null;
+    const matched = Number(sel && sel.matched != null ? sel.matched : (state.agentMatched || 0));
+    const total = Number(sel && sel.all != null ? sel.all : (state.agentTotal || 0));
+    let selected = null;
+    if (counts && counts.selected != null) selected = Number(counts.selected);
+    else if (sel && sel.selected != null) selected = Number(sel.selected);
+    else if (state.agentSelectMode === "all") selected = matched;
+    else if (state.agentSelectMode === "custom" && state.agentSelected.size === 0) selected = 0;
+    return {
+      fresh,
+      selected,
+      matched,
+      total,
+      will_upgrade: counts ? Number(counts.will_upgrade || 0) : null,
+      skip: counts ? Number(counts.skip || 0) : null,
+      will_fail: counts ? Number(counts.will_fail || 0) : null,
+      missing_image: counts ? Number(counts.missing_image || 0) : 0,
+      missing_version: counts ? Number(counts.missing_version || 0) : 0,
+      missing_lcuuid: counts ? Number(counts.missing_lcuuid || 0) : 0,
+      excludedTotal: state.agentExcluded.size,
+      customTotal: state.agentSelected.size,
+      hiddenCustom: selected == null ? null : Math.max(0, state.agentSelected.size - selected),
+      excludedInFilter: selected == null ? null : Math.max(0, matched - selected),
+    };
+  }
+  function normalizeAgentPaged(d, filters) {
+    d = d || {};
+    if (d.paged || d.page != null || d.pages != null || d.matched_total != null) {
+      const agents = Array.isArray(d.agents) ? d.agents : [];
+      const pageSize = Number(d.page_size || state.agentPageSize || 100) || 100;
+      const matched = Number(d.matched_total != null ? d.matched_total : agents.length);
+      return Object.assign({}, d, {
+        paged: true,
+        agents,
+        page: Math.max(1, Number(d.page || 1) || 1),
+        page_size: pageSize,
+        pages: Math.max(1, Number(d.pages || Math.ceil(matched / pageSize)) || 1),
+        matched_total: matched,
+        total: Number(d.total != null ? d.total : matched),
+      });
+    }
+    // 旧后端兼容：全量返回时按当前筛选在客户端分页（上线过渡用）。
+    const all = Array.isArray(d.agents) ? d.agents : [];
+    const matched = all.filter((a) => agentMatches(a, filters.scope, filters.arch,
+      filters.state_scope, filters.q));
+    const size = state.agentPageSize || 100;
+    const pages = Math.max(1, Math.ceil(matched.length / size));
+    const page = Math.min(Math.max(1, state.agentPage || 1), pages);
+    const start = (page - 1) * size;
+    return Object.assign({}, d, {
+      paged: true,
+      agents: matched.slice(start, start + size),
+      page,
+      page_size: size,
+      pages,
+      matched_total: matched.length,
+      total: all.length,
+      filters,
+    });
   }
   function syncAgentImageGroups() {
     const scope = $("agentScope").value;
@@ -807,30 +968,175 @@
   }
   function applyAgentJob(job) {
     if (!isAgentJob(job)) return;
-    if (job.env && state.envId && String(job.env) !== String(state.envId)) return;
-    state.agentJob = job;
-    state.agentResults = indexAgentResults(job.results);
-    if (state.agentJobSelectedId !== job.id) {
-      // 刷新后恢复运行中任务时并不知道当时的勾选集合，不显示“等待处理”。
-      state.agentJobSelected = new Set();
-      state.agentJobSelectedId = job.id;
+    if (job.env && String(job.env) !== String(state.envId || "")) return;
+    const jobId = String(job.id || "");
+    if (state.agentJobResultsId !== jobId) {
+      state.agentJobResults = [];
+      state.agentResults = { byId: {}, byName: {} };
+      state.agentJobResultsId = jobId;
+      state.agentJobResultsLoading = false;
+      state.agentJobResultsError = "";
+      state.agentJobResultsPromise = null;
     }
-    if (job.status !== "running") state.agentJobSelected = new Set();
-    if (state.agents) renderAgentPreview();
-    renderAgentResultNote();
+    const prevJob = state.agentJob;
+    if (prevJob && String(prevJob.id || "") === jobId &&
+        prevJob.status === "running" && job.status && job.status !== "running") {
+      // 任务结束意味着采集器版本可能已变化：使旧升级计划失效，等列表刷新后重新计算。
+      state.agentPlanEpoch = (state.agentPlanEpoch || 0) + 1;
+    }
+    state.agentJob = job;
+    if (Array.isArray(job.results) && job.results.length) {
+      // 旧后端 / 非 light 响应内联了逐条结果时直接使用；light 响应的 results 为空，不覆盖已累计分块。
+      state.agentJobResults = job.results.slice();
+      state.agentResults = indexAgentResults(state.agentJobResults);
+    }
+    if (agentHasDom()) {
+      if (state.agents) renderAgentTable();
+      renderAgentResultNote();
+      renderAgentPlan();
+    } else {
+      renderAgentResultNote();
+    }
   }
   function resetAgentResults() {
     state.agentJob = null;
+    state.agentJobResults = [];
     state.agentResults = { byId: {}, byName: {} };
-    state.agentJobSelected = new Set();
-    state.agentJobSelectedId = "";
+    state.agentJobResultsId = "";
+    state.agentJobResultsLoading = false;
+    state.agentJobResultsError = "";
+    state.agentJobResultsPromise = null;
   }
   function resetAgentSelection() {
     state.agentSelectMode = "all";
-    state.agentSelected = new Set();
+    state.agentSelected = new Map();
+    state.agentExcluded = new Map();
     state.agentSearch = "";
+    state.agentPage = 1;
+    state.agentPages = 1;
+    state.agentMatched = 0;
+    state.agentTotal = 0;
+    state.agentLoading = false;
+    state.agentListError = "";
+    if (state.agentSearchTimer) {
+      clearTimeout(state.agentSearchTimer);
+      state.agentSearchTimer = null;
+    }
     const input = $("agentSearch");
     if (input) input.value = "";
+  }
+  function resetAgentPlan() {
+    state.agentPreview = null;
+    state.agentPreviewKey = "";
+    state.agentPreviewLoadingKey = "";
+    state.agentPreviewLoading = false;
+    state.agentPreviewError = "";
+    state.agentPreviewSeq++;
+    if (state.agentPreviewTimer) {
+      clearTimeout(state.agentPreviewTimer);
+      state.agentPreviewTimer = null;
+    }
+  }
+  function syncAgentJobResults(job) {
+    if (!isAgentJob(job)) return Promise.resolve();
+    if (job.env && String(job.env) !== String(state.envId || "")) return Promise.resolve();
+    const jobId = String(job.id || "");
+    if (!jobId) return Promise.resolve();
+    if (state.agentJobResultsId !== jobId) {
+      state.agentJobResults = [];
+      state.agentResults = { byId: {}, byName: {} };
+      state.agentJobResultsId = jobId;
+      state.agentJobResultsLoading = false;
+      state.agentJobResultsError = "";
+      state.agentJobResultsPromise = null;
+    }
+    if (state.agentJobResultsLoading && state.agentJobResultsPromise) {
+      return state.agentJobResultsPromise;
+    }
+    const inline = job.results_omitted === false ||
+      (Array.isArray(job.results) && job.results.length > 0 &&
+        job.results_available == null && job.results_keep == null);
+    if (inline) {
+      renderAgentResultNote();
+      return Promise.resolve();
+    }
+    const envId = state.envId;
+    const available = Number(job.results_available != null ? job.results_available
+      : (job.results_total != null ? job.results_total : (job.done || 0)));
+    if (state.agentJobResults.length >= available) {
+      renderAgentResultNote();
+      return Promise.resolve();
+    }
+    state.agentJobResultsLoading = true;
+    state.agentJobResultsError = "";
+    renderAgentResultNote();
+    const p = (async () => {
+      let guard = 0;
+      let avail = available;
+      while (guard < 64) {
+        guard++;
+        if (state.agentJobResultsId !== jobId || String(state.envId || "") !== String(envId || "")) break;
+        if (state.agentJobResults.length >= avail) break;
+        const offset = state.agentJobResults.length;
+        let r;
+        try {
+          r = await api("/api/ops-tools/jobs?id=" + enc(jobId) +
+            "&results_offset=" + offset + "&results_limit=2000");
+        } catch (e) {
+          if (state.agentJobResultsId === jobId) {
+            state.agentJobResultsError = (e && e.message) || "未知错误";
+          }
+          break;
+        }
+        if (state.agentJobResultsId !== jobId || String(state.envId || "") !== String(envId || "")) break;
+        const j = (r && r.job) || {};
+        // 旧后端不支持 results_offset 时避免重复追加同一批结果。
+        if (offset > 0 && j.results_offset == null) break;
+        if (state.agentJob) {
+          ["status", "done", "total", "success", "skipped", "failed", "message",
+            "error", "finished_at", "results_total", "results_available",
+            "results_keep", "results_trimmed", "results_omitted"].forEach((k) => {
+            if (j[k] !== undefined) state.agentJob[k] = j[k];
+          });
+        }
+        if (j.results_keep != null) job.results_keep = j.results_keep;
+        if (j.results_total != null) job.results_total = j.results_total;
+        if (j.results_available != null) {
+          job.results_available = j.results_available;
+          avail = Number(j.results_available) || 0;
+        }
+        if (j.results_trimmed) job.results_trimmed = true;
+        const chunk = Array.isArray(j.results) ? j.results : [];
+        if (chunk.length) {
+          state.agentJobResults = state.agentJobResults.concat(chunk);
+          state.agentResults = indexAgentResults(state.agentJobResults);
+        }
+        if (agentHasDom()) {
+          if (state.agents) renderAgentTable();
+          renderAgentResultNote();
+        } else {
+          renderAgentResultNote();
+        }
+        if (!chunk.length || state.agentJobResults.length >= avail) break;
+      }
+    })().catch((e) => {
+      if (state.agentJobResultsId === jobId) {
+        state.agentJobResultsError = (e && e.message) || "未知错误";
+      }
+    }).finally(() => {
+      if (state.agentJobResultsId === jobId) {
+        state.agentJobResultsLoading = false;
+        state.agentJobResultsPromise = null;
+        if (agentHasDom()) {
+          if (state.agents) renderAgentTable();
+          renderAgentResultNote();
+        } else {
+          renderAgentResultNote();
+        }
+      }
+    });
+    state.agentJobResultsPromise = p;
+    return p;
   }
   function matchAgentResultMap(agents, results) {
     const map = new Map();
@@ -848,10 +1154,7 @@
   }
   function agentResultCell(r, a) {
     if (!r) {
-      if (state.agentJob && state.agentJob.status === "running" && a &&
-          state.agentJobSelected.has(agentKey(a))) {
-        return '<span class="agent-result-none">等待处理</span>';
-      }
+      // 未加载 / 未处理 / 未选中：统一显示 —；结果分块到达后按 lcuuid 或名称回填。
       return '<span class="agent-result-none">—</span>';
     }
     const st = r.status === "ok" ? "ok" : (r.status === "skip" ? "skip" : "fail");
@@ -878,6 +1181,12 @@
     if (!el) return;
     const job = state.agentJob;
     if (!job) { el.textContent = ""; return; }
+    const loaded = state.agentJobResults.length;
+    const produced = Number(job.results_total != null ? job.results_total
+      : (job.done != null ? job.done : 0));
+    const available = Number(job.results_available != null ? job.results_available : produced);
+    const keep = job.results_keep != null && job.results_keep !== "" ? Number(job.results_keep) : null;
+    const trimmed = !!job.results_trimmed || (available === 0 && produced > 0);
     const parts = [
       "执行结果来自最近一次采集器升级任务",
       job.title || "采集器升级",
@@ -885,102 +1194,147 @@
       job.dry_run ? "演练（未下发升级）" : "实际执行",
       JOB_STATES[job.status] || job.status || "",
     ];
-    const kept = (job.results || []).length;
-    if (job.results_total != null && (job.results_total > 0 || kept > 0)) {
-      parts.push("结果 " + kept + " / " + job.results_total + " 条");
-      if (job.results_total > kept) parts.push("任务记录最多保留 2000 条逐条结果");
+    if (produced > 0 || loaded > 0 || available > 0 || keep != null) {
+      let res = "已加载 " + fmtInt(loaded) + " / 已产生 " + fmtInt(produced) + " 条";
+      if (keep != null) res += "，上限 " + fmtInt(keep) + " 条";
+      if (available !== produced && available > 0) res += "（可加载 " + fmtInt(available) + " 条）";
+      if (trimmed) res += "（该任务逐条结果已清理）";
+      parts.push(res);
     }
+    if (state.agentJobResultsLoading) parts.push("正在分块加载执行结果…");
+    if (state.agentJobResultsError) parts.push("结果加载失败：" + state.agentJobResultsError);
     if (job.error) parts.push("错误：" + job.error);
     el.textContent = parts.filter(Boolean).join(" · ") + "。";
   }
-  function renderAgentSelectionBar(info) {
-    const allMode = state.agentSelectMode === "all";
-    const matched = info.matched;
-    const selected = info.selected;
-    const matchedKeys = matched.map(agentKey);
-    const customKeys = matchedKeys.filter((k) => state.agentSelected.has(k));
-    const allChecked = allMode ? matched.length > 0 : (matched.length > 0 && customKeys.length === matched.length);
-    const someChecked = allMode ? matched.length > 0 : customKeys.length > 0;
+  function renderAgentSelectionBar() {
+    const c = agentCounts();
+    const mode = state.agentSelectMode;
+    const matched = c.matched;
+    let allChecked = false;
+    let someChecked = false;
+    if (matched > 0) {
+      if (c.selected != null) {
+        allChecked = c.selected >= matched;
+        someChecked = c.selected > 0 && !allChecked;
+      } else if (mode === "all") {
+        allChecked = true;
+      } else if (mode === "exclude") {
+        someChecked = true;
+      } else {
+        someChecked = state.agentSelected.size > 0;
+      }
+    }
     const chk = $("agentSelectAll");
     if (chk) {
       chk.checked = allChecked;
       chk.indeterminate = !allChecked && someChecked;
-      chk.disabled = !state.agents || !matched.length;
+      chk.disabled = !state.agents || matched <= 0;
     }
-    $("agentSelectAllText").textContent = "全选当前筛选（" + fmtInt(matched.length) + "）";
+    $("agentSelectAllText").textContent = "全选当前筛选（" + fmtInt(matched) + "）";
     const clearBtn = $("agentSelectClear");
-    if (clearBtn) clearBtn.disabled = !selected.length && !state.agentSelected.size;
+    if (clearBtn) {
+      clearBtn.disabled = !state.agents ||
+        (mode === "all" && matched <= 0) ||
+        (mode === "custom" && state.agentSelected.size === 0 && c.selected === 0);
+    }
     const defBtn = $("agentSelectDefault");
-    if (defBtn) defBtn.hidden = allMode;
-    const hidden = state.agentSelected.size - customKeys.length;
-    let text = "已选 " + fmtInt(selected.length) + " 个 · 当前筛选 " + fmtInt(matched.length) +
-      " / 共 " + fmtInt(info.all.length) + " 个";
-    if (allMode) {
-      text += " · 全选模式：范围 / 架构 / 状态 / 搜索变化时自动跟随匹配集合";
+    if (defBtn) defBtn.hidden = mode === "all";
+    let text = "已选 " + (c.selected != null ? fmtInt(c.selected) : "计算中") +
+      " 个（当前筛选 " + fmtInt(matched) + " 个 / 本环境共 " + fmtInt(c.total) + " 个）";
+    if (mode === "all") {
+      text += " · 全选模式：范围 / 架构 / 状态 / 搜索变化时自动跟随全部匹配";
+    } else if (mode === "exclude") {
+      text += " · 已排除 " + fmtInt(c.excludedTotal) + " 个（当前筛选内排除 " +
+        (c.excludedInFilter != null ? fmtInt(c.excludedInFilter) : "计算中") + " 个）";
     } else {
-      text += " · 自定义选择：仅当前筛选内已勾选的 " + fmtInt(selected.length) + " 个会处理";
-      if (hidden > 0) text += "（另有 " + fmtInt(hidden) + " 个已选不在当前筛选内，不会处理）";
+      text += " · 已勾选 " + fmtInt(c.customTotal) + " 个";
+      if (c.hiddenCustom != null) {
+        text += "，其中不在当前筛选内 " + fmtInt(c.hiddenCustom) + " 个不会处理";
+      } else {
+        text += "（当前筛选内生效数计算中）";
+      }
     }
     $("agentSelectCount").textContent = text;
   }
-  function renderAgentTable(info) {
+  function renderAgentTable() {
+    if (!agentHasDom()) return;
+    if (!state.envId) { renderAgentNoEnv(); return; }
     const d = state.agents;
-    if (!d) return;
-    info = info || agentSelection();
-    const matched = info.matched;
-    const selected = info.selected;
-    const selectedKeys = new Set(selected.map(agentKey));
-    const rows = matched.slice(0, 200);
-    const resultMap = matchAgentResultMap(matched, state.agentResults || { byId: {}, byName: {} });
+    if (!d) {
+      const body0 = $("agentTable").querySelector("tbody");
+      if (body0) body0.innerHTML = '<tr><td colspan="10" class="ot-empty">正在读取采集器列表…</td></tr>';
+      return;
+    }
+    const c = agentCounts();
+    const rows = Array.isArray(d.agents) ? d.agents : [];
+    const resultMap = matchAgentResultMap(rows, state.agentResults || { byId: {}, byName: {} });
     const body = $("agentTable").querySelector("tbody");
     const wrap = $("agentTableWrap");
     const sc = wrap ? wrap.scrollTop : 0;
-    body.innerHTML = rows.length ? rows.map((a) => {
-      const key = agentKey(a);
-      const ti = agentTargetInfo(a);
-      const r = resultMap.get(key) || null;
-      const target = ti.target != null ? ti.target : "—";
-      const targetTitle = ti.img
-        ? "目标镜像：" + ti.img.name + "（REV " + (ti.img.revision_num != null ? ti.img.revision_num : "?") + "）"
-        : "未选择该类型 / 架构的目标镜像";
-      const curImageText = ti.kind === "container" ? agentCurrentImage(a) : "";
-      const curImage = ti.kind === "container"
-        ? (curImageText ? esc(curImageText) : '<span class="ot-warn">未上报</span>')
-        : '<span class="agent-result-none">—</span>';
-      const trCls = r && r.status !== "ok" && r.status !== "skip" ? ' class="is-bad"' : "";
-      return "<tr" + trCls + ">" +
-        '<td class="agent-check"><input type="checkbox" data-agent-key="' + esc(key) + '"' +
-          (selectedKeys.has(key) ? " checked" : "") + ' aria-label="选择采集器 ' + esc(a.name) + '"></td>' +
-        '<td class="name">' + esc(a.name) + "</td>" +
-        "<td>" + esc(a.type_label || a.type || "—") + "</td>" +
-        "<td>" + esc(a.arch || "—") + "</td>" +
-        "<td>" + esc(a.state_label || a.state || "—") + "</td>" +
-        '<td class="num">' + esc(a.revision_num != null ? a.revision_num : (a.revision || "—")) + "</td>" +
-        '<td class="agent-cur-image"' + (curImageText ? ' title="' + esc(curImageText) + '"' : "") + ">" + curImage + "</td>" +
-        '<td class="num" title="' + esc(targetTitle) + '">' + esc(target) + "</td>" +
-        "<td>" + esc(a.group || "未分组") + "</td>" +
-        '<td class="agent-result">' + agentResultCell(r, a) + "</td>" +
-        "</tr>";
-    }).join("") : '<tr><td colspan="10" class="ot-empty">当前筛选没有采集器；可尝试把状态改为「全部状态」、调整处理范围或清空搜索。</td></tr>';
+    if (state.agentLoading) {
+      body.innerHTML = '<tr><td colspan="10" class="ot-empty">正在读取采集器列表…</td></tr>';
+    } else {
+      body.innerHTML = rows.length ? rows.map((a) => {
+        const key = agentKey(a);
+        const ti = agentTargetInfo(a);
+        const r = resultMap.get(key) || null;
+        const target = ti.target != null ? ti.target : "—";
+        const targetTitle = ti.img
+          ? "目标镜像：" + ti.img.name + "（REV " + (ti.img.revision_num != null ? ti.img.revision_num : "?") + "）"
+          : "未选择该类型 / 架构的目标镜像";
+        const curImageText = ti.kind === "container" ? agentCurrentImage(a) : "";
+        const curImage = ti.kind === "container"
+          ? (curImageText ? esc(curImageText) : '<span class="ot-warn">未上报</span>')
+          : '<span class="agent-result-none">—</span>';
+        const trCls = r && r.status !== "ok" && r.status !== "skip" ? ' class="is-bad"' : "";
+        return "<tr" + trCls + ">" +
+          '<td class="agent-check"><input type="checkbox" data-agent-key="' + esc(key) + '"' +
+            ' data-agent-id="' + esc((a.lcuuid || "")) + '"' +
+            ' data-agent-name="' + esc(a.name || "") + '"' +
+            (agentPageRowChecked(a) ? " checked" : "") +
+            ' aria-label="选择采集器 ' + esc(a.name) + '"></td>' +
+          '<td class="name">' + esc(a.name) + "</td>" +
+          "<td>" + esc(a.type_label || a.type || "—") + "</td>" +
+          "<td>" + esc(a.arch || "—") + "</td>" +
+          "<td>" + esc(a.state_label || a.state || "—") + "</td>" +
+          '<td class="num">' + esc(a.revision_num != null ? a.revision_num : (a.revision || "—")) + "</td>" +
+          '<td class="agent-cur-image"' + (curImageText ? ' title="' + esc(curImageText) + '"' : "") + ">" + curImage + "</td>" +
+          '<td class="num" title="' + esc(targetTitle) + '">' + esc(target) + "</td>" +
+          "<td>" + esc(a.group || "未分组") + "</td>" +
+          '<td class="agent-result">' + agentResultCell(r, a) + "</td>" +
+          "</tr>";
+      }).join("") : '<tr><td colspan="10" class="ot-empty">当前筛选没有采集器；可尝试把状态改为「全部状态」、调整处理范围或清空搜索。</td></tr>';
+    }
     if (wrap) wrap.scrollTop = sc;
-    $("agentTableNote").textContent = "表格最多显示前 200 个匹配采集器" +
-      (matched.length > rows.length ? "（当前筛选共 " + matched.length + " 个，未显示的行仍按已选状态处理）" : "") +
-      "；已选 " + selected.length + " 个。";
-    renderAgentSelectionBar(info);
+    const page = Math.max(1, Number(state.agentPage || 1));
+    const pages = Math.max(1, Number(state.agentPages || 1));
+    let note = "全选作用于当前筛选全部 " + fmtInt(c.matched) + " 个采集器，不只本页";
+    if (state.agentLoading) {
+      note += "；正在读取第 " + page + " 页…";
+    } else {
+      note += "；当前第 " + page + " / " + pages + " 页（每页 " + state.agentPageSize +
+        " 个），本页 " + rows.length + " 个";
+      if (c.selected != null) note += "；已选 " + fmtInt(c.selected) + " 个";
+    }
+    $("agentTableNote").textContent = note + "。";
+    renderAgentSelectionBar();
     renderAgentResultNote();
   }
   function renderAgentData() {
     const d = state.agents;
-    if (!d) return;
+    if (!d || !agentHasDom()) return;
     const s = d.summary || {};
+    const totalAgents = s.agents != null ? s.agents : (state.agentTotal || 0);
     const imgSub = (s.host_images != null || s.container_images != null)
       ? "非容器 " + (s.host_images || 0) + " · 容器 " + (s.container_images || 0)
       : "来自 DeepFlow 采集器仓库";
+    const envLabel = (d.environment && d.environment.name) ? d.environment.name
+      : (state.envName || state.envId || "");
     $("agentKpis").innerHTML = [
-      ["采集器总数", s.agents || 0, "非容器 " + (s.host_agents || 0) + " · 容器 " + (s.container_agents || 0)],
+      ["采集器总数", totalAgents, "非容器 " + (s.host_agents || 0) + " · 容器 " + (s.container_agents || 0)],
       ["运行中", s.running || 0, "升级默认仅处理运行中"],
       ["升级镜像", s.images || 0, imgSub],
-      ["当前环境", d.environment && d.environment.name ? d.environment.name : "", (d.generated_at ? fmtTime(d.generated_at) : "")],
+      ["当前环境", envLabel, (d.generated_at ? fmtTime(d.generated_at) : "")],
     ].map((k) => '<div class="ot-kpi"><div class="k">' + esc(k[0]) +
       '</div><div class="v">' + esc(k[1]) + '</div><div class="s">' + esc(k[2]) + "</div></div>").join("");
     fillImageSelect($("agentImageX86"), "x86_64", "host");
@@ -994,72 +1348,291 @@
     if (d.errors && d.errors.controllers) errs.push("控制器：" + d.errors.controllers);
     if (!(d.images || []).length) errs.push("当前环境没有可用的采集器升级镜像，请先在 DeepFlow 仓库上传 deepflow-agent 包。");
     setMsg("agentMsg", errs.join("；"), errs.length ? "warn" : "");
-    renderInstallControls();
-    renderAgentPreview();
+    if ($("installGroup")) renderInstallControls();
+    renderAgentPlan();
   }
-  function renderAgentPreview() {
-    const d = state.agents;
-    if (!d) return;
+  function renderAgentPager() {
+    if (!agentHasDom()) return;
+    const page = Math.max(1, Number(state.agentPage || 1));
+    const pages = Math.max(1, Number(state.agentPages || 1));
+    const matched = Number(state.agentMatched || 0);
+    const total = Number(state.agentTotal || 0);
+    const info = $("agentPageInfo");
+    if (info) {
+      info.textContent = state.agentLoading
+        ? "正在读取第 " + page + " 页…"
+        : "第 " + page + " / " + pages + " 页 · 当前筛选 " + fmtInt(matched) +
+          " 个 / 本环境共 " + fmtInt(total) + " 个";
+    }
+    const prev = $("agentPrevBtn"), next = $("agentNextBtn");
+    if (prev) prev.disabled = state.agentLoading || page <= 1;
+    if (next) next.disabled = state.agentLoading || page >= pages;
+    const sizeSel = $("agentPageSize");
+    if (sizeSel) {
+      const val = String(state.agentPageSize || 100);
+      if (sizeSel.querySelector('option[value="' + val + '"]')) sizeSel.value = val;
+    }
+    const jump = $("agentPageJump");
+    if (jump) {
+      jump.max = String(pages);
+      if (document.activeElement !== jump) jump.value = String(page);
+    }
+    const go = $("agentPageGo");
+    if (go) go.disabled = state.agentLoading || pages <= 1;
+    const pager = $("agentPager");
+    if (pager) pager.hidden = !state.envId;
+  }
+  function renderAgentPlan() {
+    if (!agentHasDom()) return;
+    if (!state.envId) { renderAgentNoEnv(); return; }
     syncAgentImageGroups();
-    const info = agentSelection();
-    const selected = info.selected;
-    let up = 0, same = 0, missing = 0;
-    selected.forEach((a) => {
-      const ti = agentTargetInfo(a);
-      if (ti.cur == null || ti.target == null) missing++;
-      else if (ti.cur < ti.target) up++;
-      else same++;
-    });
+    const c = agentCounts();
+    const dry = !!($("agentDry") && $("agentDry").checked);
+    const running = !!(state.agentJob && state.agentJob.status === "running");
+    const loading = !!state.agentPreviewLoading;
+    const listLoading = !!state.agentLoading;
+    const err = state.agentPreviewError || state.agentListError || "";
+    const fresh = c.fresh;
+    const selVal = c.selected != null ? fmtInt(c.selected) : "…";
+    const upVal = fresh && c.will_upgrade != null ? fmtInt(c.will_upgrade) : "…";
+    const skipVal = fresh && c.skip != null ? fmtInt(c.skip) : "…";
+    const failVal = fresh && c.will_fail != null ? fmtInt(c.will_fail) : "…";
+    const failSub = fresh
+      ? "缺镜像 " + fmtInt(c.missing_image) + " / 缺版本 " + fmtInt(c.missing_version) +
+        " / 缺 LCUUID " + fmtInt(c.missing_lcuuid)
+      : (loading ? "正在计算升级计划…" : (err ? "升级计划计算失败" : "等待升级计划"));
+    const upLabel = dry ? "将升级（演练）" : "会生效（实际）";
+    const upSub = dry ? "演练：仅记录，不会真实下发 upgrade" : "实际：将真实下发 upgrade";
     $("agentPreview").innerHTML = [
-      ["匹配筛选", info.matched.length, "已选 " + selected.length + " 个 · 范围 / 架构 / 状态 / 搜索"],
-      ["将升级", up, "已选且当前版本低于目标版本"],
-      ["跳过", same, "已选且已不低于目标版本"],
-      ["缺镜像 / 版本", missing, "已选但缺目标镜像或版本无法解析"],
+      ["已选采集器", selVal, "当前筛选 " + fmtInt(c.matched) + " 个 / 本环境共 " + fmtInt(c.total) + " 个"],
+      [upLabel, upVal, upSub],
+      ["跳过", skipVal, "已不低于目标版本，不会下发升级"],
+      ["不会生效", failVal, failSub],
     ].map((k) => '<div class="ot-kpi"><div class="k">' + esc(k[0]) +
       '</div><div class="v">' + esc(k[1]) + '</div><div class="s">' + esc(k[2]) + "</div></div>").join("");
-    renderAgentTable(info);
-    const runnable = selected.some((a) => {
-      const ti = agentTargetInfo(a);
-      return !!(ti.img && ti.target != null);
-    });
-    const running = !!(state.agentJob && state.agentJob.status === "running");
+    const detail = $("agentPreviewDetail");
+    if (detail) {
+      if (fresh && c.will_upgrade != null) {
+        const verb = dry ? "将升级" : "会生效";
+        const modeNote = dry ? "演练模式：仅记录结果，不真实下发 upgrade"
+          : "实际模式：将真实下发 upgrade";
+        detail.textContent = "已选 " + fmtInt(c.selected) + " 个 → " + verb + " " +
+          fmtInt(c.will_upgrade) + " 个（" + modeNote + "）；跳过 " + fmtInt(c.skip) +
+          " 个；不会生效 " + fmtInt(c.will_fail) + " 个（缺镜像 " + fmtInt(c.missing_image) +
+          " / 缺版本 " + fmtInt(c.missing_version) + " / 缺 LCUUID " + fmtInt(c.missing_lcuuid) + "）。";
+      } else if (loading) {
+        detail.textContent = "正在向服务端计算升级计划（已选 / 将升级 / 跳过 / 不会生效）…";
+      } else if (err) {
+        detail.textContent = "无法计算升级计划：" + err;
+      } else {
+        detail.textContent = "等待计算升级计划…";
+      }
+    }
+    let msg = "", kind = "";
+    if (running) {
+      msg = "当前已有采集器升级任务在执行中，请等待完成后再发起。";
+      kind = "warn";
+    } else if (loading) {
+      msg = "正在计算升级计划，计算完成后才能开始批量升级…";
+    } else if (err) {
+      msg = "升级计划计算失败：" + err;
+      kind = "err";
+    } else if (listLoading) {
+      msg = "正在刷新采集器列表，更新升级计划…";
+    } else if (!fresh || c.selected == null || c.will_upgrade == null) {
+      msg = "等待升级计划计算结果…";
+      kind = "warn";
+    } else if (c.selected <= 0) {
+      msg = "当前没有选中采集器：请勾选当前页采集器、恢复全选模式或调整筛选。";
+      kind = "warn";
+    } else if (c.will_upgrade <= 0) {
+      msg = "已选 " + fmtInt(c.selected) + " 个，但没有需要升级的采集器（跳过 " +
+        fmtInt(c.skip) + " 个 / 不会生效 " + fmtInt(c.will_fail) + " 个），无法发起升级。";
+      kind = "warn";
+    } else if (c.will_fail > 0) {
+      msg = "已选 " + fmtInt(c.selected) + " 个，其中 " + fmtInt(c.will_upgrade) + " 个将" +
+        (dry ? "升级" : "生效") + "；不会生效的 " + fmtInt(c.will_fail) +
+        " 个会逐条记录失败（缺镜像 " + fmtInt(c.missing_image) + " / 缺版本 " +
+        fmtInt(c.missing_version) + " / 缺 LCUUID " + fmtInt(c.missing_lcuuid) + "）。";
+      kind = "warn";
+    } else {
+      msg = "升级计划：已选 " + fmtInt(c.selected) + " 个，" +
+        (dry ? "演练将升级 " : "实际将生效 ") + fmtInt(c.will_upgrade) +
+        " 个；点击「开始批量升级」后会再次确认。";
+      kind = "ok";
+    }
+    setMsg("agentPlanMsg", msg, kind);
     const btn = $("agentUpgradeBtn");
-    btn.disabled = running || !selected.length || !(d.images || []).length || !runnable;
-    btn.textContent = running ? "采集器升级执行中…" : "开始批量升级";
+    if (btn) {
+      const canRun = !running && !loading && !listLoading && !err && fresh &&
+        c.selected > 0 && c.will_upgrade > 0;
+      btn.disabled = !canRun;
+      if (running) {
+        btn.textContent = "采集器升级执行中…";
+      } else if (canRun) {
+        btn.textContent = "开始批量升级（" + (dry ? "演练：将升级 " : "将生效 ") +
+          fmtInt(c.will_upgrade) + " 个）";
+      } else if (loading) {
+        btn.textContent = "开始批量升级（正在计算升级计划…）";
+      } else if (listLoading) {
+        btn.textContent = "开始批量升级（正在刷新采集器列表…）";
+      } else if (err) {
+        btn.textContent = "开始批量升级（升级计划计算失败）";
+      } else {
+        btn.textContent = "开始批量升级";
+      }
+    }
+    renderAgentTable();
+    renderAgentPager();
+  }
+  function renderAgentNoEnv() {
+    if (!agentHasDom()) return;
+    $("agentKpis").innerHTML = '<div class="ot-kpi"><div class="k">当前环境</div><div class="v">—</div><div class="s">请先配置 DeepFlow 环境</div></div>';
+    $("agentPreview").innerHTML = "";
+    const detail = $("agentPreviewDetail");
+    if (detail) detail.textContent = "";
+    setMsg("agentPlanMsg", "请先配置 DeepFlow 环境。", "warn");
+    $("agentTable").querySelector("tbody").innerHTML = '<tr><td colspan="10" class="ot-empty">请先配置 DeepFlow 环境</td></tr>';
+    $("agentTableNote").textContent = "";
+    $("agentResultNote").textContent = "";
+    $("agentSelectCount").textContent = "";
+    const chk = $("agentSelectAll");
+    if (chk) { chk.checked = false; chk.indeterminate = false; chk.disabled = true; }
+    $("agentSelectAllText").textContent = "全选当前筛选（0）";
+    $("agentSelectClear").disabled = true;
+    $("agentSelectDefault").hidden = true;
+    const btn = $("agentUpgradeBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "开始批量升级"; }
+    const pager = $("agentPager");
+    if (pager) pager.hidden = true;
+  }
+  function scheduleAgentPreview(delay, force) {
+    if (!agentHasDom() || !state.envId) return;
+    const key = agentPlanKey();
+    if (state.agentPreviewLoading && key === state.agentPreviewLoadingKey) return;
+    if (!force && key === state.agentPreviewKey && !state.agentPreviewLoading) return;
+    const token = ++state.agentPreviewSeq;
+    state.agentPreviewLoading = true;
+    state.agentPreviewLoadingKey = key;
+    state.agentPreviewError = "";
+    if (state.agentPreviewTimer) {
+      clearTimeout(state.agentPreviewTimer);
+      state.agentPreviewTimer = null;
+    }
+    renderAgentPlan();
+    const wait = Math.max(0, Number(delay) || 0);
+    if (wait > 0) {
+      state.agentPreviewTimer = setTimeout(() => {
+        state.agentPreviewTimer = null;
+        runAgentPreview(token, key);
+      }, wait);
+    } else {
+      runAgentPreview(token, key);
+    }
+  }
+  async function runAgentPreview(token, key) {
+    if (token !== state.agentPreviewSeq) return;
+    const envId = state.envId;
+    const body = agentSelectionPayload();
+    try {
+      const r = await postJSON("/api/ops-tools/agents/preview", body);
+      if (token !== state.agentPreviewSeq || envId !== state.envId) return;
+      state.agentPreview = r || {};
+      state.agentPreviewKey = key;
+      state.agentPreviewLoading = false;
+      state.agentPreviewLoadingKey = "";
+      state.agentPreviewError = "";
+      renderAgentTable();
+      renderAgentPlan();
+    } catch (e) {
+      if (token !== state.agentPreviewSeq || envId !== state.envId) return;
+      state.agentPreview = null;
+      state.agentPreviewKey = key;
+      state.agentPreviewLoading = false;
+      state.agentPreviewLoadingKey = "";
+      state.agentPreviewError = (e && e.message) || "预览计算失败";
+      renderAgentTable();
+      renderAgentPlan();
+    }
+  }
+  async function loadAgentsPaged(force, opts) {
+    opts = opts || {};
+    if (!agentHasDom()) return null;
+    if (!state.envId) { renderAgentNoEnv(); return null; }
+    const seq = ++state.agentSeq;
+    const filters = readAgentFilters();
+    state.agentFilters = filters;
+    if (force) state.agentPlanEpoch = (state.agentPlanEpoch || 0) + 1;
+    state.agentLoading = true;
+    state.agentListError = "";
+    renderAgentTable();
+    renderAgentPager();
+    renderAgentSelectionBar();
+    try {
+      const params = new URLSearchParams();
+      params.set("env", state.envId);
+      params.set("paged", "1");
+      params.set("page", String(Math.max(1, Number(state.agentPage || 1))));
+      params.set("page_size", String(state.agentPageSize || 100));
+      if (filters.scope) params.set("scope", filters.scope);
+      if (filters.arch) params.set("arch", filters.arch);
+      if (filters.state_scope) params.set("state_scope", filters.state_scope);
+      if (filters.q) params.set("q", filters.q);
+      if (force) params.set("refresh", "1");
+      const d = await api("/api/ops-tools/agents?" + params.toString());
+      if (seq !== state.agentSeq || !state.envId) return null;
+      const normalized = normalizeAgentPaged(d, filters);
+      state.agents = normalized;
+      state.agentPage = Math.max(1, Number(normalized.page || 1) || 1);
+      state.agentPageSize = Number(normalized.page_size || state.agentPageSize || 100) || 100;
+      state.agentPages = Math.max(1, Number(normalized.pages || 1) || 1);
+      state.agentMatched = Number(normalized.matched_total != null
+        ? normalized.matched_total : (normalized.agents || []).length);
+      state.agentTotal = Number(normalized.total != null ? normalized.total : state.agentMatched);
+      state.agentLoading = false;
+      state.agentListError = "";
+      renderAgentData();
+      if (opts.preview !== false) scheduleAgentPreview(0);
+      return normalized;
+    } catch (e) {
+      if (seq !== state.agentSeq) return null;
+      state.agentLoading = false;
+      state.agentListError = (e && e.message) || "采集器列表读取失败";
+      setMsg("agentMsg", state.agentListError, "err");
+      renderAgentTable();
+      renderAgentPager();
+      renderAgentPlan();
+      return null;
+    }
   }
   async function loadAgentsData(force) {
-    if (!state.envId) {
-      $("agentKpis").innerHTML = '<div class="ot-kpi"><div class="k">当前环境</div><div class="v">—</div><div class="s">请先配置 DeepFlow 环境</div></div>';
-      $("agentPreview").innerHTML = "";
-      $("agentTable").querySelector("tbody").innerHTML = '<tr><td colspan="10" class="ot-empty">请先配置 DeepFlow 环境</td></tr>';
-      $("agentTableNote").textContent = "";
-      $("agentResultNote").textContent = "";
-      $("agentSelectCount").textContent = "";
-      const chk = $("agentSelectAll");
-      if (chk) { chk.checked = false; chk.indeterminate = false; chk.disabled = true; }
-      $("agentSelectAllText").textContent = "全选当前筛选（0）";
-      $("agentSelectClear").disabled = true;
-      $("agentSelectDefault").hidden = true;
-      $("agentUpgradeBtn").disabled = true;
-      $("agentUpgradeBtn").textContent = "开始批量升级";
-      return;
+    if (!agentHasDom()) {
+      // 独立安装页没有采集器列表 DOM：只取分页响应里的 groups / controllers / images / summary。
+      if (!state.envId) return null;
+      if (state.agents && !force) return state.agents;
+      const seq = ++state.agentSeq;
+      try {
+        const d = await api("/api/ops-tools/agents?env=" + enc(state.envId) +
+          "&paged=1&page=1&page_size=1&scope=host&arch=&state_scope=running&q=");
+        if (seq !== state.agentSeq) return null;
+        state.agents = d;
+        return d;
+      } catch (e) {
+        if (seq !== state.agentSeq) return null;
+        throw e;
+      }
     }
     if (state.agents && !force) {
       renderAgentData();
+      if (state.agentPreviewKey !== agentPlanKey() && !state.agentPreviewLoading) {
+        scheduleAgentPreview(0);
+      }
       return state.agents;
     }
-    const seq = ++state.agentSeq;
-    try {
-      const d = await api("/api/ops-tools/agents?env=" + enc(state.envId));
-      if (seq !== state.agentSeq) return;
-      state.agents = d;
-      renderAgentData();
-    } catch (e) {
-      if (seq !== state.agentSeq) return;
-      setMsg("agentMsg", e.message, "err");
-    }
+    return loadAgentsPaged(force);
   }
   async function refreshAgentJob() {
+    if (!agentHasDom()) return;
     if (!state.envId) {
       resetAgentResults();
       renderAgentTable();
@@ -1069,141 +1642,161 @@
     const envId = state.envId;
     const seq = ++state.agentJobSeq;
     try {
-      const d = await api("/api/ops-tools/jobs?env=" + enc(envId) + "&limit=40");
+      const d = await api("/api/ops-tools/jobs?env=" + enc(envId) + "&limit=40&light=1");
       if (seq !== state.agentJobSeq || envId !== state.envId) return;
       const agentJobs = (d.jobs || []).filter((x) => isAgentJob(x));
       agentJobs.sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
       const job = agentJobs[0] || null;
       if (!job) {
         resetAgentResults();
-        if (state.agents) renderAgentPreview();
+        if (agentHasDom()) { renderAgentTable(); renderAgentPlan(); }
         renderAgentResultNote();
         return;
       }
       applyAgentJob(job);
-      if (state.agents && job.finished_at && Number(job.finished_at) > Number(state.agents.generated_at || 0)) {
-        await loadAgentsData(true);
-        if (seq !== state.agentJobSeq || envId !== state.envId) return;
-        applyAgentJob(job);
-      }
+      await syncAgentJobResults(job);
+      if (seq !== state.agentJobSeq || envId !== state.envId) return;
       if (job.status === "running") {
-        const tracking = state.jobCurrent && state.jobCurrent.id === job.id && state.jobCurrent.status === "running";
+        const tracking = state.jobCurrent && state.jobCurrent.id === job.id &&
+          state.jobCurrent.status === "running";
         if (!tracking) {
           state.jobDone = async () => { await loadAgentsData(true); };
           await trackJob(job);
         }
+        return;
       }
-      // 已完成任务只回填列表结果与来源说明，不主动在顶部任务卡渲染，避免打开页签时出现陈旧任务卡。
+      // 已完成 / 失败任务只回填列表结果与说明，不主动在顶部任务卡渲染，避免出现陈旧任务卡。
+      if (state.agents && job.finished_at &&
+          Number(job.finished_at) > Number(state.agents.generated_at || 0)) {
+        await loadAgentsData(true);
+      }
     } catch (e) {
       // 任务列表读取失败不影响采集器列表展示
     }
   }
   async function loadAgentsTab() {
+    if (!agentHasDom()) return;
     await loadAgentsData();
     await refreshAgentJob();
   }
+  async function ensureAgentPreviewForUpgrade() {
+    let c = agentCounts();
+    if (c.fresh) return c;
+    if (state.agentPreviewTimer) {
+      clearTimeout(state.agentPreviewTimer);
+      state.agentPreviewTimer = null;
+    }
+    const key = agentPlanKey();
+    const token = ++state.agentPreviewSeq;
+    state.agentPreviewLoading = true;
+    state.agentPreviewLoadingKey = key;
+    state.agentPreviewError = "";
+    renderAgentPlan();
+    await runAgentPreview(token, key);
+    c = agentCounts();
+    if (!c.fresh || state.agentPreviewError) {
+      throw new Error(state.agentPreviewError || "升级计划计算失败，请稍后重试");
+    }
+    return c;
+  }
   function agentUpgrade() {
-    const btn = $("agentUpgradeBtn");
     (async () => {
+      if (!agentHasDom()) return;
       if (!state.agents) { setMsg("agentMsg", "采集器列表尚未加载", "err"); return; }
       if (state.agentJob && state.agentJob.status === "running") {
         setMsg("agentMsg", "当前已有采集器升级任务在执行中，请等待完成后再发起。", "err");
-        renderAgentPreview();
+        renderAgentPlan();
         return;
       }
-      const scope = $("agentScope").value;
-      const arch = $("agentArch").value;
-      const stScope = $("agentStateScope").value;
-      const info = agentSelection();
-      const selected = info.selected;
-      if (!selected.length) { setMsg("agentMsg", "请先选择要升级的采集器。", "err"); return; }
-      const images = { host: {}, container: {} };
-      if (scope !== "container") {
-        const hx = $("agentImageX86").value;
-        const ha = $("agentImageArm").value;
-        if (hx) images.host.x86_64 = hx;
-        if (ha) images.host.aarch64 = ha;
-      }
-      if (scope !== "host") {
-        const kx = $("agentImageK8sX86").value;
-        const ka = $("agentImageK8sArm").value;
-        if (kx) images.container.x86_64 = kx;
-        if (ka) images.container.aarch64 = ka;
-      }
-      const kinds = new Set(selected.map(agentImageKind));
-      const noHostImage = !images.host.x86_64 && !images.host.aarch64;
-      const noK8sImage = !images.container.x86_64 && !images.container.aarch64;
-      if (kinds.has("host") && kinds.has("container") && noHostImage && noK8sImage) {
-        setMsg("agentMsg", "至少选择一个与已选采集器类型匹配的目标镜像。", "err");
+      if (state.agentListError) {
+        setMsg("agentMsg", "采集器列表读取失败：" + state.agentListError, "err");
         return;
       }
-      if (kinds.has("host") && !kinds.has("container") && noHostImage) {
-        setMsg("agentMsg", "已选采集器均为非容器类型，请选择非容器目标镜像。", "err");
+      // 先 await 最新 preview：按钮在计划加载/出错时本就禁用，这里再兜底一次。
+      let c;
+      try {
+        c = await ensureAgentPreviewForUpgrade();
+      } catch (e) {
+        setMsg("agentMsg", "升级计划计算失败：" + ((e && e.message) || "未知错误"), "err");
+        renderAgentPlan();
         return;
       }
-      if (kinds.has("container") && !kinds.has("host") && noK8sImage) {
-        setMsg("agentMsg", "已选采集器均为容器类型，请选择容器目标镜像。", "err");
+      if (c.selected <= 0) {
+        setMsg("agentMsg", "请先选择要升级的采集器。", "err");
+        renderAgentPlan();
         return;
       }
-      const counts = { up: 0, same: 0, missing: 0 };
-      selected.forEach((a) => {
-        const ti = agentTargetInfo(a);
-        if (ti.cur == null || ti.target == null) counts.missing++;
-        else if (ti.cur < ti.target) counts.up++;
-        else counts.same++;
-      });
-      const dry = $("agentDry").checked;
+      if (c.will_upgrade <= 0) {
+        setMsg("agentMsg", "已选 " + fmtInt(c.selected) + " 个，但没有需要升级的采集器（跳过 " +
+          fmtInt(c.skip) + " 个 / 不会生效 " + fmtInt(c.will_fail) + " 个）。", "err");
+        renderAgentPlan();
+        return;
+      }
+      const f = readAgentFilters();
+      const dry = !!($("agentDry") && $("agentDry").checked);
+      const images = agentImagesPayload(f.scope);
       const imgLines = [];
-      if (scope !== "container") {
+      if (f.scope !== "container") {
         imgLines.push("  · 非容器 x86_64：" + (images.host.x86_64 || "未选择"));
         imgLines.push("  · 非容器 aarch64：" + (images.host.aarch64 || "未选择"));
       }
-      if (scope !== "host") {
+      if (f.scope !== "host") {
         imgLines.push("  · 容器 x86_64：" + (images.container.x86_64 || "未选择"));
         imgLines.push("  · 容器 aarch64：" + (images.container.aarch64 || "未选择"));
       }
-      const extraHidden = state.agentSelected.size - selected.length;
-      const targetLine = state.agentSelectMode === "all"
-        ? "全部匹配采集器（" + selected.length + " 个）"
-        : "已选采集器（" + selected.length + " 个" +
-          (extraHidden > 0 ? "；另有 " + extraHidden + " 个已选不在当前筛选内，不会处理" : "") + "）";
+      let targetLine;
+      if (state.agentSelectMode === "all") {
+        targetLine = "全部匹配采集器（当前筛选 " + fmtInt(c.matched) + " 个，已选 " +
+          fmtInt(c.selected) + " 个）";
+      } else if (state.agentSelectMode === "exclude") {
+        targetLine = "全部匹配采集器，已排除 " + fmtInt(c.excludedTotal) + " 个（当前筛选内排除 " +
+          fmtInt(c.excludedInFilter != null ? c.excludedInFilter : 0) + " 个；当前筛选内选中 " +
+          fmtInt(c.selected) + " 个）";
+      } else {
+        targetLine = "已勾选 " + fmtInt(c.customTotal) + " 个（当前筛选内 " + fmtInt(c.selected) + " 个" +
+          (c.hiddenCustom > 0 ? "；其中不在当前筛选内 " + fmtInt(c.hiddenCustom) + " 个不会处理" : "") + "）";
+      }
       const lines = [
         "环境：" + (state.envName || state.envId),
         "处理对象：" + targetLine,
-        "处理范围：" + (AGENT_SCOPE_LABELS[scope] || scope),
-        "架构过滤：" + (arch || "全部"),
-        "运行状态：" + (stScope === "running" ? "仅运行中" : "全部状态"),
-        "搜索过滤：" + ((state.agentSearch || "").trim() || "无"),
+        "处理范围：" + (AGENT_SCOPE_LABELS[f.scope] || f.scope),
+        "架构过滤：" + (f.arch || "全部"),
+        "运行状态：" + (f.state_scope === "running" ? "仅运行中" : "全部状态"),
+        "搜索过滤：" + (f.q || "无"),
         "目标镜像：",
       ].concat(imgLines).concat([
-        "将处理：" + selected.length + " 个（将升级 " + counts.up + " · 跳过 " + counts.same +
-          " · 缺镜像/版本 " + counts.missing + "）",
-      ]).concat(counts.missing > 0 ? [
-        "提示：缺镜像 / 版本的 " + counts.missing + " 个采集器会逐条记录失败，不会下发升级。",
+        "已选 " + fmtInt(c.selected) + " 个 / 当前筛选 " + fmtInt(c.matched) + " 个（本环境共 " +
+          fmtInt(c.total) + " 个）",
+        (dry ? "将升级 " : "会生效 ") + fmtInt(c.will_upgrade) + " 个",
+        "跳过 " + fmtInt(c.skip) + " 个",
+        "不会生效 " + fmtInt(c.will_fail) + " 个（缺镜像 " + fmtInt(c.missing_image) +
+          " / 缺版本 " + fmtInt(c.missing_version) + " / 缺 LCUUID " + fmtInt(c.missing_lcuuid) + "）",
+      ]).concat(c.will_fail > 0 ? [
+        "提示：不会生效的 " + fmtInt(c.will_fail) + " 个采集器会逐条记录失败，不会下发升级。",
       ] : []).concat([
         "模式：" + (dry ? "仅演练（不下发 upgrade）" : "实际下发升级"),
+      ]).concat(dry ? [
+        "演练模式：仅记录结果，不会真实下发 upgrade。",
+      ] : [
+        "实际模式：将真实下发 " + fmtInt(c.will_upgrade) + " 个采集器升级请求。",
       ]);
       const ok = await confirmAction(dry ? "演练批量升级采集器" : "确认批量升级采集器",
         lines.join("\n"), dry ? "开始演练" : "开始升级");
-      if (!ok) return;
-      btn.disabled = true;
+      if (!ok) { renderAgentPlan(); return; }
+      const btn = $("agentUpgradeBtn");
+      if (btn) btn.disabled = true;
       setMsg("agentMsg", "");
       try {
-        const r = await postJSON("/api/ops-tools/agents/upgrade", {
-          env: state.envId, scope, arch, state_scope: stScope,
-          images,
-          dry_run: dry, delay_seconds: Number($("agentDelay").value || 1),
-          agents: selected.map((a) => a.name),
-          agent_ids: selected.map((a) => a.lcuuid).filter(Boolean),
-        });
-        state.agentJobSelected = new Set(selected.map(agentKey));
-        state.agentJobSelectedId = r.job.id;
+        const payload = agentSelectionPayload();
+        payload.dry_run = dry;
+        payload.delay_seconds = Number(($("agentDelay") && $("agentDelay").value) || 1);
+        const r = await postJSON("/api/ops-tools/agents/upgrade", payload);
         state.jobDone = async () => { await loadAgentsData(true); };
         await trackJob(r.job);
       } catch (e) {
         setMsg("agentMsg", e.message, "err");
       } finally {
-        renderAgentPreview();
+        renderAgentPlan();
       }
     })();
   }
@@ -1976,7 +2569,7 @@
     const envId = state.envId;
     const seq = ++state.installJobSeq;
     try {
-      const d = await api("/api/ops-tools/jobs?env=" + enc(envId) + "&limit=40");
+      const d = await api("/api/ops-tools/jobs?env=" + enc(envId) + "&limit=40&light=1");
       if (seq !== state.installJobSeq || envId !== state.envId) return;
       const jobs = d.jobs || [];
       const installJobs = jobs.filter((x) => isInstallJob(x));
@@ -2181,6 +2774,8 @@
     const d = state.agents;
     if (!d) return;
     const gsel = $("installGroup");
+    if (!gsel) return;
+    if (!$("installControllerInfo") || !$("installControllers")) return;
     const prev = gsel.value;
     gsel.innerHTML = '<option value="">不指定（不自动入组）</option>' +
       (d.groups || []).map((g) => (
@@ -3179,11 +3774,14 @@
       state.agentJobSeq++;
       state.jobDone = null;
       resetAgentResults();
+      resetAgentPlan();
       resetAgentSelection();
+      state.agentFilters = readAgentFilters();
       AGENT_IMAGE_IDS.forEach((id) => {
         const sel = $(id);
         if (sel) delete sel.dataset.agentImageInit;
       });
+      if (agentHasDom()) renderAgentPlan();
       state.ck = null;
       state.ckSeq++;
       state.ckPartition = null;
@@ -3253,51 +3851,126 @@
       });
     }
     if (!PAGE_TOOL || PAGE_TOOL === "agents") {
-      ["agentScope", "agentArch", "agentStateScope", "agentImageX86", "agentImageArm",
-       "agentImageK8sX86", "agentImageK8sArm"].forEach((id) => {
-        $(id).addEventListener("change", renderAgentPreview);
+      const onAgentFilterChange = () => {
+        state.agentFilters = readAgentFilters();
+        state.agentSearch = state.agentFilters.q;
+        state.agentPage = 1;
+        loadAgentsPaged(false, { preview: false });
+        scheduleAgentPreview(0, true);
+      };
+      ["agentScope", "agentArch", "agentStateScope"].forEach((id) => {
+        $(id).addEventListener("change", () => {
+          syncAgentImageGroups();
+          onAgentFilterChange();
+        });
       });
-    $("agentSearch").addEventListener("input", (e) => {
-      state.agentSearch = e.target.value || "";
-      renderAgentPreview();
-    });
-    $("agentSelectAll").addEventListener("change", (e) => {
-      const info = agentSelection();
-      const keys = info.matched.map(agentKey);
-      if (e.target.checked) {
-        // 勾选“全选当前筛选”：全选模式下保持全选模式；自定义模式下把当前匹配项加入已选。
-        if (state.agentSelectMode !== "all") keys.forEach((k) => state.agentSelected.add(k));
-      } else {
-        // 取消“全选当前筛选”：转为自定义选择，并移除当前筛选内的匹配项。
-        if (state.agentSelectMode === "all") state.agentSelected = new Set(keys);
+      ["agentImageX86", "agentImageArm", "agentImageK8sX86", "agentImageK8sArm"].forEach((id) => {
+        $(id).addEventListener("change", () => {
+          state.agentFilters = readAgentFilters();
+          renderAgentTable();
+          scheduleAgentPreview(0, true);
+        });
+      });
+      $("agentDry").addEventListener("change", renderAgentPlan);
+      $("agentSearch").addEventListener("input", (e) => {
+        state.agentSearch = e.target.value || "";
+        state.agentFilters = readAgentFilters();
+        state.agentPage = 1;
+        if (state.agentSearchTimer) clearTimeout(state.agentSearchTimer);
+        state.agentSearchTimer = setTimeout(() => {
+          state.agentSearchTimer = null;
+          state.agentFilters = readAgentFilters();
+          state.agentPage = 1;
+          loadAgentsPaged(false, { preview: false });
+        }, 300);
+        scheduleAgentPreview(300, true);
+      });
+      $("agentSelectAll").addEventListener("change", (e) => {
+        if (e.target.checked) {
+          // 勾选“全选当前筛选”切换为全选模式（all）：不逐个枚举 10k 名单。
+          state.agentSelectMode = "all";
+          state.agentSelected = new Map();
+          state.agentExcluded = new Map();
+        } else {
+          // 取消全选：转为自定义选择并清空。
+          state.agentSelectMode = "custom";
+          state.agentSelected = new Map();
+          state.agentExcluded = new Map();
+        }
+        scheduleAgentPreview(250, true);
+      });
+      $("agentSelectClear").addEventListener("click", () => {
         state.agentSelectMode = "custom";
-        keys.forEach((k) => state.agentSelected.delete(k));
-      }
-      renderAgentPreview();
-    });
-    $("agentSelectClear").addEventListener("click", () => {
-      state.agentSelectMode = "custom";
-      state.agentSelected = new Set();
-      renderAgentPreview();
-    });
-    $("agentSelectDefault").addEventListener("click", () => {
-      state.agentSelectMode = "all";
-      state.agentSelected = new Set();
-      renderAgentPreview();
-    });
-    $("agentTable").addEventListener("change", (e) => {
-      const cb = e.target.closest("input[data-agent-key]");
-      if (!cb) return;
-      const key = cb.dataset.agentKey;
-      if (state.agentSelectMode === "all") {
-        state.agentSelected = new Set(agentSelection().matched.map(agentKey));
-        state.agentSelectMode = "custom";
-      }
-      if (cb.checked) state.agentSelected.add(key);
-      else state.agentSelected.delete(key);
-      renderAgentPreview();
-    });
-    $("agentUpgradeBtn").addEventListener("click", agentUpgrade);
+        state.agentSelected = new Map();
+        state.agentExcluded = new Map();
+        scheduleAgentPreview(250, true);
+      });
+      $("agentSelectDefault").addEventListener("click", () => {
+        state.agentSelectMode = "all";
+        state.agentSelected = new Map();
+        state.agentExcluded = new Map();
+        scheduleAgentPreview(250, true);
+      });
+      $("agentTable").addEventListener("change", (e) => {
+        const cb = e.target.closest("input[data-agent-key]");
+        if (!cb) return;
+        const key = cb.dataset.agentKey;
+        const pick = { id: cb.dataset.agentId || "", name: cb.dataset.agentName || "" };
+        if (state.agentSelectMode === "all") {
+          state.agentSelected = new Map();
+          state.agentExcluded = new Map();
+          if (!cb.checked) {
+            state.agentSelectMode = "exclude";
+            state.agentExcluded.set(key, pick);
+          }
+        } else if (state.agentSelectMode === "exclude") {
+          if (cb.checked) {
+            state.agentExcluded.delete(key);
+            if (!state.agentExcluded.size) state.agentSelectMode = "all";
+          } else {
+            state.agentExcluded.set(key, pick);
+          }
+        } else {
+          if (cb.checked) state.agentSelected.set(key, pick);
+          else state.agentSelected.delete(key);
+        }
+        scheduleAgentPreview(250, true);
+      });
+      $("agentPrevBtn").addEventListener("click", () => {
+        if (state.agentLoading || state.agentPage <= 1) return;
+        state.agentPage--;
+        loadAgentsPaged(false, { preview: false });
+      });
+      $("agentNextBtn").addEventListener("click", () => {
+        if (state.agentLoading || state.agentPage >= state.agentPages) return;
+        state.agentPage++;
+        loadAgentsPaged(false, { preview: false });
+      });
+      $("agentPageSize").addEventListener("change", (e) => {
+        state.agentPageSize = Number(e.target.value) || 100;
+        state.agentPage = 1;
+        loadAgentsPaged(false, { preview: false });
+      });
+      const jumpAgentPage = () => {
+        const input = $("agentPageJump");
+        const raw = Number(input ? input.value : NaN);
+        if (!isFinite(raw)) {
+          setMsg("agentMsg", "请输入有效页码。", "warn");
+          renderAgentPager();
+          return;
+        }
+        const pages = Math.max(1, Number(state.agentPages || 1));
+        const page = Math.min(Math.max(1, Math.round(raw)), pages);
+        if (input) input.value = String(page);
+        if (page === state.agentPage) return;
+        state.agentPage = page;
+        loadAgentsPaged(false, { preview: false });
+      };
+      $("agentPageGo").addEventListener("click", jumpAgentPage);
+      $("agentPageJump").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); jumpAgentPage(); }
+      });
+      $("agentUpgradeBtn").addEventListener("click", agentUpgrade);
     }
     // ---- 采集器安装（仅非容器主机） ----
     if (!PAGE_TOOL || PAGE_TOOL === "install") {

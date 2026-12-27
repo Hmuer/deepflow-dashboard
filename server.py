@@ -15762,6 +15762,14 @@ _OPT_LOCK = threading.RLock()
 _OPT_JOBS = OrderedDict()
 _OPT_JOB_KEEP = 40
 _OPT_JOB_RESULT_KEEP = 2000
+_OPT_AGENT_RESULT_KEEP = 20000
+_OPT_AGENT_KEEP_RESULT_JOBS = 2
+_OPT_AGENT_CACHE_TTL = 8.0
+_OPT_AGENT_RESULT_LIMIT_DEFAULT = 2000
+_OPT_AGENT_RESULT_LIMIT_MAX = 5000
+_OPT_AGENT_PAGE_SIZE_DEFAULT = 100
+_OPT_AGENT_PAGE_SIZE_MAX = 200
+_OPT_JOB_SAVE_AT = {}
 _OPT_CLOUD_CA_PATH = (os.environ.get("DF_CLOUD_CA_PATH") or
                       "/run/secrets/kubernetes.io/serviceaccount/ca.crt")
 _OPT_KEY_CA_MAX = 1024 * 1024
@@ -15937,6 +15945,36 @@ def _opt_now_ms():
     return int(time.time() * 1000)
 
 
+def _opt_jobs_trim_agent_results_locked(env_id=None):
+    """每个环境只保留最近 N 个 agent_upgrade 任务的逐条 results。
+
+    更老任务清空 results 但保留 results_total，并标记 results_trimmed，
+    避免 ops_tools.json 随批量升级任务无限膨胀。调用方需持有 _OPT_LOCK。
+    """
+    with _OPT_LOCK:
+        groups = {}
+        for idx, (jid, job) in enumerate(_OPT_JOBS.items()):
+            if not isinstance(job, dict) or job.get("kind") != "agent_upgrade":
+                continue
+            ej = str(job.get("env") or "")
+            if env_id is not None and ej != str(env_id):
+                continue
+            groups.setdefault(ej, []).append((idx, jid, job))
+        for items in groups.values():
+            items.sort(key=lambda row: (int(row[2].get("created_at") or 0),
+                                        row[0]), reverse=True)
+            for _idx, _jid, job in items[_OPT_AGENT_KEEP_RESULT_JOBS:]:
+                results = job.get("results") or []
+                total = int(job.get("results_total") or len(results))
+                if results:
+                    job["results_total"] = total
+                    job["results"] = []
+                    job["results_trimmed"] = True
+                elif total > 0:
+                    job["results_total"] = total
+                    job["results_trimmed"] = True
+
+
 def _opt_store_load():
     data = {"version": 1, "components": [], "storage": {}, "jobs": [],
             "agent_packages": []}
@@ -15971,10 +16009,12 @@ def _opt_store_load():
             _OPT_JOBS[jid] = job
         while len(_OPT_JOBS) > _OPT_JOB_KEEP:
             _OPT_JOBS.popitem(last=False)
+        _opt_jobs_trim_agent_results_locked()
     return data
 
 
 def _opt_store_save_locked():
+    _opt_jobs_trim_agent_results_locked()
     tmp = _OPT_FILE + ".tmp"
     payload = {
         "version": 1,
@@ -15997,7 +16037,44 @@ def _opt_store_save():
             pass
 
 
-def _opt_job_public(job):
+def _opt_job_result_keep(job):
+    kind = (job or {}).get("kind") or ""
+    return _OPT_AGENT_RESULT_KEEP if kind == "agent_upgrade" else _OPT_JOB_RESULT_KEEP
+
+
+def _opt_job_public(job, include_results=True, results_offset=None,
+                    results_limit=None):
+    if not job:
+        return None
+    raw_results = list(job.get("results") or [])
+    available = len(raw_results)
+    total = int(job.get("results_total") or available)
+    trimmed = bool(job.get("results_trimmed"))
+    offset = 0
+    limit = 0
+    results = []
+    omitted = False
+    if not include_results:
+        omitted = True
+    else:
+        try:
+            offset = max(0, int(results_offset)) if results_offset not in (None, "") else 0
+        except Exception:
+            offset = 0
+        if results_limit in (None, ""):
+            limit = None
+        else:
+            try:
+                limit = max(0, int(results_limit))
+            except Exception:
+                limit = None
+        if limit is None:
+            results = raw_results[offset:]
+            limit = len(results)
+        else:
+            results = raw_results[offset:offset + limit]
+        omitted = bool(trimmed or total > available or offset > 0
+                       or len(results) < available)
     return {
         "id": job.get("id") or "",
         "kind": job.get("kind") or "",
@@ -16015,25 +16092,41 @@ def _opt_job_public(job):
         "failed": job.get("failed") or 0,
         "message": job.get("message") or "",
         "error": job.get("error") or "",
-        "results_total": job.get("results_total") or len(job.get("results") or []),
-        "results": list(job.get("results") or []),
+        "results_total": total,
+        "results": results,
+        "results_keep": _opt_job_result_keep(job),
+        "results_available": available,
+        "results_omitted": omitted,
+        "results_offset": offset,
+        "results_limit": limit,
+        "results_trimmed": trimmed,
         "meta": job.get("meta") or {},
     }
 
 
-def _opt_jobs_list(env_id=None, limit=20):
+def _opt_jobs_list(env_id=None, limit=20, light=False):
     with _OPT_LOCK:
         jobs = list(_OPT_JOBS.values())
     if env_id:
         jobs = [j for j in jobs if str(j.get("env") or "") == str(env_id)]
     jobs = list(reversed(jobs))[:max(1, min(100, int(limit or 20)))]
-    return [_opt_job_public(j) for j in jobs]
+    out = []
+    for j in jobs:
+        if light and (j.get("kind") == "agent_upgrade"):
+            out.append(_opt_job_public(j, include_results=False))
+        else:
+            out.append(_opt_job_public(j))
+    return out
 
 
-def _opt_job_get(job_id):
+def _opt_job_get(job_id, include_results=True, results_offset=None,
+                 results_limit=None):
     with _OPT_LOCK:
         job = _OPT_JOBS.get(str(job_id or ""))
-        return _opt_job_public(job) if job else None
+        return (_opt_job_public(job, include_results=include_results,
+                                results_offset=results_offset,
+                                results_limit=results_limit)
+                if job else None)
 
 
 def _opt_job_running(kind, env_id):
@@ -16041,7 +16134,7 @@ def _opt_job_running(kind, env_id):
         for j in _OPT_JOBS.values():
             if (j.get("status") == "running" and j.get("kind") == kind
                     and str(j.get("env") or "") == str(env_id or "")):
-                return _opt_job_public(j)
+                return _opt_job_public(j, include_results=False)
     return None
 
 
@@ -16062,8 +16155,10 @@ def _opt_job_start(kind, env, title, worker, dry_run=False, meta=None):
     }
     with _OPT_LOCK:
         _OPT_JOBS[jid] = job
+        _OPT_JOB_SAVE_AT[jid] = _opt_now_ms()
         while len(_OPT_JOBS) > _OPT_JOB_KEEP:
-            _OPT_JOBS.popitem(last=False)
+            old_id, _old = _OPT_JOBS.popitem(last=False)
+            _OPT_JOB_SAVE_AT.pop(old_id, None)
         try:
             _opt_store_save_locked()
         except Exception:
@@ -16118,7 +16213,8 @@ def _opt_job_add(job_id, item, status, message="", action="", extra=None):
             j["failed"] = int(j.get("failed") or 0) + 1
             status = "fail"
         results = j.setdefault("results", [])
-        if len(results) < _OPT_JOB_RESULT_KEEP:
+        result_keep = _opt_job_result_keep(j)
+        if len(results) < result_keep:
             row = {
                 "object": _opt_text(item, 180),
                 "action": _opt_text(action, 40),
@@ -16137,7 +16233,19 @@ def _opt_job_add(job_id, item, status, message="", action="", extra=None):
                     else:
                         row[k] = _opt_text(v, 500)
             results.append(row)
-        if int(j["done"]) % 20 == 0:
+        done = int(j["done"])
+        if (j.get("kind") or "") == "agent_upgrade":
+            # 上万采集器任务：前 20 条 + 每 200 条 + 至少每 15 秒落盘一次，
+            # 完成时 run() 还会最终保存；避免每 20 条重写整个（可能数 MB 的）文件。
+            now = _opt_now_ms()
+            last = _OPT_JOB_SAVE_AT.get(job_id, 0)
+            should_save = (done <= 20 or done % 200 == 0
+                           or (now - last) >= 15000)
+            if should_save:
+                _OPT_JOB_SAVE_AT[job_id] = now
+        else:
+            should_save = (done % 20 == 0)
+        if should_save:
             try:
                 _opt_store_save_locked()
             except Exception:
@@ -18654,6 +18762,45 @@ def _opt_agents_overview(env):
     }
 
 
+_OPT_AGENT_CACHE_LOCK = threading.Lock()
+_OPT_AGENT_CACHE = {}
+
+
+def _opt_agents_cache_clear(env_id=None):
+    with _OPT_AGENT_CACHE_LOCK:
+        if env_id is None:
+            _OPT_AGENT_CACHE.clear()
+        else:
+            _OPT_AGENT_CACHE.pop(str(env_id or ""), None)
+
+
+def _opt_agents_overview_cached(env, force=False):
+    """带 TTL 的采集器总览缓存（paged GET / preview 使用）。
+
+    按 env id + _CACHE_CFG_VER 命中，TTL 约 8 秒；_opt_agents_overview 本身不缓存。
+    """
+    env = env if isinstance(env, dict) else {}
+    eid = str(env.get("id") or "")
+    ver = _CACHE_CFG_VER
+    if not force:
+        with _OPT_AGENT_CACHE_LOCK:
+            ent = _OPT_AGENT_CACHE.get(eid)
+            if (ent and ent.get("ver") == ver
+                    and (time.monotonic() - float(ent.get("ts") or 0))
+                    <= _OPT_AGENT_CACHE_TTL):
+                return ent.get("data")
+    data = _opt_agents_overview(env)
+    with _OPT_AGENT_CACHE_LOCK:
+        _OPT_AGENT_CACHE[eid] = {
+            "ts": time.monotonic(), "ver": ver, "data": data,
+        }
+        if len(_OPT_AGENT_CACHE) > 16:
+            oldest = sorted(_OPT_AGENT_CACHE.items(),
+                            key=lambda kv: float(kv[1].get("ts") or 0))[0][0]
+            _OPT_AGENT_CACHE.pop(oldest, None)
+    return data
+
+
 def _opt_api_patch(env, path, payload, label):
     try:
         j = env_request(env, path, payload, method="PATCH")
@@ -18686,12 +18833,12 @@ def _opt_str_set(v):
     return out
 
 
-def _opt_agent_selected(a, id_keys, names_filter):
-    """按 agent_ids（优先）或 agents 名称判断采集器是否被勾选。"""
+def _opt_agent_in_set(a, id_keys, names_filter):
+    """判断采集器是否命中 ids（优先）/ 名称集合；两者都空时返回 False。"""
     if not id_keys:
         if names_filter:
             return a.get("name") in names_filter
-        return True
+        return False
     keys = set()
     for field in ("lcuuid", "id"):
         v = a.get(field)
@@ -18703,6 +18850,102 @@ def _opt_agent_selected(a, id_keys, names_filter):
     if names_filter and not str(a.get("lcuuid") or "").strip():
         return a.get("name") in names_filter
     return False
+
+
+def _opt_agent_selected(a, id_keys, names_filter):
+    """按 agent_ids（优先）或 agents 名称判断采集器是否被勾选（全空=全选）。"""
+    if not id_keys and not names_filter:
+        return True
+    return _opt_agent_in_set(a, id_keys, names_filter)
+
+
+_OPT_AGENT_SEARCH_FIELDS = (
+    "name", "group", "cluster", "current_k8s_image", "current_image",
+    "lcuuid", "arch", "type_label", "os",
+)
+
+
+def _opt_agent_filters(body):
+    """规范化采集器过滤条件；GET 分页 / preview / plan 共用。"""
+    body = body if isinstance(body, dict) else {}
+    scope = str(body.get("scope") or "host").strip().lower()
+    if scope not in ("host", "container", "all"):
+        scope = "host"
+    arch = _opt_arch_norm(body.get("arch")) if body.get("arch") else ""
+    state_scope = str(body.get("state_scope") or "running").strip().lower()
+    if not state_scope:
+        state_scope = "running"
+    q = _opt_text(body.get("q"), 200)
+    return {"scope": scope, "arch": arch,
+            "state_scope": state_scope, "q": q}
+
+
+def _opt_agent_matches_filter(a, filters):
+    typ = _res_int(a.get("type")) or 0
+    scope = filters.get("scope") or "host"
+    if scope == "host" and typ > 6:
+        return False
+    if scope == "container" and typ not in (7, 8):
+        return False
+    if filters.get("arch") and a.get("arch") != filters.get("arch"):
+        return False
+    if filters.get("state_scope") == "running" and a.get("state") != 1:
+        return False
+    q = filters.get("q") or ""
+    if q:
+        tokens = q.lower().split()
+        if tokens:
+            hay = " ".join(str(a.get(f) or "")
+                           for f in _OPT_AGENT_SEARCH_FIELDS).lower()
+            if not all(t in hay for t in tokens):
+                return False
+    return True
+
+
+def _opt_agent_selection_spec(body):
+    """解析选择模式与包含/排除集合；缺省保持旧 payload 兼容。"""
+    body = body if isinstance(body, dict) else {}
+    selection_given = any(
+        k in body for k in ("agents", "agent_ids", "agent_lcuuids"))
+    mode = str(body.get("selection_mode") or "").strip().lower()
+    if mode not in ("all", "custom"):
+        mode = "custom" if selection_given else "all"
+    names = _opt_str_set(body.get("agents"))
+    ids = (_opt_str_set(body.get("agent_ids"))
+           | _opt_str_set(body.get("agent_lcuuids")))
+    exclude_ids = (_opt_str_set(body.get("exclude_ids"))
+                   | _opt_str_set(body.get("excluded_ids"))
+                   | _opt_str_set(body.get("exclude_lcuuids")))
+    exclude_names = (_opt_str_set(body.get("exclude_agents"))
+                     | _opt_str_set(body.get("excluded_agents")))
+    return {
+        "mode": mode,
+        "selection_given": selection_given,
+        "names": names,
+        "ids": ids,
+        "id_keys": set(x.casefold() for x in ids),
+        "exclude_ids": exclude_ids,
+        "exclude_id_keys": set(x.casefold() for x in exclude_ids),
+        "exclude_names": exclude_names,
+    }
+
+
+def _opt_agent_select(matched, spec):
+    """在过滤后的匹配集上应用 custom/all 选择与排除。"""
+    if spec["mode"] == "custom":
+        if spec["id_keys"] or spec["names"]:
+            selected = [a for a in matched
+                        if _opt_agent_selected(a, spec["id_keys"],
+                                               spec["names"])]
+        else:
+            selected = []
+    else:
+        selected = list(matched)
+    if spec["exclude_id_keys"] or spec["exclude_names"]:
+        selected = [a for a in selected
+                    if not _opt_agent_in_set(a, spec["exclude_id_keys"],
+                                             spec["exclude_names"])]
+    return selected
 
 
 def _opt_agent_image_entries(raw_images):
@@ -18811,37 +19054,89 @@ def _opt_validate_agent_images(entries, images_by_name, scope):
                 nm, img_arch, e["arch"]))
 
 
-def _opt_agent_upgrade_worker(job_id, env, body):
-    """按勾选批量升级采集器；未显式传 dry_run 时默认只演练（不 PATCH）。"""
-    body = body if isinstance(body, dict) else {}
-    scope = str(body.get("scope") or "host").strip().lower()
-    if scope not in ("host", "container", "all"):
-        scope = "host"
-    state_scope = str(body.get("state_scope") or "running").strip().lower()
-    arch_filter = _opt_arch_norm(body.get("arch")) if body.get("arch") else ""
-    # 只有三个选择键都不存在时才表示“全部匹配”；显式传空列表/空字符串
-    # 表示没有勾选任何采集器，不能静默回退为全量升级。
-    selection_given = any(
-        k in body for k in ("agents", "agent_ids", "agent_lcuuids"))
-    names_filter = _opt_str_set(body.get("agents"))
-    ids_filter = (_opt_str_set(body.get("agent_ids"))
-                  | _opt_str_set(body.get("agent_lcuuids")))
-    if selection_given and not names_filter and not ids_filter:
-        raise ApiError("未选择要升级的采集器")
-    id_keys = set(x.casefold() for x in ids_filter)
-    dry_run = _opt_as_bool(body.get("dry_run"), True)
-    raw_delay = body.get("delay_seconds")
-    try:
-        delay = max(0.0, min(10.0, float(
-            1.0 if raw_delay in (None, "") else raw_delay)))
-    except Exception:
-        delay = 1.0
-    # 镜像配置先整体校验；配置错误在任务开始前抛 ApiError，不做任何 PATCH，
-    # 避免只升级了一部分采集器才发现镜像选错。
+_OPT_AGENT_PLAN_COUNT_KEYS = (
+    "selected", "will_upgrade", "skip", "will_fail",
+    "missing_image", "missing_version", "missing_lcuuid",
+)
+
+
+def _opt_agent_plan_item(a, kind_map, flat_map, images_by_name,
+                         target_fallback):
+    """按旧 worker 顺序对单个已选采集器分类，供 preview / upgrade 共用。"""
+    arch = a.get("arch") or ""
+    kind = a.get("image_kind") or _opt_agent_image_kind(a.get("type"))
+    kind_label = "容器采集器" if kind == "container" else "非容器采集器"
+    extra = {
+        "lcuuid": str(a.get("lcuuid") or "").strip(),
+        "arch": arch,
+        "image_kind": kind,
+        "target_revision": None,
+        "from_revision": a.get("revision_num"),
+        "target_image": "",
+    }
+    if (kind, arch) in kind_map:
+        img_name = kind_map[(kind, arch)]
+    else:
+        img_name = flat_map.get(arch, "")
+    extra["target_image"] = img_name
+    target = None
+    cur = a.get("revision_num")
+    category = "will_upgrade"
+    message = ""
+    if not img_name:
+        category = "missing_image"
+        message = "没有为%s（架构 %s）选择升级镜像" % (
+            kind_label, arch or "未知")
+    else:
+        img = images_by_name.get(img_name)
+        if not img:
+            category = "missing_image"
+            message = "升级镜像不存在：%s" % img_name
+        else:
+            target = img.get("revision_num") or target_fallback
+            extra["target_revision"] = target
+            img_kind = img.get("kind") or "host"
+            if img_kind != kind:
+                category = "missing_image"
+                message = "镜像类型不匹配：%s 是%s，不能用于%s" % (
+                    img_name, _opt_image_kind_label(img_kind), kind_label)
+            elif img.get("arch") and img.get("arch") != arch:
+                category = "missing_image"
+                message = "镜像架构 %s 与采集器架构 %s 不一致" % (
+                    img.get("arch"), arch or "未知")
+            elif target is None:
+                category = "missing_version"
+                message = "镜像没有 REV_COUNT，且未填写目标版本"
+            elif cur is None:
+                category = "missing_version"
+                message = "当前版本无法解析：%s" % (
+                    a.get("revision") or "未上报")
+            elif cur >= target:
+                category = "skip"
+                message = "当前版本 %s 已不低于目标 %s" % (cur, target)
+            elif not extra["lcuuid"]:
+                category = "missing_lcuuid"
+                message = "采集器缺少 LCUUID，无法下发升级"
+    return {
+        "category": category,
+        "agent": a,
+        "name": a.get("name"),
+        "lcuuid": extra["lcuuid"],
+        "arch": arch,
+        "kind": kind,
+        "image_name": img_name,
+        "target": target,
+        "cur": cur,
+        "message": message,
+        "extra": extra,
+    }
+
+
+def _opt_agent_plan_images(info, body, scope):
+    """解析并校验计划用到的镜像映射；返回 (entries, images_meta, kind_map, flat_map, by_name)。"""
     entries = _opt_agent_image_entries(body.get("images"))
     if not entries:
         raise ApiError("未选择升级镜像：请至少为一个架构选择镜像")
-    info = _opt_agents_overview(env)
     images_by_name = {}
     for i in info.get("images") or []:
         nm = _opt_text(i.get("name"), 500)
@@ -18855,97 +19150,241 @@ def _opt_agent_upgrade_worker(job_id, env, body):
             kind_map[(e["declared_kind"], e["arch"])] = e["name"]
         else:
             flat_map[e["arch"]] = e["name"]
+    return entries, _opt_agent_images_meta(entries), kind_map, flat_map, images_by_name
+
+
+def _opt_agent_plan(info, body, require_nonempty=True):
+    """生成采集器升级计划；preview 与 upgrade worker 共用，保证计数一致。"""
+    body = body if isinstance(body, dict) else {}
+    info = info if isinstance(info, dict) else {}
+    filters = _opt_agent_filters(body)
+    all_agents = list(info.get("agents") or [])
+    matched = [a for a in all_agents if _opt_agent_matches_filter(a, filters)]
+    spec = _opt_agent_selection_spec(body)
+    selected = _opt_agent_select(matched, spec)
+    counts = {k: 0 for k in _OPT_AGENT_PLAN_COUNT_KEYS}
+    plan = {
+        "filters": filters,
+        "selection": {
+            "mode": spec["mode"],
+            "selected": len(selected),
+            "matched": len(matched),
+            "all": len(all_agents),
+        },
+        "selection_meta": {
+            "explicit": spec["mode"] == "custom",
+            "agent_ids": len(spec["ids"]) if spec["mode"] == "custom" else 0,
+            "agents": len(spec["names"]) if spec["mode"] == "custom" else 0,
+        },
+        "selection_detail": {
+            "mode": spec["mode"],
+            "exclude_ids": len(spec["exclude_ids"]),
+            "exclude_agents": len(spec["exclude_names"]),
+        },
+        "counts": counts,
+        "items": [],
+        "entries": [],
+        "images_meta": {},
+        "kind_map": {},
+        "flat_map": {},
+        "target_fallback": None,
+        "selected": selected,
+        "matched": matched,
+        "all_agents": all_agents,
+    }
+    if not selected:
+        # 只有“显式 custom 但没有任何包含项”才报错；非空显式选择被过滤、
+        # 或 all 模式在过滤后 0 匹配，都沿用旧行为：升级任务先校验镜像，
+        # 再以 total=0 空任务结束（preview 不校验镜像，直接返回 0 计划）。
+        if (require_nonempty and spec["mode"] == "custom"
+                and not spec["id_keys"] and not spec["names"]):
+            raise ApiError("未选择要升级的采集器")
+        if not require_nonempty:
+            return plan
+        entries, images_meta, kind_map, flat_map, _images_by_name = (
+            _opt_agent_plan_images(info, body, filters["scope"]))
+        plan.update({
+            "entries": entries,
+            "images_meta": images_meta,
+            "kind_map": kind_map,
+            "flat_map": flat_map,
+        })
+        return plan
+    entries, images_meta, kind_map, flat_map, images_by_name = (
+        _opt_agent_plan_images(info, body, filters["scope"]))
     target_fallback = None
     try:
         target_fallback = int(body.get("target_revision")) if body.get("target_revision") not in (None, "") else None
     except Exception:
         target_fallback = None
-    selected = []
-    for a in info.get("agents") or []:
-        if not _opt_agent_selected(a, id_keys, names_filter):
-            continue
-        typ = _res_int(a.get("type")) or 0
-        if scope == "host" and typ > 6:
-            continue
-        if scope == "container" and typ not in (7, 8):
-            continue
-        if arch_filter and a.get("arch") != arch_filter:
-            continue
-        if state_scope == "running" and a.get("state") != 1:
-            continue
-        selected.append(a)
-    meta = {
-        "scope": scope, "state_scope": state_scope,
-        "arch": arch_filter, "images": _opt_agent_images_meta(entries),
-        "dry_run": bool(dry_run),
-        "selection": {
-            "explicit": bool(ids_filter or names_filter),
-            "agent_ids": len(ids_filter),
-            "agents": len(names_filter),
-        },
-    }
-    _opt_job_set(job_id, total=len(selected), meta=meta)
+    items = []
     for a in selected:
-        arch = a.get("arch") or ""
-        kind = a.get("image_kind") or _opt_agent_image_kind(a.get("type"))
-        kind_label = "容器采集器" if kind == "container" else "非容器采集器"
-        extra = {
-            "lcuuid": str(a.get("lcuuid") or "").strip(),
-            "arch": arch,
-            "image_kind": kind,
-            "target_revision": None,
-            "from_revision": a.get("revision_num"),
-            "target_image": "",
-        }
+        item = _opt_agent_plan_item(a, kind_map, flat_map,
+                                    images_by_name, target_fallback)
+        items.append(item)
+        if item["category"] in counts:
+            counts[item["category"]] += 1
+    counts["selected"] = len(selected)
+    counts["will_fail"] = (counts["missing_image"]
+                           + counts["missing_version"]
+                           + counts["missing_lcuuid"])
+    plan.update({
+        "counts": counts,
+        "items": items,
+        "entries": entries,
+        "images_meta": images_meta,
+        "kind_map": kind_map,
+        "flat_map": flat_map,
+        "target_fallback": target_fallback,
+    })
+    return plan
+
+
+def _opt_agents_paged(info, body, page=1,
+                      page_size=_OPT_AGENT_PAGE_SIZE_DEFAULT):
+    """GET /api/ops-tools/agents 分页响应；筛选/搜索与 plan 共用。"""
+    info = info if isinstance(info, dict) else {}
+    filters = _opt_agent_filters(body)
+    all_agents = list(info.get("agents") or [])
+    matched = [a for a in all_agents if _opt_agent_matches_filter(a, filters)]
+    matched.sort(key=lambda x: str(x.get("name") or "").casefold())
+    try:
+        page = max(1, int(page or 1))
+    except Exception:
+        page = 1
+    try:
+        page_size = max(1, min(_OPT_AGENT_PAGE_SIZE_MAX,
+                               int(page_size or _OPT_AGENT_PAGE_SIZE_DEFAULT)))
+    except Exception:
+        page_size = _OPT_AGENT_PAGE_SIZE_DEFAULT
+    total = len(all_agents)
+    matched_total = len(matched)
+    pages = max(1, (matched_total + page_size - 1) // page_size)
+    page = min(page, pages)
+    start = (page - 1) * page_size
+    return {
+        "paged": True,
+        "environment": info.get("environment") or {},
+        "agents": matched[start:start + page_size],
+        "page": page,
+        "page_size": page_size,
+        "pages": pages,
+        "matched_total": matched_total,
+        "total": total,
+        "filters": filters,
+        "images": info.get("images") or [],
+        "groups": info.get("groups") or [],
+        "controllers": info.get("controllers") or [],
+        "summary": info.get("summary") or {},
+        "errors": info.get("errors") or {},
+        "generated_at": info.get("generated_at") or _opt_now_ms(),
+    }
+
+
+def _opt_agents_preview(env, body):
+    """POST /api/ops-tools/agents/preview：用缓存概览给出权威升级计划。"""
+    env = env if isinstance(env, dict) else {}
+    body = body if isinstance(body, dict) else {}
+    info = _opt_agents_overview_cached(env)
+    plan = _opt_agent_plan(info, body, require_nonempty=False)
+    return {
+        "ok": True,
+        "environment": {
+            "id": env.get("id"),
+            "name": env.get("name") or env.get("id"),
+        },
+        "filters": plan["filters"],
+        "selection": plan["selection"],
+        "counts": plan["counts"],
+        "generated_at": _opt_now_ms(),
+    }
+
+
+def _opt_route_env(body):
+    """ops-tools 路由的环境解析：显式 env 必须存在，空 env 回退 active/first。"""
+    req_body = body if isinstance(body, dict) else {}
+    raw_env = str(req_body.get("env") or "").strip()
+    if raw_env:
+        env = next((e for e in STORE.get("envs") or []
+                    if e.get("id") == raw_env), None)
+        if not env:
+            return None, "环境不存在或已删除"
+        return env, None
+    env = find_env("")
+    if not env:
+        return None, "还没有配置任何环境"
+    return env, None
+
+
+def _opt_agent_upgrade_worker(job_id, env, body):
+    """按计划批量升级采集器；未显式传 dry_run 时默认只演练（不 PATCH）。"""
+    env = env if isinstance(env, dict) else {}
+    body = body if isinstance(body, dict) else {}
+    env_id = env.get("id")
+    # 任务开始/结束都清理采集器概览缓存，保证升级前后看到的是新数据。
+    _opt_agents_cache_clear(env_id)
+    try:
+        dry_run = _opt_as_bool(body.get("dry_run"), True)
+        raw_delay = body.get("delay_seconds")
         try:
-            if (kind, arch) in kind_map:
-                img_name = kind_map[(kind, arch)]
+            delay = max(0.0, min(10.0, float(
+                1.0 if raw_delay in (None, "") else raw_delay)))
+        except Exception:
+            delay = 1.0
+        info = _opt_agents_overview(env)  # 升级计划始终用最新概览
+        plan = _opt_agent_plan(info, body, require_nonempty=True)
+        counts = plan["counts"]
+        filters = plan["filters"]
+        meta = {
+            "scope": filters["scope"],
+            "state_scope": filters["state_scope"],
+            "arch": filters["arch"],
+            "images": plan["images_meta"],
+            "dry_run": bool(dry_run),
+            "q": filters["q"],
+            "selection": plan["selection_meta"],
+            "selection_mode": plan["selection_detail"]["mode"],
+            "exclude_ids": plan["selection_detail"]["exclude_ids"],
+            "exclude_agents": plan["selection_detail"]["exclude_agents"],
+            "planned": counts,
+        }
+        _opt_job_set(job_id, total=counts["selected"], meta=meta)
+        for item in plan["items"]:
+            category = item["category"]
+            name = item["name"]
+            extra = item["extra"]
+            if category == "will_upgrade":
+                if dry_run:
+                    _opt_job_add(
+                        job_id, name, "ok",
+                        "演练：%s → %s，镜像 %s" % (
+                            item["cur"], item["target"], item["image_name"]),
+                        "升级采集器", extra=extra)
+                    continue
+                try:
+                    path = "/api/deepflow-server/v1/upgrade/vtap/%s/" % (
+                        urllib.parse.quote(str(item["lcuuid"] or ""), safe=""))
+                    _opt_api_patch(env, path,
+                                   {"image_name": item["image_name"]},
+                                   "下发升级")
+                    _opt_job_add(
+                        job_id, name, "ok",
+                        "%s → %s，镜像 %s" % (
+                            item["cur"], item["target"], item["image_name"]),
+                        "升级采集器", extra=extra)
+                    if delay > 0:
+                        time.sleep(delay)
+                except Exception as e:
+                    _opt_job_add(job_id, name, "fail", str(e)[:400],
+                                 "升级采集器", extra=extra)
+            elif category == "skip":
+                _opt_job_add(job_id, name, "skip", item["message"],
+                             "升级采集器", extra=extra)
             else:
-                img_name = flat_map.get(arch, "")
-            extra["target_image"] = img_name
-            if not img_name:
-                raise ApiError("没有为%s（架构 %s）选择升级镜像" % (
-                    kind_label, arch or "未知"))
-            img = images_by_name.get(img_name)
-            if not img:
-                raise ApiError("升级镜像不存在：%s" % img_name)
-            target = img.get("revision_num") or target_fallback
-            extra["target_revision"] = target
-            img_kind = img.get("kind") or "host"
-            if img_kind != kind:
-                raise ApiError("镜像类型不匹配：%s 是%s，不能用于%s" % (
-                    img_name, _opt_image_kind_label(img_kind), kind_label))
-            if img.get("arch") and img.get("arch") != arch:
-                raise ApiError("镜像架构 %s 与采集器架构 %s 不一致" % (
-                    img.get("arch"), arch or "未知"))
-            if target is None:
-                raise ApiError("镜像没有 REV_COUNT，且未填写目标版本")
-            cur = a.get("revision_num")
-            if cur is None:
-                raise ApiError("当前版本无法解析：%s" % (a.get("revision") or "未上报"))
-            if cur >= target:
-                _opt_job_add(job_id, a.get("name"), "skip",
-                             "当前版本 %s 已不低于目标 %s" % (cur, target),
+                _opt_job_add(job_id, name, "fail", item["message"],
                              "升级采集器", extra=extra)
-                continue
-            if not str(a.get("lcuuid") or "").strip():
-                raise ApiError("采集器缺少 LCUUID，无法下发升级")
-            if dry_run:
-                _opt_job_add(job_id, a.get("name"), "ok",
-                             "演练：%s → %s，镜像 %s" % (cur, target, img_name),
-                             "升级采集器", extra=extra)
-                continue
-            path = "/api/deepflow-server/v1/upgrade/vtap/%s/" % urllib.parse.quote(
-                str(a.get("lcuuid") or ""), safe="")
-            _opt_api_patch(env, path, {"image_name": img_name}, "下发升级")
-            _opt_job_add(job_id, a.get("name"), "ok",
-                         "%s → %s，镜像 %s" % (cur, target, img_name),
-                         "升级采集器", extra=extra)
-            if delay > 0:
-                time.sleep(delay)
-        except Exception as e:
-            _opt_job_add(job_id, a.get("name"), "fail", str(e)[:400],
-                         "升级采集器", extra=extra)
+    finally:
+        _opt_agents_cache_clear(env_id)
 
 
 def _opt_install_config(env, body):
@@ -20605,6 +21044,7 @@ def _opt_storage_run(env, cfg):
         for key, out in ex.map(one, commands.values()):
             result[key] = out
     return result
+
 
 
 # ---- ClickHouse 集群容量分析
@@ -22939,7 +23379,26 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
                 return
             try:
-                self._send(200, json.dumps(_opt_agents_overview(env), ensure_ascii=False))
+                paged = (_opt_as_bool(qs.get("paged", ["0"])[0], False)
+                         or ("page" in qs) or ("page_size" in qs))
+                if paged:
+                    filters_body = {
+                        "scope": qs.get("scope", [None])[0],
+                        "arch": qs.get("arch", [None])[0],
+                        "state_scope": qs.get("state_scope", [None])[0],
+                        "q": qs.get("q", [None])[0],
+                    }
+                    refresh = _opt_as_bool(qs.get("refresh", ["0"])[0], False)
+                    info = _opt_agents_overview_cached(env, force=refresh)
+                    out = _opt_agents_paged(
+                        info, filters_body,
+                        page=qs.get("page", ["1"])[0],
+                        page_size=qs.get("page_size", [
+                            str(_OPT_AGENT_PAGE_SIZE_DEFAULT)])[0])
+                    self._send(200, json.dumps(out, ensure_ascii=False))
+                else:
+                    self._send(200, json.dumps(
+                        _opt_agents_overview(env), ensure_ascii=False))
             except ApiError as e:
                 self._send(502, json.dumps({"error": str(e)}, ensure_ascii=False))
             except Exception as e:
@@ -23000,8 +23459,28 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/ops-tools/jobs":
             jid = qs.get("id", [None])[0]
+            light = _opt_as_bool(qs.get("light", ["0"])[0], False)
             if jid:
-                job = _opt_job_get(jid)
+                if light:
+                    job = _opt_job_get(jid, include_results=False)
+                else:
+                    roff = qs.get("results_offset", [None])[0]
+                    rlim = qs.get("results_limit", [None])[0]
+                    if roff not in (None, "") or rlim not in (None, ""):
+                        try:
+                            off = max(0, int(roff)) if roff not in (None, "") else 0
+                        except (TypeError, ValueError):
+                            off = 0
+                        try:
+                            lim = (int(rlim) if rlim not in (None, "")
+                                   else _OPT_AGENT_RESULT_LIMIT_DEFAULT)
+                        except (TypeError, ValueError):
+                            lim = _OPT_AGENT_RESULT_LIMIT_DEFAULT
+                        lim = max(0, min(_OPT_AGENT_RESULT_LIMIT_MAX, lim))
+                        job = _opt_job_get(jid, results_offset=off,
+                                           results_limit=lim)
+                    else:
+                        job = _opt_job_get(jid)
                 if not job:
                     self._send(404, json.dumps({"error": "任务不存在"}, ensure_ascii=False))
                     return
@@ -23013,7 +23492,8 @@ class Handler(BaseHTTPRequestHandler):
                 limit = 20
             self._send(200, json.dumps({
                 "ok": True,
-                "jobs": _opt_jobs_list(qs.get("env", [None])[0] or None, limit),
+                "jobs": _opt_jobs_list(qs.get("env", [None])[0] or None, limit,
+                                       light=light),
             }, ensure_ascii=False))
             return
 
@@ -23871,20 +24351,29 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             return
 
+        if path == "/api/ops-tools/agents/preview":
+            env, env_err = _opt_route_env(body)
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": env_err},
+                                           ensure_ascii=False))
+                return
+            try:
+                self._send(200, json.dumps(_opt_agents_preview(env, body),
+                                           ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)},
+                                           ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)},
+                                           ensure_ascii=False))
+            return
+
         if path == "/api/ops-tools/agents/upgrade":
             req_body = body if isinstance(body, dict) else {}
-            raw_env = str(req_body.get("env") or "").strip()
-            if raw_env:
-                # 显式 env 必须真实存在；不要像 find_env 那样静默回退到第一个环境。
-                env = next((e for e in STORE.get("envs") or []
-                            if e.get("id") == raw_env), None)
-                if not env:
-                    self._send(400, json.dumps({"ok": False, "error": "环境不存在或已删除"}, ensure_ascii=False))
-                    return
-            else:
-                env = find_env("")
+            env, env_err = _opt_route_env(req_body)
             if not env:
-                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                self._send(400, json.dumps({"ok": False, "error": env_err},
+                                           ensure_ascii=False))
                 return
             # 破坏性批量升级：未显式传 dry_run 时默认演练，避免误触发真实升级。
             dry_run = _opt_as_bool(req_body.get("dry_run"), True)

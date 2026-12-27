@@ -62,7 +62,7 @@
   <div class="ot-pane" id="pane-agents" data-pane="agents">
     <div class="ot-card">
       <h3>采集器批量升级</h3>
-      <p class="ot-desc">按采集器类型选择目标镜像，只对当前版本低于目标版本的采集器下发升级；默认只处理运行中的非容器采集器，可按范围 / 架构 / 状态 / 搜索筛选后全选或逐个勾选。容器采集器显示当前 K8s 镜像并使用容器镜像升级。升级接口为 DeepFlow <code>/v1/upgrade/vtap</code>，与 <code>deepflow-ctl agent-upgrade</code> 等价。</p>
+      <p class="ot-desc">按采集器类型选择目标镜像，只对当前版本低于目标版本的采集器下发升级；默认只处理运行中的非容器采集器。列表按筛选条件分页读取，「全选当前筛选」作用于筛选命中的全部采集器（不只当前页）；发起前会计算并展示已选、将升级 / 会生效、跳过和不会生效数量。容器采集器显示当前 K8s 镜像并使用容器镜像升级。升级接口为 DeepFlow <code>/v1/upgrade/vtap</code>，与 <code>deepflow-ctl agent-upgrade</code> 等价。</p>
       <div class="ot-kpis" id="agentKpis">
         <div class="ot-kpi"><div class="k">采集器总数</div><div class="v">—</div><div class="s">读取中</div></div>
       </div>
@@ -97,8 +97,12 @@
       </div>
       <div class="ot-msg" id="agentMsg"></div>
       <div class="ot-kpis" id="agentPreview" style="margin-top:12px"></div>
+      <div class="agent-plan" id="agentPlanWrap">
+        <div class="agent-preview-detail" id="agentPreviewDetail"></div>
+        <div class="ot-msg" id="agentPlanMsg"></div>
+      </div>
       <div class="ot-row agent-toolbar" id="agentToolbar">
-        <label class="ot-field"><span>搜索采集器</span><input type="text" id="agentSearch" placeholder="名称 / 采集器组 / 集群 / 当前镜像" autocomplete="off"></label>
+        <label class="ot-field"><span>搜索采集器</span><input type="text" id="agentSearch" placeholder="名称 / 采集器组 / 集群 / 当前镜像 / LCUUID / 架构" autocomplete="off"></label>
         <label class="ot-check"><input type="checkbox" id="agentSelectAll"> <span id="agentSelectAllText">全选当前筛选（0）</span></label>
         <button type="button" class="ot-btn small" id="agentSelectClear">清空选择</button>
         <button type="button" class="ot-btn small" id="agentSelectDefault" hidden>恢复全选模式</button>
@@ -110,9 +114,21 @@
           <tbody></tbody>
         </table>
       </div>
+      <div class="ot-row agent-pager" id="agentPager">
+        <button type="button" class="ot-btn small" id="agentPrevBtn">上一页</button>
+        <span class="ot-hint" id="agentPageInfo">第 1 / 1 页</span>
+        <button type="button" class="ot-btn small" id="agentNextBtn">下一页</button>
+        <label class="ot-check"><span>每页</span><select id="agentPageSize" class="ot-select agent-page-size">
+          <option value="50">50</option>
+          <option value="100" selected>100</option>
+          <option value="200">200</option>
+        </select></label>
+        <label class="ot-check"><span>跳至</span><input type="number" id="agentPageJump" class="ot-input agent-page-jump" min="1" step="1" value="1"><span>页</span></label>
+        <button type="button" class="ot-btn small" id="agentPageGo">跳转</button>
+      </div>
       <div class="ot-hint" id="agentTableNote"></div>
       <div class="ot-hint" id="agentResultNote"></div>
-      <div class="ot-note">镜像必须已通过 <code>deepflow-ctl repo agent create</code> 上传到 DeepFlow 仓库。批量升级会逐个调用升级接口并等待间隔；任务进度在顶部任务卡查看，逐条结果回填到下方采集器列表的「执行结果」列。任务会写入平台任务记录；如需取消或查看进度请留在本页。平台通过当前环境地址下发，多控制器环境若该地址只指向一台控制器，可能需要按控制器再执行或改用服务器侧 deepflow-ctl。</div>
+      <div class="ot-note">镜像必须已通过 <code>deepflow-ctl repo agent create</code> 上传到 DeepFlow 仓库。批量升级会逐个调用升级接口并等待间隔；任务进度在顶部任务卡查看，逐条结果分块回填到下方采集器列表的「执行结果」列。任务会写入平台任务记录；如需查看进度请留在本页。平台通过当前环境地址下发，多控制器环境若该地址只指向一台控制器，可能需要按控制器再执行或改用服务器侧 deepflow-ctl。</div>
     </div>
   </div>
 

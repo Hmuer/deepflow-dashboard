@@ -319,7 +319,7 @@ class AgentUpgradeTests(unittest.TestCase):
         self.assertNotIn("host-disabled", by_obj)
 
     def test_explicit_selection_still_respects_filters(self):
-        # 显式勾选容器采集器，但 scope=host → 不选中
+        # 显式勾选容器采集器，但 scope=host → 不选中，按旧行为空任务结束
         job, results = self._run({
             "scope": "host", "agent_ids": ["lc-c-x86"],
             "images": {"host": {"x86_64": HOST_X86}},
