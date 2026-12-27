@@ -418,6 +418,22 @@ class AgentUpgradeStaticTests(unittest.TestCase):
         self.assertIn("跳过", cell)
         self.assertIn("失败", cell)
 
+    def test_stale_agent_job_guard_and_card_sync(self):
+        stale = extract_js_function(self.js, "agentJobIsStale")
+        apply = extract_js_function(self.js, "applyAgentJob")
+        self.assertIn("cur.status !== \"running\" && job.status === \"running\"", stale)
+        self.assertIn("Number(job.finished_at) < Number(cur.finished_at)", stale)
+        # every place that may receive a stale list/snapshot must ignore running after done
+        self.assertIn("agentJobIsStale(job)", self.track_job)
+        self.assertIn("agentJobIsStale(j)", self.track_job)
+        self.assertIn("agentJobIsStale(job)", apply)
+        self.assertIn("agentJobIsStale(job)", self.refresh_job)
+        resume = extract_js_function(self.js, "resumeRunningJob")
+        self.assertIn("agentJobIsStale(running)", resume)
+        # a terminal job applied from refresh/hydration syncs the visible job card
+        self.assertIn("state.jobCurrent = Object.assign({}, state.jobCurrent, job)", apply)
+        self.assertIn("renderJob(state.jobCurrent)", apply)
+
     def test_result_source_note_uses_server_counts(self):
         note = extract_js_function(self.js, "renderAgentResultNote")
         for snippet in (

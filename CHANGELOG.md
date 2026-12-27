@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.331 (2026-12-27)
+- **采集器升级 10k 性能与任务卡状态同步修复**：
+  - **落盘节流**：`agent_upgrade` 任务改为「首条结果落盘一次 + 之后最多每 60 秒 + 任务完成时」保存，不再按前 20 条逐条 / 每 200 条全量重写数 MB 的 `ops_tools.json`。修复前首次 10k 演练约 5–6s，保留一份 10k 结果后再跑 10k 演练会被磁盘 I/O 拖到约 19–21s，且保存持锁会拖慢结果分块与进度请求；修复后实测连续 5 个 10k 演练每个约 0.8–0.9s（有历史大结果时同样约 0.9s）。其他任务仍保持每 20 条落盘。
+  - **任务卡与结果说明状态同步**：新增 `agentJobIsStale`，忽略滞后的列表快照（同任务本地已为终态时不再被旧 running 快照覆盖），`trackJob` / `applyAgentJob` / `refreshAgentJob` / `resumeRunningJob` 均加保护；`applyAgentJob` 拿到终态摘要时同步 `state.jobCurrent` 并重绘任务卡，避免刷新恢复运行中任务时 Result Note 已显示「已完成」而任务卡短暂停在「执行中」。
+  - 新增后端落盘节流测试与前端静态保护断言；全量 unittest 166 项通过。QA 对 0.330 的独立验收为 API 73/73、采集器页 UI 90/90、其余页面 32/32 通过；本版本按 QA 的 P2/P3 观察完成上述性能与时序修复。
+
 ## 0.330 (2026-12-27)
 - **采集器批量升级支持上万采集器规模与服务端升级计划预览**（`/ops-agents.html`）：
   - **服务端分页与搜索**：采集器列表改为服务端分页（每页 50 / 100 / 200，默认 100），关键字搜索（名称、采集器组、集群、当前镜像、LCUUID、架构、类型、OS，空白分词且全部命中）、处理范围、架构、运行状态均由服务端过滤。`GET /api/ops-tools/agents?paged=1&page=&page_size=&scope=&arch=&state_scope=&q=` 返回当前页与 `matched_total / total / pages / summary / images / groups / controllers`；不带 `paged` 参数保持旧的全量返回兼容。新增采集器概览 8 秒缓存（`refresh=1` 强制刷新，升级 worker 开始 / 结束清理）。

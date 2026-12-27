@@ -16235,12 +16235,12 @@ def _opt_job_add(job_id, item, status, message="", action="", extra=None):
             results.append(row)
         done = int(j["done"])
         if (j.get("kind") or "") == "agent_upgrade":
-            # 上万采集器任务：前 20 条 + 每 200 条 + 至少每 15 秒落盘一次，
-            # 完成时 run() 还会最终保存；避免每 20 条重写整个（可能数 MB 的）文件。
+            # 上万采集器任务：首条落盘一次，之后最多每 60 秒落盘一次，完成时
+            # run() 还会最终保存。避免每 20 / 200 条重写整个数 MB 的任务文件，
+            # 否则 10k 演练 / 实际任务会被磁盘 I/O 拖慢到 20 秒以上。
             now = _opt_now_ms()
             last = _OPT_JOB_SAVE_AT.get(job_id, 0)
-            should_save = (done <= 20 or done % 200 == 0
-                           or (now - last) >= 15000)
+            should_save = (done == 1 or (now - last) >= 60000)
             if should_save:
                 _OPT_JOB_SAVE_AT[job_id] = now
         else:

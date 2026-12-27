@@ -252,6 +252,8 @@
   }
   async function trackJob(job) {
     if (!job) return;
+    // 列表快照可能滞后：同一任务已在本地完成时，不要用旧的 running 状态覆盖卡片。
+    if (isAgentJob(job) && agentJobIsStale(job)) return;
     state.jobCurrent = job;
     renderJob(job);
     if (isAgentJob(job)) {
@@ -283,6 +285,7 @@
         const j = r.job;
         if (isAgentJob(j) && j.env && String(j.env) !== String(state.envId || "")) return;
         if (isInstallJob(j) && j.env && state.envId && String(j.env) !== String(state.envId)) return;
+        if (isAgentJob(j) && agentJobIsStale(j)) return;
         state.jobCurrent = j;
         renderJob(j);
         if (isAgentJob(j)) {
@@ -411,7 +414,8 @@
       const running = allowed
         ? runningList.find((x) => allowed.includes(x.kind))
         : runningList[0];
-      if (running && (!state.jobCurrent || state.jobCurrent.status !== "running" ||
+      if (running && !(isAgentJob(running) && agentJobIsStale(running)) &&
+          (!state.jobCurrent || state.jobCurrent.status !== "running" ||
           state.jobCurrent.env !== state.envId)) {
         state.jobDone = null;
         await trackJob(running);
@@ -966,9 +970,19 @@
     });
     return { byId, byName };
   }
+  function agentJobIsStale(job) {
+    if (!isAgentJob(job)) return false;
+    const cur = state.agentJob;
+    if (!cur || String(cur.id || "") !== String(job.id || "")) return false;
+    if (cur.status !== "running" && job.status === "running") return true;
+    if (cur.finished_at && job.finished_at &&
+        Number(job.finished_at) < Number(cur.finished_at)) return true;
+    return false;
+  }
   function applyAgentJob(job) {
     if (!isAgentJob(job)) return;
     if (job.env && String(job.env) !== String(state.envId || "")) return;
+    if (agentJobIsStale(job)) return;
     const jobId = String(job.id || "");
     if (state.agentJobResultsId !== jobId) {
       state.agentJobResults = [];
@@ -985,6 +999,12 @@
       state.agentPlanEpoch = (state.agentPlanEpoch || 0) + 1;
     }
     state.agentJob = job;
+    if (state.jobCurrent && String(state.jobCurrent.id || "") === jobId &&
+        state.jobCurrent.status === "running" && job.status && job.status !== "running") {
+      // refreshAgentJob / 恢复轮询可能先拿到完成摘要：同步任务卡状态，避免卡片停在执行中。
+      state.jobCurrent = Object.assign({}, state.jobCurrent, job);
+      if ($("jobCard") && !$("jobCard").hidden) renderJob(state.jobCurrent);
+    }
     if (Array.isArray(job.results) && job.results.length) {
       // 旧后端 / 非 light 响应内联了逐条结果时直接使用；light 响应的 results 为空，不覆盖已累计分块。
       state.agentJobResults = job.results.slice();
@@ -1659,7 +1679,7 @@
       if (job.status === "running") {
         const tracking = state.jobCurrent && state.jobCurrent.id === job.id &&
           state.jobCurrent.status === "running";
-        if (!tracking) {
+        if (!tracking && !agentJobIsStale(job)) {
           state.jobDone = async () => { await loadAgentsData(true); };
           await trackJob(job);
         }

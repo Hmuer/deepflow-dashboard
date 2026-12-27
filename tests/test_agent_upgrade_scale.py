@@ -436,6 +436,29 @@ class AgentScaleTests(unittest.TestCase):
             self.assertEqual(len(nj["results"]), 2000)
             self.assertEqual(nj["results"], [r for r in nj["results"]])
 
+    def test_agent_job_persistence_is_throttled(self):
+        calls = []
+        server._opt_store_save_locked = lambda: calls.append(1)
+        server._OPT_JOB_SAVE_AT.pop(JOB_ID, None)
+        try:
+            with server._OPT_LOCK:
+                server._OPT_JOBS[JOB_ID]["total"] = 200
+            for i in range(100):
+                server._opt_job_add(JOB_ID, "agent-%03d" % i, "ok", "ok", "升级")
+            # agent_upgrade: only the first result triggers a save; no per-20 / per-200 rewrite
+            self.assertEqual(len(calls), 1)
+            calls.clear()
+            with server._OPT_LOCK:
+                server._OPT_JOBS["persist-non-agent"] = self._make_job(
+                    "persist-non-agent", kind="cloud_import")
+            for i in range(100):
+                server._opt_job_add("persist-non-agent", "row-%03d" % i, "ok", "ok", "导入")
+            # non-agent jobs keep the historical every-20 persistence behavior
+            self.assertEqual(len(calls), 5)
+        finally:
+            server._OPT_JOB_SAVE_AT.pop(JOB_ID, None)
+            server._opt_store_save_locked = lambda: None
+
     def test_jobs_list_light_omits_only_agent_results(self):
         with server._OPT_LOCK:
             server._OPT_JOBS[JOB_ID]["created_at"] = 100
