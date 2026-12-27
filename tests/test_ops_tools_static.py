@@ -164,8 +164,11 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertIn('<h3 id="home-type-assure-title">运维工具</h3>', html)
         self.assertNotIn("home-hero", html)
         self.assertIn('<h1><span>工作台</span><span class="home-crumb-sep">/</span><span>功能首页</span></h1>', html)
-        self.assertLess(html.index('class="home-head"'), html.index('class="home-stats"'))
-        self.assertLess(html.index('class="home-stats"'), html.index('class="home-head-right"'))
+        head = html[html.index('<div class="home-head">'):html.index('<div class="home-cols">')]
+        self.assertNotIn("home-stats", head)
+        self.assertIn('class="home-foot"', html)
+        self.assertGreater(html.index('class="home-stats"'), html.index('class="home-foot"'))
+        self.assertIn(".home-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between;", html)
         nav = read_static("feature-nav.js")
         self.assertIn('group: "运维工具"', nav)
         self.assertNotIn('group: "平台运维"', nav)
