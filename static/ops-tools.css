@@ -202,6 +202,14 @@
   .ck-adv > summary { cursor: pointer; font-family: var(--mono); font-size: 10.5px; color: var(--accent); }
   .ck-adv .ot-note { margin-top: 6px; }
   .ck-empty { border-style: dashed; }
+  .ck-tabbar { margin-top: 2px; }
+  .ck-run-msg { margin: -6px 0 12px; min-height: 0; overflow-wrap: anywhere; }
+  .ck-run-msg:empty { display: none; }
+  .ck-pane-empty { padding: 16px 12px; border: 1px dashed var(--line2); background: var(--panel2); line-height: 1.75; overflow-wrap: anywhere; }
+  .ck-empty-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .ck-loading .ot-empty { padding: 18px 0; text-align: center; }
+  .ck-generated { margin-left: auto; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+  .ck-cfg-run-hint { margin-top: 8px; }
   .ck-result-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .ck-result-head h3 { margin-bottom: 0; }
   .ck-result-tools { margin: 0; }
@@ -246,7 +254,7 @@
   .ck-table-tools .ot-select { max-width: 220px; }
   .ck-db-wrap { max-height: 260px; }
   .ck-table-wrap { max-height: 620px; }
-  .ck-table { min-width: 1380px; }
+  .ck-table { min-width: 1340px; }
   .ck-table td { vertical-align: top; }
   .ck-tbl-name { white-space: nowrap; }
   .ck-size { color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }

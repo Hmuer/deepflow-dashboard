@@ -41,6 +41,8 @@
   .cm-kpi .s { margin-top: 2px; font-family: var(--mono); font-size: 10px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cm-kpi.warn .v { color: var(--amber); }
   .cm-kpi.bad .v { color: var(--red); }
+  .cm-tabbar { margin-top: 2px; }
+  .cm-go-config { margin-left: auto; }
   .cm-card { border: 1px solid var(--line); background: var(--panel); padding: 14px 16px; margin-bottom: 14px; min-width: 0; }
   .cm-card h3 { margin: 0 0 6px; font-size: 14px; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .cm-card h3::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
@@ -105,6 +107,7 @@
     .cm-ctl { width: 100%; }
     .cm-kpis, .cm-grid2, .cm-grid3 { grid-template-columns: 1fr; }
     .cm-head { align-items: flex-start; }
+    .cm-go-config { margin-left: 0; }
   }
 </style>
 </head>
@@ -137,46 +140,58 @@
     <div class="cm-kpi"><div class="k">组件</div><div class="v">—</div><div class="s">加载中</div></div>
   </div>
 
-  <div class="cm-card">
-    <h3>访问配置（SSH / kubectl）</h3>
-    <p class="cm-desc">所有组件的默认访问方式。组件级配置可覆盖 SSH 主机 / 用户 / 端口；kubectl 与 kubeconfig 路径使用这里的值。需要执行节点可免密 SSH，kubeconfig 文件在<b>执行节点</b>上存在。SSH 模式直接执行完整 shell 命令；kubectl exec 模式进入组件 Pod 执行；kubectl 模式执行 kubectl 参数。</p>
-    <div class="cm-grid3">
-      <label class="cm-field"><span>SSH 执行主机</span><input type="text" id="cmSshHost" placeholder="DeepFlow 节点 / Kubernetes 节点 IP"></label>
-      <label class="cm-field"><span>SSH 用户</span><input type="text" id="cmSshUser" placeholder="root"></label>
-      <label class="cm-field"><span>SSH 端口</span><input type="number" id="cmSshPort" min="1" max="65535" placeholder="22"></label>
+  <div class="df-tabbar cm-tabbar" id="cmTabbar">
+    <div class="df-tabs" id="cmTabs" role="tablist" aria-label="开源组件监控视图">
+      <button type="button" class="df-tab active" id="cmTabStatus" data-cm-tab="status" role="tab" aria-selected="true" aria-controls="cmPaneStatus">组件状态</button>
+      <button type="button" class="df-tab" id="cmTabConfig" data-cm-tab="config" role="tab" aria-selected="false" aria-controls="cmPaneConfig" tabindex="-1">访问配置</button>
     </div>
-    <div class="cm-grid3" style="margin-top:10px">
-      <label class="cm-field"><span>kubectl 路径</span><input type="text" id="cmKubectl" placeholder="kubectl"></label>
-      <label class="cm-field"><span>kubeconfig 路径（执行节点）</span><input type="text" id="cmKubeconfig" placeholder="/root/.kube/config"></label>
-      <label class="cm-field"><span>Kubernetes context（可选）</span><input type="text" id="cmContext" placeholder="留空使用当前 context"></label>
-    </div>
-    <div class="cm-row">
-      <label class="cm-check"><input type="checkbox" id="cmAutoEnabled"> 启用后台采集</label>
-      <label class="cm-field" style="max-width:160px"><span>采集间隔（秒）</span><input type="number" id="cmInterval" min="30" max="86400" step="30" value="300"></label>
-      <button type="button" class="cm-btn primary" id="cmAccessSave">保存访问配置</button>
-      <span class="cm-hint" id="cmAccessHint"></span>
-    </div>
-    <div class="cm-msg" id="cmAccessMsg"></div>
-    <div class="cm-note">后台采集默认关闭。开启后只采集组件配置中勾选了「启用」的组件；命令可能包含数据库 / Redis 等凭据，配置保存在本机运行时数据文件中，请限制访问。kubectl / kubectl exec 的 SSH 主机、路径与 kubeconfig 必须是平台运行节点可连接的地址，命令在目标节点上执行。</div>
   </div>
 
-  <div class="cm-card">
-    <h3>组件列表</h3>
-    <div class="cm-row">
-      <button type="button" class="cm-btn primary" id="cmCollectAll">采集全部（已启用）</button>
-      <button type="button" class="cm-btn" id="cmRefresh">刷新</button>
-      <span class="cm-hint" id="cmListHint"></span>
+  <div class="df-pane" id="cmPaneStatus" role="tabpanel" aria-labelledby="cmTabStatus">
+    <div class="cm-card">
+      <h3>组件列表</h3>
+      <div class="cm-row">
+        <button type="button" class="cm-btn primary" id="cmCollectAll">采集全部（已启用）</button>
+        <button type="button" class="cm-btn" id="cmRefresh">刷新</button>
+        <span class="cm-hint" id="cmListHint"></span>
+        <button type="button" class="cm-btn small cm-go-config" id="cmGoConfig" title="打开访问配置：SSH / kubectl 与后台采集">访问配置 →</button>
+      </div>
+      <div class="cm-msg" id="cmMsg"></div>
+      <div class="cm-table-wrap">
+        <table class="cm-table" id="cmTable">
+          <thead><tr>
+            <th>组件</th><th>Pod 状态</th><th>内部状态</th><th>访问方式</th><th>最近采集</th><th>操作</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="cm-note" id="cmNotes"></div>
     </div>
-    <div class="cm-msg" id="cmMsg"></div>
-    <div class="cm-table-wrap">
-      <table class="cm-table" id="cmTable">
-        <thead><tr>
-          <th>组件</th><th>Pod 状态</th><th>内部状态</th><th>访问方式</th><th>最近采集</th><th>操作</th>
-        </tr></thead>
-        <tbody></tbody>
-      </table>
+  </div>
+
+  <div class="df-pane" id="cmPaneConfig" role="tabpanel" aria-labelledby="cmTabConfig" hidden>
+    <div class="cm-card">
+      <h3>访问配置（SSH / kubectl）</h3>
+      <p class="cm-desc">所有组件的默认访问方式。组件级配置可覆盖 SSH 主机 / 用户 / 端口；kubectl 与 kubeconfig 路径使用这里的值。需要执行节点可免密 SSH，kubeconfig 文件在<b>执行节点</b>上存在。SSH 模式直接执行完整 shell 命令；kubectl exec 模式进入组件 Pod 执行；kubectl 模式执行 kubectl 参数。</p>
+      <div class="cm-grid3">
+        <label class="cm-field"><span>SSH 执行主机</span><input type="text" id="cmSshHost" placeholder="DeepFlow 节点 / Kubernetes 节点 IP"></label>
+        <label class="cm-field"><span>SSH 用户</span><input type="text" id="cmSshUser" placeholder="root"></label>
+        <label class="cm-field"><span>SSH 端口</span><input type="number" id="cmSshPort" min="1" max="65535" placeholder="22"></label>
+      </div>
+      <div class="cm-grid3" style="margin-top:10px">
+        <label class="cm-field"><span>kubectl 路径</span><input type="text" id="cmKubectl" placeholder="kubectl"></label>
+        <label class="cm-field"><span>kubeconfig 路径（执行节点）</span><input type="text" id="cmKubeconfig" placeholder="/root/.kube/config"></label>
+        <label class="cm-field"><span>Kubernetes context（可选）</span><input type="text" id="cmContext" placeholder="留空使用当前 context"></label>
+      </div>
+      <div class="cm-row">
+        <label class="cm-check"><input type="checkbox" id="cmAutoEnabled"> 启用后台采集</label>
+        <label class="cm-field" style="max-width:160px"><span>采集间隔（秒）</span><input type="number" id="cmInterval" min="30" max="86400" step="30" value="300"></label>
+        <button type="button" class="cm-btn primary" id="cmAccessSave">保存访问配置</button>
+        <span class="cm-hint" id="cmAccessHint"></span>
+      </div>
+      <div class="cm-msg" id="cmAccessMsg"></div>
+      <div class="cm-note">后台采集默认关闭。开启后只采集组件配置中勾选了「启用」的组件；命令可能包含数据库 / Redis 等凭据，配置保存在本机运行时数据文件中，请限制访问。kubectl / kubectl exec 的 SSH 主机、路径与 kubeconfig 必须是平台运行节点可连接的地址，命令在目标节点上执行。</div>
     </div>
-    <div class="cm-note" id="cmNotes"></div>
   </div>
 
   <div class="cm-foot">DeepFlow · 开源组件监控 · <span class="js-app-version"></span></div>
@@ -264,12 +279,13 @@
   const state = {
     envId: "", envs: [], data: null, editing: "", config: null,
     reqSeq: 0, outputText: "", loading: false, accessDirty: false,
-    configMode: "", configDefault: "",
+    configMode: "", configDefault: "", tab: "status",
   };
   const POD_TEXT = { ok: "正常", warn: "需关注", bad: "异常", unknown: "无法检查", na: "未发现" };
   const MODE_SHORT = {
     kubectl_exec: "kubectl exec", kubectl: "kubectl", ssh: "SSH",
   };
+  const TABS = ["status", "config"];
 
   async function api(url, opts) {
     const r = await fetch(url, Object.assign({ cache: "no-store" }, opts || {}));
@@ -632,7 +648,58 @@
     $("cmOutputModal").hidden = true;
     state.outputText = "";
   }
+  function selectTab(name, opts) {
+    opts = opts || {};
+    if (!TABS.includes(name)) name = "status";
+    state.tab = name;
+    document.querySelectorAll("#cmTabs .df-tab").forEach((b) => {
+      const on = b.dataset.cmTab === name;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+      b.tabIndex = on ? 0 : -1;
+    });
+    $("cmPaneStatus").hidden = name !== "status";
+    $("cmPaneConfig").hidden = name !== "config";
+    if (!opts.keepHash) {
+      try {
+        if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
+      } catch (e) {}
+    }
+    // 切到访问配置时，如果数据已加载且没有未保存编辑，确保字段与最新数据一致。
+    if (name === "config" && state.data && !state.accessDirty) renderAccess(state.data);
+  }
+  function syncTabFromHash() {
+    const raw = String(location.hash || "").replace(/^#/, "");
+    if (!raw) selectTab("status", { keepHash: true });
+    else if (TABS.includes(raw)) selectTab(raw, { keepHash: true });
+    else selectTab("status");
+  }
+  function initTabs() {
+    const tabs = $("cmTabs");
+    tabs.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-cm-tab]");
+      if (b) selectTab(b.dataset.cmTab);
+    });
+    tabs.addEventListener("keydown", (e) => {
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].indexOf(e.key) < 0) return;
+      const btns = Array.from(tabs.querySelectorAll(".df-tab"));
+      if (!btns.length) return;
+      e.preventDefault();
+      let i = btns.indexOf(document.activeElement);
+      if (i < 0) i = Math.max(0, btns.findIndex((b) => b.dataset.cmTab === state.tab));
+      if (e.key === "ArrowLeft") i = (i - 1 + btns.length) % btns.length;
+      else if (e.key === "ArrowRight") i = (i + 1) % btns.length;
+      else if (e.key === "Home") i = 0;
+      else i = btns.length - 1;
+      btns[i].focus();
+      selectTab(btns[i].dataset.cmTab);
+    });
+    $("cmGoConfig").addEventListener("click", () => selectTab("config"));
+    window.addEventListener("hashchange", syncTabFromHash);
+    syncTabFromHash();
+  }
   async function init() {
+    initTabs();
     try {
       const j = await api("/api/envs");
       state.envs = j.envs || [];

@@ -1277,3 +1277,20 @@ body.env-guide-open { overflow: hidden; }
   .env-guide, .env-guide-mask { animation: none; }
   .env-guide-btn, .env-guide-arrow { transition: none; }
 }
+
+/* ---------------- 功能页多标签页（页面内工作模式切换） ---------------- */
+.df-tabbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; border-bottom: 1px solid var(--line2); margin: 0 0 14px; }
+.df-tabs { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; min-width: 0; }
+.df-tab { background: transparent; border: 1px solid transparent; border-bottom: 0; color: var(--muted); font-family: var(--mono); font-size: 11.5px; line-height: 1.4; padding: 8px 13px; cursor: pointer; white-space: nowrap; }
+.df-tab:hover { color: var(--text); }
+.df-tab:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.df-tab.active { color: var(--accent); border-color: var(--line2); background: var(--panel); margin-bottom: -1px; }
+.df-tab-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-bottom: 6px; margin-left: auto; min-width: 0; }
+.df-tab-actions .ot-btn, .df-tab-actions .ev-logout-btn, .df-tab-actions .pb-btn, .df-tab-actions .upg-btn, .df-tab-actions .rs-btn { min-height: 28px; }
+.df-pane[hidden] { display: none !important; }
+@media (max-width: 600px) {
+  .df-tabbar { align-items: stretch; gap: 4px 8px; }
+  .df-tabs { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+  .df-tab { padding: 7px 10px; font-size: 11px; flex: none; }
+  .df-tab-actions { padding-bottom: 4px; margin-left: 0; }
+}

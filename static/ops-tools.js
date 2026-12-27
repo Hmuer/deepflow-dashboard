@@ -22,7 +22,7 @@
     agentJobResults: [], agentResults: { byId: {}, byName: {} },
     agentJobResultsId: "", agentJobResultsLoading: false, agentJobResultsError: "",
     agentJobResultsPromise: null,
-    ck: null, ckSeq: 0, ckPartition: null, ckPartitionSeq: 0,
+    ck: null, ckSeq: 0, ckPartition: null, ckPartitionSeq: 0, ckTab: "",
     ckDb: "", ckSearch: "", ckNodeColors: {}, ckNodeNames: {},
     installPkgs: null, installPkgSeq: 0, installPkgBusy: false, installPkgError: "",
     installUploading: false, installStarting: false, installPortTouched: false,
@@ -3630,18 +3630,121 @@
     $("ckHint").textContent = hints.join(" · ");
   }
 
+  // ----- tabs -----
+  const CK_TABS = ["overview", "nodes", "tables", "partitions", "config"];
+  function ckTabFromHash() {
+    const h = (location.hash || "").replace(/^#/, "");
+    return CK_TABS.includes(h) ? h : "";
+  }
+  function setCkRunMsg(text, kind) {
+    const el = $("ckRunMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "ot-msg ck-run-msg" + (kind ? " " + kind : "");
+    el.hidden = !text || state.ckTab === "config";
+  }
+  function ckNotify(text, kind) {
+    setMsg("ckMsg", text, kind);
+    setCkRunMsg(text, kind);
+  }
+  function refreshCkPane(name) {
+    const view = state.ck || {};
+    const hasLatest = !!view.latest;
+    if (name === "overview") {
+      // 趋势图在隐藏的标签页中不绘制 / 不测量宽度，切回总览时重绘一次。
+      if (hasLatest) renderCkTrendChart();
+    } else if (name === "tables") {
+      if (hasLatest) {
+        renderCkDatabases(view);
+        renderCkTables(view);
+      }
+    } else if (name === "partitions") {
+      renderCkPartitions();
+    }
+  }
+  function selectCkTab(name, opts) {
+    opts = opts || {};
+    if (!CK_TABS.includes(name)) name = "overview";
+    state.ckTab = name;
+    document.querySelectorAll("#ckTabs .df-tab").forEach((b) => {
+      const on = b.dataset.ckTab === name;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    const paneIds = {
+      overview: "ckPaneOverview", nodes: "ckPaneNodes", tables: "ckPaneTables",
+      partitions: "ckPanePartitions", config: "ckPaneConfig",
+    };
+    CK_TABS.forEach((t) => {
+      const p = $(paneIds[t]);
+      if (p) p.hidden = t !== name;
+    });
+    // 采集 / 刷新等全局动作结果在页面顶部常驻提示；配置页本身有 #ckMsg，避免重复。
+    const rm = $("ckRunMsg");
+    if (rm) rm.hidden = !rm.textContent || name === "config";
+    if (!opts.initial) {
+      try { history.replaceState(null, "", "#" + name); } catch (e) {}
+    }
+    refreshCkPane(name);
+  }
+
   // ----- loading / rendering -----
+  function resetCkPartitionView() {
+    const title = $("ckPartitionTitle");
+    if (title) title.textContent = "分区分布";
+    if ($("ckPartitionMeta")) $("ckPartitionMeta").textContent = "";
+    if ($("ckPartitionEmpty")) $("ckPartitionEmpty").hidden = false;
+    if ($("ckPartitionBody")) $("ckPartitionBody").hidden = true;
+    if ($("ckPartitionClose")) $("ckPartitionClose").hidden = true;
+    if ($("ckPartitionChart")) $("ckPartitionChart").innerHTML = "";
+    const pt = $("ckPartitionTable");
+    if (pt) {
+      const tb = pt.querySelector("tbody");
+      if (tb) tb.innerHTML = "";
+    }
+  }
+  function clearCkResultPanes() {
+    state.ckPartition = null;
+    state.ckPartitionSeq++;
+    resetCkPartitionView();
+    ["ckNodeTable", "ckDbTable", "ckTable"].forEach((id) => {
+      const t = $(id);
+      if (!t) return;
+      const tb = t.querySelector("tbody");
+      if (tb) tb.innerHTML = "";
+    });
+    if ($("ckNodeMeta")) $("ckNodeMeta").textContent = "";
+    if ($("ckTableCount")) $("ckTableCount").textContent = "";
+    if ($("ckDbFilter")) $("ckDbFilter").innerHTML = '<option value="">全部数据库</option>';
+    if ($("ckNodeEmpty")) $("ckNodeEmpty").hidden = false;
+    if ($("ckNodeBody")) $("ckNodeBody").hidden = true;
+    if ($("ckTablesEmpty")) $("ckTablesEmpty").hidden = false;
+    if ($("ckTablesBody")) $("ckTablesBody").hidden = true;
+  }
   async function loadCk() {
     const resultEl = $("ckResult");
     const emptyEl = $("ckEmpty");
+    const loadingEl = $("ckLoading");
     if (!state.envId) {
-      setMsg("ckMsg", "请先配置 DeepFlow 环境", "err");
+      clearCkResultPanes();
+      if (loadingEl) loadingEl.hidden = true;
       if (resultEl) resultEl.hidden = true;
-      if (emptyEl) emptyEl.hidden = true;
+      if (emptyEl) {
+        emptyEl.hidden = false;
+        $("ckEmptyText").textContent = "请先在页面顶部选择 DeepFlow 环境，再配置并采集 ClickHouse 节点。";
+      }
+      ckNotify("请先配置 DeepFlow 环境", "err");
       return;
     }
     const seq = ++state.ckSeq;
     setMsg("ckMsg", "");
+    setCkRunMsg("");
+    const firstLoad = !state.ck;
+    if (firstLoad) {
+      if (loadingEl) loadingEl.hidden = false;
+      if (resultEl) resultEl.hidden = true;
+      if (emptyEl) emptyEl.hidden = true;
+    }
     try {
       const d = await api("/api/ops-tools/clickhouse?env=" + enc(state.envId));
       if (seq !== state.ckSeq) return;
@@ -3651,9 +3754,11 @@
     } catch (e) {
       if (seq !== state.ckSeq) return;
       state.ck = null;
+      clearCkResultPanes();
+      if (loadingEl) loadingEl.hidden = true;
       if (resultEl) resultEl.hidden = true;
       if (emptyEl) { emptyEl.hidden = false; $("ckEmptyText").textContent = "加载 ClickHouse 容量配置失败：" + e.message; }
-      setMsg("ckMsg", e.message, "err");
+      ckNotify(e.message, "err");
     }
   }
   function renderCk() {
@@ -3661,8 +3766,10 @@
     renderCkConfig(view);
     const latest = view.latest;
     const hasLatest = !!latest;
+    if ($("ckLoading")) $("ckLoading").hidden = true;
     $("ckResult").hidden = !hasLatest;
     if (!hasLatest) {
+      clearCkResultPanes();
       $("ckEmpty").hidden = false;
       if (!view.configured) {
         $("ckEmptyText").textContent = "尚未配置 ClickHouse 节点。请填写用户名、密码并添加节点后保存，再点击「立即采集」。";
@@ -3671,10 +3778,13 @@
         const err = (view.meta && view.meta.last_error) ? "上次采集失败：" + view.meta.last_error : "";
         $("ckEmptyText").textContent = "已配置 " + n + " 个 ClickHouse 节点，尚未采集。" + (err || "点击「立即采集」开始采集。");
       }
-    } else {
-      $("ckEmpty").hidden = true;
+      return;
     }
-    if (!hasLatest) return;
+    $("ckEmpty").hidden = true;
+    if ($("ckNodeEmpty")) $("ckNodeEmpty").hidden = true;
+    if ($("ckNodeBody")) $("ckNodeBody").hidden = false;
+    if ($("ckTablesEmpty")) $("ckTablesEmpty").hidden = true;
+    if ($("ckTablesBody")) $("ckTablesBody").hidden = false;
     state.ckNodeColors = {};
     state.ckNodeNames = {};
     (latest.nodes || []).forEach((n, i) => {
@@ -3686,7 +3796,8 @@
     renderCkNodes(view);
     renderCkDatabases(view);
     renderCkTables(view);
-    if (state.ckPartition && state.ckPartition.ok) renderCkPartitions();
+    if (state.ckPartition && state.ckPartition.database) renderCkPartitions();
+    else resetCkPartitionView();
   }
 
   function renderCkOverview(view) {
@@ -4037,7 +4148,9 @@
     $("ckTableCount").textContent = "显示 " + rows.length + " / " + all.length + " 个表" + (rows.length ? " · 合计 " + fmtBytes(sum) : "");
     const body = $("ckTable").querySelector("tbody");
     if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="8" class="ot-empty">没有匹配的表；请调整搜索或数据库筛选。</td></tr>';
+      body.innerHTML = '<tr><td colspan="8" class="ot-empty">' +
+        (all.length ? "没有匹配的表；请调整搜索或数据库筛选。" : "暂无表数据；请确认 ClickHouse 节点可查询。") +
+        "</td></tr>";
       return;
     }
     body.innerHTML = rows.map((t) => {
@@ -4069,11 +4182,12 @@
     const btn = $("ckSaveBtn");
     btn.disabled = true;
     setMsg("ckMsg", "");
+    setCkRunMsg("");
     try {
       const r = await postJSON("/api/ops-tools/clickhouse/save", ckBody());
       state.ck = r.view || state.ck;
       renderCk();
-      setMsg("ckMsg", "ClickHouse 配置已保存。", "ok");
+      setMsg("ckMsg", "ClickHouse 配置已保存。可切换到「容量总览」点击页面顶部「立即采集」。", "ok");
     } catch (e) {
       setMsg("ckMsg", e.message, "err");
     } finally {
@@ -4103,6 +4217,7 @@
     const btn = $("ckTestBtn");
     btn.disabled = true;
     setMsg("ckMsg", "");
+    setCkRunMsg("");
     $("ckTestResult").hidden = true;
     loading(true, "正在测试 ClickHouse 节点连接…");
     try {
@@ -4121,6 +4236,7 @@
     const btn = $("ckRunBtn");
     btn.disabled = true;
     setMsg("ckMsg", "");
+    setCkRunMsg("");
     $("ckTestResult").hidden = true;
     loading(true, "正在采集 ClickHouse 集群容量（多节点并行查询）…");
     try {
@@ -4129,17 +4245,20 @@
         state.ck = r.view;
         renderCk();
       }
+      // 从采集配置页发起采集成功后，直接切到总览查看结果；其它标签页保持当前位置并就地更新。
+      if (r.ok && r.view && r.view.latest && state.ckTab === "config") selectCkTab("overview");
       if (r.ok) {
-        setMsg("ckMsg", r.result && r.result.partial ? "采集完成，但部分节点失败；合计为部分节点数据。" : "采集完成。", r.result && r.result.partial ? "warn" : "ok");
+        const partial = !!(r.result && r.result.partial);
+        ckNotify(partial ? "采集完成，但部分节点失败；合计为部分节点数据。" : "采集完成。", partial ? "warn" : "ok");
       } else {
         const errs = (r.result && r.result.errors) || [];
         const text = errs.length ? errs.map((e) => (e.host || e.key) + "：" + e.error).join("；") : "所有节点查询失败";
-        setMsg("ckMsg", "采集失败：" + text, "err");
+        ckNotify("采集失败：" + text, "err");
         if (r.result && r.result.nodes) renderCkTestResult({ nodes: r.result.nodes }, "本次采集节点结果");
         else renderCkTestResult({ nodes: [] });
       }
     } catch (e) {
-      setMsg("ckMsg", e.message, "err");
+      ckNotify(e.message, "err");
     } finally {
       btn.disabled = false;
       loading(false);
@@ -4151,7 +4270,11 @@
     const card = $("ckPartitionCard");
     const seq = ++state.ckPartitionSeq;
     state.ckPartition = null;
-    card.hidden = false;
+    // 从库表操作列点击「分区」时先切到分区分布标签页，再加载；避免在隐藏面板中渲染。
+    if (state.ckTab !== "partitions") selectCkTab("partitions");
+    if ($("ckPartitionEmpty")) $("ckPartitionEmpty").hidden = true;
+    if ($("ckPartitionBody")) $("ckPartitionBody").hidden = false;
+    if ($("ckPartitionClose")) $("ckPartitionClose").hidden = false;
     $("ckPartitionTitle").textContent = "分区分布 · " + db + "." + table;
     $("ckPartitionMeta").textContent = "正在读取 " + db + "." + table + " 的分区…";
     $("ckPartitionChart").innerHTML = '<div class="ot-empty">正在读取分区数据…</div>';
@@ -4171,8 +4294,13 @@
   }
   function renderCkPartitions() {
     const d = state.ckPartition || {};
-    if (!d.database) return;
-    $("ckPartitionCard").hidden = false;
+    if (!d.database) {
+      resetCkPartitionView();
+      return;
+    }
+    if ($("ckPartitionEmpty")) $("ckPartitionEmpty").hidden = true;
+    if ($("ckPartitionBody")) $("ckPartitionBody").hidden = false;
+    if ($("ckPartitionClose")) $("ckPartitionClose").hidden = false;
     $("ckPartitionTitle").textContent = "分区分布 · " + d.database + "." + d.table;
     if (!d.ok && !(d.partitions || []).length) {
       $("ckPartitionMeta").textContent = "";
@@ -4261,6 +4389,31 @@
   // ----- events -----
   function bindCkEvents() {
     if (!$("ckSaveBtn")) return;
+    // 页面内标签页：容量总览 / 节点 / 库表排行 / 分区分布 / 采集配置
+    document.querySelectorAll("#ckTabs .df-tab").forEach((b) => {
+      b.addEventListener("click", () => selectCkTab(b.dataset.ckTab));
+    });
+    if ($("ckTabs")) {
+      $("ckTabs").addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+        const tabs = [...document.querySelectorAll("#ckTabs .df-tab")];
+        const i = tabs.findIndex((x) => x.classList.contains("active"));
+        if (i < 0) return;
+        const n = (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+        tabs[n].focus();
+        selectCkTab(tabs[n].dataset.ckTab);
+        e.preventDefault();
+      });
+    }
+    window.addEventListener("hashchange", () => {
+      const h = ckTabFromHash();
+      if (h && h !== state.ckTab) selectCkTab(h);
+    });
+    // 初始标签页：hash 优先，无 hash 默认「容量总览」。
+    if (!state.ckTab) state.ckTab = ckTabFromHash() || "overview";
+    selectCkTab(state.ckTab, { initial: true });
+    if ($("ckGoConfig")) $("ckGoConfig").addEventListener("click", () => selectCkTab("config"));
+    if ($("ckGoTables")) $("ckGoTables").addEventListener("click", () => selectCkTab("tables"));
     $("ckAddNodeBtn").addEventListener("click", () => addCkNodeRow(null));
     $("ckNodes").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-ck-remove]");
@@ -4320,9 +4473,10 @@
     $("ckTrendPoints").addEventListener("change", renderCkTrendChart);
     $("ckPartitionByDay").addEventListener("change", renderCkPartitions);
     $("ckPartitionClose").addEventListener("click", () => {
-      $("ckPartitionCard").hidden = true;
       state.ckPartition = null;
       state.ckPartitionSeq++;
+      resetCkPartitionView();
+      selectCkTab("tables");
     });
   }
 
@@ -4684,8 +4838,9 @@
       state.ckDb = "";
       state.ckSearch = "";
       if ($("ckTestResult")) { $("ckTestResult").hidden = true; $("ckTestResult").innerHTML = ""; }
-      if ($("ckPartitionCard")) $("ckPartitionCard").hidden = true;
+      if ($("ckNodeEmpty")) clearCkResultPanes();
       setMsg("ckMsg", "");
+      setCkRunMsg("");
       if ((isAgentJob(state.jobCurrent) || isInstallJob(state.jobCurrent)) &&
           String(state.jobCurrent.env || "") !== String(state.envId)) {
         state.jobCurrent = null;

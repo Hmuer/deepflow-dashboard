@@ -265,16 +265,9 @@
   .ev-method.ssh { color: var(--accent); border-color: var(--accent); }
   .ev-method.kubectl { color: var(--violet); border-color: var(--violet); }
   .ev-method.manual { color: var(--muted); }
-  .ev-card.ev-fold-card { padding: 0; }
-  .ev-fold-card > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 12px 14px; user-select: none; }
-  .ev-fold-card > summary::-webkit-details-marker { display: none; }
-  .ev-fold-card[open] > summary { border-bottom: 1px solid var(--line); }
-  .ev-fold-title { display: flex; align-items: center; gap: 8px; font-family: var(--display); font-size: 14px; letter-spacing: .04em; color: var(--text); }
-  .ev-fold-title::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
-  .ev-fold-meta { margin-left: 4px; font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
-  .ev-fold-card > summary::after { content: "▾"; margin-left: auto; color: var(--dim); font-size: 11px; transition: transform .15s; }
-  .ev-fold-card:not([open]) > summary::after { transform: rotate(-90deg); }
-  .ev-fold-body { padding: 12px 14px; }
+  .ev-fold-meta { font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
+  .ev-tabbar { margin: 0 0 14px; }
+  .ev-tabbar .df-tab-actions .ev-logout-btn { height: 28px; padding: 0 9px; }
 </style>
 <style>
   .ev-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -380,26 +373,39 @@
 
   <div class="ev-sub" id="evSub">正在加载巡检记录…</div>
 
-  <div class="ev-card" id="insOverviewCard">
-    <div class="ev-card-head">
-      <h3>巡检总览</h3>
-      <div class="ev-card-tools">
-        <button type="button" id="insDetailsBtn" class="ev-logout-btn" title="展开 / 收起巡检明细">查看明细</button>
-        <button type="button" id="insExportBtn" class="ev-logout-btn" title="导出当前巡检记录为 HTML 报告">导出报告</button>
-        <button type="button" id="insRunBtn" class="ev-logout-btn ev-btn-primary" title="按当前环境和当前时间范围立即巡检">立即巡检</button>
-      </div>
+  <div class="df-tabbar ev-tabbar">
+    <div class="df-tabs" role="tablist" aria-label="系统状态巡检">
+      <button type="button" class="df-tab active" role="tab" id="insTabOverview" data-ins-tab="overview" aria-selected="true" aria-controls="insPaneOverview">巡检总览</button>
+      <button type="button" class="df-tab" role="tab" id="insTabDetails" data-ins-tab="details" aria-selected="false" aria-controls="insPaneDetails" tabindex="-1">巡检明细</button>
+      <button type="button" class="df-tab" role="tab" id="insTabServer" data-ins-tab="server" aria-selected="false" aria-controls="insPaneServer" tabindex="-1">服务器巡检</button>
+      <button type="button" class="df-tab" role="tab" id="insTabHistory" data-ins-tab="history" aria-selected="false" aria-controls="insPaneHistory" tabindex="-1">巡检历史</button>
     </div>
-    <div class="desc">巡检结果、健康度、巡检项目和巡检次数一览；点击「查看明细」展开 23 项检查、筛选与处理建议。</div>
-    <div class="ev-ov-grid" id="insOverview"></div>
-    <div class="ev-ins-meta" id="insMeta">正在加载巡检记录…</div>
+    <div class="df-tab-actions">
+      <button type="button" id="insExportBtn" class="ev-logout-btn" title="导出当前巡检记录为 HTML 报告">导出报告</button>
+      <button type="button" id="insRunBtn" class="ev-logout-btn ev-btn-primary" title="按当前环境和当前时间范围立即巡检">立即巡检</button>
+    </div>
   </div>
 
-  <details class="ev-card ev-fold-card" id="evInspectionCard">
-    <summary>
-      <span class="ev-fold-title">巡检明细</span>
-      <span class="ev-fold-meta" id="insDetailsSummary">加载中…</span>
-    </summary>
-    <div class="ev-fold-body">
+  <div class="df-pane" id="insPaneOverview" data-ins-pane="overview" role="tabpanel" aria-labelledby="insTabOverview">
+    <div class="ev-card" id="insOverviewCard">
+      <div class="ev-card-head">
+        <h3>巡检总览</h3>
+        <div class="ev-card-tools">
+          <button type="button" id="insDetailsBtn" class="ev-logout-btn" title="切换到巡检明细">查看明细</button>
+        </div>
+      </div>
+      <div class="desc">巡检结果、健康度、巡检项目和巡检次数一览；点击「查看明细」或异常 / 提醒 / 需确认芯片进入巡检明细。</div>
+      <div class="ev-ov-grid" id="insOverview"></div>
+      <div class="ev-ins-meta" id="insMeta">正在加载巡检记录…</div>
+    </div>
+  </div>
+
+  <div class="df-pane" id="insPaneDetails" data-ins-pane="details" role="tabpanel" aria-labelledby="insTabDetails" hidden>
+    <div class="ev-card" id="evInspectionCard">
+      <div class="ev-card-head">
+        <h3>巡检明细</h3>
+        <span class="ev-fold-meta" id="insDetailsSummary">加载中…</span>
+      </div>
       <div class="ev-detail-bar">
         <label class="ev-ins-search"><input id="insSearch" type="search" placeholder="搜索检查项 / 结果 / 建议" aria-label="搜索巡检项"></label>
         <span class="ev-detail-hint">默认只显示需处理项，可按状态筛选、按分组折叠</span>
@@ -407,29 +413,29 @@
       <div class="ev-ins-concl" id="insConclusion"></div>
       <div class="ev-ins-list" id="insTable"></div>
     </div>
-  </details>
+  </div>
 
-  <details class="ev-card ev-fold-card" id="insServerCard">
-    <summary>
-      <span class="ev-fold-title">服务器命令巡检</span>
-      <span class="ev-fold-meta" id="insServerSummary">加载中…</span>
-    </summary>
-    <div class="ev-fold-body">
+  <div class="df-pane" id="insPaneServer" data-ins-pane="server" role="tabpanel" aria-labelledby="insTabServer" hidden>
+    <div class="ev-card" id="insServerCard">
+      <div class="ev-card-head">
+        <h3>服务器命令巡检</h3>
+        <span class="ev-fold-meta" id="insServerSummary">加载中…</span>
+      </div>
       <div class="desc">通过免密 SSH 登录 DeepFlow 上报的 server 主机执行巡检命令；需提前在运行 Dashboard 的机器上配置当前运行用户的免密 SSH（BatchMode，不保存密码 / 私钥），未配置或连接失败会跳过，不影响 Web API 巡检。</div>
       <div id="insServer"></div>
     </div>
-  </details>
+  </div>
 
-  <details class="ev-card ev-fold-card" id="insHistoryCard">
-    <summary>
-      <span class="ev-fold-title">巡检历史</span>
-      <span class="ev-fold-meta" id="insHistorySummary">加载中…</span>
-    </summary>
-    <div class="ev-fold-body">
+  <div class="df-pane" id="insPaneHistory" data-ins-pane="history" role="tabpanel" aria-labelledby="insTabHistory" hidden>
+    <div class="ev-card" id="insHistoryCard">
+      <div class="ev-card-head">
+        <h3>巡检历史</h3>
+        <span class="ev-fold-meta" id="insHistorySummary">加载中…</span>
+      </div>
       <div class="desc">每次手动 / 定时巡检都会保存记录；可选择历史记录查看，或导出 HTML 报告。</div>
       <div class="ev-ins-wrap ev-history" id="insHistory"></div>
     </div>
-  </details>
+  </div>
 
   <div class="ev-foot" id="evFoot">
     <span id="evFootText">DeepFlow 工作台 · 系统状态巡检</span>
@@ -592,7 +598,7 @@
   const state = { envId: "", envs: [], minutes: 10080, custom: null,
     insConfig: {}, ssh: {}, kube: {}, latestRun: null, history: [], selectedId: "", insToken: 0,
     insRun: null, insRunId: "", insFilter: "", insQuery: "", groupOpen: {},
-    insServerOpen: null, historyTotal: 0 };
+    insTab: "overview", historyTotal: 0 };
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   const fmt = (n, d) => (n == null ? "--" : (d == null ? Number(n).toLocaleString("en-US") : Number(n).toFixed(d)));
   const pad2 = (n) => String(n).padStart(2, "0");
@@ -628,6 +634,27 @@
   function closeTimePop() { const pop = $("timePop"); if (!pop) return; pop.hidden = true; $("timeTrigger").setAttribute("aria-expanded", "false"); }
   function closeInspectionModal() { $("inspectionModal").hidden = true; }
   function closeScheduleModal() { $("scheduleModal").hidden = true; }
+  const INS_TABS = ["overview", "details", "server", "history"];
+  function insTabFromHash() {
+    const h = String((location.hash || "").replace(/^#/, ""));
+    return INS_TABS.includes(h) ? h : "overview";
+  }
+  function setInsTab(name, opts) {
+    const tab = INS_TABS.includes(name) ? name : "overview";
+    state.insTab = tab;
+    document.querySelectorAll(".ev-tabbar .df-tab[data-ins-tab]").forEach((b) => {
+      const on = b.dataset.insTab === tab;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+      b.tabIndex = on ? 0 : -1;
+    });
+    document.querySelectorAll(".df-pane[data-ins-pane]").forEach((p) => {
+      p.hidden = p.dataset.insPane !== tab;
+    });
+    if (opts && opts.writeHash) {
+      try { history.replaceState(null, "", "#" + tab); } catch (e) {}
+    }
+  }
   function setSelectValue(id, value) {
     const sel = $(id); if (!sel) return;
     const v = String(value == null ? "" : value);
@@ -853,21 +880,18 @@
     el.innerHTML = parts.join("");
   }
   function syncDetailsBtn() {
-    const card = $("evInspectionCard"), btn = $("insDetailsBtn");
-    if (!card || !btn) return;
-    btn.textContent = card.open ? "收起明细" : "查看明细";
-    btn.setAttribute("aria-expanded", card.open ? "true" : "false");
+    const btn = $("insDetailsBtn");
+    if (!btn) return;
+    btn.disabled = !state.insRun;
   }
   function openInspectionDetails(scroll) {
-    const card = $("evInspectionCard"), btn = $("insDetailsBtn");
-    if (!card || (btn && btn.disabled)) return;
-    card.open = true;
-    syncDetailsBtn();
+    const card = $("evInspectionCard");
+    if (!card) return;
+    setInsTab("details", { writeHash: true });
     if (scroll) requestAnimationFrame(() => card.scrollIntoView({ behavior: "smooth", block: "start" }));
   }
   function renderOverview(run) {
-    const grid = $("insOverview"), sum = $("insDetailsSummary"), btn = $("insDetailsBtn");
-    const card = $("evInspectionCard");
+    const grid = $("insOverview"), sum = $("insDetailsSummary");
     if (!grid) return;
     const c = run ? insCounts(run) : { ok: 0, warn: 0, bad: 0, manual: 0, unknown: 0, na: 0 };
     const total = run ? insFilterCount(c, "all") : 0;
@@ -958,8 +982,6 @@
         sum.textContent = "暂无记录";
       }
     }
-    if (btn) btn.disabled = !run;
-    if (card && !run) card.open = false;
     syncDetailsBtn();
   }
   function serverStateTxt(s) {
@@ -973,7 +995,7 @@
     return p.join(" · ") || "未执行";
   }
   function renderServer(run) {
-    const el = $("insServer"), card = $("insServerCard"), sum = $("insServerSummary");
+    const el = $("insServer"), sum = $("insServerSummary");
     if (!run) {
       if (sum) sum.textContent = "暂无记录";
       el.innerHTML = '<div class="ev-empty">尚无巡检记录；执行一次巡检后这里会显示服务器命令结果。</div>';
@@ -990,11 +1012,6 @@
       sum.textContent = serverStateTxt(server);
       sum.title = server.reason || "";
     }
-    if (state.insServerOpen == null) {
-      state.insServerOpen = !!(server.enabled && server.attempted
-        && ((server.failed_hosts || 0) + (server.skipped_hosts || 0) > 0));
-    }
-    if (card) card.open = !!state.insServerOpen;
     const notes = [];
     if (!server.enabled) {
       notes.push('<div class="ev-server-note">未启用服务器命令巡检。请在右上角「巡检设置」中配置当前环境的免密 SSH 与巡检命令。</div>');
@@ -1110,7 +1127,12 @@
         if (j.run) run = j.run;
       } catch (e) {}
     }
-    if (!run) { $("insMeta").textContent = "巡检记录不存在或加载失败"; return; }
+    if (!run) {
+      $("insMeta").textContent = "巡检记录不存在或加载失败";
+      const hs = $("insHistorySummary");
+      if (hs) hs.textContent = "记录不存在或加载失败";
+      return;
+    }
     state.selectedId = id;
     renderRun(run);
     openInspectionDetails(true);
@@ -1446,17 +1468,38 @@
     $("insRunBtn").addEventListener("click", runInspection);
     $("insExportBtn").addEventListener("click", exportCurrent);
     $("insDetailsBtn").addEventListener("click", () => {
-      const card = $("evInspectionCard"); if (!card) return;
-      if (card.open) {
-        card.open = false;
-        syncDetailsBtn();
-        return;
-      }
-      card.open = true;
-      syncDetailsBtn();
-      requestAnimationFrame(() => card.scrollIntoView({ behavior: "smooth", block: "start" }));
+      if ($("insDetailsBtn").disabled) return;
+      openInspectionDetails(true);
     });
-    $("evInspectionCard").addEventListener("toggle", syncDetailsBtn);
+    const insTablist = document.querySelector(".ev-tabbar .df-tabs");
+    if (insTablist) {
+      insTablist.addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-ins-tab]");
+        if (!b) return;
+        setInsTab(b.dataset.insTab, { writeHash: true });
+      });
+      insTablist.addEventListener("keydown", (e) => {
+        const cur = e.target.closest("button[data-ins-tab]");
+        if (!cur) return;
+        const tabs = Array.from(insTablist.querySelectorAll("button[data-ins-tab]"));
+        const i = tabs.indexOf(cur);
+        let next = -1;
+        if (e.key === "ArrowRight") next = (i + 1) % tabs.length;
+        else if (e.key === "ArrowLeft") next = (i - 1 + tabs.length) % tabs.length;
+        else if (e.key === "Home") next = 0;
+        else if (e.key === "End") next = tabs.length - 1;
+        if (next < 0) return;
+        e.preventDefault();
+        tabs[next].focus();
+        setInsTab(tabs[next].dataset.insTab, { writeHash: true });
+      });
+    }
+    window.addEventListener("hashchange", () => {
+      const h = String((location.hash || "").replace(/^#/, ""));
+      if (h && !INS_TABS.includes(h)) return;
+      setInsTab(INS_TABS.includes(h) ? h : "overview", { writeHash: false });
+    });
+    setInsTab(insTabFromHash(), { writeHash: false });
     $("scheduleCfgBtn").addEventListener("click", openScheduleSettings);
     $("inspectionCfgBtn").addEventListener("click", openSettings);
     $("insKubeTestBtn").addEventListener("click", testKubeConfig);
@@ -1521,9 +1564,6 @@
         state.groupOpen[e.target.dataset.kind] = e.target.open;
       }
     }, true);
-    $("insServerCard").addEventListener("toggle", () => {
-      state.insServerOpen = $("insServerCard").open;
-    });
     $("insHistory").addEventListener("click", (e) => {
       const b = e.target.closest("button[data-run]");
       if (b) selectRun(b.dataset.run);

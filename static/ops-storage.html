@@ -42,136 +42,182 @@
   <div class="ot-sub">直接查询 DeepFlow 集群每个 ClickHouse 节点的 HTTP 接口，汇总库表容量、TTL 老化策略、分区分布与增长趋势；不采集 MySQL，也不依赖 SSH。</div>
 
   <div class="ot-pane" id="pane-storage" data-pane="storage">
-    <div class="ot-card">
-      <h3>ClickHouse 集群配置</h3>
-      <p class="ot-desc">一个 DeepFlow 集群可配置多个 ClickHouse 节点。平台分别查询每个节点的 <code>system.parts</code>、<code>system.tables</code>、<code>system.disks</code> 后按数据库 / 表汇总。适用于每个节点保存各自 server 写入数据的分片部署；若节点之间是副本关系，请只保留每个分片的一个节点，否则合计会重复计算。</p>
-      <div class="ot-grid3 ck-conn-grid">
-        <label class="ot-field"><span>ClickHouse 用户名</span><input type="text" id="ckUser" placeholder="default" autocomplete="off"></label>
-        <label class="ot-field"><span>密码</span><input type="password" id="ckPass" placeholder="留空保持已保存密码" autocomplete="new-password"></label>
-        <div class="ck-check-col">
-          <label class="ot-check"><input type="checkbox" id="ckInsecure"> HTTPS 忽略证书校验（自签名证书）</label>
-          <label class="ot-check"><input type="checkbox" id="ckIncludeSystem"> 包含 system 库（查询日志等）</label>
-          <label class="ot-check" id="ckClearPassWrap" hidden><input type="checkbox" id="ckClearPass"> 清除已保存密码</label>
-        </div>
+    <div class="df-tabbar ck-tabbar">
+      <div class="df-tabs" id="ckTabs" role="tablist" aria-label="ClickHouse 容量分析">
+        <button type="button" class="df-tab active" id="ckTabOverview" data-ck-tab="overview" role="tab" aria-selected="true" aria-controls="ckPaneOverview">容量总览</button>
+        <button type="button" class="df-tab" id="ckTabNodes" data-ck-tab="nodes" role="tab" aria-selected="false" aria-controls="ckPaneNodes">节点</button>
+        <button type="button" class="df-tab" id="ckTabTables" data-ck-tab="tables" role="tab" aria-selected="false" aria-controls="ckPaneTables">库表排行</button>
+        <button type="button" class="df-tab" id="ckTabPartitions" data-ck-tab="partitions" role="tab" aria-selected="false" aria-controls="ckPanePartitions">分区分布</button>
+        <button type="button" class="df-tab" id="ckTabConfig" data-ck-tab="config" role="tab" aria-selected="false" aria-controls="ckPaneConfig">采集配置</button>
       </div>
-      <div class="ck-node-head">
-        <span class="ot-label">ClickHouse 节点（IP / 主机名 + HTTP 端口）</span>
-        <button type="button" class="ot-btn small" id="ckAddNodeBtn">+ 添加节点</button>
-      </div>
-      <div class="ck-node-rows" id="ckNodes"></div>
-      <div class="ot-note">默认 HTTP 端口 <code>8123</code>、HTTPS 端口 <code>8443</code>；原生 TCP <code>9000</code> 端口不能直接使用。ClickHouse 在 k8s 中如只有 ClusterIP，请用 NodePort / Ingress / <code>kubectl port-forward</code> 暴露 HTTP 接口。密码只保存在平台本机运行时数据中，接口不回显；建议使用只读账号。</div>
-      <details class="ck-adv">
-        <summary>采集与历史设置</summary>
-        <div class="ot-grid3" style="margin-top:8px">
-          <label class="ot-check"><input type="checkbox" id="ckSchedule"> 启用定时采集</label>
-          <label class="ot-field"><span>采集间隔（分钟，5-1440）</span><input type="number" id="ckInterval" min="5" max="1440" value="60"></label>
-          <label class="ot-field"><span>趋势历史保留（天，1-365）</span><input type="number" id="ckRetention" min="1" max="365" value="30"></label>
-        </div>
-        <div class="ot-note">定时采集由平台后台执行，每个环境独立保存最近结果和容量快照；快照从首次采集开始积累，用于计算 24 小时 / 7 天净增长与剩余天数估算。</div>
-      </details>
-      <div class="ot-row">
-        <button type="button" class="ot-btn" id="ckSaveBtn">保存配置</button>
-        <button type="button" class="ot-btn" id="ckTestBtn">测试连接</button>
+      <div class="df-tab-actions ck-global-actions">
         <button type="button" class="ot-btn primary" id="ckRunBtn">立即采集</button>
-        <span class="ot-hint" id="ckHint"></span>
+        <button type="button" class="ot-btn" id="ckRefreshBtn">刷新</button>
       </div>
-      <div class="ot-msg" id="ckMsg"></div>
-      <div class="ck-test-list" id="ckTestResult" hidden></div>
     </div>
+    <div class="ot-msg ck-run-msg" id="ckRunMsg" role="status" aria-live="polite" hidden></div>
 
-    <div class="ot-card ck-empty" id="ckEmpty" hidden>
-      <div class="ot-empty" id="ckEmptyText">尚未配置 ClickHouse 节点。请填写用户名、密码并添加节点后保存，再点击「立即采集」。</div>
-    </div>
-
-    <div id="ckResult" hidden>
-      <div class="ot-card">
-        <div class="ck-result-head">
-          <h3>容量总览</h3>
-          <div class="ot-row ck-result-tools">
-            <span class="ot-hint" id="ckGenerated"></span>
-            <button type="button" class="ot-btn small" id="ckRefreshBtn">刷新</button>
+    <!-- ==================== 容量总览 ==================== -->
+    <div class="df-pane" id="ckPaneOverview" data-ck-pane="overview" role="tabpanel" aria-labelledby="ckTabOverview">
+      <div class="ot-card ck-loading" id="ckLoading">
+        <div class="ot-empty">正在加载 ClickHouse 容量数据…</div>
+      </div>
+      <div class="ot-card ck-empty" id="ckEmpty" hidden>
+        <div class="ot-empty" id="ckEmptyText">尚未配置 ClickHouse 节点。请填写用户名、密码并添加节点后保存，再点击「立即采集」。</div>
+        <div class="ck-empty-actions">
+          <button type="button" class="ot-btn small" id="ckGoConfig">去采集配置</button>
+        </div>
+      </div>
+      <div id="ckResult" hidden>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>容量总览</h3>
+            <span class="ot-hint ck-generated" id="ckGenerated"></span>
           </div>
+          <div class="ot-kpis ck-kpis" id="ckKpis"></div>
+          <div class="ck-insights" id="ckInsights"></div>
+          <div class="ck-warnings" id="ckWarnings"></div>
         </div>
-        <div class="ot-kpis ck-kpis" id="ckKpis"></div>
-        <div class="ck-insights" id="ckInsights"></div>
-        <div class="ck-warnings" id="ckWarnings"></div>
-      </div>
 
-      <div class="ot-card">
-        <h3>容量趋势 <span class="ck-sub" id="ckTrendMeta"></span></h3>
-        <div class="ot-row ck-trend-tools">
-          <label class="ot-field ck-trend-pick"><span>趋势对象</span><select id="ckTrendSelect" class="ot-select"></select></label>
-          <label class="ot-check"><input type="checkbox" id="ckTrendPoints"> 显示数据点</label>
+        <div class="ot-card">
+          <h3>容量趋势 <span class="ck-sub" id="ckTrendMeta"></span></h3>
+          <div class="ot-row ck-trend-tools">
+            <label class="ot-field ck-trend-pick"><span>趋势对象</span><select id="ckTrendSelect" class="ot-select"></select></label>
+            <label class="ot-check"><input type="checkbox" id="ckTrendPoints"> 显示数据点</label>
+          </div>
+          <div class="ck-chart-wrap" id="ckTrendWrap"><div class="ot-empty">暂无趋势数据</div></div>
+          <details class="ck-adv" id="ckHistoryDetails">
+            <summary>历史快照（最近 24 次）</summary>
+            <div class="ot-table-wrap">
+              <table class="ot-table" id="ckHistoryTable">
+                <thead><tr><th>采集时间</th><th class="num">数据总量</th><th class="num">磁盘剩余</th><th>节点</th><th>触发</th><th>完整性</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </details>
         </div>
-        <div class="ck-chart-wrap" id="ckTrendWrap"><div class="ot-empty">暂无趋势数据</div></div>
-        <details class="ck-adv" id="ckHistoryDetails">
-          <summary>历史快照（最近 24 次）</summary>
+      </div>
+    </div>
+
+    <!-- ==================== 节点 ==================== -->
+    <div class="df-pane" id="ckPaneNodes" data-ck-pane="nodes" role="tabpanel" aria-labelledby="ckTabNodes" hidden>
+      <div class="ot-card">
+        <h3>节点容量 <span class="ck-sub" id="ckNodeMeta"></span></h3>
+        <div class="ot-empty ck-pane-empty" id="ckNodeEmpty">尚无节点采集数据。请点击页面顶部「立即采集」，采集完成后在此查看每个节点的容量、磁盘使用率与失败原因。</div>
+        <div id="ckNodeBody" hidden>
           <div class="ot-table-wrap">
-            <table class="ot-table" id="ckHistoryTable">
-              <thead><tr><th>采集时间</th><th class="num">数据总量</th><th class="num">磁盘剩余</th><th>节点</th><th>触发</th><th>完整性</th></tr></thead>
+            <table class="ot-table ck-node-table" id="ckNodeTable">
+              <thead><tr><th>节点</th><th>状态</th><th>版本 / 主机名</th><th>分片 / 副本</th><th class="num">数据量</th><th class="num">占比</th><th>本地磁盘</th><th class="num">使用率</th><th class="num">耗时</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
-        </details>
-      </div>
-
-      <div class="ot-card">
-        <h3>节点容量 <span class="ck-sub" id="ckNodeMeta"></span></h3>
-        <div class="ot-table-wrap">
-          <table class="ot-table ck-node-table" id="ckNodeTable">
-            <thead><tr><th>节点</th><th>状态</th><th>版本 / 主机名</th><th>分片 / 副本</th><th class="num">数据量</th><th class="num">占比</th><th>本地磁盘</th><th class="num">使用率</th><th class="num">耗时</th></tr></thead>
-            <tbody></tbody>
-          </table>
         </div>
       </div>
+    </div>
 
+    <!-- ==================== 库表排行 ==================== -->
+    <div class="df-pane" id="ckPaneTables" data-ck-pane="tables" role="tabpanel" aria-labelledby="ckTabTables" hidden>
       <div class="ot-card">
         <h3>库表容量排行</h3>
-        <div class="ot-row ck-table-tools">
-          <input type="text" id="ckSearch" class="ot-input" placeholder="搜索数据库 / 表 / 引擎">
-          <select id="ckDbFilter" class="ot-select" title="按数据库筛选"></select>
-          <select id="ckTableSort" class="ot-select" title="排序方式">
-            <option value="size">按大小降序</option>
-            <option value="growth">按近 24h 增长降序</option>
-            <option value="ttl">按 TTL 保留天数升序</option>
-            <option value="name">按名称</option>
-          </select>
-          <label class="ot-check"><input type="checkbox" id="ckOnlyNoTtl"> 仅看无 TTL / TTL 异常</label>
-          <span class="ot-hint" id="ckTableCount"></span>
+        <div class="ot-empty ck-pane-empty" id="ckTablesEmpty">尚无库表采集数据。请点击页面顶部「立即采集」，采集完成后在此查看数据库汇总、表明细、TTL 老化策略与增长趋势。</div>
+        <div id="ckTablesBody" hidden>
+          <div class="ot-row ck-table-tools">
+            <input type="text" id="ckSearch" class="ot-input" placeholder="搜索数据库 / 表 / 引擎">
+            <select id="ckDbFilter" class="ot-select" title="按数据库筛选"></select>
+            <select id="ckTableSort" class="ot-select" title="排序方式">
+              <option value="size">按大小降序</option>
+              <option value="growth">按近 24h 增长降序</option>
+              <option value="ttl">按 TTL 保留天数升序</option>
+              <option value="name">按名称</option>
+            </select>
+            <label class="ot-check"><input type="checkbox" id="ckOnlyNoTtl"> 仅看无 TTL / TTL 异常</label>
+            <span class="ot-hint" id="ckTableCount"></span>
+          </div>
+          <h4>按数据库汇总</h4>
+          <div class="ot-table-wrap ck-db-wrap">
+            <table class="ot-table" id="ckDbTable">
+              <thead><tr><th>数据库</th><th class="num">表数</th><th class="num">数据量</th><th>占比</th><th class="num">行数</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <h4>表明细</h4>
+          <div class="ot-table-wrap ck-table-wrap">
+            <table class="ot-table ck-table" id="ckTable">
+              <thead><tr><th>数据库 / 表</th><th class="num">大小</th><th class="num">行数</th><th>分区 / 数据时间范围</th><th>TTL 老化策略</th><th>增长 / 趋势</th><th>节点分布</th><th>操作</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="ot-note">TTL 保留天数来自表 DDL 中的 <code>TTL</code> 表达式；数据时间范围与预计删除时间来自 <code>system.parts</code>。增长趋势来自平台定时 / 手动采集保存的快照；首次接入需积累至少 20 小时（7 天趋势需 6 天）才显示 24h / 7 天净增长。</div>
         </div>
-        <h4>按数据库汇总</h4>
-        <div class="ot-table-wrap ck-db-wrap">
-          <table class="ot-table" id="ckDbTable">
-            <thead><tr><th>数据库</th><th class="num">表数</th><th class="num">数据量</th><th>占比</th><th class="num">行数</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <h4>表明细</h4>
-        <div class="ot-table-wrap ck-table-wrap">
-          <table class="ot-table ck-table" id="ckTable">
-            <thead><tr><th>数据库 / 表</th><th class="num">大小</th><th class="num">行数</th><th>分区 / 数据时间范围</th><th>TTL 老化策略</th><th>增长 / 趋势</th><th>节点分布</th><th>操作</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <div class="ot-note">TTL 保留天数来自表 DDL 中的 <code>TTL</code> 表达式；数据时间范围与预计删除时间来自 <code>system.parts</code>。增长趋势来自平台定时 / 手动采集保存的快照；首次接入需积累至少 20 小时（7 天趋势需 6 天）才显示 24h / 7 天净增长。</div>
       </div>
+    </div>
 
-      <div class="ot-card" id="ckPartitionCard" hidden>
+    <!-- ==================== 分区分布 ==================== -->
+    <div class="df-pane" id="ckPanePartitions" data-ck-pane="partitions" role="tabpanel" aria-labelledby="ckTabPartitions" hidden>
+      <div class="ot-card" id="ckPartitionCard">
         <div class="ck-result-head">
           <h3 id="ckPartitionTitle">分区分布</h3>
-          <button type="button" class="ot-btn small" id="ckPartitionClose">关闭</button>
+          <button type="button" class="ot-btn small" id="ckPartitionClose" hidden>返回库表排行</button>
         </div>
+        <div class="ot-empty ck-pane-empty" id="ckPartitionEmpty">
+          <div>尚未选择表。请先到「库表排行」点击某一行操作列的「分区」，即可查看该表按分区 / 按天的容量分布。</div>
+          <div class="ck-empty-actions">
+            <button type="button" class="ot-btn small" id="ckGoTables">去库表排行</button>
+          </div>
+        </div>
+        <div id="ckPartitionBody" hidden>
+          <div class="ot-row">
+            <label class="ot-check"><input type="checkbox" id="ckPartitionByDay" checked> 按天汇总</label>
+            <span class="ot-hint" id="ckPartitionMeta"></span>
+          </div>
+          <div class="ck-chart-wrap" id="ckPartitionChart"></div>
+          <div class="ot-table-wrap ck-partition-table-wrap">
+            <table class="ot-table" id="ckPartitionTable">
+              <thead><tr><th>分区</th><th>时间范围</th><th class="num">大小</th><th class="num">行数</th><th class="num">part 数</th><th>节点分布</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 采集配置 ==================== -->
+    <div class="df-pane" id="ckPaneConfig" data-ck-pane="config" role="tabpanel" aria-labelledby="ckTabConfig" hidden>
+      <div class="ot-card" id="ckCfgCard">
+        <h3>ClickHouse 集群配置</h3>
+        <p class="ot-desc">一个 DeepFlow 集群可配置多个 ClickHouse 节点。平台分别查询每个节点的 <code>system.parts</code>、<code>system.tables</code>、<code>system.disks</code> 后按数据库 / 表汇总。适用于每个节点保存各自 server 写入数据的分片部署；若节点之间是副本关系，请只保留每个分片的一个节点，否则合计会重复计算。</p>
+        <div class="ot-grid3 ck-conn-grid">
+          <label class="ot-field"><span>ClickHouse 用户名</span><input type="text" id="ckUser" placeholder="default" autocomplete="off"></label>
+          <label class="ot-field"><span>密码</span><input type="password" id="ckPass" placeholder="留空保持已保存密码" autocomplete="new-password"></label>
+          <div class="ck-check-col">
+            <label class="ot-check"><input type="checkbox" id="ckInsecure"> HTTPS 忽略证书校验（自签名证书）</label>
+            <label class="ot-check"><input type="checkbox" id="ckIncludeSystem"> 包含 system 库（查询日志等）</label>
+            <label class="ot-check" id="ckClearPassWrap" hidden><input type="checkbox" id="ckClearPass"> 清除已保存密码</label>
+          </div>
+        </div>
+        <div class="ck-node-head">
+          <span class="ot-label">ClickHouse 节点（IP / 主机名 + HTTP 端口）</span>
+          <button type="button" class="ot-btn small" id="ckAddNodeBtn">+ 添加节点</button>
+        </div>
+        <div class="ck-node-rows" id="ckNodes"></div>
+        <div class="ot-note">默认 HTTP 端口 <code>8123</code>、HTTPS 端口 <code>8443</code>；原生 TCP <code>9000</code> 端口不能直接使用。ClickHouse 在 k8s 中如只有 ClusterIP，请用 NodePort / Ingress / <code>kubectl port-forward</code> 暴露 HTTP 接口。密码只保存在平台本机运行时数据中，接口不回显；建议使用只读账号。</div>
+        <details class="ck-adv">
+          <summary>采集与历史设置</summary>
+          <div class="ot-grid3" style="margin-top:8px">
+            <label class="ot-check"><input type="checkbox" id="ckSchedule"> 启用定时采集</label>
+            <label class="ot-field"><span>采集间隔（分钟，5-1440）</span><input type="number" id="ckInterval" min="5" max="1440" value="60"></label>
+            <label class="ot-field"><span>趋势历史保留（天，1-365）</span><input type="number" id="ckRetention" min="1" max="365" value="30"></label>
+          </div>
+          <div class="ot-note">定时采集由平台后台执行，每个环境独立保存最近结果和容量快照；快照从首次采集开始积累，用于计算 24 小时 / 7 天净增长与剩余天数估算。</div>
+        </details>
         <div class="ot-row">
-          <label class="ot-check"><input type="checkbox" id="ckPartitionByDay" checked> 按天汇总</label>
-          <span class="ot-hint" id="ckPartitionMeta"></span>
+          <button type="button" class="ot-btn" id="ckSaveBtn">保存配置</button>
+          <button type="button" class="ot-btn" id="ckTestBtn">测试连接</button>
+          <span class="ot-hint" id="ckHint"></span>
         </div>
-        <div class="ck-chart-wrap" id="ckPartitionChart"></div>
-        <div class="ot-table-wrap ck-partition-table-wrap">
-          <table class="ot-table" id="ckPartitionTable">
-            <thead><tr><th>分区</th><th>时间范围</th><th class="num">大小</th><th class="num">行数</th><th class="num">part 数</th><th>节点分布</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
+        <div class="ot-note ck-cfg-run-hint">保存配置后，可切换到「容量总览」并点击页面顶部「立即采集」开始采集；采集结果会显示在「容量总览」「节点」「库表排行」「分区分布」标签页。</div>
+        <div class="ot-msg" id="ckMsg"></div>
+        <div class="ck-test-list" id="ckTestResult" hidden></div>
       </div>
     </div>
   </div>
