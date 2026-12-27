@@ -766,7 +766,7 @@ footer {
 .ss .ss-item:hover, .ss .ss-item.active { background: var(--soft-fill); color: var(--text); }
 .ss .ss-empty { padding: 6px 8px; color: var(--dim); font-family: var(--mono); font-size: 11px; }
 
-/* 标题面包屑：首页 / 当前页（首页与标题同字号，无箭头） */
+/* 标题面包屑：工作台 / 当前页（工作台与标题同字号，无箭头） */
 .crumb { display: flex; align-items: baseline; gap: 6px; flex: none; margin: 0; }
 .crumb-home {
   white-space: nowrap;

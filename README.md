@@ -4,7 +4,7 @@
 > Linux 安装见 [`install.sh`](install.sh) + [`install_README.md`](install_README.md)。  
 > Windows 安装说明见 [`windows/INSTALL_WINDOWS.md`](windows/INSTALL_WINDOWS.md)，安装器与便携版可在 Windows 原生用 `windows/build_windows.ps1` 或在 Linux/WSL2 用 `windows/build_windows.sh` 构建（构建产物不进 Git，发布时作为 Release 附件）；Windows 版含桌面图标、托盘助手和页面内服务管理。
 > 下面这份 README 是早期版本的正文，部分内容已过时（项目后来新增了登录、功能首页、业务全景状态、服务墙、平台运营分析、平台运行状态、资源资产清单、平台运维工具六个独立功能页（分发策略、云资源、采集器升级 / 安装、ClickHouse 容量分析、密钥解密）、开源组件监控、帮助手册、邮件推送/报表推送等）。
-> 版本号见根目录 `VERSION`（当前 0.335，格式 0.<序号>；每次修改末尾 +1 并重新打包上传，详见 `skills/SKILL.md` §0）。
+> 版本号见根目录 `VERSION`（当前 0.336，格式 0.<序号>；每次修改末尾 +1 并重新打包上传，详见 `skills/SKILL.md` §0）。
 
 ## 开发与构建（从仓库克隆）
 

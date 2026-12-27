@@ -37,10 +37,15 @@ class EnvGuideStaticTests(unittest.TestCase):
         html = read_static("index.html")
         guide = html.index('id="homeEnvGuide"')
         cards = html.index('<div class="home-cols">')
-        self.assertLess(html.index('class="home-hero"'), guide)
+        self.assertLess(html.index('class="home-head"'), guide)
         self.assertLess(guide, cards)
         self.assertIn('class="env-guide env-guide-home" hidden', html)
         self.assertNotIn('fetch("/api/envs"', html)  # shared script owns count + guide refresh
+
+    def test_feature_breadcrumbs_use_workbench_label(self):
+        for name in FEATURE_PAGES:
+            with self.subTest(page=name):
+                self.assertIn('class="crumb-home" href="/" title="返回工作台">工作台</a>', read_static(name))
 
     def test_guide_copy_explains_where_how_and_how_to_get_credentials(self):
         js = read_static("env-guide.js")

@@ -38,7 +38,7 @@
         ? '<a class="env-guide-btn env-guide-btn-primary" href="/?setup=env">去创建环境 <span class="env-guide-arrow" aria-hidden="true">→</span></a>'
         : '<button type="button" class="env-guide-btn env-guide-btn-primary" data-env-guide-setup>去添加环境 <span class="env-guide-arrow" aria-hidden="true">→</span></button>')
       + '  <button type="button" class="env-guide-btn env-guide-btn-ghost" data-env-guide-help>查看帮助手册</button>'
-      + (gate ? '<a class="env-guide-link" href="/">先返回功能首页</a>' : '')
+      + (gate ? '<a class="env-guide-link" href="/">先返回工作台</a>' : '')
       + '</div>';
   }
 
