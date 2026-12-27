@@ -378,6 +378,8 @@ dist/deepflow-dashboard-windows.zip         # Windows 便携包
 - **验证要点（0.324）**：页面 6 个页签和 11 项功能菜单存在；未登录访问 `/ops-tools.html` 302 到 `/?login=1`，所有新 API 未登录 401；NPB 导出为 CSV（表头 42 列、带 BOM），模板 / 导出同格式，导出 → 解析 → 按名称解析 ID 的往返测试通过（含 pod 上下文、VM 上下文、采集器 / 采集器组）；旧四列 CSV 导入仍可用；JSON 内容导入返回明确错误；未解析引用 `ID:<n>` 导入时明确报错。云资源 dry-run 使用有效五级级联并得到成功计数；采集器 host / all dry-run 正确区分跳过与将升级；安装脚本生成含 `controller-ips` 与组 SHORT_UUID；密钥解密用已知 CA + 密文可还原明文；storage API 在 SSH 失败时返回明确错误而不伪造 0。独立「开源组件监控」页可识别 MySQL / Redis / ClickHouse / RabbitMQ / Grafana / Kube State Metrics 与 Kubernetes 行；配置保存、Pod 自动选择和三种命令模式通过单测；`GET /api/component-monitor` 可用；平台运行状态页不再出现 `evDeps`。真实云资源创建、真实 agent upgrade、真实组件命令执行按环境能力另行验证，避免污染用户环境。
 - **验证要点（0.325）**：`python3 -m unittest tests.test_ops_tools_static tests.test_npb_csv -v` 通过；静态测试断言 `.npb-layout` 与 `.key-layout` 均为 `repeat(2, minmax(0, 1fr))`、`.npb-layout .ot-note` 贴底且最小高度一致、导入 / 导出两侧 `.ot-row` 与 `.ot-note` 数量相同；Playwright 1440px 实测导入 / 导出卡片均 685×259，操作行 y=256 / 302，底部说明 y=356、高 51px，完全对齐；≤1100px 单列；密钥页两列均宽 685px。
 
+- **验证要点（采集器安装）**：`python3 tests/test_agent_install.py`（20 项离线：deb / rpm 元数据与架构归一化、zip 提取与 systemd 优先、仅 tar.gz 或仅 upstart 的 zip 拒绝、目标校验 / 去重 / 缺密码、探测输出解析、包格式选择、SSH 错误与远程安装错误分类、版本排序、默认端口 30035 与显式端口写入、手动脚本非容器提示、远程脚本覆盖 / 保留、sudo 命令构造、版本分组视图、改名 / 删除）。`tests/test_agent_install_static.py`（8 项静态回归：页面 ID、非容器范围与字段、上传原始二进制、无原生 dialog / 不落浏览器存储、askpass 安全说明、`30035` 默认值与旧端口清理、任务 kind 与接口接线、路由 / 密码不入 job meta、帮助与 SKILL / 首页 / 介绍页口径）。另在一次性 Docker 测试容器（Ubuntu 22.04 + 假 systemctl）中对真实 DeepFlow v7.0 deb 与合成 rpm 跑通 SSH 密码登录、校验、安装、配置写入、同版本跳过 / 强制重装 / 保留已有配置 / sudo 密码错误与容器环境拒绝；未在真实客户主机与 Windows 上验证，验证时避免对生产主机执行真实安装。
+
 ### 3.16 开源组件监控（0.324 起）
 
 - 独立功能页 `/component-monitor.html`（功能名 **开源组件监控**），首页「平台运维」列第 5 张卡。**不再放在平台运行状态页**；`environment.html` 的依赖组件卡片、`renderDependencies` / `loadDependencies` 与 `/api/env-dependencies` 路由已移除，但底层 `build_env_dependencies` 继续为新页面提供 Pod 识别结果。
@@ -386,7 +388,6 @@ dist/deepflow-dashboard-windows.zip         # Windows 便携包
 - **后台采集**：`_cm_auto_loop` 在 `__main__` 启动，每 20 秒检查一次环境级 `auto_enabled` 和 `interval_seconds`（30–86400 秒），只采集组件级 `enabled=true` 的组件；每个环境用 `_CM_RUNNING` 防止自动与手动重叠；访问配置 / 组件配置 / 结果保存到 `DATA_DIR/component_monitor.json`（`.gitignore` 排除）。默认后台采集关闭。组件列表的 `result` 是最近一次手动或自动结果；保存组件配置会清空该组件旧结果。
 - **页面注意**：`cmConfigModal` / `cmOutputModal` 不使用原生 alert/confirm；组件级 SSH 字段的 placeholder 显示自动选择值；`#cmConfigMeta` 展示当前发现的 Pod 名与 Pod 状态。Kubernetes 行同样可配置内部命令（默认 `get nodes -o wide`，kubectl 模式）。状态命令不是只读保证，管理员配置后会在执行节点 / Pod 中运行；命令行原文不要泄漏到日志或仓库。
 - **验证**：组件监控单测应覆盖标签识别、配置保存 / 覆盖、Pod 自动选择、kubectl_exec / kubectl / SSH 三种命令拼装、`_inspection_ssh_exec` 成功 / 失败结果保存、后台采集不触发 disabled 组件；页面静态检查 11 项功能菜单、独立页面、平台运行状态不再出现 `evDeps`。不要自动开启生产后台采集；真实命令执行需在目标环境确认 SSH / kubeconfig 权限。
-- **验证要点（采集器安装）**：`python3 tests/test_agent_install.py`（20 项离线：deb / rpm 元数据与架构归一化、zip 提取与 systemd 优先、仅 tar.gz 或仅 upstart 的 zip 拒绝、目标校验 / 去重 / 缺密码、探测输出解析、包格式选择、SSH 错误与远程安装错误分类、版本排序、默认端口 30035 与显式端口写入、手动脚本非容器提示、远程脚本覆盖 / 保留、sudo 命令构造、版本分组视图、改名 / 删除）。`tests/test_agent_install_static.py`（8 项静态回归：页面 ID、非容器范围与字段、上传原始二进制、无原生 dialog / 不落浏览器存储、askpass 安全说明、`30035` 默认值与旧端口清理、任务 kind 与接口接线、路由 / 密码不入 job meta、帮助与 SKILL / 首页 / 介绍页口径）。另在一次性 Docker 测试容器（Ubuntu 22.04 + 假 systemctl）中对真实 DeepFlow v7.0 deb 与合成 rpm 跑通 SSH 密码登录、校验、安装、配置写入、同版本跳过 / 强制重装 / 保留已有配置 / sudo 密码错误与容器环境拒绝；未在真实客户主机与 Windows 上验证，验证时避免对生产主机执行真实安装。
 
 ## 4. 前端约定
 
