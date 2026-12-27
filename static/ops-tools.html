@@ -118,29 +118,7 @@
       <div class="ot-msg" id="cloudCsvMsg"></div>
       <div class="ot-note">CSV 列：<code>云平台,区域,可用区,VPC,子网,子网CIDR,云主机,IP,MAC,网卡名称,云主机类型,子网类型,子网是否VIP</code>。子网类型 3=外网 / 4=内网（默认 4）；云主机类型 1=虚拟机/计算、2=裸金属/计算、3=虚拟机/网络、4=裸金属/网络、5=虚拟机/存储、6=裸金属/存储（默认 1）；子网是否VIP 填 0/1（默认 0）。模板中的示例行请替换或删除后再实际导入。</div>
     </div>
-    <div class="ot-card">
-      <h3>按级联快速录入</h3>
-      <p class="ot-desc">在 DeepFlow 中批量录入云主机与网口，等价于原「批量录入虚拟机及 IP」脚本。先选云平台 / 区域 / 可用区 / VPC / 子网，再逐行填写 <code>名称 IP MAC</code>。</p>
-      <div class="ot-grid5">
-        <label class="ot-field"><span>云平台</span><select id="cloudDomain"></select></label>
-        <label class="ot-field"><span>区域</span><select id="cloudRegion"></select></label>
-        <label class="ot-field"><span>可用区</span><select id="cloudAz"></select></label>
-        <label class="ot-field"><span>VPC / EPC</span><select id="cloudEpc"></select></label>
-        <label class="ot-field"><span>子网</span><select id="cloudSubnet"></select></label>
-      </div>
-      <div class="ot-row">
-        <label class="ot-field" style="max-width:180px"><span>网口名称</span><input type="text" id="cloudIfname" value="eth0"></label>
-        <label class="ot-check"><input type="checkbox" id="cloudReuse" checked> 已存在云主机时复用</label>
-        <label class="ot-check"><input type="checkbox" id="cloudDry"> 仅演练（只校验，不创建）</label>
-      </div>
-      <textarea id="cloudRows" class="ot-textarea" rows="7" placeholder="vm-01 10.0.0.1 00:00:00:00:00:01&#10;vm-02 10.0.0.2 00:00:00:00:00:02&#10;每行：名称 IP MAC；支持 # 开头的注释行。"></textarea>
-      <div class="ot-row">
-        <button type="button" class="ot-btn primary" id="cloudRunBtn">开始录入</button>
-        <span class="ot-hint" id="cloudPreview">尚未解析输入</span>
-      </div>
-      <div class="ot-msg" id="cloudMsg"></div>
-      <div class="ot-note">快速录入只创建云主机与网口（<code>v2/vms</code> + <code>v2/vinterfaces</code>），区域 / 可用区 / VPC / 子网需已存在；需要从云平台到 MAC 全链路创建时请用上方 CSV 全量录入。任务结果会区分跳过、创建成功、复用、只创建了云主机但网口失败等情况；建议先用「仅演练」确认。</div>
-    </div>
+
   </div>
 
   <div class="ot-pane" id="pane-agents" data-pane="agents" hidden>

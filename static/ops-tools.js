@@ -9,7 +9,6 @@
   const TOOL_IDS = ["npb", "cloud", "agents", "install", "storage", "key"];
   const state = {
     envs: [], envId: "", envName: "", tab: "npb",
-    cloud: null, cloudSeq: 0,
     agents: null, agentSeq: 0,
     agentFilters: { scope: "host", arch: "", state_scope: "running", q: "" },
     agentPage: 1, agentPageSize: 100, agentPages: 1,
@@ -346,7 +345,6 @@
   }
   function loadTab(name) {
     if (name === "npb") loadNpb();
-    else if (name === "cloud") loadCloudOptions();
     else if (name === "agents") loadAgentsTab();
     else if (name === "install") loadInstall();
     else if (name === "storage") loadCk();
@@ -478,195 +476,8 @@
     })();
   }
 
-  // ---------------- cloud resources ----------------
-  function fillSelect(sel, items, valueKey, labelFn, autoFirst) {
-    const prev = sel.value;
-    sel.innerHTML = '<option value="">请选择</option>' + (items || []).map((it) => (
-      '<option value="' + esc(it[valueKey]) + '">' + esc(labelFn(it)) + "</option>"
-    )).join("");
-    const found = (items || []).some((it) => String(it[valueKey]) === String(prev));
-    if (found && prev) sel.value = prev;
-    else if (autoFirst && items && items.length) sel.value = String(items[0][valueKey]);
-    else sel.value = "";
-  }
-  function cloudRegionsFor(data, did) {
-    return (data.regions || []).filter((r) => (
-      !did || !r.domains || !r.domains.length || r.domains.map(String).includes(String(did))
-    ));
-  }
-  function cloudAzsFor(data, did, rid) {
-    return (data.azs || []).filter((a) => (
-      (!rid || !a.region || String(a.region) === String(rid)) &&
-      (!did || !a.domain || String(a.domain) === String(did))
-    ));
-  }
-  function cloudEpcsFor(data, did, rid) {
-    return (data.epcs || []).filter((e) => (
-      (!did || !e.domain || String(e.domain) === String(did)) &&
-      (!rid || !e.region || String(e.region) === String(rid))
-    ));
-  }
-  function preferCloudDefaults() {
-    const data = state.cloud;
-    if (!data) return;
-    const domains = (data.domains || []).filter((d) => d.enabled !== false);
-    let fallback = null;
-    for (const d of domains) {
-      const regs = cloudRegionsFor(data, d.id);
-      if (!regs.length) continue;
-      const r = regs[0];
-      const azs = cloudAzsFor(data, d.id, r.id);
-      if (!azs.length) continue;
-      const epcs = cloudEpcsFor(data, d.id, r.id);
-      if (!epcs.length) continue;
-      fallback = fallback || d.id;
-      for (const e of epcs) {
-        const subs = (data.subnets || []).filter((s) => String(s.epc_id) === String(e.id));
-        if (subs.length) {
-          $("cloudDomain").value = String(d.id);
-          return;
-        }
-      }
-    }
-    if (fallback) $("cloudDomain").value = String(fallback);
-  }
-  function refreshCloudSelects() {
-    const data = state.cloud;
-    if (!data) return;
-    const domainSel = $("cloudDomain");
-    const regionSel = $("cloudRegion");
-    const azSel = $("cloudAz");
-    const epcSel = $("cloudEpc");
-    const subnetSel = $("cloudSubnet");
-    const domains = (data.domains || []).filter((d) => d.enabled !== false);
-    fillSelect(domainSel, domains, "id", (d) => d.name, true);
-    const did = domainSel.value;
-    const regions = cloudRegionsFor(data, did);
-    fillSelect(regionSel, regions, "id", (r) => r.name, true);
-    const rid = regionSel.value;
-    const azs = cloudAzsFor(data, did, rid);
-    fillSelect(azSel, azs, "id", (a) => a.name, true);
-    const epcs = cloudEpcsFor(data, did, rid);
-    fillSelect(epcSel, epcs, "id", (e) => e.name + (e.subnet_count != null ? "（" + e.subnet_count + " 子网）" : ""), true);
-    const eid = epcSel.value;
-    const subnets = (data.subnets || []).filter((s) => !eid || String(s.epc_id) === String(eid));
-    fillSelect(subnetSel, subnets, "id", (s) => s.name + (s.cidr ? " · " + s.cidr : ""), true);
-    updateCloudPreview();
-  }
-  function parseCloudRows() {
-    const lines = ($("cloudRows").value || "").split(/\r?\n/);
-    const rows = [];
-    const errors = [];
-    lines.forEach((raw, i) => {
-      const line = raw.trim();
-      if (!line || line.startsWith("#")) return;
-      const parts = line.split(/\s+/);
-      if (parts.length < 3) { errors.push(i + 1); return; }
-      rows.push({ name: parts[0], ip: parts[1], mac: parts[2].toLowerCase() });
-    });
-    return { rows, errors };
-  }
-  function updateCloudPreview() {
-    if (!state.cloud) {
-      $("cloudPreview").textContent = "云平台选项尚未加载";
-      $("cloudRunBtn").disabled = true;
-      return;
-    }
-    const p = parseCloudRows();
-    const misses = ["cloudDomain", "cloudRegion", "cloudAz", "cloudEpc", "cloudSubnet"]
-      .filter((id) => !$(id).value);
-    if (p.errors.length) {
-      $("cloudPreview").textContent = p.rows.length + " 条有效，" + p.errors.length +
-        " 行格式错误（第 " + p.errors.slice(0, 8).join("、") + " 行；每行需要 名称 IP MAC）";
-    } else if (!p.rows.length) {
-      $("cloudPreview").textContent = "尚未解析输入";
-    } else {
-      $("cloudPreview").textContent = "已解析 " + p.rows.length + " 条" +
-        (misses.length ? "；还需选择 " + misses.length + " 个选项" : "，可以开始录入");
-    }
-    $("cloudRunBtn").disabled = !!(p.errors.length || !p.rows.length || misses.length);
-  }
-  async function loadCloudOptions() {
-    if (!state.envId) {
-      $("cloudRunBtn").disabled = true;
-      $("cloudPreview").textContent = "请先配置 DeepFlow 环境";
-      return;
-    }
-    const seq = ++state.cloudSeq;
-    setMsg("cloudMsg", "");
-    $("cloudPreview").textContent = "正在读取云平台 / 区域 / 可用区 / VPC / 子网…";
-    try {
-      const d = await api("/api/ops-tools/cloud-options?env=" + enc(state.envId));
-      if (seq !== state.cloudSeq) return;
-      state.cloud = d;
-      refreshCloudSelects();
-      preferCloudDefaults();
-      refreshCloudSelects();
-      if (d.errors && d.errors.length) {
-        setMsg("cloudMsg", "部分资源列表读取失败：" +
-          d.errors.map((x) => x.resource + "=" + x.error).join("；"), "warn");
-      }
-    } catch (e) {
-      if (seq !== state.cloudSeq) return;
-      state.cloud = null;
-      $("cloudPreview").textContent = "云平台选项读取失败";
-      $("cloudRunBtn").disabled = true;
-      setMsg("cloudMsg", e.message, "err");
-    }
-  }
-  function cloudRun() {
-    const btn = $("cloudRunBtn");
-    (async () => {
-      if (!state.cloud) { setMsg("cloudMsg", "云平台选项尚未加载", "err"); return; }
-      const p = parseCloudRows();
-      if (p.errors.length) { setMsg("cloudMsg", "有格式错误的行，请修正后再提交。", "err"); return; }
-      if (!p.rows.length) { setMsg("cloudMsg", "请输入云主机 / IP 列表。", "err"); return; }
-      const dsel = $("cloudDomain"), rsel = $("cloudRegion"), asel = $("cloudAz"),
-        esel = $("cloudEpc"), ssel = $("cloudSubnet");
-      if (!dsel.value || !rsel.value || !asel.value || !esel.value || !ssel.value) {
-        setMsg("cloudMsg", "请完整选择云平台、区域、可用区、VPC 和子网。", "err");
-        return;
-      }
-      const opts = state.cloud;
-      const label = (arr, id) => {
-        const it = (arr || []).find((x) => String(x.id) === String(id));
-        return it ? it.name : String(id);
-      };
-      const dry = $("cloudDry").checked;
-      const reuse = $("cloudReuse").checked;
-      const bodyText = "云平台：" + label(opts.domains, dsel.value) +
-        "\n区域：" + label(opts.regions, rsel.value) +
-        "\n可用区：" + label(opts.azs, asel.value) +
-        "\nVPC / EPC：" + label(opts.epcs, esel.value) +
-        "\n子网：" + label(opts.subnets, ssel.value) +
-        "\n条数：" + p.rows.length +
-        "\n已存在云主机：" + (reuse ? "复用" : "跳过") +
-        "\n模式：" + (dry ? "仅演练（不创建）" : "实际创建云主机与网口");
-      const ok = await confirmAction(dry ? "演练云资源录入" : "确认录入云资源", bodyText,
-        dry ? "开始演练" : "开始录入");
-      if (!ok) return;
-      btn.disabled = true;
-      setMsg("cloudMsg", "");
-      try {
-        const r = await postJSON("/api/ops-tools/cloud/import", {
-          env: state.envId, domain_id: dsel.value, region_id: rsel.value,
-          az_id: asel.value, epc_id: esel.value, subnet_id: ssel.value,
-          ifname: $("cloudIfname").value || "eth0",
-          reuse_existing_vm: reuse, dry_run: dry, delay_seconds: 0.2,
-          rows: p.rows,
-        });
-        state.jobDone = () => loadCloudOptions();
-        await trackJob(r.job);
-      } catch (e) {
-        setMsg("cloudMsg", e.message, "err");
-      } finally {
-        btn.disabled = false;
-        updateCloudPreview();
-      }
-    })();
-  }
-
-  function updateCloudCsvPreview() {
+  // ---------------- cloud resources (CSV only) ----------------
+    function updateCloudCsvPreview() {
     const text = ($("cloudCsvText").value || "").trim();
     const file = $("cloudCsvFile").files && $("cloudCsvFile").files[0];
     if (!text && !file) {
@@ -715,7 +526,6 @@
         const r = await postJSON("/api/ops-tools/cloud/import-csv", {
           env: state.envId, data: text, dry_run: dry, delay_seconds: 0.1,
         });
-        state.jobDone = () => loadCloudOptions();
         await trackJob(r.job);
       } catch (e) {
         setMsg("cloudCsvMsg", e.message, "err");
@@ -3788,7 +3598,6 @@
       const _env = state.envs.find((e) => String(e.id) === state.envId);
       state.envName = (_env && (_env.name || _env.id)) || state.envId;
       try { localStorage.setItem("df_env_id", state.envId); } catch (e) {}
-      state.cloud = null;
       state.agents = null;
       state.agentSeq++;
       state.agentJobSeq++;
@@ -3855,13 +3664,6 @@
       });
     }
     if (!PAGE_TOOL || PAGE_TOOL === "cloud") {
-      $("cloudDomain").addEventListener("change", refreshCloudSelects);
-      $("cloudRegion").addEventListener("change", refreshCloudSelects);
-      $("cloudAz").addEventListener("change", refreshCloudSelects);
-      $("cloudEpc").addEventListener("change", refreshCloudSelects);
-      $("cloudSubnet").addEventListener("change", updateCloudPreview);
-      $("cloudRows").addEventListener("input", updateCloudPreview);
-      $("cloudRunBtn").addEventListener("click", cloudRun);
       $("cloudCsvRunBtn").addEventListener("click", cloudCsvImport);
       $("cloudCsvText").addEventListener("input", updateCloudCsvPreview);
       $("cloudCsvFile").addEventListener("change", () => {
@@ -4091,8 +3893,6 @@
   function initSearchSelects() {
     if (!window.dfMakeSearchSelect) return;
     [
-      ["cloudDomain", "搜索云平台…"], ["cloudRegion", "搜索区域…"], ["cloudAz", "搜索可用区…"],
-      ["cloudEpc", "搜索 VPC / EPC…"], ["cloudSubnet", "搜索子网…"],
       ["installGroup", "搜索采集器组…"],
     ].forEach((x) => {
       const sel = $(x[0]);

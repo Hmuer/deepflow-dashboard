@@ -165,8 +165,8 @@ class OpsToolsStaticTests(unittest.TestCase):
             src = fh.read()
         for route in (
             "/api/ops-tools/npb/export", "/api/ops-tools/npb/template",
-            "/api/ops-tools/npb/import", "/api/ops-tools/cloud-options",
-            "/api/ops-tools/cloud/import", "/api/ops-tools/agents",
+            "/api/ops-tools/npb/import", "/api/ops-tools/cloud/template",
+            "/api/ops-tools/cloud/import-csv", "/api/ops-tools/agents",
             "/api/ops-tools/agents/upgrade", "/api/ops-tools/agents/install",
             "/api/ops-tools/components", "/api/ops-tools/storage",
             "/api/ops-tools/clickhouse", "/api/ops-tools/clickhouse/save",

@@ -295,25 +295,41 @@ class CloudCsvWorkerTests(unittest.TestCase):
 
 
 class CloudCsvStaticTests(unittest.TestCase):
+    def _read(self, name):
+        with open(os.path.join(ROOT, name), "r", encoding="utf-8") as fh:
+            return fh.read()
+
     def test_page_has_csv_controls(self):
-        with open(os.path.join(ROOT, "static", "ops-tools.html"),
-                  "r", encoding="utf-8") as fh:
-            html = fh.read()
-        with open(os.path.join(ROOT, "static", "ops-tools.js"),
-                  "r", encoding="utf-8") as fh:
-            html += "\n" + fh.read()
+        for name in ("static/ops-cloud.html", "static/ops-tools.html"):
+            html = self._read(name)
+            for snippet in (
+                'id="cloudCsvRunBtn"', 'id="cloudCsvFile"', 'id="cloudCsvDry"',
+                'id="cloudCsvText"', 'href="/api/ops-tools/cloud/template"',
+                "CSV 全量录入", "子网CIDR", "网卡名称",
+            ):
+                with self.subTest(page=name, snippet=snippet):
+                    self.assertIn(snippet, html)
+
+    def test_cloud_entry_is_csv_only(self):
+        js = self._read("static/ops-tools.js")
+        for name in ("static/ops-cloud.html", "static/ops-tools.html"):
+            html = self._read(name)
+            for snippet in (
+                "cloudRunBtn", "cloudRows", "cloudDomain", "cloudRegion",
+                "cloudAz", "cloudEpc", "cloudSubnet", "按级联快速录入",
+            ):
+                with self.subTest(page=name, snippet=snippet):
+                    self.assertNotIn(snippet, html)
         for snippet in (
-            'id="cloudCsvRunBtn"', 'id="cloudCsvFile"', 'id="cloudCsvDry"',
-            'id="cloudCsvText"', 'href="/api/ops-tools/cloud/template"',
-            "/api/ops-tools/cloud/import-csv", "CSV 全量录入",
-            "子网CIDR", "网卡名称",
+            "cloudRunBtn", "cloudRows", "cloudDomain", "cloudRegion",
+            "cloudAz", "cloudEpc", "cloudSubnet", "refreshCloudSelects",
+            "loadCloudOptions", "cloud-options", "/api/ops-tools/cloud/import\"",
         ):
             with self.subTest(snippet=snippet):
-                self.assertIn(snippet, html)
+                self.assertNotIn(snippet, js)
 
     def test_server_has_csv_routes_and_worker(self):
-        with open(os.path.join(ROOT, "server.py"), "r", encoding="utf-8") as fh:
-            src = fh.read()
+        src = self._read("server.py")
         for snippet in (
             'path == "/api/ops-tools/cloud/template"',
             'path == "/api/ops-tools/cloud/import-csv"',
@@ -323,17 +339,26 @@ class CloudCsvStaticTests(unittest.TestCase):
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, src)
+        for snippet in (
+            "def _opt_cloud_options", "def _opt_cloud_import_worker",
+            'path == "/api/ops-tools/cloud-options"',
+            'path == "/api/ops-tools/cloud/import"',
+        ):
+            with self.subTest(removed=snippet):
+                self.assertNotIn(snippet, src)
 
     def test_help_mentions_csv_import(self):
-        with open(os.path.join(ROOT, "static", "help-content.html"),
-                  "r", encoding="utf-8") as fh:
-            html = fh.read()
+        html = self._read("static/help-content.html")
         for snippet in (
             "CSV 全量录入", "/api/ops-tools/cloud/template",
             "/api/ops-tools/cloud/import-csv", "云平台本身必须已存在",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, html)
+        for snippet in ("按级联快速录入", "/api/ops-tools/cloud-options",
+                        'POST /api/ops-tools/cloud/import</code>'):
+            with self.subTest(removed=snippet):
+                self.assertNotIn(snippet, html)
 
 
 if __name__ == "__main__":

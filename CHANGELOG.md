@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.334 (2026-12-27)
+- **云资源录入只保留 CSV 全量导入**：移除「按级联快速录入」卡片、云平台 / 区域 / 可用区 / VPC / 子网下拉、<code>名称 IP MAC</code> 文本框及对应的快捷录入 JS；<code>/ops-cloud.html</code> 与旧聚合页 <code>/ops-tools.html</code> 都只保留 CSV 模板下载、文件 / 粘贴导入、仅演练和逐行结果。服务端移除旧 <code>GET /api/ops-tools/cloud-options</code>、<code>POST /api/ops-tools/cloud/import</code> 及 <code>_opt_cloud_options</code> / <code>_opt_cloud_import_worker</code>；CSV 全量录入逻辑（区域及以下按需创建、按名称 + 父级复用、导入前全量内存演练、IP/MAC/同名网卡/CIDR 冲突整批拦截、云平台需已存在）保持不变。帮助手册、<code>skills/SKILL.md</code>、首页卡片 / 产品介绍页文案同步；<code>tests/test_cloud_csv.py</code> 增加 CSV-only 静态断言（两个页面无旧快捷控件、<code>ops-tools.js</code> 无旧函数、服务端无旧接口）。
+- **验证**：全量 unittest 167 项通过；<code>python3 -m py_compile server.py report_render.py</code> 通过；模板 / dry-run 行为不变。未执行真实云资源创建。
+
 ## 0.333 (2026-12-27)
 - **首页头部继续精简**：删除标题旁的「共 16 项」，删除标题下的分类导语；顶部摘要移除「功能类型」统计，保留「功能模块 / 已配置环境 / 当前访问」3 项。
 - **保留**：三排分类标题（01 业务观测 / 02 运营观测 / 03 运维工具）和排内的功能卡片横向布局不变；600px 仍为单列。
