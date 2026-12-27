@@ -16779,7 +16779,11 @@ def _opt_image_kind(name, k8s_image=""):
     （如 deepflow-agent-x86-5886）。部分条目只填 NAME，名称带仓库路径、tag
     或 digest 时也按容器镜像识别。
     """
-    if _opt_text(k8s_image, 500):
+    k8s = _opt_text(k8s_image, 500)
+    if k8s in ("-", "--"):
+        k8s = ""
+    # K8S_IMAGE 非空是权威判定；只有它为空时才用名称启发式兜底。
+    if k8s:
         return "container"
     nm = _opt_text(name, 500)
     if not nm:
@@ -16833,7 +16837,7 @@ def _opt_agents_overview(env):
             continue
         typ = _res_int(r.get("TYPE"))
         st = _res_int(r.get("STATE"))
-        cur_image = r.get("CURRENT_K8S_IMAGE") or ""
+        cur_image = _res_txt(r, "CURRENT_K8S_IMAGE")
         agents.append({
             "name": nm, "id": r.get("ID"), "lcuuid": r.get("LCUUID") or "",
             "type": typ, "type_label": _VTAP_TYPE_LABEL.get(typ, "未知"),
@@ -16860,7 +16864,7 @@ def _opt_agents_overview(env):
         nm = _opt_text(r.get("NAME"), 500)
         if not nm:
             continue
-        k8s_image = r.get("K8S_IMAGE") or ""
+        k8s_image = _res_txt(r, "K8S_IMAGE")
         kind = _opt_image_kind(nm, k8s_image)
         images.append({
             "name": nm, "arch": _opt_arch_norm(r.get("ARCH")),
@@ -16929,30 +16933,193 @@ def _opt_api_patch(env, path, payload, label):
     return j
 
 
+def _opt_str_set(v):
+    """把数组或逗号 / 分号分隔字符串规范化为去重字符串集合。"""
+    if isinstance(v, str):
+        raw = re.split(r"[,;，；\n\r]+", v)
+    elif isinstance(v, (list, tuple, set)):
+        raw = list(v)
+    else:
+        raw = []
+    out = set()
+    for x in raw:
+        if x is None or isinstance(x, (dict, list, tuple, set)):
+            continue
+        s = str(x).strip()
+        if s:
+            out.add(s)
+    return out
+
+
+def _opt_agent_selected(a, id_keys, names_filter):
+    """按 agent_ids（优先）或 agents 名称判断采集器是否被勾选。"""
+    if not id_keys:
+        if names_filter:
+            return a.get("name") in names_filter
+        return True
+    keys = set()
+    for field in ("lcuuid", "id"):
+        v = a.get(field)
+        if v is not None and str(v).strip():
+            keys.add(str(v).strip().casefold())
+    if keys & id_keys:
+        return True
+    # ids 优先；只有缺少 LCUUID 的采集器才用名称兜底（前端会同时传 agents 名称）
+    if names_filter and not str(a.get("lcuuid") or "").strip():
+        return a.get("name") in names_filter
+    return False
+
+
+def _opt_agent_image_entries(raw_images):
+    """规范化 images 参数，返回 [{declared_kind, arch, name, key}]。
+
+    兼容三种写法：
+      {"host": {"x86_64": "pkg"}, "container": {"x86_64": "img"}}
+      {"host:x86_64": "pkg", "container:x86_64": "img"}
+      {"x86_64": "pkg"}  # 旧结构，不限定镜像类型
+    """
+    if raw_images is None:
+        return []
+    if not isinstance(raw_images, dict):
+        raise ApiError("images 必须是对象")
+    entries = []
+    for key, val in raw_images.items():
+        k = str(key if key is not None else "").strip()
+        if not k:
+            continue
+        if isinstance(val, dict):
+            kind = k.lower()
+            if kind not in ("host", "container"):
+                raise ApiError("未知的镜像类型：%s" % k)
+            for akey, aval in val.items():
+                nm = _opt_text(aval, 500)
+                if not nm:
+                    continue
+                arch = _opt_arch_norm(akey)
+                if not arch:
+                    raise ApiError("镜像映射缺少架构：%s" % k)
+                entries.append({"declared_kind": kind, "arch": arch,
+                                "name": nm, "key": "%s.%s" % (k, akey)})
+            continue
+        nm = _opt_text(val, 500)
+        if not nm:
+            continue
+        if ":" in k:
+            prefix, rest = k.split(":", 1)
+            kind = prefix.strip().lower()
+            if kind in ("host", "container"):
+                arch = _opt_arch_norm(rest)
+                if not arch:
+                    raise ApiError("镜像映射缺少架构：%s" % k)
+                entries.append({"declared_kind": kind, "arch": arch,
+                                "name": nm, "key": k})
+                continue
+        if k.lower() in ("host", "container"):
+            raise ApiError("images.%s 必须是架构到镜像名的映射" % k)
+        arch = _opt_arch_norm(k)
+        if not arch:
+            raise ApiError("镜像映射缺少架构：%s" % k)
+        entries.append({"declared_kind": "", "arch": arch, "name": nm,
+                        "key": k})
+    seen = {}
+    for e in entries:
+        sig = (e["declared_kind"], e["arch"])
+        if sig in seen and seen[sig] != e["name"]:
+            raise ApiError("镜像映射冲突：%s 与 %s 指向同一架构" % (
+                seen[sig], e["name"]))
+        seen[sig] = e["name"]
+    return entries
+
+
+def _opt_agent_images_meta(entries):
+    """任务 meta 中的 images 摘要：旧式扁平请求保持旧结构。"""
+    if any(e["declared_kind"] for e in entries):
+        out = {}
+        for e in entries:
+            kind = e["declared_kind"] or "*"
+            out.setdefault(kind, {})[e["arch"]] = e["name"]
+        return out
+    return {e["arch"]: e["name"] for e in entries}
+
+
+def _opt_validate_agent_images(entries, images_by_name, scope):
+    """升级开始前校验镜像配置，错误直接抛 ApiError（任务 error）。
+
+    只校验调用方明确给出的镜像项；未选择的架构 / 类型留给逐条 fail 结果。
+    """
+    allowed = {"host": {"host"}, "container": {"container"},
+               "all": {"host", "container"}}.get(scope, {"host"})
+    scope_label = {"host": "非容器（TYPE ≤ 6）",
+                   "container": "容器（TYPE 7 / 8）",
+                   "all": "全部类型"}.get(scope, scope)
+    for e in entries:
+        nm = e["name"]
+        img = images_by_name.get(nm)
+        if not img:
+            raise ApiError("升级镜像不存在：%s" % nm)
+        actual_kind = img.get("kind") or "host"
+        declared = e["declared_kind"]
+        if declared:
+            if declared not in allowed:
+                raise ApiError("处理范围 %s 不允许使用%s：%s" % (
+                    scope_label, _opt_image_kind_label(declared), nm))
+            if actual_kind != declared:
+                raise ApiError("镜像类型与配置不符：%s 是%s，不能配置为%s" % (
+                    nm, _opt_image_kind_label(actual_kind),
+                    _opt_image_kind_label(declared)))
+        elif actual_kind not in allowed:
+            raise ApiError("处理范围 %s 不允许使用%s：%s" % (
+                scope_label, _opt_image_kind_label(actual_kind), nm))
+        img_arch = img.get("arch") or ""
+        if img_arch and img_arch != e["arch"]:
+            raise ApiError("镜像架构与配置不符：%s 是 %s，不能配置到 %s" % (
+                nm, img_arch, e["arch"]))
+
+
 def _opt_agent_upgrade_worker(job_id, env, body):
-    info = _opt_agents_overview(env)
-    scope = str(body.get("scope") or "host").lower()
+    """按勾选批量升级采集器；未显式传 dry_run 时默认只演练（不 PATCH）。"""
+    body = body if isinstance(body, dict) else {}
+    scope = str(body.get("scope") or "host").strip().lower()
     if scope not in ("host", "container", "all"):
         scope = "host"
-    state_scope = str(body.get("state_scope") or "running").lower()
+    state_scope = str(body.get("state_scope") or "running").strip().lower()
     arch_filter = _opt_arch_norm(body.get("arch")) if body.get("arch") else ""
-    names_filter = body.get("agents")
-    if isinstance(names_filter, str):
-        names_filter = [x.strip() for x in names_filter.split(",") if x.strip()]
-    if not isinstance(names_filter, list):
-        names_filter = []
-    names_filter = set(str(x) for x in names_filter if str(x))
-    dry_run = _opt_as_bool(body.get("dry_run"), False)
+    # 只有三个选择键都不存在时才表示“全部匹配”；显式传空列表/空字符串
+    # 表示没有勾选任何采集器，不能静默回退为全量升级。
+    selection_given = any(
+        k in body for k in ("agents", "agent_ids", "agent_lcuuids"))
+    names_filter = _opt_str_set(body.get("agents"))
+    ids_filter = (_opt_str_set(body.get("agent_ids"))
+                  | _opt_str_set(body.get("agent_lcuuids")))
+    if selection_given and not names_filter and not ids_filter:
+        raise ApiError("未选择要升级的采集器")
+    id_keys = set(x.casefold() for x in ids_filter)
+    dry_run = _opt_as_bool(body.get("dry_run"), True)
+    raw_delay = body.get("delay_seconds")
     try:
-        delay = max(0.0, min(10.0, float(body.get("delay_seconds") or 1.0)))
+        delay = max(0.0, min(10.0, float(
+            1.0 if raw_delay in (None, "") else raw_delay)))
     except Exception:
         delay = 1.0
-    raw_map = body.get("images") if isinstance(body.get("images"), dict) else {}
-    image_map = {}
-    for k, v in raw_map.items():
-        if v:
-            image_map[_opt_arch_norm(k)] = _opt_text(v, 500)
-    images_by_name = {str(i.get("name")): i for i in info.get("images") or []}
+    # 镜像配置先整体校验；配置错误在任务开始前抛 ApiError，不做任何 PATCH，
+    # 避免只升级了一部分采集器才发现镜像选错。
+    entries = _opt_agent_image_entries(body.get("images"))
+    if not entries:
+        raise ApiError("未选择升级镜像：请至少为一个架构选择镜像")
+    info = _opt_agents_overview(env)
+    images_by_name = {}
+    for i in info.get("images") or []:
+        nm = _opt_text(i.get("name"), 500)
+        if nm:
+            images_by_name[nm] = i
+    _opt_validate_agent_images(entries, images_by_name, scope)
+    kind_map = {}
+    flat_map = {}
+    for e in entries:
+        if e["declared_kind"]:
+            kind_map[(e["declared_kind"], e["arch"])] = e["name"]
+        else:
+            flat_map[e["arch"]] = e["name"]
     target_fallback = None
     try:
         target_fallback = int(body.get("target_revision")) if body.get("target_revision") not in (None, "") else None
@@ -16960,9 +17127,9 @@ def _opt_agent_upgrade_worker(job_id, env, body):
         target_fallback = None
     selected = []
     for a in info.get("agents") or []:
-        if names_filter and a.get("name") not in names_filter:
+        if not _opt_agent_selected(a, id_keys, names_filter):
             continue
-        typ = a.get("type") or 0
+        typ = _res_int(a.get("type")) or 0
         if scope == "host" and typ > 6:
             continue
         if scope == "container" and typ not in (7, 8):
@@ -16972,23 +17139,50 @@ def _opt_agent_upgrade_worker(job_id, env, body):
         if state_scope == "running" and a.get("state") != 1:
             continue
         selected.append(a)
-    _opt_job_set(job_id, total=len(selected),
-                 meta={"scope": scope, "state_scope": state_scope,
-                       "arch": arch_filter, "images": image_map,
-                       "dry_run": bool(dry_run)})
+    meta = {
+        "scope": scope, "state_scope": state_scope,
+        "arch": arch_filter, "images": _opt_agent_images_meta(entries),
+        "dry_run": bool(dry_run),
+        "selection": {
+            "explicit": bool(ids_filter or names_filter),
+            "agent_ids": len(ids_filter),
+            "agents": len(names_filter),
+        },
+    }
+    _opt_job_set(job_id, total=len(selected), meta=meta)
     for a in selected:
         arch = a.get("arch") or ""
-        img_name = image_map.get(arch) or ""
+        kind = a.get("image_kind") or _opt_agent_image_kind(a.get("type"))
+        kind_label = "容器采集器" if kind == "container" else "非容器采集器"
+        extra = {
+            "lcuuid": str(a.get("lcuuid") or "").strip(),
+            "arch": arch,
+            "image_kind": kind,
+            "target_revision": None,
+            "from_revision": a.get("revision_num"),
+            "target_image": "",
+        }
         try:
+            if (kind, arch) in kind_map:
+                img_name = kind_map[(kind, arch)]
+            else:
+                img_name = flat_map.get(arch, "")
+            extra["target_image"] = img_name
             if not img_name:
-                raise ApiError("没有为架构 %s 选择升级镜像" % (arch or "未知"))
+                raise ApiError("没有为%s（架构 %s）选择升级镜像" % (
+                    kind_label, arch or "未知"))
             img = images_by_name.get(img_name)
             if not img:
                 raise ApiError("升级镜像不存在：%s" % img_name)
+            target = img.get("revision_num") or target_fallback
+            extra["target_revision"] = target
+            img_kind = img.get("kind") or "host"
+            if img_kind != kind:
+                raise ApiError("镜像类型不匹配：%s 是%s，不能用于%s" % (
+                    img_name, _opt_image_kind_label(img_kind), kind_label))
             if img.get("arch") and img.get("arch") != arch:
                 raise ApiError("镜像架构 %s 与采集器架构 %s 不一致" % (
-                    img.get("arch"), arch))
-            target = img.get("revision_num") or target_fallback
+                    img.get("arch"), arch or "未知"))
             if target is None:
                 raise ApiError("镜像没有 REV_COUNT，且未填写目标版本")
             cur = a.get("revision_num")
@@ -16997,23 +17191,26 @@ def _opt_agent_upgrade_worker(job_id, env, body):
             if cur >= target:
                 _opt_job_add(job_id, a.get("name"), "skip",
                              "当前版本 %s 已不低于目标 %s" % (cur, target),
-                             "升级采集器")
+                             "升级采集器", extra=extra)
                 continue
+            if not str(a.get("lcuuid") or "").strip():
+                raise ApiError("采集器缺少 LCUUID，无法下发升级")
             if dry_run:
                 _opt_job_add(job_id, a.get("name"), "ok",
                              "演练：%s → %s，镜像 %s" % (cur, target, img_name),
-                             "升级采集器")
+                             "升级采集器", extra=extra)
                 continue
             path = "/api/deepflow-server/v1/upgrade/vtap/%s/" % urllib.parse.quote(
                 str(a.get("lcuuid") or ""), safe="")
             _opt_api_patch(env, path, {"image_name": img_name}, "下发升级")
             _opt_job_add(job_id, a.get("name"), "ok",
                          "%s → %s，镜像 %s" % (cur, target, img_name),
-                         "升级采集器")
+                         "升级采集器", extra=extra)
             if delay > 0:
                 time.sleep(delay)
         except Exception as e:
-            _opt_job_add(job_id, a.get("name"), "fail", str(e)[:400], "升级采集器")
+            _opt_job_add(job_id, a.get("name"), "fail", str(e)[:400],
+                         "升级采集器", extra=extra)
 
 
 def _opt_install_script(env, body):
@@ -18653,11 +18850,22 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/ops-tools/agents/upgrade":
-            env = find_env(str((body or {}).get("env") or ""))
+            req_body = body if isinstance(body, dict) else {}
+            raw_env = str(req_body.get("env") or "").strip()
+            if raw_env:
+                # 显式 env 必须真实存在；不要像 find_env 那样静默回退到第一个环境。
+                env = next((e for e in STORE.get("envs") or []
+                            if e.get("id") == raw_env), None)
+                if not env:
+                    self._send(400, json.dumps({"ok": False, "error": "环境不存在或已删除"}, ensure_ascii=False))
+                    return
+            else:
+                env = find_env("")
             if not env:
                 self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
                 return
-            dry_run = _opt_as_bool(body.get("dry_run"), False)
+            # 破坏性批量升级：未显式传 dry_run 时默认演练，避免误触发真实升级。
+            dry_run = _opt_as_bool(req_body.get("dry_run"), True)
             try:
                 job = _opt_job_start(
                     "agent_upgrade", env,
