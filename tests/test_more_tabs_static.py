@@ -190,6 +190,12 @@ class MoreTabsStaticTests(unittest.TestCase):
         ):
             with self.subTest(where="skill", text=text):
                 self.assertTrue(text in self.skill, "SKILL 缺少：" + text)
+        # 运营页已回退：SKILL / help 不应再残留五标签页的当前态描述
+        for token in ("#opsTabs", "#opsRefreshBtn", "#opsPaneReport", "#opsPaneUsers",
+                      "本次标签页：", "报表推送设置内联"):
+            with self.subTest(stale_ops=token):
+                self.assertNotIn(token, self.skill)
+                self.assertNotIn(token, self.help)
         # 旧"折叠/首屏配置"描述不应再作为当前行为出现
         for stale in ("明细、服务器命令巡检、巡检历史默认收起",
                       "访问配置（SSH / kubectl）在页面顶部",

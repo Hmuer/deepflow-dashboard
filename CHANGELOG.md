@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.343 (2026-12-27)
+- **文档/测试修正**：清理 `skills/SKILL.md` 中 0.341 运营分析五标签页的残留描述（`#opsTabs` / `#opsRefreshBtn` / `#opsPaneReport` / hash `#users...` 等），与 0.342 已回退的单页 + 报表推送弹窗实现保持一致；`tests/test_more_tabs_static.py` 增加反向断言，防止 SKILL / help 再残留运营标签页旧口径。
+- 验证：全量 unittest 204 项通过；其他功能与发布物无变化（版本号仅随本次修正递增）。
+
 ## 0.342 (2026-12-27)
 - **回退平台运营分析标签页**：0.341 的五标签页版本（用户活跃度 / 功能使用 / API Top / 数据输出 / 报表推送）实际使用不如原单页顺手，按反馈将 `static/operations.html` 回退为 0.340 的单页布局 + 顶部「报表推送」弹窗（`#opsSetModal` / `#rptForm` / `showOpsSet`）；环境、时间范围、6 个 KPI 与用户活跃度 / 功能使用 / API 调用 Top / 数据输出监控 / 报表推送恢复同页滚动，`#moduleUserSel` / `#apiUserSel` 局部刷新、错误提示、空态、旧弹窗 Esc/遮罩关闭与原行为不变；不再有 `.df-tabbar` / `data-ops-tab` / `opsPane*` / `opsRefreshBtn` / 运营页 hash 标签逻辑。
 - **保留 0.341 的其他三页标签页**：系统状态巡检、开源组件监控、ClickHouse 容量分析继续使用共享 `.df-tabbar/.df-tabs/.df-tab/.df-pane/.df-tab-actions`；共享样式不改，只移除平台运营分析的使用与文档描述。
