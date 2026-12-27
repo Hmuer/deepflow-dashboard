@@ -1,0 +1,403 @@
+"""Collector (non-container) batch install tests: package parsing, validation, config, script.
+
+纯标准库；不依赖真实 SSH 目标或外网。真实 SSH / 包安装流程见交付说明与手工验证记录。
+"""
+
+import io
+import os
+import shutil
+import struct
+import sys
+import tarfile
+import tempfile
+import unittest
+import zipfile
+from unittest import mock
+
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+_TEST_DATA_DIR = tempfile.mkdtemp(prefix="df-agent-install-test-")
+os.environ["DF_DATA_DIR"] = _TEST_DATA_DIR
+import server  # noqa: E402
+
+
+def _ar_member(name, data):
+    header = "%-16s%-12d%-6d%-6d%-8s%-10d`\n" % (name, 0, 0, 0, "100644", len(data))
+    out = header.encode("ascii") + data
+    if len(data) % 2:
+        out += b"\n"
+    return out
+
+
+def _tar_gz(entries):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data in entries.items():
+            ti = tarfile.TarInfo(name)
+            ti.size = len(data)
+            ti.mode = 0o644
+            tf.addfile(ti, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def build_deb(path, package="deepflow-agent", version="1.0-12231",
+              arch="amd64", include_tools=False):
+    control = ("Package: %s\nVersion: %s\nArchitecture: %s\n"
+               "Maintainer: test <test@example.com>\nDescription: test\n"
+               % (package, version, arch)).encode("utf-8")
+    ar = b"!<arch>\n"
+    ar += _ar_member("debian-binary", b"2.0\n")
+    ar += _ar_member("control.tar.gz", _tar_gz({"control": control}))
+    ar += _ar_member("data.tar.gz", _tar_gz({"./etc/deepflow-agent.yaml": b"controller-ips:\n  - 127.0.0.1\n"}))
+    with open(path, "wb") as f:
+        f.write(ar)
+    return path
+
+
+def _rpm_header(tags):
+    entries = []
+    store = bytearray()
+    for tag, typ, value in sorted(tags):
+        if typ == 6:
+            raw = value.encode("utf-8") + b"\x00"
+        elif typ == 4:
+            raw = struct.pack(">I", value)
+        else:
+            raw = value
+        entries.append(struct.pack(">IIII", tag, typ, len(store), 1))
+        store.extend(raw)
+    head = b"\x8e\xad\xe8\x01\x00\x00\x00\x00" + struct.pack(">II", len(entries), len(store))
+    return head + b"".join(entries) + bytes(store)
+
+
+def build_rpm(path, name="deepflow-agent", version="1.0", release="12231",
+              arch="x86_64"):
+    lead = b"\xed\xab\xee\xdb" + b"\x00" * 92
+    sig = _rpm_header([])
+    pad = b"\x00" * ((8 - (len(sig) % 8)) % 8)
+    main = _rpm_header([
+        (1000, 6, name), (1001, 6, version), (1002, 6, release),
+        (1022, 6, arch),
+    ])
+    with open(path, "wb") as f:
+        f.write(lead + sig + pad + main + b"\x00" * 16)
+    return path
+
+
+class AgentPackageParseTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="df-pkg-parse-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_deb_metadata(self):
+        p = build_deb(os.path.join(self.tmp, "a.deb"))
+        meta = server._opt_pkg_inspect_file(p)
+        self.assertEqual(meta["name"], "deepflow-agent")
+        self.assertEqual(meta["format"], "deb")
+        self.assertEqual(meta["arch"], "x86_64")
+        self.assertEqual(meta["pkg_version"], "1.0-12231")
+        self.assertEqual(meta["rev"], 12231)
+
+    def test_rpm_metadata(self):
+        p = build_rpm(os.path.join(self.tmp, "a.rpm"))
+        meta = server._opt_pkg_inspect_file(p)
+        self.assertEqual(meta["name"], "deepflow-agent")
+        self.assertEqual(meta["format"], "rpm")
+        self.assertEqual(meta["arch"], "x86_64")
+        self.assertEqual(meta["pkg_version"], "1.0-12231")
+        self.assertEqual(meta["rev"], 12231)
+
+    def test_arm64_deb_and_rpm_arch_normalized(self):
+        d = build_deb(os.path.join(self.tmp, "arm.deb"), arch="arm64")
+        r = build_rpm(os.path.join(self.tmp, "arm.rpm"), arch="aarch64")
+        self.assertEqual(server._opt_pkg_inspect_file(d)["arch"], "aarch64")
+        self.assertEqual(server._opt_pkg_inspect_file(r)["arch"], "aarch64")
+
+    def test_rejects_other_package_and_unsupported_arch(self):
+        others = os.path.join(self.tmp, "tools.rpm")
+        build_rpm(others, name="deepflow-agent-tools")
+        with self.assertRaises(ValueError) as ctx:
+            server._opt_pkg_inspect_file(others)
+        self.assertIn("deepflow-agent", str(ctx.exception))
+
+        other_name = os.path.join(self.tmp, "other.deb")
+        build_deb(other_name, package="not-agent")
+        with self.assertRaises(ValueError):
+            server._opt_pkg_inspect_file(other_name)
+
+        bad_arch = os.path.join(self.tmp, "loong.rpm")
+        build_rpm(bad_arch, arch="loongarch64")
+        with self.assertRaises(ValueError) as ctx:
+            server._opt_pkg_inspect_file(bad_arch)
+        self.assertIn("架构", str(ctx.exception))
+
+        bad_file = os.path.join(self.tmp, "notpkg.deb")
+        with open(bad_file, "wb") as f:
+            f.write(b"not a package")
+        with self.assertRaises(ValueError):
+            server._opt_pkg_inspect_file(bad_file)
+
+    def test_zip_extracts_agent_package_and_prefers_systemd(self):
+        z = os.path.join(self.tmp, "agent-deb.zip")
+        up = os.path.join(self.tmp, "up.deb")
+        sy = os.path.join(self.tmp, "sy.deb")
+        build_deb(up, version="1.0-100")
+        build_deb(sy, version="1.0-12231")
+        with zipfile.ZipFile(z, "w") as zf:
+            zf.write(up, "x86_64/deepflow-agent-1.0-100.upstart.deb")
+            zf.write(sy, "x86_64/deepflow-agent-1.0-12231.systemd.deb")
+        work = tempfile.mkdtemp(dir=self.tmp)
+        path, base = server._opt_pkg_extract_zip(z, work)
+        self.assertTrue(base.endswith(".systemd.deb"))
+        meta = server._opt_pkg_inspect_file(path)
+        self.assertEqual(meta["rev"], 12231)
+
+        zr = os.path.join(self.tmp, "agent-rpm.zip")
+        tr = os.path.join(self.tmp, "tools.rpm")
+        ar = os.path.join(self.tmp, "agent.rpm")
+        build_rpm(tr, name="deepflow-agent-tools")
+        build_rpm(ar)
+        with zipfile.ZipFile(zr, "w") as zf:
+            zf.write(tr, "x86_64/deepflow-agent-tools-1.0-12231.x86_64.rpm")
+            zf.write(ar, "x86_64/deepflow-agent-1.0-12231.x86_64.rpm")
+        work2 = tempfile.mkdtemp(dir=self.tmp)
+        path2, base2 = server._opt_pkg_extract_zip(zr, work2)
+        self.assertEqual(base2, "deepflow-agent-1.0-12231.x86_64.rpm")
+
+    def test_zip_with_tar_gz_only_is_rejected_with_clear_message(self):
+        z = os.path.join(self.tmp, "agent-bin.zip")
+        with zipfile.ZipFile(z, "w") as zf:
+            zf.writestr("deepflow-agent.tar.gz", b"fake")
+        with self.assertRaises(ValueError) as ctx:
+            server._opt_pkg_extract_zip(z, self.tmp)
+        self.assertIn("没有 rpm / deb", str(ctx.exception))
+
+
+class AgentInstallValidationTests(unittest.TestCase):
+    def test_target_validation(self):
+        ok = server._opt_install_targets_clean([
+            {"host": "10.0.0.1", "port": 22, "user": "root", "password": "p"},
+            {"host": "10.0.0.2", "port": 2222, "user": "deploy", "password": "p",
+             "sudo_password": "s"},
+            {"host": "node-1.example.com", "port": 2200, "user": "root", "password": "p"},
+        ])
+        self.assertEqual([t["host"] for t in ok], ["10.0.0.1", "10.0.0.2", "node-1.example.com"])
+        self.assertEqual(ok[1]["sudo_password"], "s")
+
+        bad = [
+            [],
+            [{"host": "10.0.0.1", "port": 22, "user": "root"}],
+            [{"host": "10.0.0.1", "port": 0, "user": "root", "password": "p"}],
+            [{"host": "x; rm -rf /", "port": 22, "user": "root", "password": "p"}],
+            [{"host": "-oProxyCommand=id", "port": 22, "user": "root", "password": "p"}],
+            [{"host": "10.0.0.1", "port": 22, "user": "root user", "password": "p"}],
+            [{"host": "10.0.0.1", "port": 22, "user": "root", "password": "p"},
+             {"host": "10.0.0.1", "port": 22, "user": "root", "password": "q"}],
+        ]
+        for raw in bad:
+            with self.subTest(raw=raw):
+                with self.assertRaises(server.ApiError):
+                    server._opt_install_targets_clean(raw)
+
+    def test_probe_output_parse(self):
+        text = "\n".join([
+            "DF_UID=0", "DF_ARCH=aarch64", "DF_SYSTEMD=yes", "DF_CONTAINER=no",
+            "DF_VIRT=none", "DF_OS=centos|rhel fedora", "DF_DISTRO=rpm",
+            "DF_RPM=yes", "DF_DPKG=no", "DF_HAS_YAML=yes", "DF_SERVICE=inactive",
+            "DF_INSTALLED=rpm:1.0-12231", "DF_TMP_FREE_KB=1048576",
+            "DF_SUDO_NOPASSWD=no", "DF_PROBE_DONE=yes",
+        ])
+        info = server._opt_parse_probe_output(text)
+        self.assertTrue(info["probe_done"])
+        self.assertEqual(info["arch"], "aarch64")
+        self.assertEqual(info["distro"], "rpm")
+        self.assertEqual(info["installed"], "rpm:1.0-12231")
+        self.assertTrue(info["systemd"])
+        self.assertFalse(info["container"])
+        self.assertEqual(info["tmp_free_kb"], 1048576)
+        self.assertFalse(info["sudo_nopasswd"])
+
+        inst = server._opt_installed_info("rpm:1.0-12231")
+        self.assertEqual(inst["rev"], 12231)
+        self.assertEqual(inst["display"], "1.0-12231")
+        pkg = {"format": "rpm", "pkg_version": "1.0-12231", "rev": 12231}
+        self.assertTrue(server._opt_installed_same(inst, pkg))
+        self.assertFalse(server._opt_installed_same(inst, dict(pkg, pkg_version="1.0-12232", rev=12232)))
+        self.assertTrue(server._opt_installed_same(
+            server._opt_installed_info("binary:12231"), pkg))
+
+    def test_package_format_selection(self):
+        pick = server._opt_install_pick_format
+        self.assertEqual(pick({"distro": "deb", "dpkg": True, "rpm": True}), "deb")
+        self.assertEqual(pick({"distro": "rpm", "dpkg": True, "rpm": True}), "rpm")
+        self.assertEqual(pick({"distro": "rpm", "dpkg": True, "rpm": False}), "deb")
+        self.assertEqual(pick({"distro": "deb", "dpkg": False, "rpm": True}), "rpm")
+        self.assertEqual(pick({"distro": "unknown", "dpkg": False, "rpm": False}), "")
+
+    def test_ssh_error_messages_are_actionable(self):
+        self.assertIn("认证失败", server._opt_ssh_error_text(
+            {"stderr": "Permission denied (publickey,password).", "ok": False}))
+        self.assertIn("连接被拒绝", server._opt_ssh_error_text(
+            {"stderr": "ssh: connect to host x port 22: Connection refused", "ok": False}))
+        self.assertIn("主机密钥", server._opt_ssh_error_text(
+            {"stderr": "Host key verification failed.", "ok": False}))
+        self.assertIn("超时", server._opt_ssh_error_text(
+            {"timed_out": True, "ok": False}))
+
+    def test_remote_install_error_classification(self):
+        self.assertIn("sudo 密码错误", server._opt_remote_install_error(
+            {"stdout": "", "stderr": "Sorry, try again.\nsudo: 1 incorrect password attempt"}))
+        self.assertIn("sudo 权限", server._opt_remote_install_error(
+            {"stdout": "", "stderr": "deploy is not in the sudoers file"}))
+        self.assertIn("安装包安装失败", server._opt_remote_install_error(
+            {"stdout": "DF_ERR=package_install_failed\nErrors were encountered", "stderr": ""}))
+        self.assertIn("服务未能启动", server._opt_remote_install_error(
+            {"stdout": "DF_ERR=service_not_active\ninactive", "stderr": ""}))
+
+    def test_version_sort_key(self):
+        vs = ["v6.5", "v7.0", "v7.0.1", "v10.0", "beta"]
+        self.assertEqual(sorted(vs, key=server._opt_version_key, reverse=True),
+                         ["v10.0", "v7.0.1", "v7.0", "v6.5", "beta"])
+
+
+class AgentInstallConfigTests(unittest.TestCase):
+    def test_config_default_port_omitted_and_group_used(self):
+        def fake_rows(env, path):
+            if "vtap-groups" in path:
+                return [{"ID": 7, "NAME": "legacy-host", "SHORT_UUID": "g-abc123",
+                         "LCUUID": "grp-lcuuid"}]
+            return [{"IP": "10.0.0.1"}, {"IP": "10.0.0.2"}]
+
+        with mock.patch.object(server, "_opt_df_rows", side_effect=fake_rows):
+            cfg = server._opt_install_config({"id": "e1", "name": "env"}, {
+                "group": "legacy-host", "controllers": ["10.0.0.1", "10.0.0.2"],
+            })
+        self.assertEqual(cfg["controller_port"], 30035)
+        self.assertEqual(cfg["group"]["short_uuid"], "g-abc123")
+        self.assertEqual(cfg["controllers"], ["10.0.0.1", "10.0.0.2"])
+        self.assertIn("controller-ips:\n  - 10.0.0.1\n  - 10.0.0.2\n", cfg["yaml"])
+        self.assertNotIn("controller-port", cfg["yaml"])
+        self.assertIn('vtap-group-id-request: "g-abc123"', cfg["yaml"])
+
+    def test_config_explicit_port_written(self):
+        with mock.patch.object(server, "_opt_df_rows", return_value=[]):
+            cfg = server._opt_install_config({"id": "e1"}, {
+                "controllers": ["10.0.0.1"], "controller_port": 20035,
+            })
+        self.assertIn("controller-port: 20035", cfg["yaml"])
+
+    def test_manual_script_keeps_non_container_scope_note(self):
+        with mock.patch.object(server, "_opt_df_rows", return_value=[]):
+            out = server._opt_install_script({"id": "e1", "name": "env"},
+                                             {"controllers": ["10.0.0.1"]})
+        self.assertIn("非容器", "\n".join(out["notes"]))
+        self.assertIn("rpm -Uvh --replacepkgs --oldpackage", out["script"])
+        self.assertIn("dpkg -i", out["script"])
+        self.assertEqual(out["controller_port"], 30035)
+
+
+class AgentInstallScriptTests(unittest.TestCase):
+    def test_remote_script_overwrite_and_keep(self):
+        pkg = {"format": "deb", "version": "v7.0", "pkg_version": "1.0-12231", "rev": 12231}
+        yaml = "controller-ips:\n  - 10.0.0.1\n"
+        s1 = server._opt_build_remote_install_script(pkg, "/tmp/df-agent-x.deb", yaml, True)
+        self.assertIn("OVERWRITE='yes'", s1)
+        self.assertIn("HAD_YAML=no", s1)
+        self.assertIn("dpkg -i \"$PKG\"", s1)
+        self.assertIn("systemctl restart deepflow-agent", s1)
+        self.assertIn("DF_INSTALL_OK=yes", s1)
+        self.assertIn(" - 10.0.0.1", s1)
+        self.assertNotIn("password", s1.lower())
+
+        s2 = server._opt_build_remote_install_script(pkg, "/tmp/df-agent-x.deb", yaml, False)
+        self.assertIn("OVERWRITE='no'", s2)
+        self.assertIn('if [ "$OVERWRITE" = "yes" ] || [ "$HAD_YAML" = "no" ]; then', s2)
+        self.assertIn('cp -a "$BACKUP" "$YAML"', s2)
+
+        rpm = dict(pkg, format="rpm")
+        s3 = server._opt_build_remote_install_script(rpm, "/tmp/df-agent-x.rpm", yaml, True)
+        self.assertIn("rpm -Uvh --replacepkgs --oldpackage \"$PKG\"", s3)
+
+    def test_install_exec_command_construction(self):
+        script = "echo hi\n"
+        t = {"host": "127.0.0.1", "port": 22, "user": "root", "password": "rootpw"}
+        with mock.patch.object(server, "_opt_ssh_run", return_value={"ok": True}) as m:
+            server._opt_install_exec_remote(t, script, is_root=True)
+            cmd = m.call_args[0][1]
+            self.assertTrue(cmd.startswith("bash -c 'echo "))
+            self.assertIn("base64 -d | bash", cmd)
+            self.assertEqual(m.call_args[1]["stdin_bytes"], b"")
+
+            server._opt_install_exec_remote(t, script, is_root=False, sudo_pw="sudopw")
+            cmd = m.call_args[0][1]
+            self.assertTrue(cmd.startswith("sudo -S -p '' bash -c '"))
+            self.assertEqual(m.call_args[1]["stdin_bytes"], b"sudopw\n")
+
+            server._opt_install_exec_remote(t, script, is_root=False, nopasswd=True)
+            self.assertTrue(m.call_args[0][1].startswith("sudo -n bash -c '"))
+
+            out = server._opt_install_exec_remote(t, script, is_root=False,
+                                                  sudo_pw="", nopasswd=False)
+            self.assertTrue(out.get("need_sudo"))
+
+
+class AgentPackageStoreTests(unittest.TestCase):
+    def setUp(self):
+        self._old_store = server._OPT_STORE.get("agent_packages")
+        server._OPT_STORE["agent_packages"] = []
+
+    def tearDown(self):
+        server._OPT_STORE["agent_packages"] = self._old_store or []
+
+    def test_view_groups_versions_and_coverage(self):
+        server._OPT_STORE["agent_packages"] = [
+            {"id": "pkg_a", "name": "deepflow-agent", "version": "v7.0",
+             "arch": "x86_64", "format": "rpm", "pkg_version": "1.0-12231",
+             "rev": 12231, "filename": "a.rpm", "stored": "pkg_a.rpm",
+             "size": 100, "sha256": "aa"},
+            {"id": "pkg_b", "name": "deepflow-agent", "version": "v7.0",
+             "arch": "aarch64", "format": "deb", "pkg_version": "1.0-12231",
+             "rev": 12231, "filename": "b.deb", "stored": "pkg_b.deb",
+             "size": 200, "sha256": "bb"},
+            {"id": "pkg_c", "name": "deepflow-agent", "version": "v6.6.5",
+             "arch": "x86_64", "format": "rpm", "pkg_version": "1.0-11000",
+             "rev": 11000, "filename": "c.rpm", "stored": "pkg_c.rpm",
+             "size": 300, "sha256": "cc"},
+        ]
+        view = server._opt_pkg_view()
+        self.assertEqual([v["version"] for v in view["versions"]], ["v7.0", "v6.6.5"])
+        v70 = view["versions"][0]
+        self.assertEqual(v70["arches"], {"x86_64": ["rpm"], "aarch64": ["deb"]})
+        self.assertEqual(view["summary"]["total_bytes"], 600)
+        self.assertEqual(view["limits"]["controller_port_default"], 30035)
+
+    def test_rename_and_delete(self):
+        pdir = os.path.join(_TEST_DATA_DIR, "agent_packages")
+        os.makedirs(pdir, exist_ok=True)
+        fp = os.path.join(pdir, "test-rename.rpm")
+        with open(fp, "wb") as f:
+            f.write(b"x")
+        server._OPT_STORE["agent_packages"] = [{
+            "id": "pkg_r", "name": "deepflow-agent", "version": "v7.0",
+            "arch": "x86_64", "format": "rpm", "pkg_version": "1.0-1",
+            "rev": 1, "filename": "a.rpm", "stored": "test-rename.rpm",
+            "size": 1, "sha256": "x",
+        }]
+        view = server._opt_pkg_rename("pkg_r", "v7.1")
+        self.assertEqual(view["packages"][0]["version"], "v7.1")
+        with self.assertRaises(server.ApiError):
+            server._opt_pkg_rename("pkg_r", "bad version!")
+        with self.assertRaises(server.ApiError):
+            server._opt_pkg_delete("missing")
+        view = server._opt_pkg_delete("pkg_r")
+        self.assertEqual(view["packages"], [])
+        self.assertFalse(os.path.exists(fp))
+
+
+if __name__ == "__main__":
+    unittest.main()

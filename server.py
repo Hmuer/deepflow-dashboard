@@ -23,13 +23,17 @@ import shutil
 import socket
 import ssl
 import statistics
+import struct
 import subprocess
+import tarfile
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zipfile
 from collections import Counter, OrderedDict, defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -15934,7 +15938,8 @@ def _opt_now_ms():
 
 
 def _opt_store_load():
-    data = {"version": 1, "components": [], "storage": {}, "jobs": []}
+    data = {"version": 1, "components": [], "storage": {}, "jobs": [],
+            "agent_packages": []}
     try:
         with open(_OPT_FILE, "r", encoding="utf-8") as f:
             raw = json.load(f)
@@ -15948,6 +15953,9 @@ def _opt_store_load():
             jobs = raw.get("jobs")
             if isinstance(jobs, list):
                 data["jobs"] = [j for j in jobs if isinstance(j, dict)]
+            pkgs = raw.get("agent_packages")
+            if isinstance(pkgs, list):
+                data["agent_packages"] = [p for p in pkgs if isinstance(p, dict)]
     except Exception:
         pass
     with _OPT_LOCK:
@@ -15973,6 +15981,7 @@ def _opt_store_save_locked():
         "components": _OPT_STORE.get("components") or [],
         "storage": _OPT_STORE.get("storage") or {},
         "jobs": list(_OPT_JOBS.values()),
+        "agent_packages": _OPT_STORE.get("agent_packages") or [],
         "updated_at": _opt_now_ms(),
     }
     with open(tmp, "w", encoding="utf-8") as f:
@@ -18939,18 +18948,45 @@ def _opt_agent_upgrade_worker(job_id, env, body):
                          "升级采集器", extra=extra)
 
 
-def _opt_install_script(env, body):
-    info = _opt_agents_overview(env)
+def _opt_install_config(env, body):
+    """解析采集器组 / 控制器 / 端口，生成 deepflow-agent.yaml。
+
+    仅生成配置，不触发远程操作；手动脚本与 SSH 批量安装共用同一份配置。
+    控制器端口默认 30035（DeepFlow Agent 的默认 controller-port，对应 K8s Controller NodePort）。
+    """
+    body = body if isinstance(body, dict) else {}
+
+    def load(path):
+        try:
+            return _opt_df_rows(env, path), ""
+        except Exception as e:
+            return [], str(e)[:300]
+
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        fg = ex.submit(load, "/api/deepflow-server/v1/vtap-groups/")
+        fc = ex.submit(load, "/api/deepflow-server/v1/controllers/")
+        groups_raw, gerr = fg.result()
+        controllers_raw, cerr = fc.result()
+
     group_ref = _opt_text(body.get("group"), 200)
     group = None
     if group_ref:
-        for g in info.get("groups") or []:
-            if group_ref in (str(g.get("name")), str(g.get("short_uuid")),
-                             str(g.get("lcuuid")), str(g.get("id"))):
-                group = g
+        for r in groups_raw:
+            cand = {
+                "id": r.get("ID"), "name": r.get("NAME") or "",
+                "short_uuid": r.get("SHORT_UUID") or "",
+                "lcuuid": r.get("LCUUID") or "",
+                "team_id": r.get("TEAM_ID"),
+            }
+            if group_ref in (cand["name"], cand["short_uuid"], cand["lcuuid"],
+                             str(cand["id"])):
+                group = cand
                 break
         if not group:
+            if gerr:
+                raise ApiError("读取采集器组失败，无法解析所选采集器组：%s" % gerr)
             raise ApiError("采集器组不存在：%s" % group_ref)
+
     raw_ctrls = body.get("controllers")
     if isinstance(raw_ctrls, str):
         raw_ctrls = re.split(r"[\s,;，；]+", raw_ctrls)
@@ -18973,24 +19009,44 @@ def _opt_install_script(env, body):
         if ip not in controllers:
             controllers.append(ip)
     if not controllers:
+        if cerr:
+            raise ApiError("读取控制器地址失败，请手动填写控制器地址：%s" % cerr)
         raise ApiError("至少选择一个控制器 IP")
     try:
-        cport = int(body.get("controller_port") or 20035)
+        cport = int(body.get("controller_port") or _OPT_CONTROLLER_PORT_DEFAULT)
     except Exception:
-        cport = 20035
+        cport = _OPT_CONTROLLER_PORT_DEFAULT
     if cport < 1 or cport > 65535:
         raise ApiError("控制器端口必须在 1-65535 之间")
     yaml_lines = ["controller-ips:"]
     for ip in controllers:
         yaml_lines.append("  - %s" % ip)
-    if cport != 20035:
+    if cport != _OPT_CONTROLLER_PORT_DEFAULT:
         yaml_lines.append("controller-port: %d" % cport)
     if group:
         yaml_lines.append('vtap-group-id-request: "%s"' % (group.get("short_uuid") or ""))
     yaml_text = "\n".join(yaml_lines) + "\n"
+    warnings = []
+    if gerr and not group_ref:
+        warnings.append("读取采集器组失败（不影响不指定组）：%s" % gerr)
+    return {
+        "group": group,
+        "controllers": controllers,
+        "controller_port": cport,
+        "yaml": yaml_text,
+        "warnings": warnings,
+    }
+
+
+def _opt_install_script(env, body):
+    cfg = _opt_install_config(env, body)
+    group = cfg["group"]
+    controllers = cfg["controllers"]
+    cport = cfg["controller_port"]
+    yaml_text = cfg["yaml"]
     script_lines = [
         "#!/usr/bin/env bash",
-        "# 在目标主机上执行；需要 root 权限与 systemd。",
+        "# 在目标主机上执行；需要 root 权限与 systemd（仅非容器主机）。",
         "# 用法：bash install-deepflow-agent.sh [安装包路径，默认 /tmp/deepflow-agent.rpm]",
         "set -euo pipefail",
         'PKG="${1:-/tmp/deepflow-agent.rpm}"',
@@ -19011,7 +19067,7 @@ def _opt_install_script(env, body):
         '  dpkg -i "$PKG"',
         "else",
         '  command -v rpm >/dev/null 2>&1 || { echo "缺少 rpm" >&2; exit 1; }',
-        '  rpm -Uvh "$PKG"',
+        '  rpm -Uvh --replacepkgs --oldpackage "$PKG"',
         "fi",
         'if [ -f "$YAML" ]; then cp -a "$YAML" "$YAML.bak.$(date +%s)"; fi',
         'cat > "$YAML" <<\'EOF_DF_AGENT\'',
@@ -19032,13 +19088,1256 @@ def _opt_install_script(env, body):
         "yaml": yaml_text,
         "script": "\n".join(script_lines) + "\n",
         "notes": [
-            "该脚本只生成安装命令与配置，不会在平台侧自动执行。",
-            "安装包需提前传到目标主机；脚本默认读取 /tmp/deepflow-agent.rpm，可按参数传入实际路径。",
+            "该脚本只生成安装命令与配置，不会在平台侧自动执行；可改用本页「检测目标节点 / 开始安装」通过 SSH 批量安装。",
+            "仅支持非容器主机（systemd + rpm / dpkg）；容器类型采集器请通过 K8s / Docker 方式安装。",
+            "安装包需提前传到目标主机；脚本默认读取 /tmp/deepflow-agent.rpm，可按参数传入实际路径（.deb 也可）。",
             "脚本会覆盖 /etc/deepflow-agent.yaml，覆盖前会按时间戳备份。",
+            "控制器端口默认 30035（DeepFlow Agent 默认 controller-port）；若服务器直接暴露其它端口请修改端口字段。",
             "vtap-group-id-request 使用采集器组的 SHORT_UUID；不选组时不下发该字段。",
         ],
+        "warnings": cfg.get("warnings") or [],
     }
 
+
+# ---- 采集器安装（非容器）：安装包管理、SSH 探测与批量安装（0.319 起）
+# 设计约束：
+# - 只支持非容器主机（systemd + rpm/dpkg）；容器类型采集器由 K8s DaemonSet / Docker 等方式部署。
+# - 安装包持久化到 DATA_DIR/agent_packages/，元数据写入 ops_tools.json；root / sudo 密码只在
+#   当前请求和后台任务内存中使用，不落盘、不写入任务记录、不写日志。
+# - 平台用本机 OpenSSH 客户端 + SSH_ASKPASS 完成密码登录（不依赖 sshpass / paramiko）；
+#   Windows 部署无法使用该方式，只保留「生成手动安装脚本」。
+_OPT_PKG_DIR = os.path.join(DATA_DIR, "agent_packages")
+_OPT_PKG_MAX_BYTES = 200 * 1024 * 1024
+_OPT_PKG_TOTAL_MAX = 2 * 1024 * 1024 * 1024
+_OPT_INSTALL_MAX_TARGETS = 200
+_OPT_INSTALL_ARCHES = ("x86_64", "aarch64")
+_OPT_INSTALL_KNOWN_HOSTS = os.path.join(DATA_DIR, "agent_install_known_hosts")
+_OPT_INSTALL_SSH_TIMEOUT = 25
+_OPT_INSTALL_SSH_CONNECT_TIMEOUT = 8
+_OPT_INSTALL_TRANSFER_TIMEOUT = 300
+_OPT_INSTALL_EXEC_TIMEOUT = 180
+_OPT_CONTROLLER_PORT_DEFAULT = 30035
+_OPT_PKG_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$")
+_OPT_INSTALL_HOST_RE = re.compile(
+    r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*"
+    r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+_OPT_INSTALL_USER_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$")
+_OPT_ARCH_ALIASES = {
+    "x86_64": "x86_64", "x86-64": "x86_64", "amd64": "x86_64", "x64": "x86_64",
+    "aarch64": "aarch64", "arm64": "aarch64", "armv8": "aarch64", "armv8l": "aarch64",
+}
+
+_OPT_INSTALL_PROBE_SCRIPT = r'''export LC_ALL=C
+echo "DF_UID=$(id -u 2>/dev/null || echo '')"
+echo "DF_ARCH=$(uname -m 2>/dev/null || echo '')"
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then echo "DF_SYSTEMD=yes"; else echo "DF_SYSTEMD=no"; fi
+ct=no
+virt=""
+if command -v systemd-detect-virt >/dev/null 2>&1; then
+  virt=$(systemd-detect-virt -c 2>/dev/null || true)
+fi
+if [ -n "$virt" ] && [ "$virt" != "none" ]; then ct=yes; fi
+if [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then ct=yes; fi
+if grep -qE 'docker|kubepods|containerd|lxc' /proc/1/cgroup 2>/dev/null; then ct=yes; fi
+echo "DF_CONTAINER=$ct"
+echo "DF_VIRT=$virt"
+os_id=""; os_like=""; distro="unknown"
+if [ -r /etc/os-release ]; then
+  . /etc/os-release 2>/dev/null || true
+  os_id="${ID:-}"; os_like="${ID_LIKE:-}"
+fi
+case " $os_id $os_like " in
+  *" debian "*|*" ubuntu "*|*" mint "*|*" raspbian "*) distro=deb ;;
+  *" rhel "*|*" centos "*|*" fedora "*|*" rocky "*|*" almalinux "*|*" ol "*|*" openeuler "*|*" kylin "*|*" anolis "*|*" tencentos "*|*" suse "*|*" opensuse "*) distro=rpm ;;
+esac
+if [ "$distro" = "unknown" ]; then
+  if [ -f /etc/debian_version ]; then distro=deb
+  elif [ -f /etc/redhat-release ] || [ -f /etc/system-release ]; then distro=rpm
+  fi
+fi
+echo "DF_OS=$os_id|$os_like"
+echo "DF_DISTRO=$distro"
+echo "DF_RPM=$(command -v rpm >/dev/null 2>&1 && echo yes || echo no)"
+echo "DF_DPKG=$(command -v dpkg >/dev/null 2>&1 && echo yes || echo no)"
+echo "DF_HAS_YAML=$([ -f /etc/deepflow-agent.yaml ] && echo yes || echo no)"
+echo "DF_SERVICE=$(systemctl is-active deepflow-agent 2>/dev/null || true)"
+inst=""
+if command -v rpm >/dev/null 2>&1; then
+  v=$(rpm -q --qf '%{VERSION}-%{RELEASE}' deepflow-agent 2>/dev/null || true)
+  case "$v" in ""|*"not installed"*|*"is not installed"*) ;; *) inst="rpm:$v" ;; esac
+fi
+if [ -z "$inst" ] && command -v dpkg-query >/dev/null 2>&1; then
+  v=$(dpkg-query -W -f='${Status}|${Version}' deepflow-agent 2>/dev/null || true)
+  case "$v" in *"install ok installed|"*) inst="deb:$(printf '%s' "$v" | cut -d'|' -f2)" ;; esac
+fi
+if [ -z "$inst" ] && [ -x /usr/sbin/deepflow-agent ]; then
+  bv=$(timeout 5 /usr/sbin/deepflow-agent --version 2>/dev/null | grep -m1 'RevCount' | tr -d '\r' || true)
+  if [ -n "$bv" ]; then inst="binary:${bv#*: }"; fi
+fi
+echo "DF_INSTALLED=$inst"
+free=""
+if command -v df >/dev/null 2>&1; then free=$(df -Pk /tmp 2>/dev/null | awk 'NR==2 {print $4}' || true); fi
+echo "DF_TMP_FREE_KB=$free"
+np=no
+if [ "$(id -u)" != "0" ] && command -v sudo >/dev/null 2>&1; then
+  if sudo -n true >/dev/null 2>&1; then np=yes; fi
+fi
+echo "DF_SUDO_NOPASSWD=$np"
+echo "DF_PROBE_DONE=yes"
+'''
+
+
+def _opt_version_key(v):
+    nums = [int(x) for x in re.findall(r"\d+", str(v or ""))]
+    padded = tuple(nums + [0] * (6 - len(nums)))[:6]
+    return (1 if nums else 0, padded, str(v or "").casefold())
+
+
+def _opt_version_major(v):
+    m = re.search(r"(\d+)", str(v or ""))
+    return int(m.group(1)) if m else None
+
+
+def _opt_int_or_none(v):
+    try:
+        return int(str(v).strip())
+    except Exception:
+        return None
+
+
+def _opt_pkg_arch_norm(raw):
+    s = str(raw or "").strip().lower()
+    return _OPT_ARCH_ALIASES.get(s, s)
+
+
+def _opt_pkg_rev(version_text):
+    m = re.search(r"(\d+)(?!.*\d)", str(version_text or ""))
+    return int(m.group(1)) if m else None
+
+
+def _opt_pkg_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(1024 * 1024)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
+def _opt_rpm_header_read(f, off):
+    """读取一个 RPM header（signature 或 main），返回 (entries, store, end_offset)。"""
+    f.seek(off)
+    magic = f.read(8)
+    if len(magic) < 8 or magic[:4] != b"\x8e\xad\xe8\x01":
+        raise ValueError("rpm 头部格式无效")
+    raw = f.read(8)
+    if len(raw) < 8:
+        raise ValueError("rpm 头部不完整")
+    n, hsize = struct.unpack(">II", raw)
+    if n > 200000 or hsize > 64 * 1024 * 1024:
+        raise ValueError("rpm 头部异常")
+    entries_raw = f.read(n * 16)
+    if len(entries_raw) < n * 16:
+        raise ValueError("rpm 头部不完整")
+    entries = {}
+    for i in range(n):
+        tag, typ, offset, count = struct.unpack(">IIII", entries_raw[i * 16:(i + 1) * 16])
+        entries[tag] = (typ, offset, count)
+    store = f.read(hsize)
+    if len(store) < hsize:
+        raise ValueError("rpm 头部不完整")
+    return entries, store, off + 16 + n * 16 + hsize
+
+
+def _opt_pkg_parse_rpm(path):
+    with open(path, "rb") as f:
+        lead = f.read(96)
+        if len(lead) < 96 or lead[:4] != b"\xed\xab\xee\xdb":
+            raise ValueError("不是有效的 rpm 包")
+        _sig_entries, _sig_store, end = _opt_rpm_header_read(f, 96)
+        end = (end + 7) & ~7
+        entries, store, _end = _opt_rpm_header_read(f, end)
+
+    def s(tag):
+        item = entries.get(tag)
+        if not item:
+            return ""
+        typ, off, _cnt = item
+        if typ in (6, 8, 9) and off < len(store):
+            return store[off:].split(b"\x00", 1)[0].decode("utf-8", "replace")
+        return ""
+
+    version = s(1001).strip()
+    release = s(1002).strip()
+    pkg_version = version + (("-" + release) if release else "")
+    return {
+        "name": s(1000).strip(),
+        "version": version,
+        "release": release,
+        "arch": _opt_pkg_arch_norm(s(1022)),
+        "pkg_version": pkg_version,
+    }
+
+
+def _opt_deb_control_bytes(path):
+    with open(path, "rb") as f:
+        if f.read(8) != b"!<arch>\n":
+            raise ValueError("不是有效的 deb 包")
+        while True:
+            hdr = f.read(60)
+            if not hdr:
+                break
+            if len(hdr) < 60 or hdr[58:60] != b"`\n":
+                raise ValueError("deb 归档格式无效")
+            name = hdr[0:16].decode("ascii", "replace").strip().rstrip("/")
+            try:
+                size = int(hdr[48:58].decode("ascii", "replace").strip() or "0")
+            except Exception:
+                raise ValueError("deb 归档成员长度无效")
+            if size < 0 or size > _OPT_PKG_MAX_BYTES * 2:
+                raise ValueError("deb 归档成员过大")
+            if name.startswith("control.tar"):
+                return f.read(size)
+            f.seek(size + (size % 2), 1)
+    raise ValueError("deb 包中未找到 control.tar")
+
+
+def _opt_pkg_parse_deb(path):
+    control = None
+    try:
+        data = _opt_deb_control_bytes(path)
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tf:
+            for m in tf.getmembers():
+                if m.isfile() and os.path.basename(m.name) == "control":
+                    f = tf.extractfile(m)
+                    if f is not None:
+                        control = f.read(65536)
+                    break
+    except Exception:
+        control = None
+    if not control:
+        # 新格式 deb 的 control.tar.zst 标准库无法解压，尝试系统 dpkg-deb。
+        dpkg = shutil.which("dpkg-deb")
+        if dpkg:
+            try:
+                p = subprocess.run([dpkg, "-f", path, "Package", "Version", "Architecture"],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+                if p.returncode == 0:
+                    fields = {}
+                    for line in (p.stdout or b"").decode("utf-8", "replace").splitlines():
+                        k, sep, v = line.partition(":")
+                        if sep:
+                            fields[k.strip().lower()] = v.strip()
+                    control = ("Package: %s\nVersion: %s\nArchitecture: %s\n" % (
+                        fields.get("package", ""), fields.get("version", ""),
+                        fields.get("architecture", ""))).encode("utf-8")
+            except Exception:
+                control = None
+    if not control:
+        raise ValueError("无法解析 deb 控制信息（control.tar 压缩格式不受支持；可在服务器安装 dpkg 后重试）")
+    fields = {}
+    for line in control.decode("utf-8", "replace").splitlines():
+        if line[:1] in (" ", "\t"):
+            continue
+        k, sep, v = line.partition(":")
+        if sep:
+            fields[k.strip().lower()] = v.strip()
+    return {
+        "name": fields.get("package", ""),
+        "pkg_version": fields.get("version", ""),
+        "arch": _opt_pkg_arch_norm(fields.get("architecture", "")),
+    }
+
+
+def _opt_pkg_inspect_file(path):
+    """按文件头识别 rpm / deb，读取并校验安装包元数据。"""
+    with open(path, "rb") as f:
+        head = f.read(8)
+    try:
+        if head.startswith(b"\xed\xab\xee\xdb"):
+            meta = _opt_pkg_parse_rpm(path)
+            fmt = "rpm"
+        elif head == b"!<arch>\n":
+            meta = _opt_pkg_parse_deb(path)
+            fmt = "deb"
+        else:
+            raise ValueError("不是有效的 rpm / deb 安装包")
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError("解析安装包失败：%s" % str(e)[:200])
+    name = str(meta.get("name") or "").strip()
+    if name != "deepflow-agent":
+        if name.startswith("deepflow-agent"):
+            raise ValueError("安装包是 %s，不是 deepflow-agent 主程序包" % name)
+        raise ValueError("安装包名称不是 deepflow-agent（实际：%s）" % (name or "未知"))
+    arch = str(meta.get("arch") or "")
+    if arch not in _OPT_INSTALL_ARCHES:
+        raise ValueError("不支持的安装包架构：%s（当前支持 %s）" % (
+            arch or "未知", " / ".join(_OPT_INSTALL_ARCHES)))
+    pkg_version = str(meta.get("pkg_version") or "").strip()
+    if not pkg_version:
+        raise ValueError("安装包缺少版本信息")
+    return {"name": name, "format": fmt, "arch": arch,
+            "pkg_version": pkg_version, "rev": _opt_pkg_rev(pkg_version)}
+
+
+def _opt_pkg_extract_zip(zip_path, workdir):
+    """从官方 zip 中挑选并解出 deepflow-agent 的 rpm/deb，返回 (路径, 文件名)。"""
+    try:
+        zf = zipfile.ZipFile(zip_path)
+    except Exception:
+        raise ValueError("不是有效的 zip 压缩包")
+    with zf:
+        infos = []
+        for zi in zf.infolist():
+            if zi.is_dir():
+                continue
+            base = os.path.basename(zi.filename.replace("\\", "/")).lower()
+            if base.endswith((".rpm", ".deb")):
+                infos.append(zi)
+        if not infos:
+            raise ValueError("zip 中没有 rpm / deb 安装包；仅支持官方 deepflow-agent-rpm.zip / deepflow-agent-deb.zip（二进制 tar.gz 暂不支持）")
+
+        def score(zi):
+            base = os.path.basename(zi.filename.replace("\\", "/")).lower()
+            s = 0
+            if "deepflow-agent" in base and "tools" not in base:
+                s -= 20
+            if "tools" in base:
+                s += 100
+            if base.endswith(".deb"):
+                if "systemd" in base and "upstart" not in base:
+                    s -= 10
+                if "upstart" in base:
+                    s += 50
+            return s
+
+        infos.sort(key=score)
+        errors = []
+        for zi in infos:
+            if zi.file_size > _OPT_PKG_MAX_BYTES:
+                errors.append("%s 过大" % os.path.basename(zi.filename))
+                continue
+            member = zi.filename.replace("\\", "/")
+            if member.startswith("/") or ".." in member.split("/"):
+                continue
+            base = os.path.basename(member)
+            dest = os.path.join(workdir, re.sub(r"[^A-Za-z0-9_.-]", "_", base)[:120])
+            try:
+                with zf.open(zi) as src, open(dest, "wb") as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
+                _opt_pkg_inspect_file(dest)
+                return dest, base
+            except ValueError as e:
+                errors.append("%s：%s" % (base, str(e)[:120]))
+                try:
+                    os.remove(dest)
+                except Exception:
+                    pass
+        raise ValueError("zip 中没有可用的 deepflow-agent 安装包（%s）" % ("；".join(errors[:3]) or "不支持的文件"))
+
+
+def _opt_pkg_public(p):
+    return {
+        "id": p.get("id") or "", "name": p.get("name") or "",
+        "version": p.get("version") or "", "arch": p.get("arch") or "",
+        "format": p.get("format") or "", "pkg_version": p.get("pkg_version") or "",
+        "rev": p.get("rev"), "filename": p.get("filename") or "",
+        "source": p.get("source") or "", "size": p.get("size") or 0,
+        "sha256": p.get("sha256") or "", "uploaded_at": p.get("uploaded_at") or 0,
+        "uploaded_by": p.get("uploaded_by") or "", "note": p.get("note") or "",
+    }
+
+
+def _opt_pkg_all():
+    with _OPT_LOCK:
+        return [dict(p) for p in (_OPT_STORE.get("agent_packages") or [])
+                if isinstance(p, dict)]
+
+
+def _opt_pkg_view():
+    pkgs = _opt_pkg_all()
+    pkgs.sort(key=lambda p: (str(p.get("arch") or ""), str(p.get("format") or "")))
+    pkgs.sort(key=lambda p: _opt_version_key(str(p.get("version") or "")), reverse=True)
+    versions = OrderedDict()
+    for p in pkgs:
+        v = str(p.get("version") or "")
+        g = versions.get(v)
+        if not g:
+            g = {"version": v, "count": 0, "arches": OrderedDict(),
+                 "formats": [], "revs": []}
+            versions[v] = g
+        g["count"] += 1
+        fmts = g["arches"].setdefault(str(p.get("arch") or ""), [])
+        f = str(p.get("format") or "")
+        if f and f not in fmts:
+            fmts.append(f)
+        if f and f not in g["formats"]:
+            g["formats"].append(f)
+        if p.get("rev") is not None and p.get("rev") not in g["revs"]:
+            g["revs"].append(p.get("rev"))
+    vlist = []
+    for v, g in versions.items():
+        vlist.append({
+            "version": v, "count": g["count"],
+            "arches": {k: sorted(vv) for k, vv in g["arches"].items()},
+            "formats": sorted(g["formats"]), "revs": sorted(g["revs"]),
+        })
+    total = sum(int(p.get("size") or 0) for p in pkgs)
+    return {
+        "ok": True,
+        "packages": [_opt_pkg_public(p) for p in pkgs],
+        "versions": vlist,
+        "summary": {"packages": len(pkgs), "versions": len(vlist), "total_bytes": total},
+        "limits": {"max_bytes": _OPT_PKG_MAX_BYTES,
+                   "total_max_bytes": _OPT_PKG_TOTAL_MAX,
+                   "max_targets": _OPT_INSTALL_MAX_TARGETS,
+                   "arches": list(_OPT_INSTALL_ARCHES),
+                   "controller_port_default": _OPT_CONTROLLER_PORT_DEFAULT},
+        "capabilities": _opt_install_capabilities(),
+        "generated_at": _opt_now_ms(),
+    }
+
+
+def _opt_running_install_pkg_ids():
+    out = set()
+    with _OPT_LOCK:
+        for j in _OPT_JOBS.values():
+            if j.get("status") == "running" and j.get("kind") == "agent_install":
+                for x in (j.get("meta") or {}).get("package_ids") or []:
+                    out.add(str(x))
+    return out
+
+
+def _opt_pkg_delete(pid):
+    pid = _opt_text(pid, 40)
+    if not pid:
+        raise ApiError("缺少安装包 ID")
+    if pid in _opt_running_install_pkg_ids():
+        raise ApiError("该安装包正在被安装 / 检测任务使用，请等待任务结束")
+    with _OPT_LOCK:
+        pkgs = _OPT_STORE.setdefault("agent_packages", [])
+        rec = next((p for p in pkgs if str(p.get("id")) == pid), None)
+        if not rec:
+            raise ApiError("安装包不存在")
+        pkgs.remove(rec)
+        _opt_store_save_locked()
+    try:
+        fp = os.path.join(_OPT_PKG_DIR, os.path.basename(str(rec.get("stored") or "")))
+        if rec.get("stored") and os.path.isfile(fp):
+            os.remove(fp)
+    except Exception:
+        pass
+    return _opt_pkg_view()
+
+
+def _opt_pkg_rename(pid, version):
+    version = str(version or "").strip()
+    if not _OPT_PKG_VERSION_RE.match(version):
+        raise ApiError("版本标识无效：请填写 1-32 位字母 / 数字 / . _ + -，例如 v7.0")
+    pid = _opt_text(pid, 40)
+    if pid in _opt_running_install_pkg_ids():
+        raise ApiError("该安装包正在被安装 / 检测任务使用，请等待任务结束")
+    with _OPT_LOCK:
+        pkgs = _OPT_STORE.setdefault("agent_packages", [])
+        rec = next((p for p in pkgs if str(p.get("id")) == pid), None)
+        if not rec:
+            raise ApiError("安装包不存在")
+        for p in pkgs:
+            if p is not rec and p.get("version") == version \
+                    and p.get("arch") == rec.get("arch") \
+                    and p.get("format") == rec.get("format"):
+                raise ApiError("版本 %s 已存在相同架构 / 格式的安装包" % version)
+        rec["version"] = version
+        rec["updated_at"] = _opt_now_ms()
+        _opt_store_save_locked()
+    return _opt_pkg_view()
+
+
+def _opt_pkg_upload(handler, parsed):
+    if not handler._auth_user():
+        handler._send(401, json.dumps({"ok": False, "error": "未登录", "login": True},
+                                      ensure_ascii=False))
+        return
+    qs = urllib.parse.parse_qs(parsed.query)
+    version = str((qs.get("version") or [""])[0] or "").strip()
+    filename = str((qs.get("filename") or [""])[0] or "").strip()
+    filename = os.path.basename(filename.replace("\\", "/"))[:200]
+    try:
+        if not _OPT_PKG_VERSION_RE.match(version):
+            raise ValueError("版本标识无效：请填写 1-32 位字母 / 数字 / . _ + -，例如 v7.0")
+        if not filename:
+            raise ValueError("缺少文件名")
+        low = filename.lower()
+        if low.endswith((".tar.gz", ".tgz", ".tar")):
+            raise ValueError("暂不支持二进制 tar.gz 安装包；请上传官方 rpm / deb 文件，或包含它们的 deepflow-agent-rpm.zip / deepflow-agent-deb.zip")
+        if not low.endswith((".rpm", ".deb", ".zip")):
+            raise ValueError("仅支持 .rpm / .deb / .zip 安装包")
+        try:
+            length = int(handler.headers.get("Content-Length") or 0)
+        except Exception:
+            length = 0
+        if length <= 0:
+            raise ValueError("上传内容为空")
+        if length > _OPT_PKG_MAX_BYTES:
+            raise ValueError("安装包超过单包大小上限 %d MB" % (_OPT_PKG_MAX_BYTES // (1024 * 1024)))
+        pkgs = _opt_pkg_all()
+        total = sum(int(p.get("size") or 0) for p in pkgs)
+        if total + length > _OPT_PKG_TOTAL_MAX:
+            raise ValueError("安装包存储空间不足：总上限 %d MB，当前已用约 %d MB" % (
+                _OPT_PKG_TOTAL_MAX // (1024 * 1024), total // (1024 * 1024)))
+        os.makedirs(_OPT_PKG_DIR, exist_ok=True)
+        tmpdir = tempfile.mkdtemp(prefix=".upload-", dir=_OPT_PKG_DIR)
+        raw_path = os.path.join(tmpdir, "upload.bin")
+        got = 0
+        try:
+            sha = hashlib.sha256()
+            with open(raw_path, "wb") as out:
+                while got < length:
+                    chunk = handler.rfile.read(min(1024 * 1024, length - got))
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    sha.update(chunk)
+                    got += len(chunk)
+            if got != length:
+                raise ValueError("上传中断：只收到 %d / %d 字节，请重试" % (got, length))
+            with open(raw_path, "rb") as f:
+                head = f.read(8)
+            if low.endswith(".zip") or head[:2] == b"PK":
+                if head[:2] != b"PK":
+                    raise ValueError("文件扩展名为 .zip，但内容不是有效 zip")
+                pkg_path, source_name = _opt_pkg_extract_zip(raw_path, tmpdir)
+                meta = _opt_pkg_inspect_file(pkg_path)
+            else:
+                meta = _opt_pkg_inspect_file(raw_path)
+                pkg_path = raw_path
+                source_name = filename
+            size = os.path.getsize(pkg_path)
+            if size <= 0 or size > _OPT_PKG_MAX_BYTES:
+                raise ValueError("安装包大小异常（%d 字节）" % size)
+            pkg_sha = sha.hexdigest() if pkg_path == raw_path else _opt_pkg_sha256(pkg_path)
+            with _OPT_LOCK:
+                all_pkgs = _OPT_STORE.setdefault("agent_packages", [])
+                dup = next((p for p in all_pkgs
+                            if p.get("version") == version
+                            and p.get("arch") == meta["arch"]
+                            and p.get("format") == meta["format"]), None)
+                if dup:
+                    raise ValueError("已存在相同版本 / 架构 / 格式的安装包：%s / %s / %s；如需替换请先在列表中删除" % (
+                        version, meta["arch"], meta["format"]))
+                if sum(int(p.get("size") or 0) for p in all_pkgs) + size > _OPT_PKG_TOTAL_MAX:
+                    raise ValueError("安装包存储空间不足，请先删除旧安装包")
+                pid = "pkg_" + uuid.uuid4().hex[:12]
+                stored = pid + "." + meta["format"]
+                final_path = os.path.join(_OPT_PKG_DIR, stored)
+                try:
+                    os.replace(pkg_path, final_path)
+                except OSError:
+                    shutil.move(pkg_path, final_path)
+                rec = {
+                    "id": pid, "name": meta["name"], "version": version,
+                    "arch": meta["arch"], "format": meta["format"],
+                    "pkg_version": meta["pkg_version"], "rev": meta.get("rev"),
+                    "filename": source_name, "source": filename,
+                    "stored": stored, "size": size, "sha256": pkg_sha,
+                    "uploaded_at": _opt_now_ms(),
+                    "uploaded_by": handler._auth_user() or "",
+                    "note": "",
+                }
+                all_pkgs.append(rec)
+                try:
+                    _opt_store_save_locked()
+                except Exception:
+                    all_pkgs.remove(rec)
+                    try:
+                        os.remove(final_path)
+                    except Exception:
+                        pass
+                    raise
+            handler._send(200, json.dumps({
+                "ok": True, "package": _opt_pkg_public(rec), **_opt_pkg_view(),
+            }, ensure_ascii=False))
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+    except ValueError as e:
+        handler._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+    except Exception as e:
+        handler._send(500, json.dumps({
+            "ok": False, "error": "上传安装包失败：%s" % str(e)[:300],
+        }, ensure_ascii=False))
+
+
+def _opt_pkg_init():
+    """启动时清理缺失文件对应的元数据与残留上传临时目录。"""
+    changed = False
+    with _OPT_LOCK:
+        pkgs = _OPT_STORE.get("agent_packages") or []
+        kept = []
+        for p in pkgs:
+            if not isinstance(p, dict):
+                continue
+            stored = os.path.basename(str(p.get("stored") or ""))
+            if stored and os.path.isfile(os.path.join(_OPT_PKG_DIR, stored)):
+                kept.append(p)
+            else:
+                changed = True
+        _OPT_STORE["agent_packages"] = kept
+        if changed:
+            try:
+                _opt_store_save_locked()
+            except Exception:
+                pass
+    try:
+        if os.path.isdir(_OPT_PKG_DIR):
+            cutoff = time.time() - 3600
+            for name in os.listdir(_OPT_PKG_DIR):
+                if name.startswith(".upload-") or name.startswith(".tmp-"):
+                    fp = os.path.join(_OPT_PKG_DIR, name)
+                    try:
+                        if os.path.getmtime(fp) < cutoff:
+                            if os.path.isdir(fp):
+                                shutil.rmtree(fp, ignore_errors=True)
+                            else:
+                                os.remove(fp)
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+
+
+# ---- 新版本号语法：3.6 兼容；SSH 能力探测
+_OPT_SSH_INFO = {"at": 0.0, "data": None}
+_OPT_SSH_LOCK = threading.Lock()
+
+
+def _opt_ssh_version():
+    try:
+        p = subprocess.run(["ssh", "-V"], stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=5)
+        text = (p.stderr or b"").decode("utf-8", "replace") + \
+            (p.stdout or b"").decode("utf-8", "replace")
+        m = re.search(r"OpenSSH_(\d+)\.(\d+)", text)
+        return (int(m.group(1)), int(m.group(2))) if m else None
+    except Exception:
+        return None
+
+
+def _opt_install_capabilities():
+    now = time.time()
+    with _OPT_SSH_LOCK:
+        cached = _OPT_SSH_INFO.get("data")
+        if cached and now - _OPT_SSH_INFO.get("at", 0) < 60:
+            return dict(cached)
+    ssh = shutil.which("ssh")
+    ver = _opt_ssh_version() if ssh else None
+    reasons = []
+    if os.name == "nt":
+        reasons.append("当前平台为 Windows，密码 SSH 直连安装仅支持 Linux 服务器；可改用「生成手动安装脚本」")
+    if not ssh:
+        reasons.append("运行环境未安装 OpenSSH 客户端（ssh）")
+    elif ver is not None and ver < (7, 6):
+        reasons.append("OpenSSH 客户端版本过低（%d.%d），需要 7.6+ 以支持 accept-new；请升级或使用手动安装脚本" % ver)
+    data = {
+        "platform": "windows" if os.name == "nt" else "posix",
+        "ssh": ssh or "",
+        "ssh_version": ("%d.%d" % ver) if ver else "",
+        "askpass": os.name != "nt",
+        "ready": not reasons,
+        "reason": "；".join(reasons),
+    }
+    with _OPT_SSH_LOCK:
+        _OPT_SSH_INFO.update({"at": now, "data": data})
+    return dict(data)
+
+
+def _opt_target_host_valid(host):
+    h = str(host or "").strip()
+    if not h or len(h) > 253:
+        return False
+    if any(c in h for c in " \t\r\n'\"`$;&|<>\\"):
+        return False
+    try:
+        ipaddress.ip_address(h)
+        return True
+    except Exception:
+        pass
+    return bool(_OPT_INSTALL_HOST_RE.match(h))
+
+
+def _opt_install_target_clean(raw, idx, default_port=22, default_user="root"):
+    if not isinstance(raw, dict):
+        raise ApiError("第 %d 个目标节点格式无效" % (idx + 1))
+    host = str(raw.get("host") or raw.get("ip") or "").strip()
+    h = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    if not h:
+        raise ApiError("第 %d 个目标节点缺少 IP / 主机名" % (idx + 1))
+    if not _opt_target_host_valid(h):
+        raise ApiError("目标节点格式无效：%s" % host[:80])
+    try:
+        port = int(raw.get("port") if raw.get("port") not in (None, "") else default_port)
+    except Exception:
+        raise ApiError("目标节点 %s 的 SSH 端口无效" % host[:80])
+    if port < 1 or port > 65535:
+        raise ApiError("目标节点 %s 的 SSH 端口必须在 1-65535 之间" % host[:80])
+    user = str(raw.get("user") or default_user or "root").strip()
+    if not _OPT_INSTALL_USER_RE.match(user):
+        raise ApiError("目标节点 %s 的用户名格式无效" % host[:80])
+    pw = raw.get("password")
+    if not isinstance(pw, str) or pw == "":
+        raise ApiError("目标节点 %s 缺少登录密码" % host[:80])
+    if len(pw) > 1024 or "\x00" in pw:
+        raise ApiError("目标节点 %s 的登录密码无效（过长或包含 NUL）" % host[:80])
+    sudo_pw = raw.get("sudo_password")
+    if sudo_pw is None:
+        sudo_pw = ""
+    if not isinstance(sudo_pw, str):
+        raise ApiError("目标节点 %s 的 sudo 密码格式无效" % host[:80])
+    if len(sudo_pw) > 1024 or "\x00" in sudo_pw:
+        raise ApiError("目标节点 %s 的 sudo 密码无效（过长或包含 NUL）" % host[:80])
+    return {"host": h, "port": port, "user": user,
+            "password": pw, "sudo_password": sudo_pw}
+
+
+def _opt_install_targets_clean(raw_targets):
+    if not isinstance(raw_targets, list) or not raw_targets:
+        raise ApiError("请至少填写一个目标节点")
+    if len(raw_targets) > _OPT_INSTALL_MAX_TARGETS:
+        raise ApiError("目标节点最多 %d 个，请分批执行" % _OPT_INSTALL_MAX_TARGETS)
+    out = []
+    seen = set()
+    for i, raw in enumerate(raw_targets):
+        t = _opt_install_target_clean(raw, i)
+        key = "%s:%d" % (t["host"].lower(), t["port"])
+        if key in seen:
+            raise ApiError("目标节点重复：%s:%d（同一主机端口只需填写一次）" % (t["host"], t["port"]))
+        seen.add(key)
+        out.append(t)
+    return out
+
+
+def _opt_target_label(t):
+    return "%s:%d" % (t.get("host") or "", int(t.get("port") or 22))
+
+
+def _opt_install_pick_format(info):
+    has_rpm = bool(info.get("rpm"))
+    has_dpkg = bool(info.get("dpkg"))
+    distro = info.get("distro") or ""
+    if distro == "deb" and has_dpkg:
+        return "deb"
+    if distro == "rpm" and has_rpm:
+        return "rpm"
+    if has_rpm and not has_dpkg:
+        return "rpm"
+    if has_dpkg and not has_rpm:
+        return "deb"
+    if has_rpm and has_dpkg:
+        return "deb" if distro == "deb" else "rpm"
+    return ""
+
+
+def _opt_parse_probe_output(text):
+    d = {}
+    for line in str(text or "").splitlines():
+        if line.startswith("DF_") and "=" in line:
+            k, _, v = line.partition("=")
+            k = k.strip()
+            if k and k not in d:
+                d[k] = v.strip()
+    return {
+        "probe_done": d.get("DF_PROBE_DONE") == "yes",
+        "uid": _opt_int_or_none(d.get("DF_UID")),
+        "arch": d.get("DF_ARCH") or "",
+        "systemd": d.get("DF_SYSTEMD") == "yes",
+        "container": d.get("DF_CONTAINER") == "yes",
+        "virt": d.get("DF_VIRT") or "",
+        "os": d.get("DF_OS") or "",
+        "distro": d.get("DF_DISTRO") or "",
+        "rpm": d.get("DF_RPM") == "yes",
+        "dpkg": d.get("DF_DPKG") == "yes",
+        "has_yaml": d.get("DF_HAS_YAML") == "yes",
+        "service": d.get("DF_SERVICE") or "",
+        "installed": d.get("DF_INSTALLED") or "",
+        "tmp_free_kb": _opt_int_or_none(d.get("DF_TMP_FREE_KB")),
+        "sudo_nopasswd": d.get("DF_SUDO_NOPASSWD") == "yes",
+    }
+
+
+def _opt_installed_info(raw):
+    raw = str(raw or "").strip()
+    if not raw:
+        return {}
+    kind, _, ver = raw.partition(":")
+    if not ver:
+        return {}
+    if kind == "binary":
+        return {"kind": "binary", "version": ver, "rev": _opt_pkg_rev(ver),
+                "display": "rev " + ver}
+    return {"kind": kind, "version": ver, "rev": _opt_pkg_rev(ver),
+            "display": ver}
+
+
+def _opt_installed_same(inst, pkg):
+    if not inst or not inst.get("version"):
+        return False
+    if inst.get("kind") in ("rpm", "deb"):
+        return str(inst.get("version")) == str(pkg.get("pkg_version") or "")
+    if inst.get("kind") == "binary":
+        return inst.get("rev") is not None and inst.get("rev") == pkg.get("rev")
+    return False
+
+
+def _opt_parse_markers(text):
+    out = {}
+    for line in str(text or "").splitlines():
+        if line.startswith("DF_") and "=" in line:
+            k, _, v = line.partition("=")
+            out[k.strip()] = v.strip()
+    return out
+
+
+def _opt_tail_text(text, limit=320):
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    return s[-limit:]
+
+
+def _opt_ssh_error_text(res):
+    if res.get("timed_out"):
+        return "SSH 连接或远程命令执行超时"
+    err = (res.get("stderr") or "").strip() or (res.get("stdout") or "").strip()
+    if not err:
+        return "SSH 退出码 %s" % res.get("exit_code")
+    low = err.lower()
+    if "permission denied" in low:
+        return "认证失败：用户名或密码错误，或目标 sshd 未开启密码登录"
+    if "connection refused" in low:
+        return "连接被拒绝：请检查目标 IP、SSH 端口与 sshd 是否启动"
+    if "no route to host" in low or "network is unreachable" in low:
+        return "网络不可达：请检查目标 IP 与网络连通性"
+    if "connection timed out" in low or "operation timed out" in low:
+        return "连接超时：请检查网络、防火墙与 SSH 端口"
+    if "host key verification failed" in low:
+        return "目标主机密钥与已记录值不一致（可能重装过系统）；请删除平台数据目录下 agent_install_known_hosts 中该主机记录后重试"
+    if "kex_exchange_identification" in low or "connection closed" in low:
+        return "SSH 握手失败或连接被关闭：请确认目标是标准 sshd 且未限制来源"
+    lines = [x.strip() for x in err.splitlines() if x.strip()]
+    return " / ".join(lines[-3:])[:300]
+
+
+def _opt_ssh_run(target, command, stdin_bytes=None, stdin_file=None,
+                 timeout=30, max_stdout=8192):
+    """通过 OpenSSH 客户端 + SSH_ASKPASS 以密码登录执行远程命令。
+
+    密码只写入本次调用创建的 0600 临时文件，由 askpass helper 读取；执行完立即删除。
+    """
+    caps = _opt_install_capabilities()
+    if not caps.get("ready"):
+        return {"ok": False, "exit_code": None, "stdout": "", "stderr": caps.get("reason") or "SSH 不可用",
+                "timed_out": False, "elapsed_ms": 0}
+    ssh_bin = caps.get("ssh") or "ssh"
+    host = target.get("host") or ""
+    port = int(target.get("port") or 22)
+    user = target.get("user") or "root"
+    password = target.get("password") or ""
+    t0 = time.time()
+    tmpdir = None
+    try:
+        tmpdir = tempfile.mkdtemp(prefix="df-ssh-")
+        os.chmod(tmpdir, 0o700)
+        passfile = os.path.join(tmpdir, "askpass.pass")
+        helper = os.path.join(tmpdir, "askpass.sh")
+        with open(passfile, "wb") as f:
+            f.write((password + "\n").encode("utf-8"))
+        os.chmod(passfile, 0o600)
+        with open(helper, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\ncat \"$DF_ASKPASS_FILE\"\n")
+        os.chmod(helper, 0o700)
+        env = dict(os.environ)
+        env["DF_ASKPASS_FILE"] = passfile
+        env["SSH_ASKPASS"] = helper
+        env["SSH_ASKPASS_REQUIRE"] = "force"
+        env["DISPLAY"] = env.get("DISPLAY") or ":0"
+        env.pop("SSH_AUTH_SOCK", None)
+        try:
+            os.makedirs(os.path.dirname(_OPT_INSTALL_KNOWN_HOSTS), exist_ok=True)
+        except Exception:
+            pass
+        cmd = [ssh_bin,
+               "-o", "PubkeyAuthentication=no",
+               "-o", "PreferredAuthentications=password,keyboard-interactive",
+               "-o", "NumberOfPasswordPrompts=1",
+               "-o", "ConnectTimeout=%d" % _OPT_INSTALL_SSH_CONNECT_TIMEOUT,
+               "-o", "StrictHostKeyChecking=accept-new",
+               "-o", "UserKnownHostsFile=%s" % _OPT_INSTALL_KNOWN_HOSTS,
+               "-o", "LogLevel=ERROR",
+               "-o", "ServerAliveInterval=5",
+               "-o", "ServerAliveCountMax=3",
+               "-p", str(port),
+               "%s@%s" % (user, host),
+               command]
+        kwargs = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE,
+                  "stderr": subprocess.PIPE, "env": env}
+        if os.name != "nt":
+            kwargs["start_new_session"] = True
+        p = subprocess.Popen(cmd, **kwargs)
+        out_chunks = []
+        err_chunks = []
+
+        def read_stream(stream, chunks, limit):
+            total = 0
+            try:
+                while True:
+                    b = stream.read(4096)
+                    if not b:
+                        break
+                    if total < limit:
+                        chunks.append(b[:limit - total])
+                    total += len(b)
+            except Exception:
+                pass
+
+        def write_stdin():
+            try:
+                if stdin_bytes is not None:
+                    p.stdin.write(stdin_bytes)
+                elif stdin_file:
+                    with open(stdin_file, "rb") as f:
+                        while True:
+                            b = f.read(262144)
+                            if not b:
+                                break
+                            p.stdin.write(b)
+                p.stdin.close()
+            except Exception:
+                pass
+
+        t_out = threading.Thread(target=read_stream, args=(p.stdout, out_chunks, max_stdout))
+        t_err = threading.Thread(target=read_stream, args=(p.stderr, err_chunks, 4096))
+        t_in = threading.Thread(target=write_stdin)
+        for th in (t_out, t_err, t_in):
+            th.daemon = True
+            th.start()
+        timed_out = False
+        try:
+            rc = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            try:
+                p.kill()
+            except Exception:
+                pass
+            try:
+                rc = p.wait(timeout=5)
+            except Exception:
+                rc = None
+        for th in (t_out, t_err, t_in):
+            th.join(timeout=2)
+        out = b"".join(out_chunks).decode("utf-8", "replace")
+        err = b"".join(err_chunks).decode("utf-8", "replace")
+        return {"ok": (not timed_out) and rc == 0, "exit_code": rc,
+                "stdout": out, "stderr": err, "timed_out": timed_out,
+                "elapsed_ms": int((time.time() - t0) * 1000)}
+    except Exception as e:
+        return {"ok": False, "exit_code": None, "stdout": "",
+                "stderr": str(e)[:300], "timed_out": False,
+                "elapsed_ms": int((time.time() - t0) * 1000)}
+    finally:
+        if tmpdir:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _opt_install_exec_remote(target, script, is_root, sudo_pw="", nopasswd=False):
+    b64 = base64.b64encode(script.encode("utf-8")).decode("ascii")
+    inner = "echo %s | base64 -d | bash" % b64
+    if is_root:
+        remote = "bash -c '%s'" % inner
+        stdin_bytes = b""
+    elif sudo_pw:
+        remote = "sudo -S -p '' bash -c '%s'" % inner
+        stdin_bytes = (sudo_pw + "\n").encode("utf-8")
+    elif nopasswd:
+        remote = "sudo -n bash -c '%s'" % inner
+        stdin_bytes = b""
+    else:
+        return {"ok": False, "exit_code": None, "stdout": "", "stderr": "",
+                "timed_out": False, "elapsed_ms": 0, "need_sudo": True}
+    return _opt_ssh_run(target, remote, stdin_bytes=stdin_bytes,
+                        timeout=_OPT_INSTALL_EXEC_TIMEOUT, max_stdout=16384)
+
+
+def _opt_build_remote_install_script(pkg, remote_pkg, yaml_text, overwrite):
+    fmt = str(pkg.get("format") or "rpm")
+    delim = "EOF_DF_AGENT_" + uuid.uuid4().hex[:8].upper()
+    lines = [
+        "#!/bin/bash",
+        "set -euo pipefail",
+        "export LC_ALL=C",
+        "PKG='%s'" % remote_pkg,
+        "YAML='/etc/deepflow-agent.yaml'",
+        "OVERWRITE='%s'" % ("yes" if overwrite else "no"),
+        "HAD_YAML=no",
+        "WROTE_CONFIG=no",
+        "BACKUP=''",
+        'cleanup() { rm -f "$PKG"; }',
+        "trap cleanup EXIT",
+        'if [ -f "$YAML" ]; then',
+        "  HAD_YAML=yes",
+        '  BACKUP="$YAML.bak.$(date +%s)"',
+        '  cp -a "$YAML" "$BACKUP"',
+        "fi",
+        "if [ '%s' = 'deb' ]; then" % fmt,
+        "  if ! command -v dpkg >/dev/null 2>&1; then echo 'DF_ERR=missing_dpkg'; exit 11; fi",
+        '  if ! dpkg -i "$PKG"; then echo \'DF_ERR=package_install_failed\'; exit 12; fi',
+        "else",
+        "  if ! command -v rpm >/dev/null 2>&1; then echo 'DF_ERR=missing_rpm'; exit 11; fi",
+        '  if ! rpm -Uvh --replacepkgs --oldpackage "$PKG"; then echo \'DF_ERR=package_install_failed\'; exit 12; fi',
+        "fi",
+        'if [ "$OVERWRITE" = "yes" ] || [ "$HAD_YAML" = "no" ]; then',
+        '  cat > "$YAML" <<' + "'" + delim + "'",
+        yaml_text.rstrip("\n"),
+        delim,
+        '  chmod 644 "$YAML" 2>/dev/null || true',
+        "  WROTE_CONFIG=yes",
+        "else",
+        '  if [ -n "$BACKUP" ] && [ -f "$BACKUP" ]; then cp -a "$BACKUP" "$YAML"; fi',
+        "fi",
+        "systemctl daemon-reload >/dev/null 2>&1 || true",
+        "if ! systemctl enable deepflow-agent >/dev/null 2>&1; then echo 'DF_ERR=enable_failed'; exit 13; fi",
+        "if ! systemctl restart deepflow-agent; then echo 'DF_ERR=restart_failed'; exit 13; fi",
+        "sleep 2",
+        'SVC=$(systemctl is-active deepflow-agent 2>/dev/null || true)',
+        'echo "DF_SERVICE=$SVC"',
+        'echo "DF_CONFIG_WRITTEN=$WROTE_CONFIG"',
+        'echo "DF_BACKUP=$BACKUP"',
+        'if [ "$SVC" != \'active\' ]; then',
+        "  echo 'DF_ERR=service_not_active'",
+        "  systemctl --no-pager -l status deepflow-agent 2>&1 | head -30 || true",
+        "  exit 14",
+        "fi",
+        "echo 'DF_INSTALL_OK=yes'",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _opt_remote_install_error(res):
+    markers = _opt_parse_markers(res.get("stdout") or "")
+    code = markers.get("DF_ERR") or ""
+    text = (res.get("stderr") or "") + "\n" + (res.get("stdout") or "")
+    low = text.lower()
+    if "incorrect password" in low or "sorry, try again" in low:
+        return "sudo 密码错误"
+    if "not in the sudoers" in low or "is not allowed to execute" in low:
+        return "该用户没有 sudo 权限"
+    if code == "package_install_failed":
+        return "安装包安装失败：" + (_opt_tail_text(text) or "rpm / dpkg 返回失败")
+    if code == "service_not_active":
+        return "服务未能启动：" + (_opt_tail_text(text) or "systemctl 未返回 active")
+    if code:
+        return "安装失败（%s）：%s" % (code, _opt_tail_text(text))
+    return "安装失败：" + (_opt_tail_text(text) or ("退出码 %s" % res.get("exit_code")))
+
+
+def _opt_agent_install_node(target, plan, spec):
+    dry_run = bool(spec.get("dry_run"))
+    version = spec.get("version") or ""
+    force = bool(spec.get("force"))
+    overwrite = bool(spec.get("overwrite_config"))
+    probe = _opt_ssh_run(target, _OPT_INSTALL_PROBE_SCRIPT,
+                         timeout=_OPT_INSTALL_SSH_TIMEOUT, max_stdout=16384)
+    if not probe.get("ok"):
+        return "fail", "SSH 登录 / 探测失败：" + _opt_ssh_error_text(probe)
+    info = _opt_parse_probe_output(probe.get("stdout") or "")
+    if not info.get("probe_done"):
+        return "fail", "目标主机探测输出不完整（需为可用的 Linux 主机，且登录 shell 能执行 POSIX sh）"
+    if info.get("container"):
+        v = info.get("virt") or "容器环境"
+        return "fail", "检测到容器环境（%s），本页仅支持非容器主机；容器类型采集器请通过 K8s / Docker 方式安装" % v
+    if not info.get("systemd"):
+        return "fail", "目标主机未使用 systemd 或缺少 systemctl；当前仅支持 systemd 非容器主机"
+    raw_arch = info.get("arch") or ""
+    arch = _OPT_ARCH_ALIASES.get(raw_arch.lower(), raw_arch.lower())
+    if arch not in _OPT_INSTALL_ARCHES:
+        return "fail", "目标架构 %s 不在支持范围（当前仅支持 %s）；缺少对应安装包" % (
+            raw_arch or "未知", " / ".join(_OPT_INSTALL_ARCHES))
+    fmt = _opt_install_pick_format(info)
+    if not fmt:
+        return "fail", "目标主机找不到可用的包管理器（需要 rpm 或 dpkg）"
+    avail = sorted(set("%s/%s" % (p.get("arch"), p.get("format"))
+                       for p in (spec.get("packages") or [])))
+    pkg = plan.get((arch, fmt))
+    if not pkg:
+        same_arch = sorted(set(str(p.get("format") or "") for p in (spec.get("packages") or [])
+                               if p.get("arch") == arch and p.get("format")))
+        if same_arch:
+            return "fail", "目标架构 %s 缺少版本 %s 的 %s 安装包（该架构已有：%s；当前已上传：%s）；请上传对应格式的安装包" % (
+                arch, version, fmt, ", ".join(same_arch), ", ".join(avail) or "无")
+        return "fail", "目标架构 %s 缺少版本 %s 的安装包（需要 %s/%s；当前已上传：%s）；请上传对应架构的安装包" % (
+            arch, version, arch, fmt, ", ".join(avail) or "无")
+    inst = _opt_installed_info(info.get("installed") or "")
+    svc = (info.get("service") or "").strip()
+    same = _opt_installed_same(inst, pkg)
+    summary = "架构 %s · %s · 包 %s（rev %s）" % (
+        arch, fmt, pkg.get("filename") or pkg.get("pkg_version"),
+        pkg.get("rev") if pkg.get("rev") is not None else "?")
+    free_kb = info.get("tmp_free_kb")
+    if free_kb is not None and free_kb >= 0:
+        need_kb = int(pkg.get("size") or 0) // 1024 + 50 * 1024
+        if free_kb < need_kb:
+            return "fail", "目标 /tmp 可用空间不足（需要约 %d MB，剩余 %d MB）；%s" % (
+                need_kb // 1024, free_kb // 1024, summary)
+    if same and svc == "active":
+        if force:
+            if dry_run:
+                return "ok", "%s；已安装同版本且服务运行中，将强制重装" % summary
+        else:
+            msg = "已安装同版本（%s）且服务运行中" % (inst.get("display") or inst.get("version"))
+            if dry_run:
+                return "ok", "%s；%s；检测通过，安装时会跳过（勾选「强制重装」可重装）" % (summary, msg)
+            return "skip", "%s；%s；跳过（勾选「强制重装」可重装）" % (summary, msg)
+    cur_note = ""
+    if inst.get("version"):
+        cur_note = "；当前已安装 %s" % (inst.get("display") or inst.get("version"))
+        if inst.get("rev") is not None and pkg.get("rev") is not None:
+            if inst.get("rev") < pkg.get("rev"):
+                cur_note += "，将升级到 rev %s" % pkg.get("rev")
+            elif inst.get("rev") > pkg.get("rev"):
+                cur_note += "，将降级到 rev %s" % pkg.get("rev")
+    elif svc and svc != "inactive":
+        cur_note = "；当前服务状态 %s" % svc
+    if dry_run:
+        return "ok", "%s；检测通过%s；%s" % (
+            summary, cur_note,
+            "将写入 /etc/deepflow-agent.yaml（已有配置会先备份）" if overwrite else "将保留已有 /etc/deepflow-agent.yaml")
+    # 实际安装：先传包并校验 SHA256
+    local_path = os.path.join(_OPT_PKG_DIR, os.path.basename(str(pkg.get("stored") or "")))
+    if not pkg.get("stored") or not os.path.isfile(local_path):
+        return "fail", "安装包文件丢失（%s），请重新上传" % (pkg.get("filename") or pkg.get("id"))
+    remote_pkg = "/tmp/df-agent-%s.%s" % (uuid.uuid4().hex[:12], str(pkg.get("format") or "pkg"))
+    transfer_cmd = "cat > '%s' && sha256sum '%s'" % (remote_pkg, remote_pkg)
+    tr = _opt_ssh_run(target, transfer_cmd, stdin_file=local_path,
+                      timeout=_OPT_INSTALL_TRANSFER_TIMEOUT, max_stdout=4096)
+    if not tr.get("ok"):
+        return "fail", "传输安装包失败：" + _opt_ssh_error_text(tr)
+    got = (tr.get("stdout") or "").strip().split()
+    remote_sha = got[0] if got else ""
+    if remote_sha != pkg.get("sha256"):
+        _opt_ssh_run(target, "rm -f '%s'" % remote_pkg, timeout=10, max_stdout=100)
+        return "fail", "目标主机校验安装包 SHA256 不一致（本地 %s，远端 %s），已中止安装" % (
+            (pkg.get("sha256") or "")[:12], (remote_sha or "无")[:16])
+    is_root = info.get("uid") == 0
+    sudo_pw = target.get("sudo_password") or ""
+    nopasswd = bool(info.get("sudo_nopasswd"))
+    if not is_root and not sudo_pw and not nopasswd:
+        _opt_ssh_run(target, "rm -f '%s'" % remote_pkg, timeout=10, max_stdout=100)
+        return "fail", "用户 %s 不是 root，且未提供 sudo 密码（目标也未配置 NOPASSWD）；%s" % (
+            target.get("user"), summary)
+    script = _opt_build_remote_install_script(pkg, remote_pkg,
+                                              (spec.get("config") or {}).get("yaml") or "",
+                                              overwrite)
+    ex = _opt_install_exec_remote(target, script, is_root, sudo_pw, nopasswd)
+    if not ex.get("ok"):
+        _opt_ssh_run(target, "rm -f '%s'" % remote_pkg, timeout=10, max_stdout=100)
+        return "fail", "%s；%s" % (summary, _opt_remote_install_error(ex))
+    markers = _opt_parse_markers(ex.get("stdout") or "")
+    config_written = markers.get("DF_CONFIG_WRITTEN") == "yes"
+    backup = markers.get("DF_BACKUP") or ""
+    if markers.get("DF_INSTALL_OK") != "yes":
+        return "fail", "%s；安装脚本未返回成功标记（%s）" % (
+            summary, _opt_tail_text((ex.get("stdout") or "") + " " + (ex.get("stderr") or "")) or "无输出")
+    msg = "%s；安装完成" % summary
+    if config_written:
+        msg += "，已写入 /etc/deepflow-agent.yaml" + ("（原配置备份：%s）" % backup if backup else "")
+    else:
+        msg += "，保留已有 /etc/deepflow-agent.yaml" + ("（已备份：%s）" % backup if backup else "")
+    msg += "；服务 active"
+    return "ok", msg
+
+
+def _opt_agent_install_worker(job_id, spec):
+    targets = spec.get("targets") or []
+    pkgs = spec.get("packages") or []
+    plan = {}
+    for p in pkgs:
+        plan[(str(p.get("arch") or ""), str(p.get("format") or ""))] = p
+    current = _opt_job_get(job_id) or {}
+    meta = dict(current.get("meta") or {})
+    meta.update({"package_ids": [p.get("id") for p in pkgs],
+                 "target_count": len(targets)})
+    _opt_job_set(job_id, total=len(targets), meta=meta)
+    action = "检测目标" if spec.get("dry_run") else "安装采集器"
+
+    def one(t):
+        label = _opt_target_label(t)
+        secrets = [t.get("password") or "", t.get("sudo_password") or ""]
+
+        def redact(msg):
+            s = str(msg or "")
+            for sec in secrets:
+                if sec:
+                    s = s.replace(sec, "***")
+            return re.sub(r"\s+", " ", s).strip()[:400]
+
+        try:
+            status, msg = _opt_agent_install_node(t, plan, spec)
+            _opt_job_add(job_id, label, status, redact(msg), action)
+        except Exception as e:
+            _opt_job_add(job_id, label, "fail", redact(str(e)) or "未知错误", action)
+
+    with ThreadPoolExecutor(max_workers=max(1, min(4, len(targets) or 1))) as ex:
+        futs = [ex.submit(one, t) for t in targets]
+        for f in futs:
+            try:
+                f.result()
+            except Exception as e:
+                _opt_job_add(job_id, "未知节点", "fail", str(e)[:400], action)
+
+
+def _opt_install_start(env, body, mode):
+    body = body if isinstance(body, dict) else {}
+    dry_run = (mode == "check")
+    caps = _opt_install_capabilities()
+    if not caps.get("ready"):
+        raise ApiError("无法执行远程安装：%s；仍可使用「生成手动安装脚本」" % (caps.get("reason") or "当前平台不支持"))
+    cfg = _opt_install_config(env, body)
+    version = str(body.get("version") or "").strip()
+    if not _OPT_PKG_VERSION_RE.match(version):
+        raise ApiError("请选择安装包版本")
+    pkgs = [p for p in _opt_pkg_all() if str(p.get("version") or "") == version]
+    if not pkgs:
+        raise ApiError("版本 %s 没有可用安装包，请先上传" % version)
+    targets = _opt_install_targets_clean(body.get("targets"))
+    force = _opt_as_bool(body.get("force"), False)
+    overwrite_config = _opt_as_bool(body.get("overwrite_config"), True)
+    warnings = list(cfg.get("warnings") or [])
+    env_ver = str(env.get("version") or "")
+    sm = _opt_version_major(version)
+    em = _opt_version_major(env_ver)
+    if sm is not None and em is not None and sm > em:
+        warnings.append("所选采集器版本 %s 高于环境配置的 DeepFlow 版本 %s；采集器版本不得高于 Server 版本，否则可能注册失败" % (version, env_ver))
+    spec = {
+        "version": version, "packages": [dict(p) for p in pkgs],
+        "targets": targets, "config": cfg,
+        "force": force, "overwrite_config": overwrite_config,
+        "dry_run": dry_run,
+    }
+    title = ("检测目标节点（不安装）" if dry_run else "批量安装采集器 %s" % version)
+    meta = {
+        "version": version, "package_ids": [p.get("id") for p in pkgs],
+        "target_count": len(targets), "force": force,
+        "overwrite_config": overwrite_config, "mode": mode,
+        "warnings": warnings,
+    }
+    job = _opt_job_start("agent_install", env, title,
+                         lambda jid: _opt_agent_install_worker(jid, spec),
+                         dry_run=dry_run, meta=meta)
+    return {"ok": True, "job": job, "warnings": warnings}
+
+
+_opt_pkg_init()
 
 # ---- 数据盘容量与数据库表大小（通过免密 SSH 在目标存储 / DeepFlow 节点执行命令）
 def _opt_storage_clean(env, body, existing=None):
@@ -19782,6 +21081,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
             return
 
+        if path == "/api/ops-tools/agent-packages":
+            try:
+                self._send(200, json.dumps(_opt_pkg_view(), ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
         if path == "/api/ops-tools/components":
             self._send(200, json.dumps(_opt_components_view(), ensure_ascii=False))
             return
@@ -20379,6 +21685,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        # 安装包上传走原始二进制流（不解析 JSON）；鉴权在 _opt_pkg_upload 内完成。
+        if path == "/api/ops-tools/agent-packages/upload":
+            _opt_pkg_upload(self, parsed)
+            return
         body = self._json_body()
 
         if path == "/api/login":
@@ -20707,6 +22017,44 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 self._send(200, json.dumps(_opt_install_script(env, body), ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path in ("/api/ops-tools/agents/install/check",
+                    "/api/ops-tools/agents/install/run"):
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            mode = "check" if path.endswith("/check") else "install"
+            try:
+                out = _opt_install_start(env, body, mode)
+                self._send(200, json.dumps(out, ensure_ascii=False))
+            except ApiError as e:
+                code = 409 if "同类任务正在执行中" in str(e) else 400
+                self._send(code, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/agent-packages/delete":
+            try:
+                out = _opt_pkg_delete((body or {}).get("id"))
+                self._send(200, json.dumps(out, ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/agent-packages/rename":
+            try:
+                out = _opt_pkg_rename((body or {}).get("id"),
+                                      (body or {}).get("version"))
+                self._send(200, json.dumps(out, ensure_ascii=False))
             except ApiError as e:
                 self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             except Exception as e:
