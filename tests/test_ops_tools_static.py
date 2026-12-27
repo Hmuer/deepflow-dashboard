@@ -153,7 +153,7 @@ class OpsToolsStaticTests(unittest.TestCase):
     def test_home_is_three_horizontal_rows(self):
         html = read_static("index.html")
         self.assertIn(".home-cols { display: flex; flex-direction: column;", html)
-        self.assertIn(".home-col-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));", html)
+        self.assertIn(".home-col-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));", html)
         self.assertNotIn("home-col-desc", html)
         self.assertNotIn("home-count", html)
         self.assertNotIn("home-lead", html)
