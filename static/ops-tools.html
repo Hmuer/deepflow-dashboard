@@ -124,11 +124,42 @@
   .agent-toolbar #agentSelectCount { flex: 1 1 280px; min-width: 0; }
   .ot-table th.agent-check, .ot-table td.agent-check { width: 26px; padding-left: 8px; padding-right: 0; }
   .ot-table td.agent-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); vertical-align: middle; }
-  .ot-table td.agent-cur-image { max-width: 280px; word-break: break-all; }
+  #agentTable { min-width: 1120px; }
+  #agentTable td.name { white-space: nowrap; }
+  .ot-table td.agent-cur-image { min-width: 190px; max-width: 300px; word-break: break-all; }
   .ot-table td.agent-result { min-width: 210px; max-width: 380px; }
   .agent-result-msg { color: var(--muted); word-break: break-word; }
   .agent-result-meta { margin-top: 2px; font-family: var(--mono); font-size: 10px; color: var(--dim); word-break: break-word; }
   .agent-result-none { color: var(--dim); }
+  .key-layout { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); gap: 14px; align-items: start; }
+  .key-col { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+  .key-col > .ot-card { margin-bottom: 0; }
+  .key-result-card { position: sticky; top: 12px; }
+  .key-section-title { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .key-step { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border: 1px solid var(--accent); border-radius: 50%; color: var(--accent); font-size: 10px; flex: none; }
+  .key-source-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+  .key-source { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 10px 11px; border: 1px solid var(--line2); background: var(--panel2); cursor: pointer; }
+  .key-source:hover { border-color: var(--accent); }
+  .key-source.is-active { border-color: var(--accent); background: var(--panel); box-shadow: inset 0 0 0 1px var(--accent); }
+  .key-source input { margin: 2px 0 0; accent-color: var(--accent); flex: none; }
+  .key-source-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .key-source-body b { font-size: 12px; color: var(--text); font-weight: 600; }
+  .key-source-body small { font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.55; }
+  .key-source input:disabled + .key-source-body { opacity: .5; }
+  .key-ca-ok { color: var(--green); }
+  .key-ca-warn { color: var(--amber); }
+  .key-result-empty { padding: 18px 14px; border: 1px dashed var(--line2); font-family: var(--mono); font-size: 11px; color: var(--dim); line-height: 1.7; text-align: center; }
+  .key-help-card p { margin: 8px 0; font-family: var(--mono); font-size: 10.5px; color: var(--muted); line-height: 1.7; }
+  .key-help-card code { color: var(--text); }
+  .key-cmd { margin: 6px 0; padding: 8px 10px; border: 1px solid var(--line2); background: var(--panel2); color: var(--text); font-family: var(--mono); font-size: 10.5px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .key-help-more { margin-top: 8px; }
+  .key-help-more summary { cursor: pointer; font-family: var(--mono); font-size: 10.5px; color: var(--accent); }
+  .key-facts { margin: 6px 0 0; padding-left: 16px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); line-height: 1.75; }
+  .key-facts code { color: var(--text); }
+  @media (max-width: 1100px) {
+    .key-layout { grid-template-columns: 1fr; }
+    .key-result-card { position: static; }
+  }
   @media (max-width: 1000px) {
     .ot-grid5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .ot-grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -139,6 +170,13 @@
     .ot-ctl { width: 100%; }
     .ot-grid2, .ot-grid3, .ot-grid5 { grid-template-columns: 1fr; }
     .ot-head { align-items: flex-start; }
+    .key-source-grid { grid-template-columns: 1fr; }
+    .key-cmd { font-size: 9.5px; }
+  }
+  .npb-layout { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr); gap: 14px; align-items: start; }
+  .npb-layout > .ot-card { margin-bottom: 0; min-width: 0; }
+  @media (max-width: 1100px) {
+    .npb-layout { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -195,35 +233,58 @@
   </div>
 
   <div class="ot-pane" id="pane-npb" data-pane="npb">
-    <div class="ot-card">
-      <h3>分发策略导出 / 导入 / 模板</h3>
-      <p class="ot-desc">导出当前环境的全部流量分发策略为 CSV，策略字段按列展开，分发点、容器集群、命名空间、工作负载、云主机、VPC、子网、采集器等资源引用写名称（带上下文）；导入到相同或另一个环境时按名称重新解析资源 ID。导入同时兼容原先半自动脚本的四列 CSV：<code>名称,采集点过滤规则,分发点,流量标签</code>。</p>
-      <div class="ot-row">
-        <a class="ot-btn primary" id="npbExportLink" href="#" title="下载当前环境的分发策略 CSV">导出当前环境策略（CSV）</a>
-        <a class="ot-btn" href="/api/ops-tools/npb/template" title="下载 CSV 模板">CSV 模板</a>
-        <a class="ot-btn" href="/npb-check.html" title="打开分发链路诊断">打开分发链路诊断</a>
+    <div class="npb-layout">
+      <div class="ot-card npb-import">
+        <h3>导入分发策略</h3>
+        <p class="ot-desc">上传 CSV 文件；支持本平台导出的宽表，也兼容旧版四列 <code>名称,采集点过滤规则,分发点,流量标签</code>。请先用右侧「CSV 模板」或「导出当前环境策略」准备文件，导入时按资源名称重新解析 ID。</p>
+        <div class="ot-row">
+          <input type="file" id="npbFile" accept=".csv,text/csv" class="ot-input" style="max-width:340px">
+          <label class="ot-check"><input type="checkbox" id="npbDry" checked> 仅演练（校验名称与资源引用，不创建）</label>
+        </div>
+        <div class="ot-row">
+          <button type="button" class="ot-btn primary" id="npbImportBtn">开始导入</button>
+          <span class="ot-hint">仅支持 CSV 文件上传；同名策略默认跳过；导入结果会在上方任务区逐条列出。</span>
+        </div>
+        <div class="ot-msg" id="npbMsg"></div>
+        <div class="ot-note">CSV 中多个值用分号 <code>;</code> 分隔；资源上下文写成 <code>名称 (集群=… / 命名空间=…)</code> 或 <code>名称 (VPC=… / 可用区=…)</code>。旧版四列规则仍可导入：<code>端口：80 443 集群：容器集群 工作负载：工作负载(命名空间)</code> 或 <code>VPC：VPC名称 (可用区) 云服务器：vm1 vm2 端口：80</code>。</div>
       </div>
-      <div class="ot-row">
-        <span class="ot-hint" id="npbPolicyCount">正在读取当前策略数…</span>
+      <div class="ot-card npb-export">
+        <h3>导出分发策略</h3>
+        <p class="ot-desc">导出当前环境全部分发策略为 CSV，策略字段按列展开（42 列），分发点、容器集群、命名空间、工作负载、云主机、VPC、子网、采集器等资源引用写名称并带上下文；可直接用 Excel 打开，也可导入到相同或另一个环境。</p>
+        <div class="ot-row">
+          <a class="ot-btn primary" id="npbExportLink" href="#" title="下载当前环境的分发策略 CSV">导出当前环境策略（CSV）</a>
+          <a class="ot-btn" href="/api/ops-tools/npb/template" title="下载 CSV 模板">CSV 模板</a>
+        </div>
+        <div class="ot-row">
+          <span class="ot-hint" id="npbPolicyCount">正在读取当前策略数…</span>
+        </div>
+        <div class="ot-row">
+          <a class="ot-btn" href="/npb-check.html" title="打开分发链路诊断">打开分发链路诊断</a>
+        </div>
+        <div class="ot-note">导出文件带 BOM；资源上下文写成 <code>名称 (集群=… / 命名空间=…)</code> 或 <code>名称 (VPC=… / 可用区=…)</code>。跨环境导入前请确认目标环境存在同名资源。</div>
       </div>
-      <h4>导入</h4>
-      <div class="ot-row">
-        <input type="file" id="npbFile" accept=".csv,text/csv" class="ot-input" style="max-width:340px">
-        <label class="ot-check"><input type="checkbox" id="npbDry" checked> 仅演练（校验名称与资源引用，不创建）</label>
-      </div>
-      <textarea id="npbText" class="ot-textarea" rows="6" placeholder="或将导出的 CSV / 模板内容粘贴到这里；选择文件时以文件内容为准。"></textarea>
-      <div class="ot-row">
-        <button type="button" class="ot-btn primary" id="npbImportBtn">开始导入</button>
-        <span class="ot-hint">仅支持 CSV；同名策略默认跳过；导入结果会在上方任务区逐条列出。</span>
-      </div>
-      <div class="ot-msg" id="npbMsg"></div>
-      <div class="ot-note">CSV 中多个值用分号 <code>;</code> 分隔；资源上下文写成 <code>名称 (集群=… / 命名空间=…)</code> 或 <code>名称 (VPC=… / 可用区=…)</code>。旧版四列规则仍可导入：<code>端口：80 443 集群：容器集群 工作负载：工作负载(命名空间)</code> 或 <code>VPC：VPC名称 (可用区) 云服务器：vm1 vm2 端口：80</code>。</div>
     </div>
   </div>
 
   <div class="ot-pane" id="pane-cloud" data-pane="cloud" hidden>
     <div class="ot-card">
-      <h3>云平台资源录入</h3>
+      <h3>CSV 全量录入（云平台 → 区域 → 可用区 → VPC → 子网 → 云主机 → MAC）</h3>
+      <p class="ot-desc">每行是一条完整链路。云平台需先在 DeepFlow 中存在（创建云平台需要类型、凭据或同步配置）；区域、可用区、VPC、子网、云主机、网口不存在时创建，存在时按名称和父级复用。子网不存在时必须填写 <code>子网CIDR</code>。一个云主机有多块网卡时写多行（云主机名称相同，IP / MAC / 网卡名称不同）。</p>
+      <div class="ot-row">
+        <a class="ot-btn" href="/api/ops-tools/cloud/template" title="下载 CSV 模板">CSV 模板</a>
+        <input type="file" id="cloudCsvFile" accept=".csv,text/csv" class="ot-input" style="max-width:340px">
+        <label class="ot-check"><input type="checkbox" id="cloudCsvDry" checked> 仅演练（只校验，不创建）</label>
+      </div>
+      <textarea id="cloudCsvText" class="ot-textarea" rows="7" placeholder="云平台,区域,可用区,VPC,子网,子网CIDR,云主机,IP,MAC,网卡名称,云主机类型,子网类型,子网是否VIP&#10;..."></textarea>
+      <div class="ot-row">
+        <button type="button" class="ot-btn primary" id="cloudCsvRunBtn">开始导入</button>
+        <span class="ot-hint" id="cloudCsvPreview">尚未解析输入</span>
+      </div>
+      <div class="ot-msg" id="cloudCsvMsg"></div>
+      <div class="ot-note">CSV 列：<code>云平台,区域,可用区,VPC,子网,子网CIDR,云主机,IP,MAC,网卡名称,云主机类型,子网类型,子网是否VIP</code>。子网类型 3=外网 / 4=内网（默认 4）；云主机类型 1=虚拟机/计算、2=裸金属/计算、3=虚拟机/网络、4=裸金属/网络、5=虚拟机/存储、6=裸金属/存储（默认 1）；子网是否VIP 填 0/1（默认 0）。模板中的示例行请替换或删除后再实际导入。</div>
+    </div>
+    <div class="ot-card">
+      <h3>按级联快速录入</h3>
       <p class="ot-desc">在 DeepFlow 中批量录入云主机与网口，等价于原「批量录入虚拟机及 IP」脚本。先选云平台 / 区域 / 可用区 / VPC / 子网，再逐行填写 <code>名称 IP MAC</code>。</p>
       <div class="ot-grid5">
         <label class="ot-field"><span>云平台</span><select id="cloudDomain"></select></label>
@@ -243,7 +304,7 @@
         <span class="ot-hint" id="cloudPreview">尚未解析输入</span>
       </div>
       <div class="ot-msg" id="cloudMsg"></div>
-      <div class="ot-note">录入会调用 DeepFlow 的 <code>v2/vms</code> 与 <code>v2/vinterfaces</code>。任务结果会区分跳过、创建成功、复用、只创建了云主机但网口失败等情况；建议先用「仅演练」确认。</div>
+      <div class="ot-note">快速录入只创建云主机与网口（<code>v2/vms</code> + <code>v2/vinterfaces</code>），区域 / 可用区 / VPC / 子网需已存在；需要从云平台到 MAC 全链路创建时请用上方 CSV 全量录入。任务结果会区分跳过、创建成功、复用、只创建了云主机但网口失败等情况；建议先用「仅演练」确认。</div>
     </div>
   </div>
 
@@ -391,33 +452,84 @@
   </div>
 
   <div class="ot-pane" id="pane-key" data-pane="key" hidden>
-    <div class="ot-card">
-      <h3>云平台密钥解密</h3>
-      <p class="ot-desc">DeepFlow 控制器使用 <code>MD5(ca.crt)</code> 的十六进制字符串作为 AES-256-CBC 密钥（IV 为密钥前 16 字节、PKCS#7 填充）加密云平台凭据。本工具优先使用平台默认 CA 文件（DeepFlow 控制器在 Kubernetes 中也从同一路径读取），也可上传 / 粘贴控制器实际使用的 <code>ca.crt</code>，解密一段密文。</p>
-      <div class="ot-note" id="keyCaInfo"></div>
-      <div class="ot-note" id="keyAlgoInfo"></div>
-      <div class="ot-row">
-        <label class="ot-check"><input type="radio" name="keyCaMode" value="default" checked> 使用平台默认 CA 文件</label>
-        <label class="ot-check"><input type="radio" name="keyCaMode" value="upload"> 上传 / 粘贴 CA 证书</label>
+    <div class="key-layout">
+      <div class="key-col">
+        <div class="ot-card">
+          <h3>云平台密钥解密</h3>
+          <p class="ot-desc">解密 DeepFlow 控制器保存的云平台凭据。控制器用 <code>MD5(ca.crt)</code> 的十六进制字符串作为 AES-256-CBC 密钥（IV 为前 16 字节、PKCS#7 填充）；选择与控制器一致的 CA，再粘贴数据库中的 Base64 密文。</p>
+          <div class="ot-note" id="keyCaInfo"></div>
+          <div class="key-section-title"><span class="key-step">1</span>选择 CA 证书</div>
+          <div class="key-source-grid">
+            <label class="key-source is-active" id="keySourceDefault">
+              <input type="radio" name="keyCaMode" value="default" checked>
+              <span class="key-source-body">
+                <b>使用平台默认 CA</b>
+                <small>读取工作台本机的默认路径；只有与控制器处于同一集群 / 主机环境时才匹配。</small>
+              </span>
+            </label>
+            <label class="key-source" id="keySourceUpload">
+              <input type="radio" name="keyCaMode" value="upload">
+              <span class="key-source-body">
+                <b>上传 / 粘贴 ca.crt</b>
+                <small>从 DeepFlow 控制器取实际文件；上传可避免粘贴导致的换行差异。</small>
+              </span>
+            </label>
+          </div>
+          <div id="keyUploadWrap" hidden>
+            <div class="ot-grid2" style="margin-top:8px">
+              <label class="ot-field"><span>上传 ca.crt（按文件原始字节计算 MD5）</span><input type="file" id="keyCaFile" class="ot-input" accept=".crt,.pem,.txt"></label>
+              <label class="ot-field"><span>或粘贴 CA 文本（浏览器会把 CRLF 归一为 LF，建议上传文件）</span><textarea id="keyCaText" class="ot-textarea" rows="4" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+            </div>
+            <div class="ot-note">同时提供文件和粘贴内容时优先使用文件；粘贴文本按 UTF-8 与 LF 换行计算 MD5。</div>
+          </div>
+          <div class="key-section-title"><span class="key-step">2</span>输入密文</div>
+          <label class="ot-field"><span>密文（Base64；可带换行、空白和首尾引号，会自动清理）</span><textarea id="keyCipher" class="ot-textarea" rows="6" placeholder="粘贴 DeepFlow 存储的加密密钥 / 凭据密文"></textarea></label>
+          <div class="ot-row">
+            <button type="button" class="ot-btn primary" id="keyDecryptBtn">解密</button>
+            <button type="button" class="ot-btn" id="keyClearBtn">清空</button>
+            <span class="ot-hint">明文只在当前页面内存中，切换页签 / 离开页面自动清除。</span>
+          </div>
+          <div class="ot-msg" id="keyMsg"></div>
+        </div>
       </div>
-      <div id="keyUploadWrap" class="ot-grid2" style="margin-top:8px">
-        <label class="ot-field"><span>上传 ca.crt（按文件原始字节计算 MD5）</span><input type="file" id="keyCaFile" class="ot-input" accept=".crt,.pem,.txt"></label>
-        <label class="ot-field"><span>或粘贴 CA 文本（需保留原始换行；浏览器会把 CRLF 归一为 LF，建议优先上传文件）</span><textarea id="keyCaText" class="ot-textarea" rows="3" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+      <div class="key-col">
+        <div class="ot-card key-result-card">
+          <h3>解密结果</h3>
+          <div class="key-result-empty" id="keyResultEmpty">填写左侧 CA 和密文后点击「解密」。结果不会写入平台文件或日志。</div>
+          <div id="keyResultWrap" hidden>
+            <div class="ot-note" id="keyResultMeta"></div>
+            <pre class="ot-pre" id="keyResult"></pre>
+            <div class="ot-row"><button type="button" class="ot-btn small" id="keyCopyBtn" data-copy="keyResult">复制明文</button></div>
+          </div>
+        </div>
+        <div class="ot-card key-help-card">
+          <h3>CA 文件在哪里？</h3>
+          <p>DeepFlow 控制器固定读取 <code>/run/secrets/kubernetes.io/serviceaccount/ca.crt</code>，加密云平台凭据时用的就是这份文件。优先从控制器 Pod 里直接取：</p>
+          <div class="key-cmd">kubectl get pods -A | grep -i deepflow-server</div>
+          <div class="key-cmd">CA=/run/secrets/kubernetes.io/serviceaccount/ca.crt
+kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.crt</div>
+          <details class="key-help-more">
+            <summary>更多获取方式（ConfigMap / Docker / 校验）</summary>
+            <p>同集群也可以从 ConfigMap 取（通常与 Pod 内文件相同）：</p>
+            <div class="key-cmd">kubectl -n &lt;命名空间&gt; get configmap kube-root-ca.crt \
+  -o jsonpath='{.data.ca\.crt}' &gt; ca.crt</div>
+            <p>Docker / 非 Kubernetes 部署：在控制器容器或宿主机上找实际挂载到上述路径的文件。</p>
+            <div class="key-cmd">docker inspect &lt;控制器容器&gt; \
+  --format '{{range .Mounts}}{{println .Source "-&gt;" .Destination}}{{end}}'</div>
+            <p>把挂载 Source 对应的文件复制出来；systemd 部署请查看启动脚本 / 挂载配置。不要用控制台证书、Agent 证书或节点上其他 CA 代替。</p>
+            <p>验证：如果解密提示 PKCS#7 填充校验失败，通常是 CA 与控制器不一致。优先用 <code>exec ... cat</code> 取原始文件，不要用编辑器改换行。</p>
+          </details>
+        </div>
+        <div class="ot-card key-help-card">
+          <h3>算法与安全</h3>
+          <div class="ot-note" id="keyAlgoInfo"></div>
+          <ul class="key-facts">
+            <li><code>key = MD5(ca.crt)</code> 的 32 位十六进制字符串（ASCII），AES-256-CBC，IV = key 前 16 字节，PKCS#7 填充。</li>
+            <li>密文为 Base64，最多 20000 字符；CA 最多 1 MB。</li>
+            <li>能使用本功能等同于能读取云平台凭据，请只在受控运维环境使用。</li>
+          </ul>
+        </div>
       </div>
-      <label class="ot-field" style="margin-top:10px"><span>密文（Base64）</span><textarea id="keyCipher" class="ot-textarea" rows="5" placeholder="粘贴 DeepFlow 存储的加密密钥 / 凭据密文"></textarea></label>
-      <div class="ot-row">
-        <button type="button" class="ot-btn primary" id="keyDecryptBtn">解密</button>
-        <button type="button" class="ot-btn" id="keyClearBtn">清空</button>
-        <span class="ot-hint">仅在当前页面显示明文，不写入平台文件、不写日志。</span>
-      </div>
-      <div class="ot-msg" id="keyMsg"></div>
-      <div id="keyResultWrap" hidden>
-        <h4>解密结果</h4>
-        <div class="ot-note" id="keyResultMeta"></div>
-        <pre class="ot-pre" id="keyResult"></pre>
-        <div class="ot-row"><button type="button" class="ot-btn small" id="keyCopyBtn" data-copy="keyResult">复制明文</button></div>
-      </div>
-      <div class="ot-note">安全提示：能执行本功能的人可以读取云平台凭据。请只在受控运维环境使用，并提供与 DeepFlow 控制器实际使用的 <code>ca.crt</code> 完全一致的字节内容（包括末尾换行）。明文只保留在当前页面内存中，离开页签 / 页面时自动清除；原始明文不是合法 UTF-8 时改用 Base64 展示。</div>
     </div>
   </div>
 
@@ -462,6 +574,10 @@
     envs: [], envId: "", envName: "", tab: "npb",
     cloud: null, cloudSeq: 0,
     agents: null, agentSeq: 0,
+    agentJob: null, agentJobSeq: 0,
+    agentResults: { byId: {}, byName: {} },
+    agentJobSelected: new Set(), agentJobSelectedId: "",
+    agentSelectMode: "all", agentSelected: new Set(), agentSearch: "",
     storageResult: null, storageSeq: 0,
     jobCurrent: null, jobSeq: 0, jobDone: null,
   };
@@ -603,6 +719,9 @@
   const JOB_STATES = {
     running: "执行中", done: "已完成", error: "失败", interrupted: "已中断",
   };
+  function isAgentJob(job) {
+    return !!(job && job.kind === "agent_upgrade");
+  }
   function renderJob(job) {
     const card = $("jobCard");
     if (!job) { card.hidden = true; return; }
@@ -632,7 +751,20 @@
     $("jobError").textContent = job.error ? "错误：" + job.error : "";
     const results = job.results || [];
     const body = $("jobResultsTable").querySelector("tbody");
-    if (!results.length) {
+    if (isAgentJob(job)) {
+      // 采集器升级的结果直接回填到采集器列表的「执行结果」列，任务卡不再单独渲染结果表。
+      $("jobResultsWrap").hidden = true;
+      body.innerHTML = "";
+      if (job.status === "running") {
+        $("jobMore").textContent = "执行结果会显示在「采集器批量升级」页签的采集器列表「执行结果」列，并随任务进度实时更新；任务卡只显示进度。";
+      } else if (results.length) {
+        $("jobMore").textContent = "执行结果见「采集器批量升级」页签的采集器列表「执行结果」列" +
+          (job.results_total && job.results_total > results.length
+            ? "（任务记录最多保留 2000 条逐条结果，本次共 " + job.results_total + " 条）" : "") + "。";
+      } else {
+        $("jobMore").textContent = "本次任务没有逐条结果；可在「采集器批量升级」页签的采集器列表查看采集器当前状态。";
+      }
+    } else if (!results.length) {
       $("jobResultsWrap").hidden = true;
       $("jobMore").textContent = job.status === "running" ? "任务执行中，结果会逐条显示。" : "";
     } else {
@@ -658,23 +790,36 @@
     if (!job) return;
     state.jobCurrent = job;
     renderJob(job);
+    if (isAgentJob(job)) applyAgentJob(job);
     const seq = ++state.jobSeq;
     let doneHandled = false;
+    async function finish(j) {
+      if (doneHandled) return;
+      doneHandled = true;
+      const cb = state.jobDone;
+      state.jobDone = null;
+      if (cb) {
+        try { await cb(j); } catch (e) {}
+        return;
+      }
+      if (isAgentJob(j) && j && String(j.env || "") === String(state.envId || "") && state.tab === "agents") {
+        try { await loadAgentsData(true); } catch (e) {}
+      }
+    }
     async function tick() {
       if (seq !== state.jobSeq) return;
       try {
         const r = await api("/api/ops-tools/jobs?id=" + enc(job.id));
         if (seq !== state.jobSeq) return;
         const j = r.job;
+        if (isAgentJob(j) && j.env && state.envId && String(j.env) !== String(state.envId)) return;
         state.jobCurrent = j;
         renderJob(j);
+        if (isAgentJob(j)) applyAgentJob(j);
         if (j.status === "running") {
           setTimeout(tick, 1000);
-        } else if (!doneHandled) {
-          doneHandled = true;
-          const cb = state.jobDone;
-          state.jobDone = null;
-          if (cb) { try { await cb(j); } catch (e) {} }
+        } else {
+          await finish(j);
         }
       } catch (e) {
         if (seq === state.jobSeq) setTimeout(tick, 2000);
@@ -683,10 +828,7 @@
     if (job.status === "running") {
       setTimeout(tick, 1000);
     } else {
-      doneHandled = true;
-      const cb = state.jobDone;
-      state.jobDone = null;
-      if (cb) { try { await cb(job); } catch (e) {} }
+      await finish(job);
     }
   }
 
@@ -720,7 +862,7 @@
   function loadTab(name) {
     if (name === "npb") loadNpb();
     else if (name === "cloud") loadCloudOptions();
-    else if (name === "agents") loadAgentsData();
+    else if (name === "agents") loadAgentsTab();
     else if (name === "install") loadInstall();
     else if (name === "storage") loadStorage();
     else if (name === "key") loadKeyInfo();
@@ -767,8 +909,10 @@
   async function resumeRunningJob() {
     if (!state.envId) return;
     try {
-      const d = await api("/api/ops-tools/jobs?env=" + enc(state.envId) + "&limit=20");
-      const running = (d.jobs || []).find((x) => x.status === "running");
+      const d = await api("/api/ops-tools/jobs?env=" + enc(state.envId) + "&limit=40");
+      const runningList = (d.jobs || []).filter((x) => x.status === "running");
+      runningList.sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
+      const running = runningList[0];
       if (running && (!state.jobCurrent || state.jobCurrent.status !== "running" ||
           state.jobCurrent.env !== state.envId)) {
         state.jobDone = null;
@@ -796,21 +940,24 @@
   function npbImport() {
     const btn = $("npbImportBtn");
     (async () => {
-      let text = $("npbText").value || "";
       const file = $("npbFile").files && $("npbFile").files[0];
-      if (file) {
-        try { text = await readFileText(file); }
-        catch (e) { setMsg("npbMsg", e.message, "err"); return; }
+      if (!file) {
+        setMsg("npbMsg", "请选择 CSV 文件。", "err");
+        return;
       }
+      let text;
+      try { text = await readFileText(file); }
+      catch (e) { setMsg("npbMsg", e.message, "err"); return; }
       if (!String(text || "").trim()) {
-        setMsg("npbMsg", "请选择 CSV 文件，或粘贴 CSV 内容。", "err");
+        setMsg("npbMsg", "CSV 文件内容为空。", "err");
         return;
       }
       const dry = $("npbDry").checked;
       const ok = await confirmAction(
         dry ? "演练导入分发策略" : "导入分发策略",
-        (dry ? "将只校验名称与资源引用，不创建策略。" : "将创建导入内容中的分发策略；目标环境已有同名策略会跳过。") +
-          "\n\n环境：" + (state.envName || state.envId) + "\n内容长度：" + text.length + " 字符",
+        (dry ? "将只校验名称与资源引用，不创建策略。" : "将创建 CSV 文件中的分发策略；目标环境已有同名策略会跳过。") +
+          "\n\n环境：" + (state.envName || state.envId) +
+          "\n文件：" + file.name + "（" + fmtBytes(file.size) + "）",
         dry ? "开始演练" : "开始导入");
       if (!ok) return;
       btn.disabled = true;
@@ -1017,38 +1164,358 @@
     })();
   }
 
+  function updateCloudCsvPreview() {
+    const text = ($("cloudCsvText").value || "").trim();
+    const file = $("cloudCsvFile").files && $("cloudCsvFile").files[0];
+    if (!text && !file) {
+      $("cloudCsvPreview").textContent = "尚未解析输入";
+      return;
+    }
+    if (file) {
+      $("cloudCsvPreview").textContent = "将使用文件：" + file.name;
+      return;
+    }
+    const lines = text ? text.split(/\r?\n/).filter((x) => x.trim()).length : 0;
+    $("cloudCsvPreview").textContent = lines > 0
+      ? ("已输入 " + lines + " 行（含表头）")
+      : "尚未解析输入";
+  }
+  function cloudCsvImport() {
+    const btn = $("cloudCsvRunBtn");
+    (async () => {
+      if (!state.envId) {
+        setMsg("cloudCsvMsg", "请先配置 DeepFlow 环境", "err");
+        return;
+      }
+      let text = $("cloudCsvText").value || "";
+      const file = $("cloudCsvFile").files && $("cloudCsvFile").files[0];
+      if (file) {
+        try { text = await readFileText(file); }
+        catch (e) { setMsg("cloudCsvMsg", e.message, "err"); return; }
+      }
+      if (!String(text || "").trim()) {
+        setMsg("cloudCsvMsg", "请选择 CSV 文件，或粘贴 CSV 内容。", "err");
+        return;
+      }
+      const dry = $("cloudCsvDry").checked;
+      const ok = await confirmAction(
+        dry ? "演练 CSV 云资源录入" : "确认 CSV 云资源录入",
+        (dry ? "将只校验 CSV 与现有资源，不创建任何资源。" :
+          "将按 CSV 创建缺失的区域 / 可用区 / VPC / 子网 / 云主机 / 网口，并复用已存在的资源。云平台必须已存在。") +
+          "\n\n环境：" + (state.envName || state.envId) +
+          "\n内容长度：" + text.length + " 字符" +
+          "\n模式：" + (dry ? "仅演练（不写入）" : "实际创建"),
+        dry ? "开始演练" : "开始导入");
+      if (!ok) return;
+      btn.disabled = true;
+      setMsg("cloudCsvMsg", "");
+      try {
+        const r = await postJSON("/api/ops-tools/cloud/import-csv", {
+          env: state.envId, data: text, dry_run: dry, delay_seconds: 0.1,
+        });
+        state.jobDone = () => loadCloudOptions();
+        await trackJob(r.job);
+      } catch (e) {
+        setMsg("cloudCsvMsg", e.message, "err");
+      } finally {
+        btn.disabled = false;
+        updateCloudCsvPreview();
+      }
+    })();
+  }
+
   // ---------------- agents ----------------
+  const AGENT_IMAGE_SELECTS = {
+    host: { x86_64: "agentImageX86", aarch64: "agentImageArm" },
+    container: { x86_64: "agentImageK8sX86", aarch64: "agentImageK8sArm" },
+  };
+  const AGENT_IMAGE_IDS = ["agentImageX86", "agentImageArm", "agentImageK8sX86", "agentImageK8sArm"];
+  const AGENT_SCOPE_LABELS = {
+    host: "非容器（TYPE ≤ 6）",
+    container: "容器（TYPE 7 / 8）",
+    all: "全部类型",
+  };
   function agentInScope(a, scope) {
     const typ = Number(a.type || 0);
     if (scope === "host") return typ <= 6;
     if (scope === "container") return typ === 7 || typ === 8;
     return true;
   }
-  function fillImageSelect(sel, arch) {
+  function agentImageKind(a) {
+    const k = a && a.image_kind;
+    if (k === "container" || k === "host") return k;
+    const typ = Number((a && a.type) || 0);
+    return typ === 7 || typ === 8 ? "container" : "host";
+  }
+  function imageKind(img) {
+    const k = img && img.kind;
+    if (k === "container" || k === "host") return k;
+    return img && img.k8s_image ? "container" : "host";
+  }
+  function agentKey(a) {
+    return a.lcuuid ? "id:" + a.lcuuid : "name:" + a.name;
+  }
+  function agentCurrentImage(a) {
+    if (agentImageKind(a) !== "container") return "";
+    return a.current_k8s_image || a.current_image || "";
+  }
+  function agentMatches(a, scope, arch, stScope, q) {
+    if (!agentInScope(a, scope)) return false;
+    if (arch && a.arch !== arch) return false;
+    if (stScope === "running" && a.state !== 1) return false;
+    if (!q) return true;
+    const hay = [
+      a.name || "", a.group || "", a.cluster || "",
+      a.current_k8s_image || a.current_image || "",
+    ].join(" ").toLowerCase();
+    return String(q).toLowerCase().split(/\s+/).filter(Boolean)
+      .every((t) => hay.indexOf(t) >= 0);
+  }
+  function agentSelection() {
+    const d = state.agents;
+    const all = (d && d.agents) || [];
+    const scope = $("agentScope").value;
+    const arch = $("agentArch").value;
+    const stScope = $("agentStateScope").value;
+    const matched = all.filter((a) => agentMatches(a, scope, arch, stScope, state.agentSearch || ""));
+    const selected = state.agentSelectMode === "all"
+      ? matched.slice()
+      : matched.filter((a) => state.agentSelected.has(agentKey(a)));
+    return { all, matched, selected };
+  }
+  function syncAgentImageGroups() {
+    const scope = $("agentScope").value;
+    const hostGroup = $("agentHostImageGroup");
+    const containerGroup = $("agentContainerImageGroup");
+    if (hostGroup) hostGroup.hidden = scope === "container";
+    if (containerGroup) containerGroup.hidden = scope === "host";
+  }
+  function fillImageSelect(sel, arch, kind) {
+    if (!sel) return;
     const images = (state.agents && state.agents.images) || [];
-    const items = images.filter((i) => i.arch === arch && i.name);
+    const items = images.filter((i) => i.arch === arch && i.name && imageKind(i) === kind);
+    const touched = sel.dataset.agentImageInit === "1";
     const prev = sel.value;
-    sel.innerHTML = '<option value="">不选择镜像</option>' + items.map((i) => (
+    sel.innerHTML = '<option value="">' + (items.length ? "不选择镜像" : "无可用镜像") + "</option>" + items.map((i) => (
       '<option value="' + esc(i.name) + '">' + esc(i.name) +
       " · " + esc(i.rev_count || "?") + " · " + esc(i.os || "") + "</option>"
     )).join("");
     if (prev && items.some((i) => i.name === prev)) sel.value = prev;
+    else if (touched && prev === "") sel.value = "";
     else if (items.length) sel.value = items[0].name;
     else sel.value = "";
+    sel.dataset.agentImageInit = "1";
+  }
+  function currentAgentImage(arch, kind) {
+    const images = (state.agents && state.agents.images) || [];
+    const k = kind === "container" ? "container" : "host";
+    const selId = AGENT_IMAGE_SELECTS[k][arch];
+    const sel = selId ? $(selId) : null;
+    if (!sel || !sel.value) return null;
+    return images.find((i) => i.name === sel.value && i.arch === arch && imageKind(i) === k) || null;
+  }
+  function agentTargetInfo(a) {
+    const kind = agentImageKind(a);
+    const img = currentAgentImage(a.arch, kind);
+    return {
+      kind,
+      img,
+      target: img && img.revision_num != null ? Number(img.revision_num) : null,
+      cur: a.revision_num != null ? Number(a.revision_num) : null,
+    };
+  }
+  function indexAgentResults(results) {
+    const byId = {}, byName = {};
+    (results || []).forEach((r) => {
+      if (!r) return;
+      if (r.lcuuid) byId[String(r.lcuuid)] = r;
+      if (r.object) byName[String(r.object)] = r;
+    });
+    return { byId, byName };
+  }
+  function applyAgentJob(job) {
+    if (!isAgentJob(job)) return;
+    if (job.env && state.envId && String(job.env) !== String(state.envId)) return;
+    state.agentJob = job;
+    state.agentResults = indexAgentResults(job.results);
+    if (state.agentJobSelectedId !== job.id) {
+      // 刷新后恢复运行中任务时并不知道当时的勾选集合，不显示“等待处理”。
+      state.agentJobSelected = new Set();
+      state.agentJobSelectedId = job.id;
+    }
+    if (job.status !== "running") state.agentJobSelected = new Set();
+    if (state.agents) renderAgentPreview();
+    renderAgentResultNote();
+  }
+  function resetAgentResults() {
+    state.agentJob = null;
+    state.agentResults = { byId: {}, byName: {} };
+    state.agentJobSelected = new Set();
+    state.agentJobSelectedId = "";
+  }
+  function resetAgentSelection() {
+    state.agentSelectMode = "all";
+    state.agentSelected = new Set();
+    state.agentSearch = "";
+    const input = $("agentSearch");
+    if (input) input.value = "";
+  }
+  function matchAgentResultMap(agents, results) {
+    const map = new Map();
+    const used = new Set();
+    (agents || []).forEach((a) => {
+      const r = a.lcuuid ? results.byId[String(a.lcuuid)] : null;
+      if (r) { map.set(agentKey(a), r); used.add(r); }
+    });
+    (agents || []).forEach((a) => {
+      if (map.has(agentKey(a))) return;
+      const r = results.byName[String(a.name || "")];
+      if (r && !used.has(r)) { map.set(agentKey(a), r); used.add(r); }
+    });
+    return map;
+  }
+  function agentResultCell(r, a) {
+    if (!r) {
+      if (state.agentJob && state.agentJob.status === "running" && a &&
+          state.agentJobSelected.has(agentKey(a))) {
+        return '<span class="agent-result-none">等待处理</span>';
+      }
+      return '<span class="agent-result-none">—</span>';
+    }
+    const st = r.status === "ok" ? "ok" : (r.status === "skip" ? "skip" : "fail");
+    const stTxt = st === "ok" ? "成功" : (st === "skip" ? "跳过" : "失败");
+    const cls = st === "ok" ? "ot-up" : (st === "skip" ? "ot-unknown" : "ot-down");
+    const msg = r.message ? String(r.message) : "";
+    let meta = "";
+    const hasFrom = r.from_revision != null && r.from_revision !== "";
+    const hasTo = r.target_revision != null && r.target_revision !== "";
+    const revShown = hasFrom && hasTo && msg.indexOf(String(r.from_revision)) >= 0 &&
+      msg.indexOf(String(r.target_revision)) >= 0;
+    if ((hasFrom || hasTo) && !revShown) {
+      meta += "版本 " + esc(hasFrom ? r.from_revision : "?") + " → " + esc(hasTo ? r.target_revision : "?");
+    }
+    if (r.target_image && msg.indexOf(String(r.target_image)) < 0) {
+      meta += (meta ? " · " : "") + "镜像 " + esc(r.target_image);
+    }
+    return '<span class="ot-badge ' + cls + '"><i class="ot-dot"></i>' + stTxt + "</span>" +
+      (msg ? '<div class="agent-result-msg">' + esc(msg) + "</div>" : "") +
+      (meta ? '<div class="agent-result-meta">' + meta + "</div>" : "");
+  }
+  function renderAgentResultNote() {
+    const el = $("agentResultNote");
+    if (!el) return;
+    const job = state.agentJob;
+    if (!job) { el.textContent = ""; return; }
+    const parts = [
+      "执行结果来自最近一次采集器升级任务",
+      job.title || "采集器升级",
+      fmtTime(job.created_at),
+      job.dry_run ? "演练（未下发升级）" : "实际执行",
+      JOB_STATES[job.status] || job.status || "",
+    ];
+    const kept = (job.results || []).length;
+    if (job.results_total != null && (job.results_total > 0 || kept > 0)) {
+      parts.push("结果 " + kept + " / " + job.results_total + " 条");
+      if (job.results_total > kept) parts.push("任务记录最多保留 2000 条逐条结果");
+    }
+    if (job.error) parts.push("错误：" + job.error);
+    el.textContent = parts.filter(Boolean).join(" · ") + "。";
+  }
+  function renderAgentSelectionBar(info) {
+    const allMode = state.agentSelectMode === "all";
+    const matched = info.matched;
+    const selected = info.selected;
+    const matchedKeys = matched.map(agentKey);
+    const customKeys = matchedKeys.filter((k) => state.agentSelected.has(k));
+    const allChecked = allMode ? matched.length > 0 : (matched.length > 0 && customKeys.length === matched.length);
+    const someChecked = allMode ? matched.length > 0 : customKeys.length > 0;
+    const chk = $("agentSelectAll");
+    if (chk) {
+      chk.checked = allChecked;
+      chk.indeterminate = !allChecked && someChecked;
+      chk.disabled = !state.agents || !matched.length;
+    }
+    $("agentSelectAllText").textContent = "全选当前筛选（" + fmtInt(matched.length) + "）";
+    const clearBtn = $("agentSelectClear");
+    if (clearBtn) clearBtn.disabled = !selected.length && !state.agentSelected.size;
+    const defBtn = $("agentSelectDefault");
+    if (defBtn) defBtn.hidden = allMode;
+    const hidden = state.agentSelected.size - customKeys.length;
+    let text = "已选 " + fmtInt(selected.length) + " 个 · 当前筛选 " + fmtInt(matched.length) +
+      " / 共 " + fmtInt(info.all.length) + " 个";
+    if (allMode) {
+      text += " · 全选模式：范围 / 架构 / 状态 / 搜索变化时自动跟随匹配集合";
+    } else {
+      text += " · 自定义选择：仅当前筛选内已勾选的 " + fmtInt(selected.length) + " 个会处理";
+      if (hidden > 0) text += "（另有 " + fmtInt(hidden) + " 个已选不在当前筛选内，不会处理）";
+    }
+    $("agentSelectCount").textContent = text;
+  }
+  function renderAgentTable(info) {
+    const d = state.agents;
+    if (!d) return;
+    info = info || agentSelection();
+    const matched = info.matched;
+    const selected = info.selected;
+    const selectedKeys = new Set(selected.map(agentKey));
+    const rows = matched.slice(0, 200);
+    const resultMap = matchAgentResultMap(matched, state.agentResults || { byId: {}, byName: {} });
+    const body = $("agentTable").querySelector("tbody");
+    const wrap = $("agentTableWrap");
+    const sc = wrap ? wrap.scrollTop : 0;
+    body.innerHTML = rows.length ? rows.map((a) => {
+      const key = agentKey(a);
+      const ti = agentTargetInfo(a);
+      const r = resultMap.get(key) || null;
+      const target = ti.target != null ? ti.target : "—";
+      const targetTitle = ti.img
+        ? "目标镜像：" + ti.img.name + "（REV " + (ti.img.revision_num != null ? ti.img.revision_num : "?") + "）"
+        : "未选择该类型 / 架构的目标镜像";
+      const curImageText = ti.kind === "container" ? agentCurrentImage(a) : "";
+      const curImage = ti.kind === "container"
+        ? (curImageText ? esc(curImageText) : '<span class="ot-warn">未上报</span>')
+        : '<span class="agent-result-none">—</span>';
+      const trCls = r && r.status !== "ok" && r.status !== "skip" ? ' class="is-bad"' : "";
+      return "<tr" + trCls + ">" +
+        '<td class="agent-check"><input type="checkbox" data-agent-key="' + esc(key) + '"' +
+          (selectedKeys.has(key) ? " checked" : "") + ' aria-label="选择采集器 ' + esc(a.name) + '"></td>' +
+        '<td class="name">' + esc(a.name) + "</td>" +
+        "<td>" + esc(a.type_label || a.type || "—") + "</td>" +
+        "<td>" + esc(a.arch || "—") + "</td>" +
+        "<td>" + esc(a.state_label || a.state || "—") + "</td>" +
+        '<td class="num">' + esc(a.revision_num != null ? a.revision_num : (a.revision || "—")) + "</td>" +
+        '<td class="agent-cur-image"' + (curImageText ? ' title="' + esc(curImageText) + '"' : "") + ">" + curImage + "</td>" +
+        '<td class="num" title="' + esc(targetTitle) + '">' + esc(target) + "</td>" +
+        "<td>" + esc(a.group || "未分组") + "</td>" +
+        '<td class="agent-result">' + agentResultCell(r, a) + "</td>" +
+        "</tr>";
+    }).join("") : '<tr><td colspan="10" class="ot-empty">当前筛选没有采集器；可尝试把状态改为「全部状态」、调整处理范围或清空搜索。</td></tr>';
+    if (wrap) wrap.scrollTop = sc;
+    $("agentTableNote").textContent = "表格最多显示前 200 个匹配采集器" +
+      (matched.length > rows.length ? "（当前筛选共 " + matched.length + " 个，未显示的行仍按已选状态处理）" : "") +
+      "；已选 " + selected.length + " 个。";
+    renderAgentSelectionBar(info);
+    renderAgentResultNote();
   }
   function renderAgentData() {
     const d = state.agents;
     if (!d) return;
     const s = d.summary || {};
+    const imgSub = (s.host_images != null || s.container_images != null)
+      ? "非容器 " + (s.host_images || 0) + " · 容器 " + (s.container_images || 0)
+      : "来自 DeepFlow 采集器仓库";
     $("agentKpis").innerHTML = [
       ["采集器总数", s.agents || 0, "非容器 " + (s.host_agents || 0) + " · 容器 " + (s.container_agents || 0)],
       ["运行中", s.running || 0, "升级默认仅处理运行中"],
-      ["升级镜像", s.images || 0, "来自 DeepFlow 采集器仓库"],
+      ["升级镜像", s.images || 0, imgSub],
       ["当前环境", d.environment && d.environment.name ? d.environment.name : "", (d.generated_at ? fmtTime(d.generated_at) : "")],
     ].map((k) => '<div class="ot-kpi"><div class="k">' + esc(k[0]) +
       '</div><div class="v">' + esc(k[1]) + '</div><div class="s">' + esc(k[2]) + "</div></div>").join("");
-    fillImageSelect($("agentImageX86"), "x86_64");
-    fillImageSelect($("agentImageArm"), "aarch64");
+    fillImageSelect($("agentImageX86"), "x86_64", "host");
+    fillImageSelect($("agentImageArm"), "aarch64", "host");
+    fillImageSelect($("agentImageK8sX86"), "x86_64", "container");
+    fillImageSelect($("agentImageK8sArm"), "aarch64", "container");
+    syncAgentImageGroups();
     const errs = [];
     if (d.errors && d.errors.repo) errs.push("升级镜像仓库：" + d.errors.repo);
     if (d.errors && d.errors.groups) errs.push("采集器组：" + d.errors.groups);
@@ -1058,64 +1525,51 @@
     renderInstallControls();
     renderAgentPreview();
   }
-  function currentAgentImage(arch) {
-    const images = (state.agents && state.agents.images) || [];
-    const sel = arch === "aarch64" ? $("agentImageArm") : $("agentImageX86");
-    return images.find((i) => i.name === sel.value) || null;
-  }
   function renderAgentPreview() {
     const d = state.agents;
     if (!d) return;
-    const scope = $("agentScope").value;
-    const arch = $("agentArch").value;
-    const stScope = $("agentStateScope").value;
-    const matched = (d.agents || []).filter((a) => (
-      agentInScope(a, scope) &&
-      (!arch || a.arch === arch) &&
-      (stScope !== "running" || a.state === 1)
-    ));
-    const imgs = {
-      x86_64: currentAgentImage("x86_64"),
-      aarch64: currentAgentImage("aarch64"),
-    };
+    syncAgentImageGroups();
+    const info = agentSelection();
+    const selected = info.selected;
     let up = 0, same = 0, missing = 0;
-    matched.forEach((a) => {
-      const img = imgs[a.arch];
-      const target = img && img.revision_num != null ? Number(img.revision_num) : null;
-      const cur = a.revision_num != null ? Number(a.revision_num) : null;
-      if (cur == null || target == null) missing++;
-      else if (cur < target) up++;
+    selected.forEach((a) => {
+      const ti = agentTargetInfo(a);
+      if (ti.cur == null || ti.target == null) missing++;
+      else if (ti.cur < ti.target) up++;
       else same++;
     });
     $("agentPreview").innerHTML = [
-      ["匹配筛选", matched.length, "当前范围 / 架构 / 状态"],
-      ["将升级", up, "当前版本低于目标版本"],
-      ["已不低于目标", same, "无需升级"],
-      ["缺少镜像 / 版本", missing, "请检查镜像映射或采集器版本"],
+      ["匹配筛选", info.matched.length, "已选 " + selected.length + " 个 · 范围 / 架构 / 状态 / 搜索"],
+      ["将升级", up, "已选且当前版本低于目标版本"],
+      ["跳过", same, "已选且已不低于目标版本"],
+      ["缺镜像 / 版本", missing, "已选但缺目标镜像或版本无法解析"],
     ].map((k) => '<div class="ot-kpi"><div class="k">' + esc(k[0]) +
       '</div><div class="v">' + esc(k[1]) + '</div><div class="s">' + esc(k[2]) + "</div></div>").join("");
-    const rows = matched.slice(0, 200);
-    const body = $("agentTable").querySelector("tbody");
-    body.innerHTML = rows.length ? rows.map((a) => {
-      const img = imgs[a.arch];
-      const target = img && img.revision_num != null ? img.revision_num : "—";
-      return "<tr>" +
-        '<td class="name">' + esc(a.name) + "</td>" +
-        "<td>" + esc(a.type_label || a.type || "—") + "</td>" +
-        "<td>" + esc(a.arch || "—") + "</td>" +
-        "<td>" + esc(a.state_label || a.state || "—") + "</td>" +
-        '<td class="num">' + esc(a.revision_num != null ? a.revision_num : (a.revision || "—")) + "</td>" +
-        '<td class="num">' + esc(target) + "</td>" +
-        "<td>" + esc(a.group || "未分组") + "</td>" +
-        "</tr>";
-    }).join("") : '<tr><td colspan="7" class="ot-empty">当前筛选没有采集器</td></tr>';
-    $("agentTableNote").textContent = "预览最多显示 200 个采集器" +
-      (matched.length > rows.length ? "，当前筛选共 " + matched.length + " 个" : "") + "。";
-    $("agentUpgradeBtn").disabled = !matched.length || !(d.images || []).length;
+    renderAgentTable(info);
+    const runnable = selected.some((a) => {
+      const ti = agentTargetInfo(a);
+      return !!(ti.img && ti.target != null);
+    });
+    const running = !!(state.agentJob && state.agentJob.status === "running");
+    const btn = $("agentUpgradeBtn");
+    btn.disabled = running || !selected.length || !(d.images || []).length || !runnable;
+    btn.textContent = running ? "采集器升级执行中…" : "开始批量升级";
   }
   async function loadAgentsData(force) {
     if (!state.envId) {
       $("agentKpis").innerHTML = '<div class="ot-kpi"><div class="k">当前环境</div><div class="v">—</div><div class="s">请先配置 DeepFlow 环境</div></div>';
+      $("agentPreview").innerHTML = "";
+      $("agentTable").querySelector("tbody").innerHTML = '<tr><td colspan="10" class="ot-empty">请先配置 DeepFlow 环境</td></tr>';
+      $("agentTableNote").textContent = "";
+      $("agentResultNote").textContent = "";
+      $("agentSelectCount").textContent = "";
+      const chk = $("agentSelectAll");
+      if (chk) { chk.checked = false; chk.indeterminate = false; chk.disabled = true; }
+      $("agentSelectAllText").textContent = "全选当前筛选（0）";
+      $("agentSelectClear").disabled = true;
+      $("agentSelectDefault").hidden = true;
+      $("agentUpgradeBtn").disabled = true;
+      $("agentUpgradeBtn").textContent = "开始批量升级";
       return;
     }
     if (state.agents && !force) {
@@ -1133,34 +1587,130 @@
       setMsg("agentMsg", e.message, "err");
     }
   }
+  async function refreshAgentJob() {
+    if (!state.envId) {
+      resetAgentResults();
+      renderAgentTable();
+      renderAgentResultNote();
+      return;
+    }
+    const envId = state.envId;
+    const seq = ++state.agentJobSeq;
+    try {
+      const d = await api("/api/ops-tools/jobs?env=" + enc(envId) + "&limit=40");
+      if (seq !== state.agentJobSeq || envId !== state.envId) return;
+      const agentJobs = (d.jobs || []).filter((x) => isAgentJob(x));
+      agentJobs.sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
+      const job = agentJobs[0] || null;
+      if (!job) {
+        resetAgentResults();
+        if (state.agents) renderAgentPreview();
+        renderAgentResultNote();
+        return;
+      }
+      applyAgentJob(job);
+      if (state.agents && job.finished_at && Number(job.finished_at) > Number(state.agents.generated_at || 0)) {
+        await loadAgentsData(true);
+        if (seq !== state.agentJobSeq || envId !== state.envId) return;
+        applyAgentJob(job);
+      }
+      if (job.status === "running") {
+        const tracking = state.jobCurrent && state.jobCurrent.id === job.id && state.jobCurrent.status === "running";
+        if (!tracking) {
+          state.jobDone = async () => { await loadAgentsData(true); };
+          await trackJob(job);
+        }
+      }
+      // 已完成任务只回填列表结果与来源说明，不主动在顶部任务卡渲染，避免打开页签时出现陈旧任务卡。
+    } catch (e) {
+      // 任务列表读取失败不影响采集器列表展示
+    }
+  }
+  async function loadAgentsTab() {
+    await loadAgentsData();
+    await refreshAgentJob();
+  }
   function agentUpgrade() {
     const btn = $("agentUpgradeBtn");
     (async () => {
       if (!state.agents) { setMsg("agentMsg", "采集器列表尚未加载", "err"); return; }
+      if (state.agentJob && state.agentJob.status === "running") {
+        setMsg("agentMsg", "当前已有采集器升级任务在执行中，请等待完成后再发起。", "err");
+        renderAgentPreview();
+        return;
+      }
       const scope = $("agentScope").value;
       const arch = $("agentArch").value;
       const stScope = $("agentStateScope").value;
-      const imgX = $("agentImageX86").value;
-      const imgA = $("agentImageArm").value;
-      const images = {};
-      if (imgX) images.x86_64 = imgX;
-      if (imgA) images.aarch64 = imgA;
-      if (!imgX && !imgA) { setMsg("agentMsg", "至少选择一个架构的升级镜像。", "err"); return; }
-      const matched = (state.agents.agents || []).filter((a) => (
-        agentInScope(a, scope) &&
-        (!arch || a.arch === arch) &&
-        (stScope !== "running" || a.state === 1)
-      ));
+      const info = agentSelection();
+      const selected = info.selected;
+      if (!selected.length) { setMsg("agentMsg", "请先选择要升级的采集器。", "err"); return; }
+      const images = { host: {}, container: {} };
+      if (scope !== "container") {
+        const hx = $("agentImageX86").value;
+        const ha = $("agentImageArm").value;
+        if (hx) images.host.x86_64 = hx;
+        if (ha) images.host.aarch64 = ha;
+      }
+      if (scope !== "host") {
+        const kx = $("agentImageK8sX86").value;
+        const ka = $("agentImageK8sArm").value;
+        if (kx) images.container.x86_64 = kx;
+        if (ka) images.container.aarch64 = ka;
+      }
+      const kinds = new Set(selected.map(agentImageKind));
+      const noHostImage = !images.host.x86_64 && !images.host.aarch64;
+      const noK8sImage = !images.container.x86_64 && !images.container.aarch64;
+      if (kinds.has("host") && kinds.has("container") && noHostImage && noK8sImage) {
+        setMsg("agentMsg", "至少选择一个与已选采集器类型匹配的目标镜像。", "err");
+        return;
+      }
+      if (kinds.has("host") && !kinds.has("container") && noHostImage) {
+        setMsg("agentMsg", "已选采集器均为非容器类型，请选择非容器目标镜像。", "err");
+        return;
+      }
+      if (kinds.has("container") && !kinds.has("host") && noK8sImage) {
+        setMsg("agentMsg", "已选采集器均为容器类型，请选择容器目标镜像。", "err");
+        return;
+      }
+      const counts = { up: 0, same: 0, missing: 0 };
+      selected.forEach((a) => {
+        const ti = agentTargetInfo(a);
+        if (ti.cur == null || ti.target == null) counts.missing++;
+        else if (ti.cur < ti.target) counts.up++;
+        else counts.same++;
+      });
       const dry = $("agentDry").checked;
+      const imgLines = [];
+      if (scope !== "container") {
+        imgLines.push("  · 非容器 x86_64：" + (images.host.x86_64 || "未选择"));
+        imgLines.push("  · 非容器 aarch64：" + (images.host.aarch64 || "未选择"));
+      }
+      if (scope !== "host") {
+        imgLines.push("  · 容器 x86_64：" + (images.container.x86_64 || "未选择"));
+        imgLines.push("  · 容器 aarch64：" + (images.container.aarch64 || "未选择"));
+      }
+      const extraHidden = state.agentSelected.size - selected.length;
+      const targetLine = state.agentSelectMode === "all"
+        ? "全部匹配采集器（" + selected.length + " 个）"
+        : "已选采集器（" + selected.length + " 个" +
+          (extraHidden > 0 ? "；另有 " + extraHidden + " 个已选不在当前筛选内，不会处理" : "") + "）";
       const lines = [
-        "处理范围：" + ({ host: "非容器（TYPE ≤ 6）", container: "容器（TYPE 7 / 8）", all: "全部类型" }[scope] || scope),
+        "环境：" + (state.envName || state.envId),
+        "处理对象：" + targetLine,
+        "处理范围：" + (AGENT_SCOPE_LABELS[scope] || scope),
         "架构过滤：" + (arch || "全部"),
         "运行状态：" + (stScope === "running" ? "仅运行中" : "全部状态"),
-        "x86_64 镜像：" + (imgX || "未选择"),
-        "aarch64 镜像：" + (imgA || "未选择"),
-        "匹配采集器：" + matched.length + " 个",
+        "搜索过滤：" + ((state.agentSearch || "").trim() || "无"),
+        "目标镜像：",
+      ].concat(imgLines).concat([
+        "将处理：" + selected.length + " 个（将升级 " + counts.up + " · 跳过 " + counts.same +
+          " · 缺镜像/版本 " + counts.missing + "）",
+      ]).concat(counts.missing > 0 ? [
+        "提示：缺镜像 / 版本的 " + counts.missing + " 个采集器会逐条记录失败，不会下发升级。",
+      ] : []).concat([
         "模式：" + (dry ? "仅演练（不下发 upgrade）" : "实际下发升级"),
-      ];
+      ]);
       const ok = await confirmAction(dry ? "演练批量升级采集器" : "确认批量升级采集器",
         lines.join("\n"), dry ? "开始演练" : "开始升级");
       if (!ok) return;
@@ -1168,15 +1718,19 @@
       setMsg("agentMsg", "");
       try {
         const r = await postJSON("/api/ops-tools/agents/upgrade", {
-          env: state.envId, scope, arch, state_scope: stScope, images,
+          env: state.envId, scope, arch, state_scope: stScope,
+          images,
           dry_run: dry, delay_seconds: Number($("agentDelay").value || 1),
+          agents: selected.map((a) => a.name),
+          agent_ids: selected.map((a) => a.lcuuid).filter(Boolean),
         });
-        state.jobDone = () => loadAgentsData(true);
+        state.agentJobSelected = new Set(selected.map(agentKey));
+        state.agentJobSelectedId = r.job.id;
+        state.jobDone = async () => { await loadAgentsData(true); };
         await trackJob(r.job);
       } catch (e) {
         setMsg("agentMsg", e.message, "err");
       } finally {
-        btn.disabled = false;
         renderAgentPreview();
       }
     })();
@@ -1363,9 +1917,11 @@
     try {
       const d = await api("/api/ops-tools/cloud-key");
       state.keyInfo = d;
-      $("keyCaInfo").textContent = d.available
+      const info = $("keyCaInfo");
+      info.textContent = d.available
         ? "平台默认 CA 文件可用：" + d.default_path + "（" + fmtInt(d.size) + " 字节）。如果工作台与 DeepFlow 控制器不在同一集群 / 主机环境，请改用控制器实际使用的 ca.crt。"
         : "平台默认 CA 文件不可用：" + d.default_path + "。请上传或粘贴 DeepFlow 控制器使用的 ca.crt。";
+      info.className = "ot-note " + (d.available ? "key-ca-ok" : "key-ca-warn");
       const defaultRadio = document.querySelector('input[name="keyCaMode"][value="default"]');
       if (defaultRadio) defaultRadio.disabled = !d.available;
       if (!d.available) {
@@ -1381,6 +1937,7 @@
       syncKeyMode();
     } catch (e) {
       $("keyCaInfo").textContent = e.message;
+      $("keyCaInfo").className = "ot-note key-ca-warn";
     }
   }
   function keyMode() {
@@ -1388,12 +1945,19 @@
     return el ? el.value : "default";
   }
   function syncKeyMode() {
-    $("keyUploadWrap").hidden = keyMode() !== "upload";
+    const mode = keyMode();
+    $("keyUploadWrap").hidden = mode !== "upload";
+    document.querySelectorAll(".key-source").forEach((el) => {
+      const r = el.querySelector('input[name="keyCaMode"]');
+      el.classList.toggle("is-active", !!(r && r.checked));
+    });
   }
   function clearKeyResult() {
     $("keyResult").textContent = "";
     $("keyResultMeta").textContent = "";
     $("keyResultWrap").hidden = true;
+    const empty = $("keyResultEmpty");
+    if (empty) empty.hidden = false;
     const cb = $("keyCopyBtn");
     if (cb) cb.textContent = "复制明文";
   }
@@ -1443,6 +2007,8 @@
       }
       $("keyResultMeta").textContent = meta;
       $("keyResultWrap").hidden = false;
+      const empty = $("keyResultEmpty");
+      if (empty) empty.hidden = true;
       setMsg("keyMsg", "解密成功（CA 来源：" + label + "）。", "ok");
     } catch (e) {
       setMsg("keyMsg", e.message, "err");
@@ -1460,7 +2026,19 @@
       try { localStorage.setItem("df_env_id", state.envId); } catch (e) {}
       state.cloud = null;
       state.agents = null;
+      state.agentSeq++;
+      state.agentJobSeq++;
       state.jobDone = null;
+      resetAgentResults();
+      resetAgentSelection();
+      AGENT_IMAGE_IDS.forEach((id) => {
+        const sel = $(id);
+        if (sel) delete sel.dataset.agentImageInit;
+      });
+      if (isAgentJob(state.jobCurrent) && String(state.jobCurrent.env || "") !== String(state.envId)) {
+        state.jobCurrent = null;
+        renderJob(null);
+      }
       $("installControllers").dataset.env = "";
       loadTab(state.tab);
       resumeRunningJob();
@@ -1490,8 +2068,56 @@
     $("cloudSubnet").addEventListener("change", updateCloudPreview);
     $("cloudRows").addEventListener("input", updateCloudPreview);
     $("cloudRunBtn").addEventListener("click", cloudRun);
-    ["agentScope", "agentArch", "agentStateScope", "agentImageX86", "agentImageArm"].forEach((id) => {
+    $("cloudCsvRunBtn").addEventListener("click", cloudCsvImport);
+    $("cloudCsvText").addEventListener("input", updateCloudCsvPreview);
+    $("cloudCsvFile").addEventListener("change", () => {
+      const f = $("cloudCsvFile").files && $("cloudCsvFile").files[0];
+      setMsg("cloudCsvMsg", f ? "已选择文件：" + f.name + "（" + fmtBytes(f.size) + "）" : "", "");
+      updateCloudCsvPreview();
+    });
+    ["agentScope", "agentArch", "agentStateScope", "agentImageX86", "agentImageArm",
+     "agentImageK8sX86", "agentImageK8sArm"].forEach((id) => {
       $(id).addEventListener("change", renderAgentPreview);
+    });
+    $("agentSearch").addEventListener("input", (e) => {
+      state.agentSearch = e.target.value || "";
+      renderAgentPreview();
+    });
+    $("agentSelectAll").addEventListener("change", (e) => {
+      const info = agentSelection();
+      const keys = info.matched.map(agentKey);
+      if (e.target.checked) {
+        // 勾选“全选当前筛选”：全选模式下保持全选模式；自定义模式下把当前匹配项加入已选。
+        if (state.agentSelectMode !== "all") keys.forEach((k) => state.agentSelected.add(k));
+      } else {
+        // 取消“全选当前筛选”：转为自定义选择，并移除当前筛选内的匹配项。
+        if (state.agentSelectMode === "all") state.agentSelected = new Set(keys);
+        state.agentSelectMode = "custom";
+        keys.forEach((k) => state.agentSelected.delete(k));
+      }
+      renderAgentPreview();
+    });
+    $("agentSelectClear").addEventListener("click", () => {
+      state.agentSelectMode = "custom";
+      state.agentSelected = new Set();
+      renderAgentPreview();
+    });
+    $("agentSelectDefault").addEventListener("click", () => {
+      state.agentSelectMode = "all";
+      state.agentSelected = new Set();
+      renderAgentPreview();
+    });
+    $("agentTable").addEventListener("change", (e) => {
+      const cb = e.target.closest("input[data-agent-key]");
+      if (!cb) return;
+      const key = cb.dataset.agentKey;
+      if (state.agentSelectMode === "all") {
+        state.agentSelected = new Set(agentSelection().matched.map(agentKey));
+        state.agentSelectMode = "custom";
+      }
+      if (cb.checked) state.agentSelected.add(key);
+      else state.agentSelected.delete(key);
+      renderAgentPreview();
     });
     $("agentUpgradeBtn").addEventListener("click", agentUpgrade);
     $("installGenBtn").addEventListener("click", generateInstall);
