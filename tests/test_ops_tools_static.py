@@ -57,6 +57,17 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertIn("导出当前环境全部分发策略为 CSV", help_html)
         self.assertNotIn("导出当前环境全部分发策略为 JSON", help_html)
 
+    def test_npb_import_is_left_and_export_is_right(self):
+        html = read_static("ops-tools.html")
+        self.assertIn(".npb-layout", html)
+        self.assertIn("grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr)", html)
+        pane = html[html.index('id="pane-npb"'):]
+        import_at = pane.index('class="ot-card npb-import"')
+        export_at = pane.index('class="ot-card npb-export"')
+        self.assertLess(import_at, export_at)
+        self.assertLess(pane.index('id="npbImportBtn"'),
+                        pane.index('id="npbExportLink"'))
+
     def test_home_navigation_landing_and_help_list_the_toolbox(self):
         self.assertIn('href="/ops-tools.html"', read_static("index.html"))
         self.assertIn("共 10 项", read_static("index.html"))
