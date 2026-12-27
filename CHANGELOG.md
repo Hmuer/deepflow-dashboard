@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.327 (2026-12-27)
+- **平台运维工具拆为六个独立功能页**：首页不再只有一张「平台运维工具箱」大卡，改为「平台运维」列下独立卡片：分发策略导入导出（`/ops-npb.html`）、云资源录入（`/ops-cloud.html`）、采集器批量升级（`/ops-agents.html`）、采集器安装（`/ops-install.html`）、数据盘 / 库表容量（`/ops-storage.html`）、云平台密钥解密（`/ops-key.html`）。首页共 16 张卡、平台运维 10 项，`feature-nav` 16 项，landing 35 项能力 / 16 项功能，帮助手册同步拆分六个工具章节。
+- **页面与共享资源**：六个页面分别只包含自己的 `.ot-pane`，无页签；共用 `static/ops-tools.js` 和 `static/ops-tools.css`。JS 通过 `window.OPS_PAGE_TOOL` 识别当前页，只绑定当前工具事件；`pageJobKinds()` 让各页只恢复本页相关的运行中任务（storage / key 不恢复任务卡）。旧 `/ops-tools.html` 保留为兼容聚合页，仍支持 6 个页签，但不再出现在首页和功能菜单中。
+- **文档与测试**：帮助手册按六个工具拆分章节并保留接口汇总；`skills/SKILL.md`、README、版本号同步。更新 `tests/test_ops_tools_static.py` 断言六个独立页面、首页 16 项、landing 16 项功能；适配 JS/CSS 提取后的静态测试（agent upgrade / install / cloud CSV / cloud key / env guide）；全量 133 项测试通过。Playwright 验证六页无控制台错误、加载工具数据、600px 无整页横向溢出，旧聚合页页签切换正常。
+
 ## 0.326 (2026-12-27)
 - **平台运维工具箱「采集器安装」升级为 SSH 批量安装（仅非容器主机）**：页面明确只支持物理机 / 虚拟机等非容器类型（需 systemd + rpm 或 dpkg、允许 SSH 密码登录），不支持容器 / K8s / Docker 类型采集器；容器环境、非 systemd、非 x86_64 / aarch64 架构的目标会被探测并拒绝安装。平台用本机 OpenSSH 客户端（7.6+）+ 一次性 `SSH_ASKPASS` 完成密码登录，不依赖 sshpass / paramiko；Windows 部署或缺少 OpenSSH 时远程检测 / 安装不可用并提示改用「生成手动安装脚本」，安装包管理仍可使用。控制器端口默认由 20035 修正为 **30035**（Agent 默认 controller-port，对应 K8s Controller NodePort；页面与生成的 yaml / 脚本仍可手动改端口）。
 - **安装包管理**：在本页上传并持久化安装包（`DATA_DIR/agent_packages/`，元数据写入 `ops_tools.json` 的 `agent_packages`），后续可重复使用、列表查看与删除；支持官方 `.rpm`、`.deb` 以及 `deepflow-agent-rpm.zip` / `deepflow-agent-deb.zip`，仅接受 systemd 版（拒绝 upstart `.deb`，跳过 tools 包），不支持二进制 tar.gz 与容器镜像。单包上限 200 MB、总量 2 GB；包内架构（x86_64 / aarch64）、格式、包版本（如 `1.0-12231` / rev）与 SHA256 自动识别；版本标签人工填写（如 `v7.0`；官方包内没有 v7.0 标签），安装时按版本选择；同版本 / 架构 / 格式去重，正在被任务使用的包禁止删除。前端用 XHR 原始二进制上传（进度条、已传字节、服务端错误透传）。

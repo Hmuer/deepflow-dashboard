@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow · 数据盘 / 库表容量</title>
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+<link rel="stylesheet" href="/static/ops-tools.css" />
+</head>
+<body>
+<div class="ot">
+  <div class="ot-head">
+    <div class="ot-brand">
+      <a class="brand-home" href="/" title="返回功能首页" aria-label="返回功能首页">
+        <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+      </a>
+      <div class="brand-head">
+        <nav class="crumb" aria-label="面包屑">
+          <a class="crumb-home" href="/" title="返回功能首页">首页</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+        </nav>
+        <h1 class="feature-title" data-feature-nav>数据盘 / 库表容量</h1>
+      </div>
+    </div>
+    <div class="ot-ctl">
+      <select id="envSel" title="切换环境"></select>
+      <button type="button" class="ot-btn" id="readmeBtn" title="帮助手册">帮助手册</button>
+      <button type="button" class="ot-btn" data-logout title="退出登录">退出</button>
+    </div>
+  </div>
+
+  <div class="ot-sub">通过免密 SSH 在目标环境执行磁盘、MySQL、ClickHouse 容量查询命令，查看数据盘和库表占用。</div>
+
+  <div class="ot-job" id="jobCard" hidden role="status" aria-live="polite">
+    <div class="ot-job-head">
+      <b id="jobTitle">批处理任务</b>
+      <span class="ot-pill" id="jobStatus">执行中</span>
+    </div>
+    <div class="ot-job-meta" id="jobMeta"></div>
+    <div class="ot-bar"><i id="jobBar"></i></div>
+    <div class="ot-job-meta" id="jobCounts"></div>
+    <div class="ot-job-meta" id="jobError"></div>
+    <div class="ot-table-wrap" id="jobResultsWrap" hidden>
+      <table class="ot-table" id="jobResultsTable">
+        <thead><tr><th>对象</th><th>动作</th><th>结果</th><th>说明</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="ot-hint" id="jobMore"></div>
+  </div>
+
+  <div class="ot-pane" id="pane-storage" data-pane="storage">
+    <div class="ot-card">
+      <h3>数据盘容量与数据库表大小</h3>
+      <p class="ot-desc">通过免密 SSH 在存储 / DeepFlow 节点上执行只读命令：<code>df</code> 查看挂载点容量，MySQL 的 <code>information_schema</code> 与 ClickHouse 的 <code>system.parts</code> 查看表大小。命令可在下方修改。</p>
+      <div class="ot-grid3">
+        <label class="ot-field"><span>执行主机</span><input type="text" id="stHost" placeholder="10.0.0.1"></label>
+        <label class="ot-field"><span>SSH 用户</span><input type="text" id="stUser" placeholder="root"></label>
+        <label class="ot-field"><span>SSH 端口</span><input type="number" id="stPort" min="1" max="65535" value="22"></label>
+      </div>
+      <label class="ot-field" style="margin-top:10px"><span>数据盘 / df 命令</span><textarea id="stDiskCmd" class="ot-textarea" rows="2"></textarea></label>
+      <label class="ot-field" style="margin-top:10px"><span>MySQL 表大小命令（表格 TSV）</span><textarea id="stMysqlCmd" class="ot-textarea" rows="3"></textarea></label>
+      <label class="ot-field" style="margin-top:10px"><span>ClickHouse 表大小命令（表格 TSV）</span><textarea id="stClickhouseCmd" class="ot-textarea" rows="3"></textarea></label>
+      <div class="ot-row">
+        <button type="button" class="ot-btn" id="stSaveBtn">保存配置</button>
+        <button type="button" class="ot-btn primary" id="stRunBtn">开始采集</button>
+        <span class="ot-hint" id="stHint"></span>
+      </div>
+      <div class="ot-msg" id="stMsg"></div>
+      <div class="ot-note">MySQL 命令默认使用节点上已有的 <code>~/.my.cnf</code> / 环境凭据；如把密码直接写进命令会保存在本机 ops_tools 配置中，请谨慎。ClickHouse 命令默认调用本机 <code>clickhouse-client</code>，容器环境可改成 <code>kubectl exec ... -- clickhouse-client ...</code>。</div>
+      <div id="stResult" hidden>
+        <div class="ot-row" style="justify-content:space-between">
+          <h4 style="margin:12px 0 6px">采集结果</h4>
+          <input type="text" id="stFilter" class="ot-input" style="max-width:280px" placeholder="按数据库 / 表 / 挂载点过滤">
+        </div>
+        <div class="ot-msg" id="stSshMsg"></div>
+        <div class="ot-grid2">
+          <div>
+            <h4>数据盘挂载点</h4>
+            <div class="ot-table-wrap">
+              <table class="ot-table" id="stDiskTable">
+                <thead><tr><th>挂载点</th><th>文件系统</th><th class="num">容量</th><th class="num">已用</th><th class="num">可用</th><th class="num">使用率</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <h4>MySQL 表</h4>
+            <div class="ot-table-wrap">
+              <table class="ot-table" id="stMysqlTable">
+                <thead><tr><th>数据库</th><th>表</th><th class="num">行数（估算）</th><th class="num">大小</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <h4>ClickHouse 表</h4>
+            <div class="ot-table-wrap">
+              <table class="ot-table" id="stChTable">
+                <thead><tr><th>数据库</th><th>表</th><th class="num">行数</th><th class="num">大小</th><th class="num">part 数</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="ot-foot">DeepFlow · 数据盘 / 库表容量 · <span class="js-app-version"></span></div>
+</div>
+
+<div class="modal-mask" id="otModal" hidden>
+  <div class="modal" style="width:min(560px,96vw)">
+    <div class="modal-head">
+      <h2 id="otModalTitle">提示</h2>
+      <button type="button" class="x" id="otModalX" aria-label="关闭">×</button>
+    </div>
+    <div class="ot-modal-text" id="otModalBody"></div>
+    <div class="form-actions">
+      <button type="button" class="ot-btn" id="otModalCancel">取消</button>
+      <button type="button" class="ot-btn primary" id="otModalOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="nav-toast" id="otToast" hidden role="status" aria-live="polite">
+  <div class="nt-card">
+    <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
+    <div class="nt-texts">
+      <div class="nt-title" id="otToastText">正在处理…</div>
+      <div class="nt-sub">正在读取 / 写入 DeepFlow 或目标主机，请稍候…</div>
+    </div>
+    <div class="nt-bar"><i></i></div>
+  </div>
+</div>
+
+<script src="/static/search-select.js"></script>
+<script>window.OPS_PAGE_TOOL = "storage";</script>
+<script src="/static/ops-tools.js"></script>
+<script src="/static/logout.js"></script>
+<script src="/static/presence.js"></script>
+<script src="/static/feature-nav.js"></script>
+<script src="/static/help.js"></script>
+<script src="/static/version.js"></script>
+<script src="/static/env-guide.js"></script>
+</body>
+</html>

@@ -118,9 +118,12 @@ class CloudKeyDecryptTests(unittest.TestCase):
         self.assertEqual(server._probe_aes_decrypt_b64(wrapped, key), "中文 secret")
 
     def test_page_has_self_test_and_clears_sensitive_result(self):
-        path = os.path.join(ROOT, "static", "ops-tools.html")
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(os.path.join(ROOT, "static", "ops-tools.html"), "r", encoding="utf-8") as fh:
             html = fh.read()
+        with open(os.path.join(ROOT, "static", "ops-tools.js"), "r", encoding="utf-8") as fh:
+            html += "\n" + fh.read()
+        with open(os.path.join(ROOT, "static", "ops-tools.css"), "r", encoding="utf-8") as fh:
+            html += "\n" + fh.read()
         for snippet in (
             'id="keyAlgoInfo"', 'id="keyResultMeta"', 'id="keyCopyBtn"',
             'id="keyResultEmpty"', "key-layout", "CA 文件在哪里？",

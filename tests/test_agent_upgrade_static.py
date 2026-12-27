@@ -85,7 +85,8 @@ def extract_js_function(src, name):
 class AgentUpgradeStaticTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.html = read_static("ops-tools.html")
+        cls.js = read_static("ops-tools.js")
+        cls.html = read_static("ops-tools.html") + "\n" + cls.js
         cls.pane = extract_between(cls.html, 'id="pane-agents"', 'id="pane-install"')
         cls.bind = extract_js_function(cls.html, "bindEvents")
         cls.agent_upgrade = extract_js_function(cls.html, "agentUpgrade")

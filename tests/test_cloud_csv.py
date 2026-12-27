@@ -299,6 +299,9 @@ class CloudCsvStaticTests(unittest.TestCase):
         with open(os.path.join(ROOT, "static", "ops-tools.html"),
                   "r", encoding="utf-8") as fh:
             html = fh.read()
+        with open(os.path.join(ROOT, "static", "ops-tools.js"),
+                  "r", encoding="utf-8") as fh:
+            html += "\n" + fh.read()
         for snippet in (
             'id="cloudCsvRunBtn"', 'id="cloudCsvFile"', 'id="cloudCsvDry"',
             'id="cloudCsvText"', 'href="/api/ops-tools/cloud/template"',

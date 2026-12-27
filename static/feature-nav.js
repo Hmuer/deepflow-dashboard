@@ -12,7 +12,12 @@
     { href: "/npb-check.html", label: "分发链路诊断", group: "平台运维" },
     { href: "/inspection.html", label: "系统状态巡检", group: "平台运维" },
     { href: "/changes.html", label: "版本变更比对", group: "平台运维" },
-    { href: "/ops-tools.html", label: "平台运维工具箱", group: "平台运维" },
+    { href: "/ops-npb.html", label: "分发策略导入导出", group: "平台运维" },
+    { href: "/ops-cloud.html", label: "云资源录入", group: "平台运维" },
+    { href: "/ops-agents.html", label: "采集器批量升级", group: "平台运维" },
+    { href: "/ops-install.html", label: "采集器安装", group: "平台运维" },
+    { href: "/ops-storage.html", label: "数据盘 / 库表容量", group: "平台运维" },
+    { href: "/ops-key.html", label: "云平台密钥解密", group: "平台运维" },
     { href: "/component-monitor.html", label: "开源组件监控", group: "平台运维" },
   ];
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));

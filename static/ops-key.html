@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow · 云平台密钥解密</title>
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+<link rel="stylesheet" href="/static/ops-tools.css" />
+</head>
+<body>
+<div class="ot">
+  <div class="ot-head">
+    <div class="ot-brand">
+      <a class="brand-home" href="/" title="返回功能首页" aria-label="返回功能首页">
+        <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+      </a>
+      <div class="brand-head">
+        <nav class="crumb" aria-label="面包屑">
+          <a class="crumb-home" href="/" title="返回功能首页">首页</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+        </nav>
+        <h1 class="feature-title" data-feature-nav>云平台密钥解密</h1>
+      </div>
+    </div>
+    <div class="ot-ctl">
+      <select id="envSel" title="切换环境"></select>
+      <button type="button" class="ot-btn" id="readmeBtn" title="帮助手册">帮助手册</button>
+      <button type="button" class="ot-btn" data-logout title="退出登录">退出</button>
+    </div>
+  </div>
+
+  <div class="ot-sub">使用与 DeepFlow 控制器一致的 CA 解密云平台凭据密文；先选择 CA，再输入密文。</div>
+
+  <div class="ot-job" id="jobCard" hidden role="status" aria-live="polite">
+    <div class="ot-job-head">
+      <b id="jobTitle">批处理任务</b>
+      <span class="ot-pill" id="jobStatus">执行中</span>
+    </div>
+    <div class="ot-job-meta" id="jobMeta"></div>
+    <div class="ot-bar"><i id="jobBar"></i></div>
+    <div class="ot-job-meta" id="jobCounts"></div>
+    <div class="ot-job-meta" id="jobError"></div>
+    <div class="ot-table-wrap" id="jobResultsWrap" hidden>
+      <table class="ot-table" id="jobResultsTable">
+        <thead><tr><th>对象</th><th>动作</th><th>结果</th><th>说明</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="ot-hint" id="jobMore"></div>
+  </div>
+
+  <div class="ot-pane" id="pane-key" data-pane="key">
+    <div class="key-layout">
+      <div class="key-col">
+        <div class="ot-card">
+          <h3>云平台密钥解密</h3>
+          <p class="ot-desc">解密 DeepFlow 控制器保存的云平台凭据。控制器用 <code>MD5(ca.crt)</code> 的十六进制字符串作为 AES-256-CBC 密钥（IV 为前 16 字节、PKCS#7 填充）；选择与控制器一致的 CA，再粘贴数据库中的 Base64 密文。</p>
+          <div class="ot-note" id="keyCaInfo"></div>
+          <div class="key-section-title"><span class="key-step">1</span>选择 CA 证书</div>
+          <div class="key-source-grid">
+            <label class="key-source is-active" id="keySourceDefault">
+              <input type="radio" name="keyCaMode" value="default" checked>
+              <span class="key-source-body">
+                <b>使用平台默认 CA</b>
+                <small>读取工作台本机的默认路径；只有与控制器处于同一集群 / 主机环境时才匹配。</small>
+              </span>
+            </label>
+            <label class="key-source" id="keySourceUpload">
+              <input type="radio" name="keyCaMode" value="upload">
+              <span class="key-source-body">
+                <b>上传 / 粘贴 ca.crt</b>
+                <small>从 DeepFlow 控制器取实际文件；上传可避免粘贴导致的换行差异。</small>
+              </span>
+            </label>
+          </div>
+          <div id="keyUploadWrap" hidden>
+            <div class="ot-grid2" style="margin-top:8px">
+              <label class="ot-field"><span>上传 ca.crt（按文件原始字节计算 MD5）</span><input type="file" id="keyCaFile" class="ot-input" accept=".crt,.pem,.txt"></label>
+              <label class="ot-field"><span>或粘贴 CA 文本（浏览器会把 CRLF 归一为 LF，建议上传文件）</span><textarea id="keyCaText" class="ot-textarea" rows="4" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+            </div>
+            <div class="ot-note">同时提供文件和粘贴内容时优先使用文件；粘贴文本按 UTF-8 与 LF 换行计算 MD5。</div>
+          </div>
+          <div class="key-section-title"><span class="key-step">2</span>输入密文</div>
+          <label class="ot-field"><span>密文（Base64；可带换行、空白和首尾引号，会自动清理）</span><textarea id="keyCipher" class="ot-textarea" rows="6" placeholder="粘贴 DeepFlow 存储的加密密钥 / 凭据密文"></textarea></label>
+          <div class="ot-row">
+            <button type="button" class="ot-btn primary" id="keyDecryptBtn">解密</button>
+            <button type="button" class="ot-btn" id="keyClearBtn">清空</button>
+            <span class="ot-hint">明文只在当前页面内存中，离开页面自动清除。</span>
+          </div>
+          <div class="ot-msg" id="keyMsg"></div>
+        </div>
+      </div>
+      <div class="key-col">
+        <div class="ot-card key-result-card">
+          <h3>解密结果</h3>
+          <div class="key-result-empty" id="keyResultEmpty">填写左侧 CA 和密文后点击「解密」。结果不会写入平台文件或日志。</div>
+          <div id="keyResultWrap" hidden>
+            <div class="ot-note" id="keyResultMeta"></div>
+            <pre class="ot-pre" id="keyResult"></pre>
+            <div class="ot-row"><button type="button" class="ot-btn small" id="keyCopyBtn" data-copy="keyResult">复制明文</button></div>
+          </div>
+        </div>
+        <div class="ot-card key-help-card">
+          <h3>CA 文件在哪里？</h3>
+          <p>DeepFlow 控制器固定读取 <code>/run/secrets/kubernetes.io/serviceaccount/ca.crt</code>，加密云平台凭据时用的就是这份文件。优先从控制器 Pod 里直接取：</p>
+          <div class="key-cmd">kubectl get pods -A | grep -i deepflow-server</div>
+          <div class="key-cmd">CA=/run/secrets/kubernetes.io/serviceaccount/ca.crt
+kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.crt</div>
+          <details class="key-help-more">
+            <summary>更多获取方式（ConfigMap / Docker / 校验）</summary>
+            <p>同集群也可以从 ConfigMap 取（通常与 Pod 内文件相同）：</p>
+            <div class="key-cmd">kubectl -n &lt;命名空间&gt; get configmap kube-root-ca.crt \
+  -o jsonpath='{.data.ca\.crt}' &gt; ca.crt</div>
+            <p>Docker / 非 Kubernetes 部署：在控制器容器或宿主机上找实际挂载到上述路径的文件。</p>
+            <div class="key-cmd">docker inspect &lt;控制器容器&gt; \
+  --format '{{range .Mounts}}{{println .Source "-&gt;" .Destination}}{{end}}'</div>
+            <p>把挂载 Source 对应的文件复制出来；systemd 部署请查看启动脚本 / 挂载配置。不要用控制台证书、Agent 证书或节点上其他 CA 代替。</p>
+            <p>验证：如果解密提示 PKCS#7 填充校验失败，通常是 CA 与控制器不一致。优先用 <code>exec ... cat</code> 取原始文件，不要用编辑器改换行。</p>
+          </details>
+        </div>
+        <div class="ot-card key-help-card">
+          <h3>算法与安全</h3>
+          <div class="ot-note" id="keyAlgoInfo"></div>
+          <ul class="key-facts">
+            <li><code>key = MD5(ca.crt)</code> 的 32 位十六进制字符串（ASCII），AES-256-CBC，IV = key 前 16 字节，PKCS#7 填充。</li>
+            <li>密文为 Base64，最多 20000 字符；CA 最多 1 MB。</li>
+            <li>能使用本功能等同于能读取云平台凭据，请只在受控运维环境使用。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="ot-foot">DeepFlow · 云平台密钥解密 · <span class="js-app-version"></span></div>
+</div>
+
+<div class="modal-mask" id="otModal" hidden>
+  <div class="modal" style="width:min(560px,96vw)">
+    <div class="modal-head">
+      <h2 id="otModalTitle">提示</h2>
+      <button type="button" class="x" id="otModalX" aria-label="关闭">×</button>
+    </div>
+    <div class="ot-modal-text" id="otModalBody"></div>
+    <div class="form-actions">
+      <button type="button" class="ot-btn" id="otModalCancel">取消</button>
+      <button type="button" class="ot-btn primary" id="otModalOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="nav-toast" id="otToast" hidden role="status" aria-live="polite">
+  <div class="nt-card">
+    <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
+    <div class="nt-texts">
+      <div class="nt-title" id="otToastText">正在处理…</div>
+      <div class="nt-sub">正在读取 / 写入 DeepFlow 或目标主机，请稍候…</div>
+    </div>
+    <div class="nt-bar"><i></i></div>
+  </div>
+</div>
+
+<script src="/static/search-select.js"></script>
+<script>window.OPS_PAGE_TOOL = "key";</script>
+<script src="/static/ops-tools.js"></script>
+<script src="/static/logout.js"></script>
+<script src="/static/presence.js"></script>
+<script src="/static/feature-nav.js"></script>
+<script src="/static/help.js"></script>
+<script src="/static/version.js"></script>
+<script src="/static/env-guide.js"></script>
+</body>
+</html>

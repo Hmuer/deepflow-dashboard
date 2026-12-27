@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow · 云资源录入</title>
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+<link rel="stylesheet" href="/static/ops-tools.css" />
+</head>
+<body>
+<div class="ot">
+  <div class="ot-head">
+    <div class="ot-brand">
+      <a class="brand-home" href="/" title="返回功能首页" aria-label="返回功能首页">
+        <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+      </a>
+      <div class="brand-head">
+        <nav class="crumb" aria-label="面包屑">
+          <a class="crumb-home" href="/" title="返回功能首页">首页</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+        </nav>
+        <h1 class="feature-title" data-feature-nav>云资源录入</h1>
+      </div>
+    </div>
+    <div class="ot-ctl">
+      <select id="envSel" title="切换环境"></select>
+      <button type="button" class="ot-btn" id="readmeBtn" title="帮助手册">帮助手册</button>
+      <button type="button" class="ot-btn" data-logout title="退出登录">退出</button>
+    </div>
+  </div>
+
+  <div class="ot-sub">通过 CSV 全量录入（云平台 → 区域 → 可用区 → VPC → 子网 → 云主机 → MAC）或按级联快速录入云主机与网口；先演练再写入。</div>
+
+  <div class="ot-job" id="jobCard" hidden role="status" aria-live="polite">
+    <div class="ot-job-head">
+      <b id="jobTitle">批处理任务</b>
+      <span class="ot-pill" id="jobStatus">执行中</span>
+    </div>
+    <div class="ot-job-meta" id="jobMeta"></div>
+    <div class="ot-bar"><i id="jobBar"></i></div>
+    <div class="ot-job-meta" id="jobCounts"></div>
+    <div class="ot-job-meta" id="jobError"></div>
+    <div class="ot-table-wrap" id="jobResultsWrap" hidden>
+      <table class="ot-table" id="jobResultsTable">
+        <thead><tr><th>对象</th><th>动作</th><th>结果</th><th>说明</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="ot-hint" id="jobMore"></div>
+  </div>
+
+  <div class="ot-pane" id="pane-cloud" data-pane="cloud">
+    <div class="ot-card">
+      <h3>CSV 全量录入（云平台 → 区域 → 可用区 → VPC → 子网 → 云主机 → MAC）</h3>
+      <p class="ot-desc">每行是一条完整链路。云平台需先在 DeepFlow 中存在（创建云平台需要类型、凭据或同步配置）；区域、可用区、VPC、子网、云主机、网口不存在时创建，存在时按名称和父级复用。子网不存在时必须填写 <code>子网CIDR</code>。一个云主机有多块网卡时写多行（云主机名称相同，IP / MAC / 网卡名称不同）。</p>
+      <div class="ot-row">
+        <a class="ot-btn" href="/api/ops-tools/cloud/template" title="下载 CSV 模板">CSV 模板</a>
+        <input type="file" id="cloudCsvFile" accept=".csv,text/csv" class="ot-input" style="max-width:340px">
+        <label class="ot-check"><input type="checkbox" id="cloudCsvDry" checked> 仅演练（只校验，不创建）</label>
+      </div>
+      <textarea id="cloudCsvText" class="ot-textarea" rows="7" placeholder="云平台,区域,可用区,VPC,子网,子网CIDR,云主机,IP,MAC,网卡名称,云主机类型,子网类型,子网是否VIP&#10;..."></textarea>
+      <div class="ot-row">
+        <button type="button" class="ot-btn primary" id="cloudCsvRunBtn">开始导入</button>
+        <span class="ot-hint" id="cloudCsvPreview">尚未解析输入</span>
+      </div>
+      <div class="ot-msg" id="cloudCsvMsg"></div>
+      <div class="ot-note">CSV 列：<code>云平台,区域,可用区,VPC,子网,子网CIDR,云主机,IP,MAC,网卡名称,云主机类型,子网类型,子网是否VIP</code>。子网类型 3=外网 / 4=内网（默认 4）；云主机类型 1=虚拟机/计算、2=裸金属/计算、3=虚拟机/网络、4=裸金属/网络、5=虚拟机/存储、6=裸金属/存储（默认 1）；子网是否VIP 填 0/1（默认 0）。模板中的示例行请替换或删除后再实际导入。</div>
+    </div>
+    <div class="ot-card">
+      <h3>按级联快速录入</h3>
+      <p class="ot-desc">在 DeepFlow 中批量录入云主机与网口，等价于原「批量录入虚拟机及 IP」脚本。先选云平台 / 区域 / 可用区 / VPC / 子网，再逐行填写 <code>名称 IP MAC</code>。</p>
+      <div class="ot-grid5">
+        <label class="ot-field"><span>云平台</span><select id="cloudDomain"></select></label>
+        <label class="ot-field"><span>区域</span><select id="cloudRegion"></select></label>
+        <label class="ot-field"><span>可用区</span><select id="cloudAz"></select></label>
+        <label class="ot-field"><span>VPC / EPC</span><select id="cloudEpc"></select></label>
+        <label class="ot-field"><span>子网</span><select id="cloudSubnet"></select></label>
+      </div>
+      <div class="ot-row">
+        <label class="ot-field" style="max-width:180px"><span>网口名称</span><input type="text" id="cloudIfname" value="eth0"></label>
+        <label class="ot-check"><input type="checkbox" id="cloudReuse" checked> 已存在云主机时复用</label>
+        <label class="ot-check"><input type="checkbox" id="cloudDry"> 仅演练（只校验，不创建）</label>
+      </div>
+      <textarea id="cloudRows" class="ot-textarea" rows="7" placeholder="vm-01 10.0.0.1 00:00:00:00:00:01&#10;vm-02 10.0.0.2 00:00:00:00:00:02&#10;每行：名称 IP MAC；支持 # 开头的注释行。"></textarea>
+      <div class="ot-row">
+        <button type="button" class="ot-btn primary" id="cloudRunBtn">开始录入</button>
+        <span class="ot-hint" id="cloudPreview">尚未解析输入</span>
+      </div>
+      <div class="ot-msg" id="cloudMsg"></div>
+      <div class="ot-note">快速录入只创建云主机与网口（<code>v2/vms</code> + <code>v2/vinterfaces</code>），区域 / 可用区 / VPC / 子网需已存在；需要从云平台到 MAC 全链路创建时请用上方 CSV 全量录入。任务结果会区分跳过、创建成功、复用、只创建了云主机但网口失败等情况；建议先用「仅演练」确认。</div>
+    </div>
+  </div>
+
+  <div class="ot-foot">DeepFlow · 云资源录入 · <span class="js-app-version"></span></div>
+</div>
+
+<div class="modal-mask" id="otModal" hidden>
+  <div class="modal" style="width:min(560px,96vw)">
+    <div class="modal-head">
+      <h2 id="otModalTitle">提示</h2>
+      <button type="button" class="x" id="otModalX" aria-label="关闭">×</button>
+    </div>
+    <div class="ot-modal-text" id="otModalBody"></div>
+    <div class="form-actions">
+      <button type="button" class="ot-btn" id="otModalCancel">取消</button>
+      <button type="button" class="ot-btn primary" id="otModalOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="nav-toast" id="otToast" hidden role="status" aria-live="polite">
+  <div class="nt-card">
+    <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
+    <div class="nt-texts">
+      <div class="nt-title" id="otToastText">正在处理…</div>
+      <div class="nt-sub">正在读取 / 写入 DeepFlow 或目标主机，请稍候…</div>
+    </div>
+    <div class="nt-bar"><i></i></div>
+  </div>
+</div>
+
+<script src="/static/search-select.js"></script>
+<script>window.OPS_PAGE_TOOL = "cloud";</script>
+<script src="/static/ops-tools.js"></script>
+<script src="/static/logout.js"></script>
+<script src="/static/presence.js"></script>
+<script src="/static/feature-nav.js"></script>
+<script src="/static/help.js"></script>
+<script src="/static/version.js"></script>
+<script src="/static/env-guide.js"></script>
+</body>
+</html>

@@ -64,7 +64,7 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertNotIn("导出当前环境全部分发策略为 JSON", help_html)
 
     def test_npb_import_is_left_and_export_is_right(self):
-        html = read_static("ops-tools.html")
+        html = read_static("ops-tools.html") + "\n" + read_static("ops-tools.css")
         self.assertIn(".npb-layout", html)
         self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr))", html)
         self.assertIn(".npb-layout .ot-row { min-height: 30px; }", html)
@@ -91,18 +91,47 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertIn("上传 CSV 文件", pane)
 
     def test_home_navigation_landing_and_help_list_the_new_features(self):
-        self.assertIn('href="/ops-tools.html"', read_static("index.html"))
-        self.assertIn("共 11 项", read_static("index.html"))
-        self.assertIn("平台运维工具箱", read_static("index.html"))
+        self.assertIn("共 16 项", read_static("index.html"))
+        for href in (
+            "/ops-npb.html", "/ops-cloud.html", "/ops-agents.html",
+            "/ops-install.html", "/ops-storage.html", "/ops-key.html",
+        ):
+            with self.subTest(href=href):
+                self.assertIn('href="%s"' % href, read_static("index.html"))
+                self.assertIn('href: "%s"' % href, read_static("feature-nav.js"))
+        self.assertNotIn('href: "/ops-tools.html"', read_static("feature-nav.js"))
         self.assertIn('href="/component-monitor.html"', read_static("index.html"))
         self.assertIn("开源组件监控", read_static("index.html"))
-        self.assertIn('href: "/ops-tools.html"', read_static("feature-nav.js"))
         self.assertIn('href: "/component-monitor.html"', read_static("feature-nav.js"))
-        self.assertIn("平台运维工具箱", read_static("landing.html"))
         self.assertIn("开源组件监控", read_static("landing.html"))
-        self.assertIn("平台运维工具箱", read_static("help-content.html"))
         self.assertIn("开源组件监控", read_static("help-content.html"))
-        self.assertIn("共 11 项功能", read_static("landing.html"))
+        self.assertIn("共 16 项功能", read_static("landing.html"))
+
+    def test_six_tools_are_independent_pages(self):
+        tools = [
+            ("ops-npb.html", "分发策略导入导出", "npb"),
+            ("ops-cloud.html", "云资源录入", "cloud"),
+            ("ops-agents.html", "采集器批量升级", "agents"),
+            ("ops-install.html", "采集器安装", "install"),
+            ("ops-storage.html", "数据盘 / 库表容量", "storage"),
+            ("ops-key.html", "云平台密钥解密", "key"),
+        ]
+        for filename, title, tool in tools:
+            page = read_static(filename)
+            with self.subTest(page=filename):
+                self.assertIn("<title>DeepFlow · %s</title>" % title, page)
+                self.assertIn(">%s</h1>" % title, page)
+                self.assertIn('id="pane-%s"' % tool, page)
+                self.assertIn('window.OPS_PAGE_TOOL = "%s"' % tool, page)
+                self.assertIn('src="/static/ops-tools.js"', page)
+                self.assertIn('href="/static/ops-tools.css"', page)
+                self.assertNotIn('id="otTabs"', page)
+                self.assertEqual(page.count('class="ot-pane"'), 1)
+                for other, _label, other_tool in tools:
+                    if other_tool != tool:
+                        self.assertNotIn('id="pane-%s"' % other_tool, page)
+        self.assertTrue(read_static("ops-tools.js"))
+        self.assertTrue(read_static("ops-tools.css"))
 
     def test_toolbox_api_routes_exist(self):
         with open(os.path.join(ROOT, "server.py"), "r", encoding="utf-8") as fh:

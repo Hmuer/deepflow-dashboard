@@ -20716,7 +20716,8 @@ _PAGE_FILES = frozenset((
     "index.html", "landing.html", "dashboard.html",
     "business-wall.html", "service-wall.html", "operations.html", "environment.html",
     "probe.html", "npb-check.html", "changes.html", "ops-tools.html",
-    "component-monitor.html",
+    "ops-npb.html", "ops-cloud.html", "ops-agents.html", "ops-install.html",
+    "ops-storage.html", "ops-key.html", "component-monitor.html",
 ))
 
 

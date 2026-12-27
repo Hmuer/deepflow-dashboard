@@ -16,7 +16,8 @@ def read(rel):
 class AgentInstallStaticTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.html = read("static/ops-tools.html")
+        cls.js = read("static/ops-tools.js")
+        cls.html = read("static/ops-tools.html") + "\n" + cls.js
         cls.server = read("server.py")
         cls.help = read("static/help-content.html")
         cls.skill = read("skills/SKILL.md")
