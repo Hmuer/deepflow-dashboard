@@ -39,7 +39,7 @@
 
 ```powershell
 # 管理员 PowerShell；/D= 必须是最后一个参数，路径含空格时整体放在引号内
-Start-Process .\DeepFlowDashboard-Setup-0.315.exe -ArgumentList '/S', '/D=D:\Program Files\DeepFlow Dashboard' -Wait
+Start-Process .\DeepFlowDashboard-Setup-0.316.exe -ArgumentList '/S', '/D=D:\Program Files\DeepFlow Dashboard' -Wait
 # 静默卸载：默认保留 ProgramData 数据
 Start-Process 'D:\Program Files\DeepFlow Dashboard\Uninstall.exe' -ArgumentList '/S' -Wait
 # 静默卸载并删除 ProgramData 数据（不可恢复，确认已备份）

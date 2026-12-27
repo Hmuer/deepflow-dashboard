@@ -6,6 +6,7 @@ probe.json
 inspections.json
 changes.json
 upgrade_compare.json
+ops_tools.json
 change_runs/
 inspection_runs/
 data/

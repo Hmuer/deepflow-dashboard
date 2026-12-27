@@ -12,6 +12,7 @@
     { href: "/npb-check.html", label: "分发链路诊断", group: "平台运维" },
     { href: "/inspection.html", label: "系统状态巡检", group: "平台运维" },
     { href: "/changes.html", label: "版本变更比对", group: "平台运维" },
+    { href: "/ops-tools.html", label: "平台运维工具箱", group: "平台运维" },
   ];
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   const path = location.pathname.replace(/\/+$/, "") || "/";

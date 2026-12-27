@@ -9,6 +9,7 @@
   <li><b>系统状态巡检</b>：按客户巡检模板巡检 DeepFlow 系统，支持手动 / 定时触发、历史记录与报告导出，以及服务器免密 SSH 命令巡检。</li>
   <li><b>链路主动拨测</b>：用 DeepFlow 实时拨测能力定时下发 ping / tcping / curl / dig / traceroute 任务，查看可用率、时延、丢包、HTTPS 证书有效期与质量等级，并生成拨测报告。</li>
   <li><b>分发链路诊断</b>：选择 DeepFlow 流量分发策略，用拓扑图定位「策略过滤 → 业务流量 → 采集器采集 → 分发发送 → 分发点 → 消费方接收」哪一段有问题。</li>
+  <li><b>平台运维工具箱</b>：分发策略导出 / 导入 / 模板、云平台资源批量录入、采集器批量升级与安装命令生成、开源组件监控、数据盘与数据库表容量分析、云平台密钥解密，共 7 项运维工具。</li>
   <li><b>版本变更比对</b>：升级前记录一次环境基线，升级后再取一次快照并对比；只提示相对基线新出现的功能异常、资源缺失或数据量明显下降。</li>
   <li><b>资源资产清单</b>：基于 DeepFlow 资源清单的云平台、区域 / 可用区、Kubernetes、网络 / 计算资源和采集器覆盖总览；支持资源清单统一检索与分页。</li>
 </ul>
@@ -16,12 +17,12 @@
 <h3 data-group="start">功能首页</h3>
 <ul>
   <li><b>未登录访问根目录</b>：显示产品介绍页（<code>/landing.html</code>），动态展示项目全部功能、Linux / Windows 安装包下载和登录入口，页面右上角提供 GitHub 仓库外链；登录按钮打开登录弹窗；未登录访问受保护页面也会回到产品介绍页并自动弹出登录框。安装包下载地址在介绍页公开（<code>/api/download-package</code>），无需登录；<code>/api/online</code> 公开用于访客心跳（未登录只返回访客数），<code>/api/envs</code>、<code>/api/version</code> 等其它接口仍需要登录。</li>
-  <li>登录后访问 <code>/</code>、<code>/index.html</code> 或直接访问域名，打开功能首页；九张卡片按类型分为三列：<b>业务观测</b>（业务全景状态、业务健康看板、链路主动拨测）、<b>运营观测</b>（平台运营分析、平台运行状态、资源资产清单）、<b>平台运维</b>（分发链路诊断、系统状态巡检、版本变更比对）。每列显示类型说明与功能数量，卡片提供一个简短描述和标签；悬停卡片可查看完整说明。所有页面底部页脚显示当前版本号。</li>
+  <li>登录后访问 <code>/</code>、<code>/index.html</code> 或直接访问域名，打开功能首页；十张卡片按类型分为三列：<b>业务观测</b>（业务全景状态、业务健康看板、链路主动拨测）、<b>运营观测</b>（平台运营分析、平台运行状态、资源资产清单）、<b>平台运维</b>（分发链路诊断、系统状态巡检、版本变更比对、平台运维工具箱）。每列显示类型说明与功能数量，卡片提供一个简短描述和标签；悬停卡片可查看完整说明。所有页面底部页脚显示当前版本号。</li>
   <li><b>首次使用 · 还没有环境</b>：功能首页会显示「还没有配置 DeepFlow 环境」接入指引卡，给出三步：① 打开 <b>系统设置 → 环境管理</b>（点卡片上的「去添加环境」可直接打开并定位到「名称」）；② 填写环境名称，选择 V7.x.x 或 V6.6.9、API Key 或账号密码，再填从 DeepFlow 控制台获取的地址、端口与凭据；③ 点「保存并测试」，成功后关闭设置即可使用各功能。未配置环境时直接进入任一功能页，会显示同样的引导层，不会把空环境误报成功能故障；点「去创建环境」会回到首页并自动打开环境表单，也可在引导层直接打开帮助手册。保存第一个环境后首页提示自动收起，删除最后一个环境后会重新出现。</li>
   <li>右上角有 <b>系统设置</b>、<b>帮助手册</b>、<b>下载安装包</b>、<b>GitHub</b>、<b>退出</b> 按钮（GitHub 为仓库外链，新标签打开）；页脚固定在窗口底部。「下载安装包」按钮显示当前版本号，点击或鼠标悬停展开菜单：Linux 安装包 → <code>GET /api/download-package?platform=linux</code>，Windows 安装器 → <code>?platform=windows</code>，Windows 便携版（单文件 exe）→ <code>?platform=windows-portable</code>，Windows 便携包（zip）→ <code>?platform=windows-zip</code>；四个入口分别返回 <code>dist/deepflow-dashboard.tar.gz</code>、<code>dist/DeepFlowDashboard-Setup.exe</code>、<code>dist/DeepFlowDashboard-Portable.exe</code>、<code>dist/deepflow-dashboard-windows.zip</code>；点击菜单外区域或按 Esc 收起。未登录也可在产品介绍页下载四种安装包。</li>
   <li><b>当前访问人数</b>：标题下方显示「当前访问 N 人」，来自 <code>GET /api/online</code>。口径是<b>最近 5 分钟内活跃的访客数</b>：服务端为浏览器设置匿名 Cookie <code>df_visitor</code>（HttpOnly，1 年，仅随机 ID，不关联账号 / IP）；同一浏览器多标签 / 多次登录算 1 个，不同浏览器 / 设备分别计数，未登录浏览产品介绍页也计入。页面可见时每 30 秒心跳一次，后台标签页暂停；鼠标悬停可看到活跃访客数与活跃登录会话数（登录后接口才返回会话数）。服务端只返回数量，不返回用户名或 IP。</li>
   <li>在业务健康看板 / 业务全景状态 / 服务墙 / 平台运营分析 / 平台运行状态 / 资源资产清单 / 链路主动拨测 / 分发链路诊断 / 版本变更比对 / 系统状态巡检页面，点击左上角 <b>DeepFlow logo</b>，或标题左侧面包屑里的「首页」，返回功能首页。</li>
-  <li><b>功能切换</b>：九个功能页的<b>当前功能标题本身就是下拉按钮</b>（标题右侧带 ▾），点击展开后按首页分类显示：<b>业务观测</b>（业务全景状态 / 业务健康看板 / 链路主动拨测）、<b>运营观测</b>（平台运营分析 / 平台运行状态 / 资源资产清单）、<b>平台运维</b>（分发链路诊断 / 系统状态巡检 / 版本变更比对），无需先返回功能首页；当前页在菜单中高亮，按 Esc 或点击菜单外收起。标题保留为页面标题，菜单项是普通链接，可新建标签打开。</li>
+  <li><b>功能切换</b>：十个功能页的<b>当前功能标题本身就是下拉按钮</b>（标题右侧带 ▾），点击展开后按首页分类显示：<b>业务观测</b>（业务全景状态 / 业务健康看板 / 链路主动拨测）、<b>运营观测</b>（平台运营分析 / 平台运行状态 / 资源资产清单）、<b>平台运维</b>（分发链路诊断 / 系统状态巡检 / 版本变更比对 / 平台运维工具箱），无需先返回功能首页；当前页在菜单中高亮，按 Esc 或点击菜单外收起。标题保留为页面标题，菜单项是普通链接，可新建标签打开。</li>
 </ul>
 
 <h3 data-group="start">登录与会话</h3>
@@ -229,6 +230,19 @@
   <li>接口：<code>GET /api/npb-policies?env=</code>（策略下拉，仅策略元数据）、<code>GET /api/npb-check?env=&amp;policy_id=&amp;minutes=</code>（也兼容 <code>policy=</code> 名称、<code>start</code>/<code>end</code>）；均需登录。当前环境没有流量分发能力或接口不可用时会给出明确错误，不会当作正常。</li>
 </ul>
 
+<h3 data-group="guide">平台运维工具箱</h3>
+<ul>
+  <li>入口：功能首页「平台运维工具箱」卡片 → <code>/ops-tools.html</code>；右上角选择 DeepFlow 环境。工具箱共用环境下拉，但开源组件监控和云平台密钥解密不依赖具体 DeepFlow 环境。顶部任务区展示由平台发起的后台任务（分发策略导入、云资源录入、采集器批量升级）的进度与逐条结果；任务记录保存在 <code>DATA_DIR/ops_tools.json</code>，服务重启时未完成任务会标记为已中断。</li>
+  <li><b>分发策略导出 / 导入 / 模板</b>：导出当前环境全部分发策略为 JSON，策略字段中的分发点、容器集群、命名空间、工作负载、容器服务、Pod、云主机、VPC、子网、采集器 / 采集器组等引用同时写入 <code>ref_names</code>（带 cluster / namespace / epc / az 上下文）；JSON 模板与导出文件同格式，导入时按名称在目标环境重新解析为资源 ID。真实导出文件可跨环境复用，目标环境必须存在同名资源；同名策略默认跳过，不覆盖。也支持原半自动脚本的 CSV 列 <code>名称,采集点过滤规则,分发点,流量标签</code>，规则示例 <code>端口：80 443 集群：容器集群 工作负载：工作负载(命名空间)</code> 或 <code>VPC：VPC名称 (可用区) 云服务器：vm1 vm2 端口：80</code>。默认勾选「仅演练」，只校验不创建；取消后调用 DeepFlow 的 NPB 策略新建接口。导入结果逐条列出成功 / 跳过 / 失败原因。</li>
+  <li><b>云平台资源录入</b>：级联选择云平台、区域、可用区、VPC / EPC、子网，按行填写 <code>名称 IP MAC</code>，批量创建云主机（<code>v2/vms</code>）与网口（<code>v2/vinterfaces</code>）。默认复用已存在云主机并跳过已有 IP；批次内云主机名称或 IP 重复会被拒绝。接口未返回云主机 ID 时会在创建后重新拉取资源清单并定位新 ID；云主机创建成功但网口失败会在结果里明确标记，不会自动回滚云主机。支持「仅演练」先在平台侧校验选项与输入。</li>
+  <li><b>采集器批量升级</b>：读取采集器列表与 DeepFlow 采集器仓库镜像（<code>v1/vtaps</code>、<code>v1/vtap-repo</code>），按类型范围（非容器 TYPE ≤ 6 / 容器 TYPE 7、8 / 全部）、架构、运行状态过滤；x86_64 与 aarch64 分别选目标镜像。只对当前版本低于目标版本的采集器调用 <code>PATCH /v1/upgrade/vtap/{lcuuid}/</code>（与 <code>deepflow-ctl agent-upgrade</code> 等价），默认只处理运行中采集器，可在页面设置逐个间隔。镜像必须先通过 DeepFlow 仓库上传；默认勾选「仅演练」，不会真实下发 upgrade。平台通过当前环境配置的 DeepFlow 地址下发；若一个环境有多个控制器且该地址只指向其中一台，其他控制器上的采集器可能需要在对应地址再下发一次，或改用服务器侧 <code>deepflow-ctl</code>。</li>
+  <li><b>采集器安装</b>：选择采集器组、控制器地址（可填 NAT IP 或域名）与控制器端口，生成 <code>/etc/deepflow-agent.yaml</code> 与目标主机上的安装脚本。脚本按安装包后缀选择 rpm / dpkg，覆盖配置前备份原文件，使用采集器组 SHORT_UUID 写入 <code>vtap-group-id-request</code>。平台<b>只生成脚本与配置</b>，不会自动登录目标主机执行安装；安装包需提前上传到目标主机，脚本默认参数为 <code>/tmp/deepflow-agent.rpm</code>。</li>
+  <li><b>开源组件监控</b>：添加 MySQL、Redis、ClickHouse、Prometheus、Grafana、Elasticsearch、Kafka、ZooKeeper、RabbitMQ、PostgreSQL、MongoDB、etcd、MinIO、Nginx 或自定义 TCP 组件；探测方式为 TCP / MySQL 握手（只读取版本）/ Redis PING / HTTP 健康检查。启用后的组件由后台线程每 60 秒探测一次，页面每 30 秒刷新；关闭页面不影响后台探测。HTTP 401 / 403 记为「需关注」，其他失败记为异常；探测没有认证配置，需要认证的组件可能只显示可达或失败。组件配置和最近结果存储在 <code>ops_tools.json</code>。</li>
+  <li><b>数据盘容量与数据库表大小</b>：通过免密 SSH 在指定节点执行 <code>df -P -k -x tmpfs -x devtmpfs</code>、MySQL <code>information_schema.tables</code> 与 ClickHouse <code>system.parts</code> 查询，页面展示挂载点容量、MySQL / ClickHouse 全部表大小与行数，并支持关键字过滤。执行主机、用户、端口与三条命令均可编辑并保存；不需要平台保存 SSH 密码 / 私钥。命令默认依赖节点上的 <code>mysql</code> / <code>clickhouse-client</code> 与相应本机凭据（如 <code>~/.my.cnf</code>）；如命令中写密码，会保存在本机 <code>ops_tools.json</code>。这是按需采集，不会自动定时运行。</li>
+  <li><b>云平台密钥解密</b>：按 DeepFlow 控制器算法，以 <code>MD5(ca.crt)</code> 的十六进制字符串作为 AES-256-CBC 密钥（IV 为 key 前 16 字节，PKCS#7 填充）解密密文。优先使用平台默认 CA 文件（默认 <code>/run/secrets/kubernetes.io/serviceaccount/ca.crt</code>，可用环境变量 <code>DF_CLOUD_CA_PATH</code> 覆盖），不可用时上传或粘贴 DeepFlow 控制器实际使用的 <code>ca.crt</code>；上传文件按原始字节计算，粘贴文本需要保留原始换行。明文只在当前页面显示，不写文件、不写日志；明文权限等同于云平台凭据权限。</li>
+  <li>接口：<code>GET /api/ops-tools/npb/export</code>、<code>GET /api/ops-tools/npb/template</code>、<code>POST /api/ops-tools/npb/import</code>；<code>GET /api/ops-tools/cloud-options</code>、<code>POST /api/ops-tools/cloud/import</code>；<code>GET /api/ops-tools/agents</code>、<code>POST /api/ops-tools/agents/upgrade</code>、<code>POST /api/ops-tools/agents/install</code>；<code>GET /api/ops-tools/components</code>、<code>POST /api/ops-tools/components/save</code> / <code>delete</code> / <code>probe</code>；<code>GET /api/ops-tools/storage</code>、<code>POST /api/ops-tools/storage/save</code> / <code>run</code>；<code>GET /api/ops-tools/cloud-key</code>、<code>POST /api/ops-tools/cloud-key/decrypt</code>；<code>GET /api/ops-tools/jobs</code>。以上接口全部需要登录。</li>
+</ul>
+
 <h3 data-group="guide">版本变更比对</h3>
 <ul>
   <li>入口：功能首页「版本变更比对」卡片 → <code>/changes.html</code>。页面只有两个动作：升级前点击 <b>执行升级前检查</b>；升级完成后点击 <b>执行升级后对比</b>。不需要填写变更单、组件、测试环境或演练单。</li>
@@ -302,7 +316,7 @@
 <h3 data-group="ops">技术架构与部署</h3>
 <ul>
   <li><b>后端</b>：<code>server.py</code>，Python 3 标准库（ThreadingHTTPServer + urllib），无第三方依赖；负责代理 DeepFlow API、聚合计算、阈值检测；进程内缓存登录 token（30 分钟）、业务数据（5 分钟）、业务健康接口响应（60 秒，按已完成分钟对齐，相同请求并发合并）。</li>
-  <li><b>前端</b>：<code>static/</code>：<code>landing.html</code>（未登录产品介绍页 + 登录弹窗）、<code>index.html</code>（功能首页 + 系统设置、帮助手册）、<code>dashboard.html</code> + <code>app.js</code>（业务健康看板）、<code>business-wall.html</code>（业务全景状态）、<code>service-wall.html</code>（服务墙）、<code>operations.html</code>（平台运营分析）、<code>environment.html</code>（平台运行状态）、<code>inspection.html</code>（系统状态巡检）、<code>resource.html</code>（资源资产清单）、<code>probe.html</code>（链路主动拨测）、<code>npb-check.html</code>（分发链路诊断）、<code>changes.html</code>（版本变更比对）、<code>presence.js</code>（匿名访客 Cookie 心跳与人数显示）、<code>feature-nav.js</code>（功能标题下拉切换）、<code>env-guide.js</code>（无环境接入引导与动态提示）、<code>logout.js</code>、<code>style.css</code>、<code>home-settings.js</code>、<code>help.js</code> + <code>help-content.html</code>；原生 JS + SVG，无构建步骤。</li>
+  <li><b>前端</b>：<code>static/</code>：<code>landing.html</code>（未登录产品介绍页 + 登录弹窗）、<code>index.html</code>（功能首页 + 系统设置、帮助手册）、<code>dashboard.html</code> + <code>app.js</code>（业务健康看板）、<code>business-wall.html</code>（业务全景状态）、<code>service-wall.html</code>（服务墙）、<code>operations.html</code>（平台运营分析）、<code>environment.html</code>（平台运行状态）、<code>inspection.html</code>（系统状态巡检）、<code>resource.html</code>（资源资产清单）、<code>probe.html</code>（链路主动拨测）、<code>npb-check.html</code>（分发链路诊断）、<code>changes.html</code>（版本变更比对）、<code>ops-tools.html</code>（平台运维工具箱）、<code>presence.js</code>（匿名访客 Cookie 心跳与人数显示）、<code>feature-nav.js</code>（功能标题下拉切换）、<code>env-guide.js</code>（无环境接入引导与动态提示）、<code>logout.js</code>、<code>style.css</code>、<code>home-settings.js</code>、<code>help.js</code> + <code>help-content.html</code>；原生 JS + SVG，无构建步骤。</li>
   <li><b>配置</b>：<code>environments.json</code> 存环境与版本、账号密码；<code>settings.json</code> 存阈值、资源过滤、<code>auth</code>（登录账号密码）、<code>alert_push</code>（SMTP + 接收人）、<code>report_mail</code>（报表推送）；<code>sessions.json</code> 存登录会话；<code>probe.json</code> 存链路主动拨测任务与结果（运行时数据，不随包分发）；页面颜色与自动刷新记在浏览器 localStorage。</li>
   <li><b>部署</b>：<code>/opt/DeepFlow-dashboard</code>，systemd 服务 <code>deepflow-dashboard.service</code>，安装脚本默认监听 <code>0.0.0.0:18573</code>（<code>PORT</code> / <code>HOST</code> 环境变量可改；只监听本机用 <code>HOST=127.0.0.1</code>）；发布包含 <code>install.sh</code> + <code>install_README.md</code>。改 <code>server.py</code> 后 <code>systemctl restart deepflow-dashboard</code>；改 <code>static/*</code> 刷新页面即可。</li>
 </ul>

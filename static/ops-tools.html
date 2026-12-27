@@ -1,0 +1,1764 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DeepFlow · 平台运维工具箱</title>
+<script>
+(function () {
+  var c = "auto";
+  try { c = localStorage.getItem("df_theme") || "auto"; } catch (e) {}
+  var light = c === "light" || (c === "auto" && !(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme-choice", c);
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css" />
+<style>
+  body { min-height: 100vh; }
+  .ot { max-width: 1500px; margin: 0 auto; padding: 0 28px 16px; min-height: 100vh; display: flex; flex-direction: column; position: relative; z-index: 1; }
+  .ot-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0 12px; border-bottom: 1px solid var(--line2); flex-wrap: wrap; }
+  .ot-brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .ot-brand img { height: 30px; display: block; }
+  .ot-brand .logo-light { display: none; }
+  html[data-theme="light"] .ot-brand .logo-dark { display: none; }
+  html[data-theme="light"] .ot-brand .logo-light { display: block; }
+  .ot-brand .brand-home { display: inline-flex; align-items: center; text-decoration: none; cursor: pointer; }
+  .ot-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ot-ctl select { background: var(--panel); color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 8px; font-family: var(--mono); font-size: 12px; }
+  .ot-btn { background: transparent; color: var(--text); border: 1px solid var(--line2); min-height: 30px; padding: 0 11px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; box-sizing: border-box; }
+  .ot-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .ot-btn:disabled { opacity: .45; cursor: default; }
+  .ot-btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+  .ot-btn.primary:hover { filter: brightness(1.06); color: var(--on-accent); }
+  .ot-btn.danger { color: var(--red); }
+  .ot-btn.small { min-height: 24px; padding: 0 8px; font-size: 10.5px; }
+  .ot-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 10px 0 12px; line-height: 1.6; }
+  .ot-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line2); margin: 0 0 14px; flex-wrap: wrap; }
+  .ot-tab { background: transparent; border: 1px solid transparent; border-bottom: 0; color: var(--muted); font-family: var(--mono); font-size: 11.5px; padding: 8px 13px; cursor: pointer; }
+  .ot-tab:hover { color: var(--text); }
+  .ot-tab.active { color: var(--accent); border-color: var(--line2); background: var(--panel); margin-bottom: -1px; }
+  .ot-pane[hidden] { display: none; }
+  .ot-card { border: 1px solid var(--line); background: var(--panel); padding: 14px 16px; margin-bottom: 14px; min-width: 0; }
+  .ot-card h3 { margin: 0 0 6px; font-size: 14px; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ot-card h3::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
+  .ot-card h4 { margin: 12px 0 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); font-weight: 500; }
+  .ot-desc { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin: 0 0 10px; line-height: 1.7; }
+  .ot-desc code { color: var(--muted); }
+  .ot-note { font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.7; margin: 8px 0 0; }
+  .ot-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+  .ot-row.end { justify-content: flex-end; }
+  .ot-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+  .ot-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
+  .ot-grid5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px 12px; }
+  .ot-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 0; }
+  .ot-field > span, .ot-label { font-family: var(--mono); font-size: 10.5px; color: var(--dim); letter-spacing: .02em; }
+  .ot-field input[type="text"], .ot-field input[type="number"], .ot-field select, .ot-field textarea, .ot-input, .ot-textarea, .ot-select {
+    width: 100%; box-sizing: border-box; background: var(--input-bg); color: var(--text);
+    border: 1px solid var(--line2); font-family: var(--mono); font-size: 11.5px; outline: none;
+  }
+  .ot-field input[type="text"], .ot-field input[type="number"], .ot-field select, .ot-input, .ot-select { height: 30px; padding: 0 8px; }
+  .ot-field textarea, .ot-textarea { padding: 7px 8px; line-height: 1.6; resize: vertical; min-height: 72px; }
+  .ot-field input:focus, .ot-field select:focus, .ot-field textarea:focus, .ot-input:focus, .ot-textarea:focus, .ot-select:focus { border-color: var(--accent); }
+  .ot-check { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11px; color: var(--muted); margin: 0; white-space: nowrap; }
+  .ot-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+  .ot-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ot-inline input[type="text"] { width: 220px; }
+  .ot-msg { font-family: var(--mono); font-size: 10.5px; line-height: 1.7; color: var(--dim); margin-top: 6px; min-height: 1em; }
+  .ot-msg.ok { color: var(--green); }
+  .ot-msg.err { color: var(--red); }
+  .ot-msg.warn { color: var(--amber); }
+  .ot-err { border: 1px solid var(--red); background: rgba(255,100,112,.08); color: var(--muted); font-family: var(--mono); font-size: 11px; padding: 8px 10px; margin-bottom: 12px; line-height: 1.6; }
+  .ot-err b { color: var(--red); }
+  .ot-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .ot-kpi { border: 1px solid var(--line); background: var(--panel2); padding: 10px 12px; min-width: 0; }
+  .ot-kpi .k { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .ot-kpi .v { margin-top: 3px; font-size: 22px; color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .ot-kpi .s { margin-top: 2px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ot-table-wrap { overflow: auto; max-height: 520px; border: 1px solid var(--line); margin-top: 8px; }
+  .ot-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 11.5px; }
+  .ot-table th { text-align: left; font-weight: 500; color: var(--dim); font-size: 10.5px; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+  .ot-table td { padding: 5px 8px; border-bottom: 1px dashed var(--line); color: var(--muted); vertical-align: top; line-height: 1.55; }
+  .ot-table td.name { color: var(--text); }
+  .ot-table td.num { text-align: right; color: var(--accent); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .ot-table th.num { text-align: right; }
+  .ot-table td.wrap { min-width: 260px; color: var(--text); word-break: break-word; }
+  .ot-table td.dim { color: var(--dim); }
+  .ot-table td.mono { font-family: var(--mono); }
+  .ot-table tr.is-bad td { background: rgba(255,100,112,.05); }
+  .ot-badge { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10.5px; white-space: nowrap; color: var(--muted); }
+  .ot-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+  .ot-up { color: var(--green); }
+  .ot-warn { color: var(--amber); }
+  .ot-down { color: var(--red); }
+  .ot-unknown { color: var(--dim); }
+  .ot-pre { margin: 0; padding: 10px 12px; border: 1px solid var(--line2); background: var(--panel2); color: var(--text); font-family: var(--mono); font-size: 11px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; max-height: 460px; overflow: auto; }
+  .ot-out { margin-top: 8px; }
+  .ot-hint { font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.6; }
+  .ot-job { border: 1px solid var(--line2); border-left: 3px solid var(--accent); background: var(--panel2); padding: 12px 14px; margin-bottom: 14px; }
+  .ot-job.running { border-left-color: var(--amber); }
+  .ot-job.done { border-left-color: var(--green); }
+  .ot-job.error, .ot-job.interrupted { border-left-color: var(--red); }
+  .ot-job-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .ot-job-head b { font-size: 13px; color: var(--text); }
+  .ot-job-meta { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin-top: 4px; line-height: 1.6; }
+  .ot-bar { height: 6px; background: var(--soft-fill); margin: 10px 0 4px; overflow: hidden; }
+  .ot-bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .2s ease; }
+  .ot-job.error .ot-bar i, .ot-job.interrupted .ot-bar i { background: var(--red); }
+  .ot-job.done .ot-bar i { background: var(--green); }
+  .ot-pill { display: inline-block; border: 1px solid var(--line2); padding: 1px 6px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); white-space: nowrap; }
+  .ot-modal-text { font-family: var(--mono); font-size: 11.5px; color: var(--muted); line-height: 1.75; white-space: pre-line; margin: 8px 0 14px; max-height: 50vh; overflow: auto; }
+  .ot-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .ot .ss { min-width: 0; }
+  .ot .ss .ss-btn { width: 100%; height: 30px; font-size: 11.5px; }
+  .ot .ss .ss-pop { width: min(420px, 90vw); max-width: 90vw; }
+  .ot-list { display: flex; flex-direction: column; gap: 5px; }
+  .ot-controller-list { display: flex; flex-direction: column; gap: 4px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .ot-controller-list b { color: var(--text); font-weight: 500; }
+  .ot-flex-pair { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ot-empty { font-family: var(--mono); font-size: 11px; color: var(--dim); padding: 10px 0; }
+  .ot-scroll-y { max-height: 320px; overflow: auto; }
+  @media (max-width: 1000px) {
+    .ot-grid5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ot-grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ot-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 760px) {
+    .ot { padding: 0 14px 12px; }
+    .ot-ctl { width: 100%; }
+    .ot-grid2, .ot-grid3, .ot-grid5 { grid-template-columns: 1fr; }
+    .ot-head { align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+<div class="ot">
+  <div class="ot-head">
+    <div class="ot-brand">
+      <a class="brand-home" href="/" title="返回功能首页" aria-label="返回功能首页">
+        <img class="logo-dark" src="/static/deepflow-logo.svg" alt="DeepFlow">
+        <img class="logo-light" src="/static/deepflow-logo-light.svg" alt="DeepFlow">
+      </a>
+      <div class="brand-head">
+        <nav class="crumb" aria-label="面包屑">
+          <a class="crumb-home" href="/" title="返回功能首页">首页</a>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+        </nav>
+        <h1 class="feature-title" data-feature-nav>平台运维工具箱</h1>
+      </div>
+    </div>
+    <div class="ot-ctl">
+      <select id="envSel" title="切换环境"></select>
+      <button type="button" class="ot-btn" id="readmeBtn" title="帮助手册">帮助手册</button>
+      <button type="button" class="ot-btn" data-logout title="退出登录">退出</button>
+    </div>
+  </div>
+
+  <div class="ot-sub">把平台日常运维动作收在一个入口：分发策略备份与导入、云资源录入、采集器升级 / 安装、开源组件监控、数据盘与数据库表容量、云平台密钥解密。涉及写入或批量升级的动作都先展示确认和任务进度。</div>
+
+  <div class="ot-tabs" id="otTabs" role="tablist" aria-label="平台运维工具">
+    <button type="button" class="ot-tab active" data-tab="npb" role="tab">分发策略导入导出</button>
+    <button type="button" class="ot-tab" data-tab="cloud" role="tab">云资源录入</button>
+    <button type="button" class="ot-tab" data-tab="agents" role="tab">采集器批量升级</button>
+    <button type="button" class="ot-tab" data-tab="install" role="tab">采集器安装</button>
+    <button type="button" class="ot-tab" data-tab="components" role="tab">开源组件监控</button>
+    <button type="button" class="ot-tab" data-tab="storage" role="tab">数据盘 / 库表容量</button>
+    <button type="button" class="ot-tab" data-tab="key" role="tab">云平台密钥解密</button>
+  </div>
+
+  <div class="ot-job" id="jobCard" hidden role="status" aria-live="polite">
+    <div class="ot-job-head">
+      <b id="jobTitle">批处理任务</b>
+      <span class="ot-pill" id="jobStatus">执行中</span>
+    </div>
+    <div class="ot-job-meta" id="jobMeta"></div>
+    <div class="ot-bar"><i id="jobBar"></i></div>
+    <div class="ot-job-meta" id="jobCounts"></div>
+    <div class="ot-job-meta" id="jobError"></div>
+    <div class="ot-table-wrap" id="jobResultsWrap" hidden>
+      <table class="ot-table" id="jobResultsTable">
+        <thead><tr><th>对象</th><th>动作</th><th>结果</th><th>说明</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="ot-hint" id="jobMore"></div>
+  </div>
+
+  <div class="ot-pane" id="pane-npb" data-pane="npb">
+    <div class="ot-card">
+      <h3>分发策略导出 / 导入 / 模板</h3>
+      <p class="ot-desc">导出当前环境的全部流量分发策略，JSON 中带 <code>ref_names</code>（分发点、容器集群、工作负载、云主机等名称）；导入到相同或另一个环境时按名称重新解析资源 ID。也支持原先半自动脚本的 CSV 列：<code>名称,采集点过滤规则,分发点,流量标签</code>。</p>
+      <div class="ot-row">
+        <a class="ot-btn primary" id="npbExportLink" href="#" title="下载当前环境的分发策略">导出当前环境策略</a>
+        <a class="ot-btn" href="/api/ops-tools/npb/template?format=json" title="下载 JSON 模板">JSON 模板</a>
+        <a class="ot-btn" href="/api/ops-tools/npb/template?format=csv" title="下载 CSV 模板">CSV 模板</a>
+        <a class="ot-btn" href="/npb-check.html" title="打开分发链路诊断">打开分发链路诊断</a>
+      </div>
+      <div class="ot-row">
+        <span class="ot-hint" id="npbPolicyCount">正在读取当前策略数…</span>
+      </div>
+      <h4>导入</h4>
+      <div class="ot-row">
+        <input type="file" id="npbFile" accept=".json,.csv,application/json,text/csv" class="ot-input" style="max-width:340px">
+        <label class="ot-check"><input type="checkbox" id="npbDry" checked> 仅演练（校验名称与资源引用，不创建）</label>
+      </div>
+      <textarea id="npbText" class="ot-textarea" rows="6" placeholder="或将导出的 JSON / CSV 内容粘贴到这里；选择文件时以文件内容为准。"></textarea>
+      <div class="ot-row">
+        <button type="button" class="ot-btn primary" id="npbImportBtn">开始导入</button>
+        <span class="ot-hint">同名策略默认跳过；导入结果会在上方任务区逐条列出。</span>
+      </div>
+      <div class="ot-msg" id="npbMsg"></div>
+      <div class="ot-note">CSV 采集点过滤规则支持：<code>端口：80 443 集群：容器集群 工作负载：工作负载(命名空间)</code>，或 <code>VPC：VPC名称 (可用区) 云服务器：vm1 vm2 端口：80</code>。</div>
+    </div>
+  </div>
+
+  <div class="ot-pane" id="pane-cloud" data-pane="cloud" hidden>
+    <div class="ot-card">
+      <h3>云平台资源录入</h3>
+      <p class="ot-desc">在 DeepFlow 中批量录入云主机与网口，等价于原「批量录入虚拟机及 IP」脚本。先选云平台 / 区域 / 可用区 / VPC / 子网，再逐行填写 <code>名称 IP MAC</code>。</p>
+      <div class="ot-grid5">
+        <label class="ot-field"><span>云平台</span><select id="cloudDomain"></select></label>
+        <label class="ot-field"><span>区域</span><select id="cloudRegion"></select></label>
+        <label class="ot-field"><span>可用区</span><select id="cloudAz"></select></label>
+        <label class="ot-field"><span>VPC / EPC</span><select id="cloudEpc"></select></label>
+        <label class="ot-field"><span>子网</span><select id="cloudSubnet"></select></label>
+      </div>
+      <div class="ot-row">
+        <label class="ot-field" style="max-width:180px"><span>网口名称</span><input type="text" id="cloudIfname" value="eth0"></label>
+        <label class="ot-check"><input type="checkbox" id="cloudReuse" checked> 已存在云主机时复用</label>
+        <label class="ot-check"><input type="checkbox" id="cloudDry"> 仅演练（只校验，不创建）</label>
+      </div>
+      <textarea id="cloudRows" class="ot-textarea" rows="7" placeholder="vm-01 10.0.0.1 00:00:00:00:00:01&#10;vm-02 10.0.0.2 00:00:00:00:00:02&#10;每行：名称 IP MAC；支持 # 开头的注释行。"></textarea>
+      <div class="ot-row">
+        <button type="button" class="ot-btn primary" id="cloudRunBtn">开始录入</button>
+        <span class="ot-hint" id="cloudPreview">尚未解析输入</span>
+      </div>
+      <div class="ot-msg" id="cloudMsg"></div>
+      <div class="ot-note">录入会调用 DeepFlow 的 <code>v2/vms</code> 与 <code>v2/vinterfaces</code>。任务结果会区分跳过、创建成功、复用、只创建了云主机但网口失败等情况；建议先用「仅演练」确认。</div>
+    </div>
+  </div>
+
+  <div class="ot-pane" id="pane-agents" data-pane="agents" hidden>
+    <div class="ot-card">
+      <h3>采集器批量升级</h3>
+      <p class="ot-desc">按镜像选择目标版本，只对当前版本低于目标版本的采集器下发升级；默认只处理运行中的非容器采集器。升级接口为 DeepFlow <code>/v1/upgrade/vtap</code>，与 <code>deepflow-ctl agent-upgrade</code> 等价。</p>
+      <div class="ot-kpis" id="agentKpis">
+        <div class="ot-kpi"><div class="k">采集器总数</div><div class="v">—</div><div class="s">读取中</div></div>
+      </div>
+      <div class="ot-grid3">
+        <label class="ot-field"><span>处理范围</span><select id="agentScope">
+          <option value="host">非容器（TYPE ≤ 6）</option>
+          <option value="container">容器（TYPE 7 / 8）</option>
+          <option value="all">全部类型</option>
+        </select></label>
+        <label class="ot-field"><span>架构</span><select id="agentArch">
+          <option value="">全部架构</option>
+          <option value="x86_64">x86_64</option>
+          <option value="aarch64">aarch64</option>
+        </select></label>
+        <label class="ot-field"><span>状态</span><select id="agentStateScope">
+          <option value="running">仅运行中</option>
+          <option value="all">全部状态</option>
+        </select></label>
+      </div>
+      <div class="ot-grid2">
+        <label class="ot-field"><span>x86_64 目标镜像</span><select id="agentImageX86"></select></label>
+        <label class="ot-field"><span>aarch64 目标镜像</span><select id="agentImageArm"></select></label>
+      </div>
+      <div class="ot-row">
+        <label class="ot-field" style="max-width:160px"><span>每个采集器间隔(秒)</span><input type="number" id="agentDelay" min="0" max="10" step="0.1" value="1"></label>
+        <label class="ot-check"><input type="checkbox" id="agentDry" checked> 仅演练（不 upgrade）</label>
+        <button type="button" class="ot-btn primary" id="agentUpgradeBtn">开始批量升级</button>
+      </div>
+      <div class="ot-msg" id="agentMsg"></div>
+      <div class="ot-kpis" id="agentPreview" style="margin-top:12px"></div>
+      <div class="ot-table-wrap" id="agentTableWrap">
+        <table class="ot-table" id="agentTable">
+          <thead><tr><th>采集器</th><th>类型</th><th>架构</th><th>状态</th><th class="num">当前版本</th><th class="num">目标版本</th><th>采集器组</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="ot-hint" id="agentTableNote"></div>
+      <div class="ot-note">镜像必须已通过 <code>deepflow-ctl repo agent create</code> 上传到 DeepFlow 仓库。批量升级会逐个调用升级接口并等待间隔；如需取消或查看进度请留在本页，任务会写入平台任务记录。平台通过当前环境地址下发，多控制器环境若该地址只指向一台控制器，可能需要按控制器再执行或改用服务器侧 deepflow-ctl。</div>
+    </div>
+  </div>
+
+  <div class="ot-pane" id="pane-install" data-pane="install" hidden>
+    <div class="ot-card">
+      <h3>采集器安装命令与配置</h3>
+      <p class="ot-desc">选择采集器组和控制器，生成目标主机上的 deepflow-agent 安装脚本与 <code>/etc/deepflow-agent.yaml</code>。平台只生成脚本，不直接登录主机执行。</p>
+      <div class="ot-grid3">
+        <label class="ot-field"><span>采集器组</span><select id="installGroup"></select></label>
+        <label class="ot-field"><span>控制器端口（默认 20035）</span><input type="number" id="installPort" min="1" max="65535" value="20035"></label>
+        <label class="ot-field"><span>控制器地址（IP / 域名，可逗号分隔）</span><input type="text" id="installControllers" placeholder="10.0.0.1,10.0.0.2"></label>
+      </div>
+      <div class="ot-controller-list" id="installControllerInfo"></div>
+      <div class="ot-row">
+        <button type="button" class="ot-btn primary" id="installGenBtn">生成安装脚本</button>
+        <span class="ot-hint">安装包需自行上传到目标主机；脚本会备份已有配置。</span>
+      </div>
+      <div class="ot-msg" id="installMsg"></div>
+      <div id="installResult" hidden>
+        <h4>deepflow-agent.yaml</h4>
+        <pre class="ot-pre" id="installYaml"></pre>
+        <div class="ot-row"><button type="button" class="ot-btn small" data-copy="installYaml">复制 YAML</button></div>
+        <h4>安装脚本</h4>
+        <pre class="ot-pre" id="installScript"></pre>
+        <div class="ot-row">
+          <button type="button" class="ot-btn small" data-copy="installScript">复制脚本</button>
+          <button type="button" class="ot-btn small" id="installDownload">下载脚本</button>
+        </div>
+        <div class="ot-note" id="installNotes"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="ot-pane" id="pane-components" data-pane="components" hidden>
+    <div class="ot-card">
+      <h3>开源组件监控</h3>
+      <p class="ot-desc">对 MySQL、Redis、ClickHouse、Prometheus、Grafana、Kafka、Nginx 等组件做轻量只读探测：TCP / MySQL 握手 / Redis PING / HTTP 健康检查。启用后的组件由后台每 60 秒探测一次，本页每 30 秒刷新结果。</p>
+      <div class="ot-kpis" id="componentKpis"></div>
+      <div class="ot-row">
+        <button type="button" class="ot-btn" id="componentProbeAll">检测全部</button>
+        <span class="ot-hint">MySQL 只读取握手版本，Redis 发送 PING，HTTP 组件使用健康检查 GET；不会执行写操作。</span>
+      </div>
+      <div class="ot-msg" id="componentMsg"></div>
+      <div class="ot-table-wrap">
+        <table class="ot-table" id="componentTable">
+          <thead><tr><th>组件</th><th>类型 / 地址</th><th>状态</th><th class="num">耗时</th><th>结果</th><th>最近检测</th><th>操作</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <h4 id="componentFormTitle">添加组件</h4>
+      <form id="componentForm" autocomplete="off">
+        <input type="hidden" id="componentId">
+        <div class="ot-grid3">
+          <label class="ot-field"><span>名称</span><input type="text" id="componentName" maxlength="80" required></label>
+          <label class="ot-field"><span>类型</span><select id="componentKind"></select></label>
+          <label class="ot-field"><span>主机 / IP</span><input type="text" id="componentHost" placeholder="127.0.0.1" required></label>
+        </div>
+        <div class="ot-grid3">
+          <label class="ot-field"><span>端口</span><input type="number" id="componentPort" min="1" max="65535" required></label>
+          <label class="ot-field" id="componentPathField"><span>HTTP 路径</span><input type="text" id="componentPath" placeholder="/health"></label>
+          <label class="ot-field"><span>备注</span><input type="text" id="componentNote" maxlength="300"></label>
+        </div>
+        <div class="ot-row">
+          <label class="ot-check" id="componentTlsWrap"><input type="checkbox" id="componentTls"> HTTPS / TLS</label>
+          <label class="ot-check" id="componentInsecureWrap"><input type="checkbox" id="componentInsecure"> 忽略 TLS 证书校验</label>
+          <label class="ot-check"><input type="checkbox" id="componentEnabled" checked> 启用后台探测</label>
+          <button type="submit" class="ot-btn primary" id="componentSaveBtn">添加组件</button>
+          <button type="button" class="ot-btn" id="componentCancelBtn" hidden>取消编辑</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="ot-pane" id="pane-storage" data-pane="storage" hidden>
+    <div class="ot-card">
+      <h3>数据盘容量与数据库表大小</h3>
+      <p class="ot-desc">通过免密 SSH 在存储 / DeepFlow 节点上执行只读命令：<code>df</code> 查看挂载点容量，MySQL 的 <code>information_schema</code> 与 ClickHouse 的 <code>system.parts</code> 查看表大小。命令可在下方修改。</p>
+      <div class="ot-grid3">
+        <label class="ot-field"><span>执行主机</span><input type="text" id="stHost" placeholder="10.0.0.1"></label>
+        <label class="ot-field"><span>SSH 用户</span><input type="text" id="stUser" placeholder="root"></label>
+        <label class="ot-field"><span>SSH 端口</span><input type="number" id="stPort" min="1" max="65535" value="22"></label>
+      </div>
+      <label class="ot-field" style="margin-top:10px"><span>数据盘 / df 命令</span><textarea id="stDiskCmd" class="ot-textarea" rows="2"></textarea></label>
+      <label class="ot-field" style="margin-top:10px"><span>MySQL 表大小命令（表格 TSV）</span><textarea id="stMysqlCmd" class="ot-textarea" rows="3"></textarea></label>
+      <label class="ot-field" style="margin-top:10px"><span>ClickHouse 表大小命令（表格 TSV）</span><textarea id="stClickhouseCmd" class="ot-textarea" rows="3"></textarea></label>
+      <div class="ot-row">
+        <button type="button" class="ot-btn" id="stSaveBtn">保存配置</button>
+        <button type="button" class="ot-btn primary" id="stRunBtn">开始采集</button>
+        <span class="ot-hint" id="stHint"></span>
+      </div>
+      <div class="ot-msg" id="stMsg"></div>
+      <div class="ot-note">MySQL 命令默认使用节点上已有的 <code>~/.my.cnf</code> / 环境凭据；如把密码直接写进命令会保存在本机 ops_tools 配置中，请谨慎。ClickHouse 命令默认调用本机 <code>clickhouse-client</code>，容器环境可改成 <code>kubectl exec ... -- clickhouse-client ...</code>。</div>
+      <div id="stResult" hidden>
+        <div class="ot-row" style="justify-content:space-between">
+          <h4 style="margin:12px 0 6px">采集结果</h4>
+          <input type="text" id="stFilter" class="ot-input" style="max-width:280px" placeholder="按数据库 / 表 / 挂载点过滤">
+        </div>
+        <div class="ot-msg" id="stSshMsg"></div>
+        <div class="ot-grid2">
+          <div>
+            <h4>数据盘挂载点</h4>
+            <div class="ot-table-wrap">
+              <table class="ot-table" id="stDiskTable">
+                <thead><tr><th>挂载点</th><th>文件系统</th><th class="num">容量</th><th class="num">已用</th><th class="num">可用</th><th class="num">使用率</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <h4>MySQL 表</h4>
+            <div class="ot-table-wrap">
+              <table class="ot-table" id="stMysqlTable">
+                <thead><tr><th>数据库</th><th>表</th><th class="num">行数（估算）</th><th class="num">大小</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <h4>ClickHouse 表</h4>
+            <div class="ot-table-wrap">
+              <table class="ot-table" id="stChTable">
+                <thead><tr><th>数据库</th><th>表</th><th class="num">行数</th><th class="num">大小</th><th class="num">part 数</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="ot-pane" id="pane-key" data-pane="key" hidden>
+    <div class="ot-card">
+      <h3>云平台密钥解密</h3>
+      <p class="ot-desc">DeepFlow 控制器使用 <code>MD5(ca.crt)</code> 的十六进制字符串作为 AES-256-CBC 密钥（IV 为密钥前 16 字节、PKCS#7 填充）加密云平台凭据。本工具可用平台默认 CA 文件，或上传 / 粘贴 <code>ca.crt</code>，解密一段密文。</p>
+      <div class="ot-note" id="keyCaInfo"></div>
+      <div class="ot-row">
+        <label class="ot-check"><input type="radio" name="keyCaMode" value="default" checked> 使用平台默认 CA 文件</label>
+        <label class="ot-check"><input type="radio" name="keyCaMode" value="upload"> 上传 / 粘贴 CA 证书</label>
+      </div>
+      <div id="keyUploadWrap" class="ot-grid2" style="margin-top:8px">
+        <label class="ot-field"><span>上传 ca.crt（按文件原始字节计算 MD5）</span><input type="file" id="keyCaFile" class="ot-input" accept=".crt,.pem,.txt"></label>
+        <label class="ot-field"><span>或粘贴 CA 文本（需保留原始换行）</span><textarea id="keyCaText" class="ot-textarea" rows="3" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+      </div>
+      <label class="ot-field" style="margin-top:10px"><span>密文（Base64）</span><textarea id="keyCipher" class="ot-textarea" rows="5" placeholder="粘贴 DeepFlow 存储的加密密钥 / 凭据密文"></textarea></label>
+      <div class="ot-row">
+        <button type="button" class="ot-btn primary" id="keyDecryptBtn">解密</button>
+        <button type="button" class="ot-btn" id="keyClearBtn">清空</button>
+        <span class="ot-hint">仅在当前页面显示明文，不写入平台文件、不写日志。</span>
+      </div>
+      <div class="ot-msg" id="keyMsg"></div>
+      <div id="keyResultWrap" hidden>
+        <h4>解密结果</h4>
+        <pre class="ot-pre" id="keyResult"></pre>
+        <div class="ot-row"><button type="button" class="ot-btn small" data-copy="keyResult">复制明文</button></div>
+      </div>
+      <div class="ot-note">安全提示：能执行本功能的人可以读取云平台凭据。请只在受控运维环境使用，并提供与 DeepFlow 控制器实际使用的 <code>ca.crt</code> 完全一致的字节内容（包括末尾换行）。</div>
+    </div>
+  </div>
+
+  <div class="ot-foot">DeepFlow · 平台运维工具箱 · <span class="js-app-version"></span></div>
+</div>
+
+<div class="modal-mask" id="otModal" hidden>
+  <div class="modal" style="width:min(560px,96vw)">
+    <div class="modal-head">
+      <h2 id="otModalTitle">提示</h2>
+      <button type="button" class="x" id="otModalX" aria-label="关闭">×</button>
+    </div>
+    <div class="ot-modal-text" id="otModalBody"></div>
+    <div class="form-actions">
+      <button type="button" class="ot-btn" id="otModalCancel">取消</button>
+      <button type="button" class="ot-btn primary" id="otModalOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="nav-toast" id="otToast" hidden role="status" aria-live="polite">
+  <div class="nt-card">
+    <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
+    <div class="nt-texts">
+      <div class="nt-title" id="otToastText">正在处理…</div>
+      <div class="nt-sub">正在读取 / 写入 DeepFlow 或目标主机，请稍候…</div>
+    </div>
+    <div class="nt-bar"><i></i></div>
+  </div>
+</div>
+
+<script src="/static/search-select.js"></script>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]
+  ));
+  const enc = encodeURIComponent;
+  const state = {
+    envs: [], envId: "", envName: "", tab: "npb",
+    cloud: null, cloudSeq: 0,
+    agents: null, agentSeq: 0,
+    componentsData: null, componentsInitialized: false,
+    storageResult: null, storageSeq: 0,
+    jobCurrent: null, jobSeq: 0, jobDone: null,
+  };
+
+  function setMsg(id, text, kind) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "ot-msg" + (kind ? " " + kind : "");
+  }
+  function fmtInt(v) {
+    const n = Number(v);
+    if (!isFinite(n)) return "—";
+    return Math.round(n).toLocaleString("en-US");
+  }
+  function fmtBytes(v) {
+    let n = Number(v);
+    if (!isFinite(n) || n < 0) return "—";
+    const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+    let i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return (i === 0 ? String(Math.round(n)) : n.toFixed(n >= 100 ? 1 : 2)) + " " + units[i];
+  }
+  function fmtTime(ms) {
+    const n = Number(ms);
+    if (!isFinite(n) || n <= 0) return "—";
+    const d = new Date(n);
+    const p = (x) => String(x).padStart(2, "0");
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " +
+      p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+
+  async function api(url, opts) {
+    const r = await fetch(url, Object.assign({ cache: "no-store" }, opts || {}));
+    let j = null;
+    try { j = await r.json(); } catch (e) {}
+    if (r.status === 401) {
+      location.href = "/?login=1";
+      throw new Error("登录已失效");
+    }
+    if (!r.ok) throw new Error((j && (j.error || j.message)) || ("HTTP " + r.status));
+    if (j && j.error) throw new Error(j.error);
+    return j;
+  }
+  function postJSON(url, body) {
+    return api(url, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+  }
+  function readFileText(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ""));
+      fr.onerror = () => reject(new Error("读取文件失败"));
+      fr.readAsText(file, "utf-8");
+    });
+  }
+  function readFileBase64(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const bytes = new Uint8Array(fr.result || new ArrayBuffer(0));
+        let bin = "";
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        resolve(btoa(bin));
+      };
+      fr.onerror = () => reject(new Error("读取文件失败"));
+      fr.readAsArrayBuffer(file);
+    });
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise((resolve, reject) => {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy") ? resolve() : reject(new Error("复制失败"));
+      } catch (e) {
+        reject(e);
+      }
+      document.body.removeChild(ta);
+    });
+  }
+  function downloadText(filename, text, mime) {
+    const blob = new Blob([text], { type: mime || "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function loading(on, text) {
+    $("otToast").hidden = !on;
+    if (text) $("otToastText").textContent = text;
+  }
+
+  // ---------------- modal ----------------
+  let modalResolve = null;
+  function modalAsk(opts) {
+    return new Promise((resolve) => {
+      modalResolve = resolve;
+      $("otModalTitle").textContent = (opts && opts.title) || "提示";
+      $("otModalBody").textContent = (opts && opts.body) || "";
+      $("otModalOk").textContent = (opts && opts.okLabel) || "确定";
+      $("otModalCancel").hidden = !!(opts && opts.notice);
+      $("otModal").hidden = false;
+      setTimeout(() => $("otModalOk").focus(), 30);
+    });
+  }
+  function modalClose(val) {
+    if (!modalResolve) return;
+    const r = modalResolve;
+    modalResolve = null;
+    $("otModal").hidden = true;
+    r(val);
+  }
+  function confirmAction(title, body, okLabel) {
+    return modalAsk({ title, body, okLabel: okLabel || "确定" });
+  }
+  function notice(title, body) {
+    return modalAsk({ title, body, notice: true, okLabel: "知道了" });
+  }
+
+  // ---------------- jobs ----------------
+  const JOB_KINDS = {
+    npb_import: "分发策略导入", cloud_import: "云资源录入",
+    agent_upgrade: "采集器升级",
+  };
+  const JOB_STATES = {
+    running: "执行中", done: "已完成", error: "失败", interrupted: "已中断",
+  };
+  function renderJob(job) {
+    const card = $("jobCard");
+    if (!job) { card.hidden = true; return; }
+    card.hidden = false;
+    card.className = "ot-job " + (job.status || "running");
+    $("jobTitle").textContent = job.title || "批处理任务";
+    $("jobStatus").textContent = JOB_STATES[job.status] || job.status || "";
+    const meta = [
+      job.env_name || "当前环境",
+      JOB_KINDS[job.kind] || job.kind || "任务",
+      job.dry_run ? "演练（不写入）" : "实际执行",
+      "开始 " + fmtTime(job.created_at),
+    ];
+    if (job.finished_at) meta.push("结束 " + fmtTime(job.finished_at));
+    $("jobMeta").textContent = meta.join(" · ");
+    const total = Number(job.total || 0);
+    const done = Number(job.done || 0);
+    const pct = job.status === "running"
+      ? (total ? Math.min(100, Math.round(done / total * 100)) : 10)
+      : 100;
+    $("jobBar").style.width = pct + "%";
+    const counts = "进度 " + done + " / " + total +
+      " · 成功 " + (job.success || 0) +
+      " · 跳过 " + (job.skipped || 0) +
+      " · 失败 " + (job.failed || 0);
+    $("jobCounts").textContent = counts + (job.message ? " · " + job.message : "");
+    $("jobError").textContent = job.error ? "错误：" + job.error : "";
+    const results = job.results || [];
+    const body = $("jobResultsTable").querySelector("tbody");
+    if (!results.length) {
+      $("jobResultsWrap").hidden = true;
+      $("jobMore").textContent = job.status === "running" ? "任务执行中，结果会逐条显示。" : "";
+    } else {
+      $("jobResultsWrap").hidden = false;
+      const shown = results.slice(0, 400);
+      body.innerHTML = shown.map((r) => {
+        const st = r.status === "ok" ? "ok" : (r.status === "skip" ? "skip" : "fail");
+        const stTxt = st === "ok" ? "成功" : (st === "skip" ? "跳过" : "失败");
+        return "<tr>" +
+          "<td class=\"name\">" + esc(r.object || "") + "</td>" +
+          "<td>" + esc(r.action || "—") + "</td>" +
+          "<td class=" + (st === "fail" ? '"ot-down"' : (st === "ok" ? '"ot-up"' : '"ot-unknown"')) + ">" +
+            '<span class="ot-badge"><i class="ot-dot"></i>' + stTxt + "</span></td>" +
+          "<td class=\"wrap\">" + esc(r.message || "") + "</td>" +
+          "</tr>";
+      }).join("");
+      $("jobMore").textContent = (job.results_total && job.results_total > shown.length)
+        ? "仅显示前 " + shown.length + " 条，共 " + job.results_total + " 条。"
+        : "";
+    }
+  }
+  async function trackJob(job) {
+    if (!job) return;
+    state.jobCurrent = job;
+    renderJob(job);
+    const seq = ++state.jobSeq;
+    let doneHandled = false;
+    async function tick() {
+      if (seq !== state.jobSeq) return;
+      try {
+        const r = await api("/api/ops-tools/jobs?id=" + enc(job.id));
+        if (seq !== state.jobSeq) return;
+        const j = r.job;
+        state.jobCurrent = j;
+        renderJob(j);
+        if (j.status === "running") {
+          setTimeout(tick, 1000);
+        } else if (!doneHandled) {
+          doneHandled = true;
+          const cb = state.jobDone;
+          state.jobDone = null;
+          if (cb) { try { await cb(j); } catch (e) {} }
+        }
+      } catch (e) {
+        if (seq === state.jobSeq) setTimeout(tick, 2000);
+      }
+    }
+    if (job.status === "running") {
+      setTimeout(tick, 1000);
+    } else {
+      doneHandled = true;
+      const cb = state.jobDone;
+      state.jobDone = null;
+      if (cb) { try { await cb(job); } catch (e) {} }
+    }
+  }
+
+  // ---------------- tabs / environment ----------------
+  function bindTabs() {
+    document.querySelectorAll("#otTabs .ot-tab").forEach((b) => {
+      b.addEventListener("click", () => selectTab(b.dataset.tab));
+    });
+  }
+  function selectTab(name) {
+    if (!["npb", "cloud", "agents", "install", "components", "storage", "key"].includes(name)) {
+      name = "npb";
+    }
+    state.tab = name;
+    document.querySelectorAll("#otTabs .ot-tab").forEach((b) => {
+      const on = b.dataset.tab === name;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    document.querySelectorAll(".ot-pane").forEach((p) => {
+      p.hidden = p.dataset.pane !== name;
+    });
+    try { history.replaceState(null, "", "#" + name); } catch (e) {}
+    loadTab(name);
+  }
+  function loadTab(name) {
+    if (name === "npb") loadNpb();
+    else if (name === "cloud") loadCloudOptions();
+    else if (name === "agents") loadAgentsData();
+    else if (name === "install") loadInstall();
+    else if (name === "components") loadComponents();
+    else if (name === "storage") loadStorage();
+    else if (name === "key") loadKeyInfo();
+  }
+  function syncNpbLinks() {
+    const link = $("npbExportLink");
+    if (!link) return;
+    if (!state.envId) {
+      link.href = "#";
+      link.setAttribute("aria-disabled", "true");
+    } else {
+      link.href = "/api/ops-tools/npb/export?env=" + enc(state.envId);
+      link.removeAttribute("aria-disabled");
+    }
+  }
+  async function loadEnvs() {
+    const j = await api("/api/envs");
+    state.envs = j.envs || [];
+    const sel = $("envSel");
+    const params = new URLSearchParams(location.search);
+    let wanted = params.get("env") || "";
+    try { wanted = wanted || localStorage.getItem("df_env_id") || ""; } catch (e) {}
+    if (!state.envs.some((e) => String(e.id) === String(wanted))) wanted = "";
+    if (!wanted) {
+      if (state.envs.some((e) => String(e.id) === String(j.active))) wanted = j.active;
+      else if (state.envs[0]) wanted = state.envs[0].id;
+    }
+    if (!state.envs.length) {
+      sel.innerHTML = '<option value="">未配置环境</option>';
+      sel.disabled = true;
+      state.envId = "";
+    } else {
+      sel.disabled = false;
+      sel.innerHTML = state.envs.map((e) => (
+        '<option value="' + esc(e.id) + '">' + esc(e.name || e.id) + "</option>"
+      )).join("");
+      state.envId = String(wanted);
+      const _env = state.envs.find((e) => String(e.id) === state.envId);
+      state.envName = (_env && (_env.name || _env.id)) || state.envId;
+      sel.value = state.envId;
+    }
+    syncNpbLinks();
+  }
+  async function resumeRunningJob() {
+    if (!state.envId) return;
+    try {
+      const d = await api("/api/ops-tools/jobs?env=" + enc(state.envId) + "&limit=20");
+      const running = (d.jobs || []).find((x) => x.status === "running");
+      if (running && (!state.jobCurrent || state.jobCurrent.status !== "running" ||
+          state.jobCurrent.env !== state.envId)) {
+        state.jobDone = null;
+        await trackJob(running);
+      }
+    } catch (e) {}
+  }
+
+  // ---------------- NPB ----------------
+  async function loadNpb() {
+    syncNpbLinks();
+    if (!state.envId) {
+      $("npbPolicyCount").textContent = "请先配置 DeepFlow 环境";
+      return;
+    }
+    try {
+      const d = await api("/api/npb-policies?env=" + enc(state.envId));
+      const count = (d.policies || []).length;
+      $("npbPolicyCount").textContent = "当前环境共有 " + count + " 个分发策略" +
+        (d.tunnel_error ? "（" + d.tunnel_error + "）" : "");
+    } catch (e) {
+      $("npbPolicyCount").textContent = "策略数量读取失败：" + e.message;
+    }
+  }
+  function npbImport() {
+    const btn = $("npbImportBtn");
+    (async () => {
+      let text = $("npbText").value || "";
+      const file = $("npbFile").files && $("npbFile").files[0];
+      if (file) {
+        try { text = await readFileText(file); }
+        catch (e) { setMsg("npbMsg", e.message, "err"); return; }
+      }
+      if (!String(text || "").trim()) {
+        setMsg("npbMsg", "请选择 JSON / CSV 文件，或粘贴导入内容。", "err");
+        return;
+      }
+      const dry = $("npbDry").checked;
+      const ok = await confirmAction(
+        dry ? "演练导入分发策略" : "导入分发策略",
+        (dry ? "将只校验名称与资源引用，不创建策略。" : "将创建导入内容中的分发策略；目标环境已有同名策略会跳过。") +
+          "\n\n环境：" + (state.envName || state.envId) + "\n内容长度：" + text.length + " 字符",
+        dry ? "开始演练" : "开始导入");
+      if (!ok) return;
+      btn.disabled = true;
+      setMsg("npbMsg", "");
+      try {
+        const r = await postJSON("/api/ops-tools/npb/import", {
+          env: state.envId, data: text, dry_run: dry, delay_seconds: 0.2,
+        });
+        state.jobDone = () => loadNpb();
+        await trackJob(r.job);
+      } catch (e) {
+        setMsg("npbMsg", e.message, "err");
+      } finally {
+        btn.disabled = false;
+      }
+    })();
+  }
+
+  // ---------------- cloud resources ----------------
+  function fillSelect(sel, items, valueKey, labelFn, autoFirst) {
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">请选择</option>' + (items || []).map((it) => (
+      '<option value="' + esc(it[valueKey]) + '">' + esc(labelFn(it)) + "</option>"
+    )).join("");
+    const found = (items || []).some((it) => String(it[valueKey]) === String(prev));
+    if (found && prev) sel.value = prev;
+    else if (autoFirst && items && items.length) sel.value = String(items[0][valueKey]);
+    else sel.value = "";
+  }
+  function cloudRegionsFor(data, did) {
+    return (data.regions || []).filter((r) => (
+      !did || !r.domains || !r.domains.length || r.domains.map(String).includes(String(did))
+    ));
+  }
+  function cloudAzsFor(data, did, rid) {
+    return (data.azs || []).filter((a) => (
+      (!rid || !a.region || String(a.region) === String(rid)) &&
+      (!did || !a.domain || String(a.domain) === String(did))
+    ));
+  }
+  function cloudEpcsFor(data, did, rid) {
+    return (data.epcs || []).filter((e) => (
+      (!did || !e.domain || String(e.domain) === String(did)) &&
+      (!rid || !e.region || String(e.region) === String(rid))
+    ));
+  }
+  function preferCloudDefaults() {
+    const data = state.cloud;
+    if (!data) return;
+    const domains = (data.domains || []).filter((d) => d.enabled !== false);
+    let fallback = null;
+    for (const d of domains) {
+      const regs = cloudRegionsFor(data, d.id);
+      if (!regs.length) continue;
+      const r = regs[0];
+      const azs = cloudAzsFor(data, d.id, r.id);
+      if (!azs.length) continue;
+      const epcs = cloudEpcsFor(data, d.id, r.id);
+      if (!epcs.length) continue;
+      fallback = fallback || d.id;
+      for (const e of epcs) {
+        const subs = (data.subnets || []).filter((s) => String(s.epc_id) === String(e.id));
+        if (subs.length) {
+          $("cloudDomain").value = String(d.id);
+          return;
+        }
+      }
+    }
+    if (fallback) $("cloudDomain").value = String(fallback);
+  }
+  function refreshCloudSelects() {
+    const data = state.cloud;
+    if (!data) return;
+    const domainSel = $("cloudDomain");
+    const regionSel = $("cloudRegion");
+    const azSel = $("cloudAz");
+    const epcSel = $("cloudEpc");
+    const subnetSel = $("cloudSubnet");
+    const domains = (data.domains || []).filter((d) => d.enabled !== false);
+    fillSelect(domainSel, domains, "id", (d) => d.name, true);
+    const did = domainSel.value;
+    const regions = cloudRegionsFor(data, did);
+    fillSelect(regionSel, regions, "id", (r) => r.name, true);
+    const rid = regionSel.value;
+    const azs = cloudAzsFor(data, did, rid);
+    fillSelect(azSel, azs, "id", (a) => a.name, true);
+    const epcs = cloudEpcsFor(data, did, rid);
+    fillSelect(epcSel, epcs, "id", (e) => e.name + (e.subnet_count != null ? "（" + e.subnet_count + " 子网）" : ""), true);
+    const eid = epcSel.value;
+    const subnets = (data.subnets || []).filter((s) => !eid || String(s.epc_id) === String(eid));
+    fillSelect(subnetSel, subnets, "id", (s) => s.name + (s.cidr ? " · " + s.cidr : ""), true);
+    updateCloudPreview();
+  }
+  function parseCloudRows() {
+    const lines = ($("cloudRows").value || "").split(/\r?\n/);
+    const rows = [];
+    const errors = [];
+    lines.forEach((raw, i) => {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) return;
+      const parts = line.split(/\s+/);
+      if (parts.length < 3) { errors.push(i + 1); return; }
+      rows.push({ name: parts[0], ip: parts[1], mac: parts[2].toLowerCase() });
+    });
+    return { rows, errors };
+  }
+  function updateCloudPreview() {
+    if (!state.cloud) {
+      $("cloudPreview").textContent = "云平台选项尚未加载";
+      $("cloudRunBtn").disabled = true;
+      return;
+    }
+    const p = parseCloudRows();
+    const misses = ["cloudDomain", "cloudRegion", "cloudAz", "cloudEpc", "cloudSubnet"]
+      .filter((id) => !$(id).value);
+    if (p.errors.length) {
+      $("cloudPreview").textContent = p.rows.length + " 条有效，" + p.errors.length +
+        " 行格式错误（第 " + p.errors.slice(0, 8).join("、") + " 行；每行需要 名称 IP MAC）";
+    } else if (!p.rows.length) {
+      $("cloudPreview").textContent = "尚未解析输入";
+    } else {
+      $("cloudPreview").textContent = "已解析 " + p.rows.length + " 条" +
+        (misses.length ? "；还需选择 " + misses.length + " 个选项" : "，可以开始录入");
+    }
+    $("cloudRunBtn").disabled = !!(p.errors.length || !p.rows.length || misses.length);
+  }
+  async function loadCloudOptions() {
+    if (!state.envId) {
+      $("cloudRunBtn").disabled = true;
+      $("cloudPreview").textContent = "请先配置 DeepFlow 环境";
+      return;
+    }
+    const seq = ++state.cloudSeq;
+    setMsg("cloudMsg", "");
+    $("cloudPreview").textContent = "正在读取云平台 / 区域 / 可用区 / VPC / 子网…";
+    try {
+      const d = await api("/api/ops-tools/cloud-options?env=" + enc(state.envId));
+      if (seq !== state.cloudSeq) return;
+      state.cloud = d;
+      refreshCloudSelects();
+      preferCloudDefaults();
+      refreshCloudSelects();
+      if (d.errors && d.errors.length) {
+        setMsg("cloudMsg", "部分资源列表读取失败：" +
+          d.errors.map((x) => x.resource + "=" + x.error).join("；"), "warn");
+      }
+    } catch (e) {
+      if (seq !== state.cloudSeq) return;
+      state.cloud = null;
+      $("cloudPreview").textContent = "云平台选项读取失败";
+      $("cloudRunBtn").disabled = true;
+      setMsg("cloudMsg", e.message, "err");
+    }
+  }
+  function cloudRun() {
+    const btn = $("cloudRunBtn");
+    (async () => {
+      if (!state.cloud) { setMsg("cloudMsg", "云平台选项尚未加载", "err"); return; }
+      const p = parseCloudRows();
+      if (p.errors.length) { setMsg("cloudMsg", "有格式错误的行，请修正后再提交。", "err"); return; }
+      if (!p.rows.length) { setMsg("cloudMsg", "请输入云主机 / IP 列表。", "err"); return; }
+      const dsel = $("cloudDomain"), rsel = $("cloudRegion"), asel = $("cloudAz"),
+        esel = $("cloudEpc"), ssel = $("cloudSubnet");
+      if (!dsel.value || !rsel.value || !asel.value || !esel.value || !ssel.value) {
+        setMsg("cloudMsg", "请完整选择云平台、区域、可用区、VPC 和子网。", "err");
+        return;
+      }
+      const opts = state.cloud;
+      const label = (arr, id) => {
+        const it = (arr || []).find((x) => String(x.id) === String(id));
+        return it ? it.name : String(id);
+      };
+      const dry = $("cloudDry").checked;
+      const reuse = $("cloudReuse").checked;
+      const bodyText = "云平台：" + label(opts.domains, dsel.value) +
+        "\n区域：" + label(opts.regions, rsel.value) +
+        "\n可用区：" + label(opts.azs, asel.value) +
+        "\nVPC / EPC：" + label(opts.epcs, esel.value) +
+        "\n子网：" + label(opts.subnets, ssel.value) +
+        "\n条数：" + p.rows.length +
+        "\n已存在云主机：" + (reuse ? "复用" : "跳过") +
+        "\n模式：" + (dry ? "仅演练（不创建）" : "实际创建云主机与网口");
+      const ok = await confirmAction(dry ? "演练云资源录入" : "确认录入云资源", bodyText,
+        dry ? "开始演练" : "开始录入");
+      if (!ok) return;
+      btn.disabled = true;
+      setMsg("cloudMsg", "");
+      try {
+        const r = await postJSON("/api/ops-tools/cloud/import", {
+          env: state.envId, domain_id: dsel.value, region_id: rsel.value,
+          az_id: asel.value, epc_id: esel.value, subnet_id: ssel.value,
+          ifname: $("cloudIfname").value || "eth0",
+          reuse_existing_vm: reuse, dry_run: dry, delay_seconds: 0.2,
+          rows: p.rows,
+        });
+        state.jobDone = () => loadCloudOptions();
+        await trackJob(r.job);
+      } catch (e) {
+        setMsg("cloudMsg", e.message, "err");
+      } finally {
+        btn.disabled = false;
+        updateCloudPreview();
+      }
+    })();
+  }
+
+  // ---------------- agents ----------------
+  function agentInScope(a, scope) {
+    const typ = Number(a.type || 0);
+    if (scope === "host") return typ <= 6;
+    if (scope === "container") return typ === 7 || typ === 8;
+    return true;
+  }
+  function fillImageSelect(sel, arch) {
+    const images = (state.agents && state.agents.images) || [];
+    const items = images.filter((i) => i.arch === arch && i.name);
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">不选择镜像</option>' + items.map((i) => (
+      '<option value="' + esc(i.name) + '">' + esc(i.name) +
+      " · " + esc(i.rev_count || "?") + " · " + esc(i.os || "") + "</option>"
+    )).join("");
+    if (prev && items.some((i) => i.name === prev)) sel.value = prev;
+    else if (items.length) sel.value = items[0].name;
+    else sel.value = "";
+  }
+  function renderAgentData() {
+    const d = state.agents;
+    if (!d) return;
+    const s = d.summary || {};
+    $("agentKpis").innerHTML = [
+      ["采集器总数", s.agents || 0, "非容器 " + (s.host_agents || 0) + " · 容器 " + (s.container_agents || 0)],
+      ["运行中", s.running || 0, "升级默认仅处理运行中"],
+      ["升级镜像", s.images || 0, "来自 DeepFlow 采集器仓库"],
+      ["当前环境", d.environment && d.environment.name ? d.environment.name : "", (d.generated_at ? fmtTime(d.generated_at) : "")],
+    ].map((k) => '<div class="ot-kpi"><div class="k">' + esc(k[0]) +
+      '</div><div class="v">' + esc(k[1]) + '</div><div class="s">' + esc(k[2]) + "</div></div>").join("");
+    fillImageSelect($("agentImageX86"), "x86_64");
+    fillImageSelect($("agentImageArm"), "aarch64");
+    const errs = [];
+    if (d.errors && d.errors.repo) errs.push("升级镜像仓库：" + d.errors.repo);
+    if (d.errors && d.errors.groups) errs.push("采集器组：" + d.errors.groups);
+    if (d.errors && d.errors.controllers) errs.push("控制器：" + d.errors.controllers);
+    if (!(d.images || []).length) errs.push("当前环境没有可用的采集器升级镜像，请先在 DeepFlow 仓库上传 deepflow-agent 包。");
+    setMsg("agentMsg", errs.join("；"), errs.length ? "warn" : "");
+    renderInstallControls();
+    renderAgentPreview();
+  }
+  function currentAgentImage(arch) {
+    const images = (state.agents && state.agents.images) || [];
+    const sel = arch === "aarch64" ? $("agentImageArm") : $("agentImageX86");
+    return images.find((i) => i.name === sel.value) || null;
+  }
+  function renderAgentPreview() {
+    const d = state.agents;
+    if (!d) return;
+    const scope = $("agentScope").value;
+    const arch = $("agentArch").value;
+    const stScope = $("agentStateScope").value;
+    const matched = (d.agents || []).filter((a) => (
+      agentInScope(a, scope) &&
+      (!arch || a.arch === arch) &&
+      (stScope !== "running" || a.state === 1)
+    ));
+    const imgs = {
+      x86_64: currentAgentImage("x86_64"),
+      aarch64: currentAgentImage("aarch64"),
+    };
+    let up = 0, same = 0, missing = 0;
+    matched.forEach((a) => {
+      const img = imgs[a.arch];
+      const target = img && img.revision_num != null ? Number(img.revision_num) : null;
+      const cur = a.revision_num != null ? Number(a.revision_num) : null;
+      if (cur == null || target == null) missing++;
+      else if (cur < target) up++;
+      else same++;
+    });
+    $("agentPreview").innerHTML = [
+      ["匹配筛选", matched.length, "当前范围 / 架构 / 状态"],
+      ["将升级", up, "当前版本低于目标版本"],
+      ["已不低于目标", same, "无需升级"],
+      ["缺少镜像 / 版本", missing, "请检查镜像映射或采集器版本"],
+    ].map((k) => '<div class="ot-kpi"><div class="k">' + esc(k[0]) +
+      '</div><div class="v">' + esc(k[1]) + '</div><div class="s">' + esc(k[2]) + "</div></div>").join("");
+    const rows = matched.slice(0, 200);
+    const body = $("agentTable").querySelector("tbody");
+    body.innerHTML = rows.length ? rows.map((a) => {
+      const img = imgs[a.arch];
+      const target = img && img.revision_num != null ? img.revision_num : "—";
+      return "<tr>" +
+        '<td class="name">' + esc(a.name) + "</td>" +
+        "<td>" + esc(a.type_label || a.type || "—") + "</td>" +
+        "<td>" + esc(a.arch || "—") + "</td>" +
+        "<td>" + esc(a.state_label || a.state || "—") + "</td>" +
+        '<td class="num">' + esc(a.revision_num != null ? a.revision_num : (a.revision || "—")) + "</td>" +
+        '<td class="num">' + esc(target) + "</td>" +
+        "<td>" + esc(a.group || "未分组") + "</td>" +
+        "</tr>";
+    }).join("") : '<tr><td colspan="7" class="ot-empty">当前筛选没有采集器</td></tr>';
+    $("agentTableNote").textContent = "预览最多显示 200 个采集器" +
+      (matched.length > rows.length ? "，当前筛选共 " + matched.length + " 个" : "") + "。";
+    $("agentUpgradeBtn").disabled = !matched.length || !(d.images || []).length;
+  }
+  async function loadAgentsData(force) {
+    if (!state.envId) {
+      $("agentKpis").innerHTML = '<div class="ot-kpi"><div class="k">当前环境</div><div class="v">—</div><div class="s">请先配置 DeepFlow 环境</div></div>';
+      return;
+    }
+    if (state.agents && !force) {
+      renderAgentData();
+      return state.agents;
+    }
+    const seq = ++state.agentSeq;
+    try {
+      const d = await api("/api/ops-tools/agents?env=" + enc(state.envId));
+      if (seq !== state.agentSeq) return;
+      state.agents = d;
+      renderAgentData();
+    } catch (e) {
+      if (seq !== state.agentSeq) return;
+      setMsg("agentMsg", e.message, "err");
+    }
+  }
+  function agentUpgrade() {
+    const btn = $("agentUpgradeBtn");
+    (async () => {
+      if (!state.agents) { setMsg("agentMsg", "采集器列表尚未加载", "err"); return; }
+      const scope = $("agentScope").value;
+      const arch = $("agentArch").value;
+      const stScope = $("agentStateScope").value;
+      const imgX = $("agentImageX86").value;
+      const imgA = $("agentImageArm").value;
+      const images = {};
+      if (imgX) images.x86_64 = imgX;
+      if (imgA) images.aarch64 = imgA;
+      if (!imgX && !imgA) { setMsg("agentMsg", "至少选择一个架构的升级镜像。", "err"); return; }
+      const matched = (state.agents.agents || []).filter((a) => (
+        agentInScope(a, scope) &&
+        (!arch || a.arch === arch) &&
+        (stScope !== "running" || a.state === 1)
+      ));
+      const dry = $("agentDry").checked;
+      const lines = [
+        "处理范围：" + ({ host: "非容器（TYPE ≤ 6）", container: "容器（TYPE 7 / 8）", all: "全部类型" }[scope] || scope),
+        "架构过滤：" + (arch || "全部"),
+        "运行状态：" + (stScope === "running" ? "仅运行中" : "全部状态"),
+        "x86_64 镜像：" + (imgX || "未选择"),
+        "aarch64 镜像：" + (imgA || "未选择"),
+        "匹配采集器：" + matched.length + " 个",
+        "模式：" + (dry ? "仅演练（不下发 upgrade）" : "实际下发升级"),
+      ];
+      const ok = await confirmAction(dry ? "演练批量升级采集器" : "确认批量升级采集器",
+        lines.join("\n"), dry ? "开始演练" : "开始升级");
+      if (!ok) return;
+      btn.disabled = true;
+      setMsg("agentMsg", "");
+      try {
+        const r = await postJSON("/api/ops-tools/agents/upgrade", {
+          env: state.envId, scope, arch, state_scope: stScope, images,
+          dry_run: dry, delay_seconds: Number($("agentDelay").value || 1),
+        });
+        state.jobDone = () => loadAgentsData(true);
+        await trackJob(r.job);
+      } catch (e) {
+        setMsg("agentMsg", e.message, "err");
+      } finally {
+        btn.disabled = false;
+        renderAgentPreview();
+      }
+    })();
+  }
+
+  // ---------------- install ----------------
+  async function loadInstall() {
+    if (!state.envId) {
+      $("installMsg").textContent = "请先配置 DeepFlow 环境";
+      return;
+    }
+    try {
+      await loadAgentsData();
+      renderInstallControls();
+    } catch (e) {
+      setMsg("installMsg", e.message, "err");
+    }
+  }
+  function renderInstallControls() {
+    const d = state.agents;
+    if (!d) return;
+    const gsel = $("installGroup");
+    const prev = gsel.value;
+    gsel.innerHTML = '<option value="">不指定（不自动入组）</option>' +
+      (d.groups || []).map((g) => (
+        '<option value="' + esc(g.short_uuid || "") + '">' +
+        esc(g.name) + " · " + esc(g.short_uuid || "") +
+        (g.count != null ? " · " + g.count + " 个" : "") + "</option>"
+      )).join("");
+    if (prev && (d.groups || []).some((g) => g.short_uuid === prev)) gsel.value = prev;
+    const info = $("installControllerInfo");
+    info.innerHTML = (d.controllers || []).map((c) => (
+      "<div><b>" + esc(c.name || c.ip) + "</b> · 主地址 " + esc(c.ip) +
+      (c.nat_ip ? " · NAT " + esc(c.nat_ip) + (c.nat_ip_enabled ? "（已启用）" : "") : "") +
+      "</div>"
+    )).join("") || "未读取到控制器地址";
+    const cin = $("installControllers");
+    if (cin.dataset.env !== state.envId) {
+      cin.dataset.env = state.envId;
+      cin.value = (d.controllers || []).filter((c) => c.ip).map((c) => c.ip).join(",");
+    }
+    if (d.errors && d.errors.controllers) {
+      setMsg("installMsg", "控制器列表读取失败：" + d.errors.controllers, "warn");
+    }
+  }
+  async function generateInstall() {
+    const btn = $("installGenBtn");
+    const body = {
+      env: state.envId,
+      group: $("installGroup").value || "",
+      controllers: ($("installControllers").value || "").split(/[\s,;，；]+/).filter(Boolean),
+      controller_port: Number($("installPort").value || 20035),
+    };
+    if (!body.controllers.length) {
+      setMsg("installMsg", "请填写至少一个控制器 IP / 域名。", "err");
+      return;
+    }
+    btn.disabled = true;
+    setMsg("installMsg", "");
+    try {
+      const r = await postJSON("/api/ops-tools/agents/install", body);
+      $("installYaml").textContent = r.yaml || "";
+      $("installScript").textContent = r.script || "";
+      $("installNotes").textContent = (r.notes || []).map((x) => "· " + x).join("\n");
+      $("installResult").hidden = false;
+      state.installScript = r.script || "";
+      setMsg("installMsg", "安装脚本已生成。", "ok");
+    } catch (e) {
+      setMsg("installMsg", e.message, "err");
+      $("installResult").hidden = true;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // ---------------- open-source components ----------------
+  function componentKindMeta(kind) {
+    const kinds = (state.componentsData && state.componentsData.kinds) || [];
+    return kinds.find((k) => k.id === kind) || null;
+  }
+  function currentComponentKind() { return $("componentKind").value || "mysql"; }
+  function syncComponentFields() {
+    const meta = componentKindMeta(currentComponentKind());
+    const http = !!(meta && meta.probe === "http");
+    $("componentPathField").hidden = !http;
+    $("componentTlsWrap").hidden = !http;
+    $("componentInsecureWrap").hidden = !http;
+    if (!http) {
+      $("componentPath").value = "";
+      $("componentTls").checked = false;
+      $("componentInsecure").checked = false;
+    }
+  }
+  function applyComponentDefaults(kind) {
+    const meta = componentKindMeta(kind);
+    if (!meta) return;
+    $("componentPort").value = meta.port || "";
+    $("componentPath").value = meta.probe === "http" ? (meta.path || "") : "";
+    syncComponentFields();
+  }
+  function renderComponentKinds() {
+    const kinds = (state.componentsData && state.componentsData.kinds) || [];
+    const sel = $("componentKind");
+    if (sel.options.length) return;
+    sel.innerHTML = kinds.map((k) => (
+      '<option value="' + esc(k.id) + '">' + esc(k.label) + "</option>"
+    )).join("");
+    if (kinds.length) { sel.value = kinds[0].id; applyComponentDefaults(sel.value); }
+  }
+  function resetComponentForm() {
+    $("componentId").value = "";
+    $("componentName").value = "";
+    $("componentHost").value = "";
+    $("componentNote").value = "";
+    $("componentId").value = "";
+    $("componentEnabled").checked = true;
+    const sel = $("componentKind");
+    if (sel.options.length) sel.value = sel.options[0].value;
+    applyComponentDefaults(sel.value);
+    $("componentFormTitle").textContent = "添加组件";
+    $("componentSaveBtn").textContent = "添加组件";
+    $("componentCancelBtn").hidden = true;
+  }
+  function renderComponents() {
+    const d = state.componentsData;
+    if (!d) return;
+    const s = d.summary || {};
+    $("componentKpis").innerHTML = [
+      ["组件总数", s.total || 0, "已启用 " + (s.enabled || 0)],
+      ["正常", s.up || 0, "最近一次检测成功"],
+      ["需关注", s.warn || 0, "需要认证 / 非预期响应"],
+      ["异常", s.down || 0, "最近一次检测失败"],
+    ].map((k) => '<div class="ot-kpi"><div class="k">' + esc(k[0]) +
+      '</div><div class="v">' + esc(k[1]) + '</div><div class="s">' + esc(k[2]) + "</div></div>").join("");
+    const body = $("componentTable").querySelector("tbody");
+    const comps = d.components || [];
+    if (!comps.length) {
+      body.innerHTML = '<tr><td colspan="7" class="ot-empty">还没有组件。可在下方添加 MySQL、Redis、ClickHouse、Prometheus、Grafana 等。</td></tr>';
+    } else {
+      body.innerHTML = comps.map((c) => {
+        const last = c.last || {};
+        const st = c.enabled ? (last.status || "unknown") : "unknown";
+        const stTxt = !c.enabled ? "未启用" : ({ up: "正常", warn: "需关注", down: "异常", unknown: "未检测" }[st] || "未检测");
+        const cls = st === "up" ? "ot-up" : (st === "warn" ? "ot-warn" : (st === "down" ? "ot-down" : "ot-unknown"));
+        return "<tr>" +
+          '<td class="name">' + esc(c.name) + (c.note ? '<div class="ot-hint">' + esc(c.note) + "</div>" : "") + "</td>" +
+          "<td>" + esc(c.kind_label || c.kind) + " · " + esc(c.host) + ":" + esc(c.port) +
+            (c.probe === "http" ? esc(c.path || "/") : "") + "</td>" +
+          '<td><span class="ot-badge ' + cls + '"><i class="ot-dot"></i>' + stTxt + "</span></td>" +
+          '<td class="num">' + (last.latency_ms != null ? esc(last.latency_ms) + " ms" : "—") + "</td>" +
+          '<td class="wrap">' + esc(last.detail || (c.enabled ? "等待后台检测" : "已停用")) + "</td>" +
+          '<td class="dim">' + esc(fmtTime(last.checked_at)) + "</td>" +
+          '<td><div class="ot-flex-pair">' +
+            '<button type="button" class="ot-btn small" data-comp-edit="' + esc(c.id) + '">编辑</button>' +
+            '<button type="button" class="ot-btn small" data-comp-probe="' + esc(c.id) + '">检测</button>' +
+            '<button type="button" class="ot-btn small danger" data-comp-del="' + esc(c.id) + '">删除</button>' +
+          "</div></td></tr>";
+      }).join("");
+    }
+  }
+  async function loadComponents(silent) {
+    if (!silent) setMsg("componentMsg", "");
+    try {
+      const d = await api("/api/ops-tools/components");
+      state.componentsData = d;
+      renderComponentKinds();
+      if (!state.componentsInitialized) {
+        state.componentsInitialized = true;
+        resetComponentForm();
+      }
+      syncComponentFields();
+      renderComponents();
+    } catch (e) {
+      if (!silent) setMsg("componentMsg", e.message, "err");
+    }
+  }
+  async function saveComponent() {
+    const btn = $("componentSaveBtn");
+    const body = {
+      id: $("componentId").value || "",
+      name: $("componentName").value,
+      kind: currentComponentKind(),
+      host: $("componentHost").value,
+      port: $("componentPort").value,
+      path: $("componentPath").value,
+      tls: $("componentTls").checked,
+      insecure: $("componentInsecure").checked,
+      enabled: $("componentEnabled").checked,
+      note: $("componentNote").value,
+    };
+    btn.disabled = true;
+    try {
+      const d = await postJSON("/api/ops-tools/components/save", body);
+      state.componentsData = d;
+      renderComponents();
+      resetComponentForm();
+      setMsg("componentMsg", "组件已保存。", "ok");
+    } catch (e) {
+      setMsg("componentMsg", e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  async function componentAction(act, id) {
+    if (act === "edit") {
+      const c = ((state.componentsData && state.componentsData.components) || [])
+        .find((x) => String(x.id) === String(id));
+      if (!c) return;
+      renderComponentKinds();
+      $("componentId").value = c.id;
+      $("componentName").value = c.name || "";
+      $("componentKind").value = c.kind || "mysql";
+      $("componentHost").value = c.host || "";
+      $("componentPort").value = c.port || "";
+      $("componentPath").value = c.path || "";
+      $("componentTls").checked = !!c.tls;
+      $("componentInsecure").checked = !!c.insecure;
+      $("componentEnabled").checked = c.enabled !== false;
+      $("componentNote").value = c.note || "";
+      $("componentFormTitle").textContent = "编辑组件";
+      $("componentSaveBtn").textContent = "保存组件";
+      $("componentCancelBtn").hidden = false;
+      syncComponentFields();
+      $("componentForm").scrollIntoView({ block: "nearest" });
+    } else if (act === "probe") {
+      loading(true, "正在检测组件…");
+      try {
+        const d = await postJSON("/api/ops-tools/components/probe", { ids: [id] });
+        state.componentsData = d;
+        renderComponents();
+        setMsg("componentMsg", "检测完成。", "ok");
+      } catch (e) {
+        setMsg("componentMsg", e.message, "err");
+      } finally {
+        loading(false);
+      }
+    } else if (act === "del") {
+      const c = ((state.componentsData && state.componentsData.components) || [])
+        .find((x) => String(x.id) === String(id));
+      const ok = await confirmAction("删除组件", "确认删除组件「" + ((c && c.name) || id) + "」？", "删除");
+      if (!ok) return;
+      try {
+        const d = await postJSON("/api/ops-tools/components/delete", { id });
+        state.componentsData = d;
+        renderComponents();
+        if ($("componentId").value === id) resetComponentForm();
+        setMsg("componentMsg", "组件已删除。", "ok");
+      } catch (e) {
+        setMsg("componentMsg", e.message, "err");
+      }
+    }
+  }
+  async function probeAllComponents() {
+    const btn = $("componentProbeAll");
+    btn.disabled = true;
+    loading(true, "正在检测全部组件…");
+    try {
+      const d = await postJSON("/api/ops-tools/components/probe", {});
+      state.componentsData = d;
+      renderComponents();
+      setMsg("componentMsg", "全部组件检测完成。", "ok");
+    } catch (e) {
+      setMsg("componentMsg", e.message, "err");
+    } finally {
+      btn.disabled = false;
+      loading(false);
+    }
+  }
+
+  // ---------------- storage ----------------
+  async function loadStorage() {
+    if (!state.envId) { setMsg("stMsg", "请先配置 DeepFlow 环境", "err"); return; }
+    const seq = ++state.storageSeq;
+    setMsg("stMsg", "");
+    $("stResult").hidden = true;
+    state.storageResult = null;
+    try {
+      const d = await api("/api/ops-tools/storage?env=" + enc(state.envId));
+      if (seq !== state.storageSeq) return;
+      const c = d.config || {};
+      $("stHost").value = c.host || "";
+      $("stUser").value = c.user || "root";
+      $("stPort").value = c.port || 22;
+      $("stDiskCmd").value = c.disk_command || "";
+      $("stMysqlCmd").value = c.mysql_command || "";
+      $("stClickhouseCmd").value = c.clickhouse_command || "";
+      const hints = [];
+      hints.push(d.ssh_client ? "ssh 客户端可用" : "运行环境未安装 ssh 客户端");
+      hints.push(d.ssh_enabled ? "环境已启用巡检 SSH 配置" : "环境未启用巡检 SSH 配置，仍会使用这里填写的免密 SSH");
+      $("stHint").textContent = hints.join(" · ");
+    } catch (e) {
+      setMsg("stMsg", e.message, "err");
+    }
+  }
+  function storageBody() {
+    return {
+      env: state.envId,
+      host: $("stHost").value,
+      user: $("stUser").value,
+      port: Number($("stPort").value || 22),
+      disk_command: $("stDiskCmd").value,
+      mysql_command: $("stMysqlCmd").value,
+      clickhouse_command: $("stClickhouseCmd").value,
+    };
+  }
+  async function saveStorage() {
+    const btn = $("stSaveBtn");
+    btn.disabled = true;
+    try {
+      await postJSON("/api/ops-tools/storage/save", storageBody());
+      setMsg("stMsg", "采集配置已保存。", "ok");
+    } catch (e) {
+      setMsg("stMsg", e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  async function runStorage() {
+    const btn = $("stRunBtn");
+    btn.disabled = true;
+    setMsg("stMsg", "");
+    loading(true, "正在通过 SSH 采集数据盘与数据库表大小…");
+    try {
+      const r = await postJSON("/api/ops-tools/storage/run", storageBody());
+      state.storageResult = r.result || null;
+      $("stResult").hidden = !state.storageResult;
+      renderStorage();
+      if (r.result && r.result.ok) setMsg("stMsg", "采集完成。", "ok");
+      else setMsg("stMsg", (r.result && r.result.error) || "SSH 采集失败", "err");
+    } catch (e) {
+      setMsg("stMsg", e.message, "err");
+    } finally {
+      btn.disabled = false;
+      loading(false);
+    }
+  }
+  function renderStorage() {
+    const r = state.storageResult;
+    if (!r) return;
+    const q = ($("stFilter").value || "").trim().toLowerCase();
+    const hasQ = (vals) => !q || vals.join(" ").toLowerCase().includes(q);
+    $("stSshMsg").textContent = r.ok
+      ? "SSH " + (r.host || "") + " 连接成功 · 用户 " + (r.user || "") + " · 端口 " + (r.port || "")
+      : "SSH 连接失败：" + (r.error || (r.ssh && (r.ssh.stderr || r.ssh.stdout)) || "未知错误");
+    const disk = r.disk || {};
+    const mrows = (disk.rows || []).filter((x) => hasQ([x.mount, x.filesystem]));
+    $("stDiskTable").querySelector("tbody").innerHTML = mrows.length ? mrows.map((x) => (
+      "<tr" + ((x.use_pct || 0) >= 90 ? ' class="is-bad"' : "") + ">" +
+      '<td class="name">' + esc(x.mount) + "</td><td>" + esc(x.filesystem) + "</td>" +
+      '<td class="num">' + fmtBytes(x.size_bytes) + "</td>" +
+      '<td class="num">' + fmtBytes(x.used_bytes) + "</td>" +
+      '<td class="num">' + fmtBytes(x.avail_bytes) + "</td>" +
+      '<td class="num">' + (x.use_pct != null ? Number(x.use_pct).toFixed(1) + "%" : "—") + "</td>" +
+      "</tr>"
+    )).join("") : '<tr><td colspan="6" class="ot-empty">' +
+      esc(disk.skipped ? "未配置 df 命令" : (disk.error || "没有返回磁盘数据")) + "</td></tr>";
+    const mysql = r.mysql || {};
+    const myrows = (mysql.rows || []).filter((x) => hasQ([x.database, x.table]));
+    $("stMysqlTable").querySelector("tbody").innerHTML = myrows.length ? myrows.map((x) => (
+      "<tr><td class=\"name\">" + esc(x.database) + "</td><td>" + esc(x.table) + "</td>" +
+      '<td class="num">' + fmtInt(x.rows) + "</td>" +
+      '<td class="num">' + fmtBytes(x.total_bytes) + "</td></tr>"
+    )).join("") : '<tr><td colspan="4" class="ot-empty">' +
+      esc(mysql.skipped ? "未配置 MySQL 命令" : (mysql.error || "没有返回 MySQL 表数据")) + "</td></tr>";
+    const ch = r.clickhouse || {};
+    const chrows = (ch.rows || []).filter((x) => hasQ([x.database, x.table]));
+    $("stChTable").querySelector("tbody").innerHTML = chrows.length ? chrows.map((x) => (
+      "<tr><td class=\"name\">" + esc(x.database) + "</td><td>" + esc(x.table) + "</td>" +
+      '<td class="num">' + fmtInt(x.rows) + "</td>" +
+      '<td class="num">' + fmtBytes(x.total_bytes) + "</td>" +
+      '<td class="num">' + fmtInt(x.parts) + "</td></tr>"
+    )).join("") : '<tr><td colspan="5" class="ot-empty">' +
+      esc(ch.skipped ? "未配置 ClickHouse 命令" : (ch.error || "没有返回 ClickHouse 表数据")) + "</td></tr>";
+  }
+
+  // ---------------- cloud platform key decrypt ----------------
+  async function loadKeyInfo() {
+    try {
+      const d = await api("/api/ops-tools/cloud-key");
+      state.keyInfo = d;
+      $("keyCaInfo").textContent = d.available
+        ? "平台默认 CA 文件可用：" + d.default_path + "（" + fmtInt(d.size) + " 字节）。也可以上传 / 粘贴完全一致的 ca.crt。"
+        : "平台默认 CA 文件不可用：" + d.default_path + "。请上传或粘贴 DeepFlow 控制器使用的 ca.crt。";
+      const defaultRadio = document.querySelector('input[name="keyCaMode"][value="default"]');
+      if (defaultRadio) defaultRadio.disabled = !d.available;
+      if (!d.available) {
+        const up = document.querySelector('input[name="keyCaMode"][value="upload"]');
+        if (up) up.checked = true;
+      }
+      syncKeyMode();
+    } catch (e) {
+      $("keyCaInfo").textContent = e.message;
+    }
+  }
+  function keyMode() {
+    const el = document.querySelector('input[name="keyCaMode"]:checked');
+    return el ? el.value : "default";
+  }
+  function syncKeyMode() {
+    $("keyUploadWrap").hidden = keyMode() !== "upload";
+  }
+  async function decryptKey() {
+    const btn = $("keyDecryptBtn");
+    const cipher = $("keyCipher").value.trim();
+    if (!cipher) { setMsg("keyMsg", "请输入密文。", "err"); return; }
+    const body = { ciphertext: cipher };
+    if (keyMode() === "upload") {
+      const file = $("keyCaFile").files && $("keyCaFile").files[0];
+      if (file) {
+        try { body.ca_b64 = await readFileBase64(file); }
+        catch (e) { setMsg("keyMsg", e.message, "err"); return; }
+      } else if ($("keyCaText").value.trim()) {
+        body.ca_content = $("keyCaText").value;
+      } else {
+        setMsg("keyMsg", "请选择 CA 文件或粘贴 CA 内容。", "err");
+        return;
+      }
+    }
+    btn.disabled = true;
+    setMsg("keyMsg", "");
+    $("keyResultWrap").hidden = true;
+    try {
+      const r = await postJSON("/api/ops-tools/cloud-key/decrypt", body);
+      $("keyResult").textContent = r.plaintext || "";
+      $("keyResultWrap").hidden = false;
+      setMsg("keyMsg", "解密成功（来源：" + (r.key_source || "") + "）。", "ok");
+    } catch (e) {
+      setMsg("keyMsg", e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // ---------------- events / init ----------------
+  function bindEvents() {
+    $("envSel").addEventListener("change", () => {
+      state.envId = $("envSel").value;
+      const _env = state.envs.find((e) => String(e.id) === state.envId);
+      state.envName = (_env && (_env.name || _env.id)) || state.envId;
+      try { localStorage.setItem("df_env_id", state.envId); } catch (e) {}
+      state.cloud = null;
+      state.agents = null;
+      state.jobDone = null;
+      $("installControllers").dataset.env = "";
+      loadTab(state.tab);
+      resumeRunningJob();
+    });
+    $("otTabs").addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      const tabs = [...document.querySelectorAll("#otTabs .ot-tab")];
+      const i = tabs.findIndex((x) => x.classList.contains("active"));
+      const n = (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+      tabs[n].focus();
+      selectTab(tabs[n].dataset.tab);
+      e.preventDefault();
+    });
+    window.addEventListener("hashchange", () => {
+      const h = (location.hash || "").replace(/^#/, "");
+      if (h && h !== state.tab) selectTab(h);
+    });
+    $("npbImportBtn").addEventListener("click", npbImport);
+    $("npbFile").addEventListener("change", () => {
+      const f = $("npbFile").files && $("npbFile").files[0];
+      setMsg("npbMsg", f ? "已选择文件：" + f.name + "（" + fmtBytes(f.size) + "）" : "", "");
+    });
+    $("cloudDomain").addEventListener("change", refreshCloudSelects);
+    $("cloudRegion").addEventListener("change", refreshCloudSelects);
+    $("cloudAz").addEventListener("change", refreshCloudSelects);
+    $("cloudEpc").addEventListener("change", refreshCloudSelects);
+    $("cloudSubnet").addEventListener("change", updateCloudPreview);
+    $("cloudRows").addEventListener("input", updateCloudPreview);
+    $("cloudRunBtn").addEventListener("click", cloudRun);
+    ["agentScope", "agentArch", "agentStateScope", "agentImageX86", "agentImageArm"].forEach((id) => {
+      $(id).addEventListener("change", renderAgentPreview);
+    });
+    $("agentUpgradeBtn").addEventListener("click", agentUpgrade);
+    $("installGenBtn").addEventListener("click", generateInstall);
+    $("installDownload").addEventListener("click", () => {
+      downloadText("install-deepflow-agent.sh", state.installScript || "", "text/x-shellscript;charset=utf-8");
+    });
+    $("componentKind").addEventListener("change", () => {
+      applyComponentDefaults(currentComponentKind());
+    });
+    $("componentForm").addEventListener("submit", (e) => { e.preventDefault(); saveComponent(); });
+    $("componentCancelBtn").addEventListener("click", resetComponentForm);
+    $("componentProbeAll").addEventListener("click", probeAllComponents);
+    $("componentTable").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-comp-edit],button[data-comp-probe],button[data-comp-del]");
+      if (!b) return;
+      if (b.dataset.compEdit) componentAction("edit", b.dataset.compEdit);
+      else if (b.dataset.compProbe) componentAction("probe", b.dataset.compProbe);
+      else if (b.dataset.compDel) componentAction("del", b.dataset.compDel);
+    });
+    $("stSaveBtn").addEventListener("click", saveStorage);
+    $("stRunBtn").addEventListener("click", runStorage);
+    $("stFilter").addEventListener("input", renderStorage);
+    document.querySelectorAll('input[name="keyCaMode"]').forEach((r) => r.addEventListener("change", syncKeyMode));
+    $("keyDecryptBtn").addEventListener("click", decryptKey);
+    $("keyClearBtn").addEventListener("click", () => {
+      $("keyCipher").value = "";
+      $("keyCaText").value = "";
+      $("keyCaFile").value = "";
+      $("keyResult").textContent = "";
+      $("keyResultWrap").hidden = true;
+      setMsg("keyMsg", "");
+    });
+    document.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-copy]");
+      if (!b) return;
+      const source = $(b.dataset.copy);
+      if (!source) return;
+      copyText(source.textContent || "").then(() => {
+        const old = b.textContent;
+        b.textContent = "已复制";
+        setTimeout(() => { b.textContent = old; }, 1200);
+      }).catch(() => notice("复制失败", "请手动选中文本复制。"));
+    });
+    $("otModalOk").addEventListener("click", () => modalClose(true));
+    $("otModalCancel").addEventListener("click", () => modalClose(false));
+    $("otModalX").addEventListener("click", () => modalClose(false));
+    $("otModal").addEventListener("click", (e) => {
+      if (e.target === $("otModal")) modalClose(false);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !$("otModal").hidden) modalClose(false);
+    });
+  }
+  function initSearchSelects() {
+    if (!window.dfMakeSearchSelect) return;
+    [
+      ["cloudDomain", "搜索云平台…"], ["cloudRegion", "搜索区域…"], ["cloudAz", "搜索可用区…"],
+      ["cloudEpc", "搜索 VPC / EPC…"], ["cloudSubnet", "搜索子网…"],
+      ["installGroup", "搜索采集器组…"],
+    ].forEach((x) => {
+      const sel = $(x[0]);
+      if (sel && !sel.dataset.dfSearchSelect) window.dfMakeSearchSelect(sel, { placeholder: x[1] });
+    });
+  }
+  async function init() {
+    bindTabs();
+    bindEvents();
+    initSearchSelects();
+    try {
+      await loadEnvs();
+    } catch (e) {
+      $("envSel").innerHTML = '<option value="">环境加载失败</option>';
+      $("envSel").disabled = true;
+    }
+    try {
+      const hash = (location.hash || "").replace(/^#/, "");
+      selectTab(hash || "npb");
+    } catch (e) {
+      selectTab("npb");
+    }
+    resumeRunningJob();
+    setInterval(() => {
+      if (!document.hidden && state.tab === "components") loadComponents(true);
+    }, 30000);
+  }
+
+  init();
+})();
+</script>
+<script src="/static/logout.js"></script>
+<script src="/static/presence.js"></script>
+<script src="/static/feature-nav.js"></script>
+<script src="/static/help.js"></script>
+<script src="/static/version.js"></script>
+<script src="/static/env-guide.js"></script>
+</body>
+</html>

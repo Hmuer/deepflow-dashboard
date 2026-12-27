@@ -9,9 +9,12 @@ Optional seed env vars (only used on first run):
     DF_BASE, DF_USER, DF_PASS
 """
 import base64
+import csv
 import datetime
 import fnmatch
 import hashlib
+import io
+import ipaddress
 import json
 import os
 import re
@@ -14682,6 +14685,2068 @@ def _app_version():
         return ""
 
 
+# ---------------------------------------------------- 平台运维工具箱
+# 分发策略备份 / 云资源录入 / 采集器批量升级与安装 / 开源组件监控 /
+# 数据盘与数据库表容量 / 云平台密钥解密。后台批量动作使用统一任务记录，
+# 所有接口仍需登录；组件监控后台线程仅在存在启用的组件时发起探测。
+_OPT_FILE = os.path.join(DATA_DIR, "ops_tools.json")
+_OPT_LOCK = threading.RLock()
+_OPT_JOBS = OrderedDict()
+_OPT_JOB_KEEP = 40
+_OPT_JOB_RESULT_KEEP = 2000
+_OPT_CLOUD_CA_PATH = (os.environ.get("DF_CLOUD_CA_PATH") or
+                      "/run/secrets/kubernetes.io/serviceaccount/ca.crt")
+_OPT_COMPONENT_PROBE_LOCK = threading.Lock()
+_OPT_COMPONENT_LOOP_INTERVAL = 60.0
+_OPT_COMPONENT_KINDS = OrderedDict((
+    ("mysql", {"label": "MySQL", "port": 3306, "path": "", "probe": "mysql"}),
+    ("redis", {"label": "Redis", "port": 6379, "path": "", "probe": "redis"}),
+    ("clickhouse", {"label": "ClickHouse", "port": 8123, "path": "/ping", "probe": "http"}),
+    ("prometheus", {"label": "Prometheus", "port": 9090, "path": "/-/healthy", "probe": "http"}),
+    ("grafana", {"label": "Grafana", "port": 3000, "path": "/api/health", "probe": "http"}),
+    ("elasticsearch", {"label": "Elasticsearch", "port": 9200, "path": "/_cluster/health", "probe": "http"}),
+    ("nginx", {"label": "Nginx", "port": 80, "path": "/", "probe": "http"}),
+    ("kafka", {"label": "Kafka", "port": 9092, "path": "", "probe": "tcp"}),
+    ("zookeeper", {"label": "ZooKeeper", "port": 2181, "path": "", "probe": "tcp"}),
+    ("rabbitmq", {"label": "RabbitMQ", "port": 5672, "path": "", "probe": "tcp"}),
+    ("postgresql", {"label": "PostgreSQL", "port": 5432, "path": "", "probe": "tcp"}),
+    ("mongodb", {"label": "MongoDB", "port": 27017, "path": "", "probe": "tcp"}),
+    ("etcd", {"label": "etcd", "port": 2379, "path": "/health", "probe": "http"}),
+    ("minio", {"label": "MinIO", "port": 9000, "path": "/minio/health/live", "probe": "http"}),
+    ("custom_tcp", {"label": "自定义 TCP", "port": 8000, "path": "", "probe": "tcp"}),
+))
+_OPT_STORAGE_DISK_CMD = "df -P -k -x tmpfs -x devtmpfs"
+_OPT_STORAGE_MYSQL_CMD = (
+    "mysql -N -B -e \"SELECT table_schema, table_name, table_rows, "
+    "data_length, index_length FROM information_schema.tables WHERE "
+    "table_schema NOT IN ('mysql','information_schema','performance_schema','sys') "
+    "ORDER BY (data_length+index_length) DESC\"")
+_OPT_STORAGE_CH_CMD = (
+    "clickhouse-client --query \"SELECT database, table, sum(bytes_on_disk), "
+    "sum(rows), count() FROM system.parts WHERE active GROUP BY database, table "
+    "ORDER BY sum(bytes_on_disk) DESC FORMAT TSV\"")
+_OPT_NPB_REF_SPECS = OrderedDict((
+    ("NPB_TUNNEL_ID", ("tunnels", False)),
+    ("SRC_POD_CLUSTER_ID", ("pod_clusters", False)),
+    ("DST_POD_CLUSTER_ID", ("pod_clusters", False)),
+    ("SRC_POD_NAMESPACE_ID", ("pod_namespaces", False)),
+    ("DST_POD_NAMESPACE_ID", ("pod_namespaces", False)),
+    ("SRC_POD_GROUP_ID", ("pod_groups", True)),
+    ("DST_POD_GROUP_ID", ("pod_groups", True)),
+    ("SRC_POD_SERVICE_ID", ("pod_services", True)),
+    ("DST_POD_SERVICE_ID", ("pod_services", True)),
+    ("SRC_POD_ID", ("pods", True)),
+    ("DST_POD_ID", ("pods", True)),
+    ("SRC_VM_ID", ("vms", True)),
+    ("DST_VM_ID", ("vms", True)),
+    ("SRC_EPC_ID", ("epcs", False)),
+    ("DST_EPC_ID", ("epcs", False)),
+    ("SRC_VL2_ID", ("vl2s", True)),
+    ("DST_VL2_ID", ("vl2s", True)),
+    ("VTAP_IDS", ("vtaps", True)),
+    ("VTAP_GROUP_IDS", ("vtap_groups", True)),
+))
+_OPT_NPB_CREATE_FIELDS = (
+    "NAME", "SRC_TYPE", "DST_TYPE", "SRC_SUB_TYPE", "DST_SUB_TYPE", "PROTOCOL",
+    "SRC_PORTS", "DST_PORTS", "SRC_IP", "DST_IP", "SRC_EPC_ID", "DST_EPC_ID",
+    "SRC_VM_ID", "DST_VM_ID", "SRC_VL2_ID", "DST_VL2_ID",
+    "SRC_POD_GROUP_ID", "DST_POD_GROUP_ID", "SRC_POD_SERVICE_ID",
+    "DST_POD_SERVICE_ID", "SRC_POD_CLUSTER_ID", "DST_POD_CLUSTER_ID",
+    "DST_POD_ID", "SRC_POD_ID", "SRC_POD_GROUP_NAME", "DST_POD_GROUP_NAME",
+    "SRC_POD_NAMESPACE_ID", "DST_POD_NAMESPACE_ID", "SRC_POD_SERVICE_NAME",
+    "DST_POD_SERVICE_NAME", "DISTRIBUTE", "PAYLOAD_SLICE", "NPB_TUNNEL_ID",
+    "TEAM_ID", "DIRECTION", "TAP_TYPE", "VTAP_TYPE", "VTAP_IDS",
+    "VTAP_GROUP_IDS", "BUSINESS_ID", "VNI", "STATE",
+)
+_OPT_NPB_PATHS = {
+    "tunnels": "/api/talker/v1/deepflow/npb-tunnels/",
+    "pod_clusters": "/api/deepflow-server/v2/pod-clusters",
+    "pod_namespaces": "/api/deepflow-server/v2/pod-namespaces",
+    "pod_groups": "/api/deepflow-server/v2/pod-groups",
+    "pod_services": "/api/deepflow-server/v2/pod-services",
+    "pods": "/api/deepflow-server/v2/pods",
+    "vms": "/api/deepflow-server/v2/vms",
+    "epcs": "/api/deepflow-server/v2/epcs",
+    "vl2s": "/api/deepflow-server/v2/subnets",
+    "azs": "/api/deepflow-server/v2/azs/",
+    "vtaps": "/api/deepflow-server/v1/vtaps/",
+    "vtap_groups": "/api/deepflow-server/v1/vtap-groups/",
+}
+
+
+def _opt_as_bool(v, default=False):
+    if v is None:
+        return default
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    s = str(v).strip().lower()
+    if s in ("1", "true", "yes", "on", "y"):
+        return True
+    if s in ("0", "false", "no", "off", "n", ""):
+        return False
+    return default
+
+
+def _opt_text(v, maxlen=200):
+    s = str(v if v is not None else "").strip()
+    return s[:maxlen]
+
+
+def _opt_now_ms():
+    return int(time.time() * 1000)
+
+
+def _opt_store_load():
+    data = {"version": 1, "components": [], "storage": {}, "jobs": []}
+    try:
+        with open(_OPT_FILE, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            comps = raw.get("components")
+            if isinstance(comps, list):
+                data["components"] = [c for c in comps if isinstance(c, dict)]
+            storage = raw.get("storage")
+            if isinstance(storage, dict):
+                data["storage"] = storage
+            jobs = raw.get("jobs")
+            if isinstance(jobs, list):
+                data["jobs"] = [j for j in jobs if isinstance(j, dict)]
+    except Exception:
+        pass
+    with _OPT_LOCK:
+        _OPT_JOBS.clear()
+        for job in data.get("jobs") or []:
+            jid = str(job.get("id") or "")
+            if not jid:
+                continue
+            if job.get("status") == "running":
+                job["status"] = "interrupted"
+                job["finished_at"] = job.get("finished_at") or _opt_now_ms()
+                job["message"] = "服务重启后该任务已中断；如仍需要请重新发起"
+            _OPT_JOBS[jid] = job
+        while len(_OPT_JOBS) > _OPT_JOB_KEEP:
+            _OPT_JOBS.popitem(last=False)
+    return data
+
+
+def _opt_store_save_locked():
+    tmp = _OPT_FILE + ".tmp"
+    payload = {
+        "version": 1,
+        "components": _OPT_STORE.get("components") or [],
+        "storage": _OPT_STORE.get("storage") or {},
+        "jobs": list(_OPT_JOBS.values()),
+        "updated_at": _opt_now_ms(),
+    }
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False)
+    os.replace(tmp, _OPT_FILE)
+
+
+def _opt_store_save():
+    with _OPT_LOCK:
+        try:
+            _opt_store_save_locked()
+        except Exception:
+            pass
+
+
+def _opt_job_public(job):
+    return {
+        "id": job.get("id") or "",
+        "kind": job.get("kind") or "",
+        "env": job.get("env") or "",
+        "env_name": job.get("env_name") or "",
+        "title": job.get("title") or "",
+        "status": job.get("status") or "running",
+        "dry_run": bool(job.get("dry_run")),
+        "created_at": job.get("created_at") or 0,
+        "finished_at": job.get("finished_at") or 0,
+        "total": job.get("total") or 0,
+        "done": job.get("done") or 0,
+        "success": job.get("success") or 0,
+        "skipped": job.get("skipped") or 0,
+        "failed": job.get("failed") or 0,
+        "message": job.get("message") or "",
+        "error": job.get("error") or "",
+        "results_total": job.get("results_total") or len(job.get("results") or []),
+        "results": list(job.get("results") or []),
+        "meta": job.get("meta") or {},
+    }
+
+
+def _opt_jobs_list(env_id=None, limit=20):
+    with _OPT_LOCK:
+        jobs = list(_OPT_JOBS.values())
+    if env_id:
+        jobs = [j for j in jobs if str(j.get("env") or "") == str(env_id)]
+    jobs = list(reversed(jobs))[:max(1, min(100, int(limit or 20)))]
+    return [_opt_job_public(j) for j in jobs]
+
+
+def _opt_job_get(job_id):
+    with _OPT_LOCK:
+        job = _OPT_JOBS.get(str(job_id or ""))
+        return _opt_job_public(job) if job else None
+
+
+def _opt_job_running(kind, env_id):
+    with _OPT_LOCK:
+        for j in _OPT_JOBS.values():
+            if (j.get("status") == "running" and j.get("kind") == kind
+                    and str(j.get("env") or "") == str(env_id or "")):
+                return _opt_job_public(j)
+    return None
+
+
+def _opt_job_start(kind, env, title, worker, dry_run=False, meta=None):
+    env_id = str(env.get("id") or "")
+    running = _opt_job_running(kind, env_id)
+    if running:
+        raise ApiError("同类任务正在执行中（%s），请等待完成" % (running.get("id") or ""))
+    jid = "opt_%s_%s" % (int(time.time() * 1000), uuid.uuid4().hex[:6])
+    job = {
+        "id": jid, "kind": kind, "env": env_id,
+        "env_name": env.get("name") or env_id,
+        "title": title, "status": "running", "dry_run": bool(dry_run),
+        "created_at": _opt_now_ms(), "finished_at": 0,
+        "total": 0, "done": 0, "success": 0, "skipped": 0, "failed": 0,
+        "message": "", "error": "", "results": [], "results_total": 0,
+        "meta": meta or {},
+    }
+    with _OPT_LOCK:
+        _OPT_JOBS[jid] = job
+        while len(_OPT_JOBS) > _OPT_JOB_KEEP:
+            _OPT_JOBS.popitem(last=False)
+        try:
+            _opt_store_save_locked()
+        except Exception:
+            pass
+
+    def run():
+        try:
+            worker(jid)
+            with _OPT_LOCK:
+                j = _OPT_JOBS.get(jid)
+                if j and j.get("status") == "running":
+                    j["status"] = "done"
+                    j["finished_at"] = _opt_now_ms()
+                    if not j.get("message"):
+                        j["message"] = "任务完成：成功 %s，跳过 %s，失败 %s" % (
+                            j.get("success") or 0, j.get("skipped") or 0,
+                            j.get("failed") or 0)
+        except Exception as e:
+            with _OPT_LOCK:
+                j = _OPT_JOBS.get(jid)
+                if j:
+                    j["status"] = "error"
+                    j["finished_at"] = _opt_now_ms()
+                    j["error"] = _opt_text(e, 800)
+        _opt_store_save()
+
+    t = threading.Thread(target=run)
+    t.daemon = True
+    t.start()
+    return _opt_job_public(job)
+
+
+def _opt_job_set(job_id, **kw):
+    with _OPT_LOCK:
+        j = _OPT_JOBS.get(job_id)
+        if j:
+            j.update(kw)
+
+
+def _opt_job_add(job_id, item, status, message="", action=""):
+    with _OPT_LOCK:
+        j = _OPT_JOBS.get(job_id)
+        if not j:
+            return
+        j["done"] = int(j.get("done") or 0) + 1
+        j["results_total"] = int(j.get("results_total") or 0) + 1
+        if status == "ok":
+            j["success"] = int(j.get("success") or 0) + 1
+        elif status == "skip":
+            j["skipped"] = int(j.get("skipped") or 0) + 1
+        else:
+            j["failed"] = int(j.get("failed") or 0) + 1
+            status = "fail"
+        results = j.setdefault("results", [])
+        if len(results) < _OPT_JOB_RESULT_KEEP:
+            results.append({
+                "object": _opt_text(item, 180),
+                "action": _opt_text(action, 40),
+                "status": status,
+                "message": _opt_text(message, 500),
+            })
+        if int(j["done"]) % 20 == 0:
+            try:
+                _opt_store_save_locked()
+            except Exception:
+                pass
+
+
+def _opt_component_clean(body, existing=None):
+    body = body if isinstance(body, dict) else {}
+    name = _opt_text(body.get("name"), 80)
+    kind = _opt_text(body.get("kind"), 30)
+    if not name:
+        return None, "组件名称必填"
+    if kind not in _OPT_COMPONENT_KINDS:
+        return None, "不支持的组件类型"
+    host = _opt_text(body.get("host"), 253)
+    if not host or not re.match(r"^[A-Za-z0-9._:\-\[\]]{1,253}$", host):
+        return None, "主机 / IP 格式无效"
+    try:
+        port = int(body.get("port") or _OPT_COMPONENT_KINDS[kind]["port"])
+    except Exception:
+        return None, "端口必须是数字"
+    if port < 1 or port > 65535:
+        return None, "端口必须在 1-65535 之间"
+    path = _opt_text(body.get("path") or _OPT_COMPONENT_KINDS[kind]["path"], 300)
+    if path and not path.startswith("/"):
+        path = "/" + path
+    tls = _opt_as_bool(body.get("tls"), False)
+    insecure = _opt_as_bool(body.get("insecure"), False)
+    enabled = _opt_as_bool(body.get("enabled"), True)
+    note = _opt_text(body.get("note"), 300)
+    cid = _opt_text(body.get("id") or (existing or {}).get("id"), 40) or (
+        "c_" + uuid.uuid4().hex[:10])
+    comp = {
+        "id": cid, "name": name, "kind": kind, "host": host, "port": port,
+        "path": path, "tls": tls, "insecure": insecure, "enabled": enabled,
+        "note": note, "updated_at": _opt_now_ms(),
+    }
+    if existing:
+        comp["created_at"] = existing.get("created_at") or comp["updated_at"]
+        if (existing.get("host") == host and existing.get("port") == port
+                and existing.get("kind") == kind and existing.get("path") == path
+                and bool(existing.get("tls")) == tls
+                and bool(existing.get("insecure")) == insecure):
+            if existing.get("last") is not None:
+                comp["last"] = existing.get("last")
+    else:
+        comp["created_at"] = comp["updated_at"]
+    return comp, None
+
+
+def _opt_component_public(c):
+    out = dict(c)
+    kind = _OPT_COMPONENT_KINDS.get(out.get("kind") or "", {})
+    out["kind_label"] = kind.get("label") or out.get("kind") or ""
+    out["probe"] = kind.get("probe") or "tcp"
+    if not isinstance(out.get("last"), dict):
+        out["last"] = None
+    return out
+
+
+def _opt_components_view():
+    with _OPT_LOCK:
+        comps = [dict(c) for c in (_OPT_STORE.get("components") or [])]
+    comps = [_opt_component_public(c) for c in comps]
+    comps.sort(key=lambda x: (not bool(x.get("enabled")), str(x.get("name") or "").casefold()))
+    status_count = {"up": 0, "warn": 0, "down": 0, "unknown": 0}
+    for c in comps:
+        last = c.get("last") or {}
+        st = last.get("status") if c.get("enabled") else "unknown"
+        if st not in status_count:
+            st = "unknown"
+        status_count[st] += 1
+    return {
+        "components": comps,
+        "summary": {
+            "total": len(comps),
+            "enabled": len([c for c in comps if c.get("enabled")]),
+            "up": status_count["up"], "warn": status_count["warn"],
+            "down": status_count["down"], "unknown": status_count["unknown"],
+        },
+        "kinds": [dict(id=k, **v) for k, v in _OPT_COMPONENT_KINDS.items()],
+        "generated_at": _opt_now_ms(),
+    }
+
+
+def _opt_http_probe(host, port, path, tls, insecure):
+    h = host.strip()
+    if ":" in h and not h.startswith("["):
+        h = "[" + h + "]"
+    scheme = "https" if tls else "http"
+    url = "%s://%s:%d%s" % (scheme, h, int(port), path or "/")
+    ctx = None
+    if tls:
+        ctx = ssl._create_unverified_context() if insecure else ssl.create_default_context()
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "DeepFlow-Dashboard/" + (_app_version() or "unknown"),
+        "Accept": "*/*",
+    })
+    try:
+        r = urllib.request.urlopen(req, timeout=4, context=ctx) if ctx else urllib.request.urlopen(req, timeout=4)
+        code = getattr(r, "status", 200) or 200
+        body = r.read(4096)
+        detail = "HTTP %s" % code
+        if body:
+            try:
+                j = json.loads(body.decode("utf-8", "replace"))
+                if isinstance(j, dict):
+                    if j.get("status"):
+                        detail += " · " + str(j.get("status"))
+                    elif j.get("database"):
+                        detail += " · database=" + str(j.get("database"))
+            except Exception:
+                pass
+        return "up" if 200 <= code < 400 else "down", code, detail
+    except urllib.error.HTTPError as e:
+        code = getattr(e, "code", 0) or 0
+        txt = ""
+        try:
+            txt = e.read(300).decode("utf-8", "replace")
+        except Exception:
+            pass
+        detail = "HTTP %s" % code
+        if code in (401, 403):
+            detail += "（需要认证）"
+            return "warn", code, detail
+        if txt:
+            detail += " · " + txt.strip().replace("\n", " ")[:160]
+        return "down", code, detail
+    except Exception as e:
+        return "down", 0, str(e)[:300]
+
+
+def _opt_probe_component(c):
+    kind = c.get("kind") or "custom_tcp"
+    meta = _OPT_COMPONENT_KINDS.get(kind) or {}
+    probe = meta.get("probe") or "tcp"
+    host = c.get("host") or ""
+    port = int(c.get("port") or 0)
+    t0 = time.time()
+    status = "down"
+    detail = ""
+    code = 0
+    try:
+        if probe == "http":
+            status, code, detail = _opt_http_probe(
+                host, port, c.get("path") or "/", bool(c.get("tls")),
+                bool(c.get("insecure")))
+        elif probe == "mysql":
+            s = socket.create_connection((host, port), timeout=4)
+            try:
+                s.settimeout(4)
+                hdr = s.recv(4)
+                if len(hdr) < 4:
+                    raise ValueError("MySQL 握手响应为空")
+                total = hdr[0] | (hdr[1] << 8) | (hdr[2] << 16)
+                if total <= 0 or total > 65535:
+                    raise ValueError("MySQL 握手包长度异常")
+                data = b""
+                while len(data) < total:
+                    chunk = s.recv(total - len(data))
+                    if not chunk:
+                        break
+                    data += chunk
+                if not data or data[0] != 0x0a:
+                    raise ValueError("不是 MySQL 协议握手")
+                ver = data[1:].split(b"\0", 1)[0].decode("utf-8", "replace")
+                status = "up"
+                detail = "MySQL " + (ver or "版本未知")
+            finally:
+                s.close()
+        elif probe == "redis":
+            s = socket.create_connection((host, port), timeout=4)
+            try:
+                s.settimeout(4)
+                s.sendall(b"*1\r\n$4\r\nPING\r\n")
+                data = s.recv(256)
+                txt = data.decode("utf-8", "replace") if data else ""
+                if "NOAUTH" in txt:
+                    status = "warn"
+                    detail = "需要认证（NOAUTH）"
+                elif txt.startswith("+PONG"):
+                    status = "up"
+                    detail = "PONG"
+                else:
+                    status = "warn"
+                    detail = "Redis 响应：" + (txt[:120] or "空")
+            finally:
+                s.close()
+        else:
+            s = socket.create_connection((host, port), timeout=4)
+            s.close()
+            status = "up"
+            detail = "TCP 端口可达"
+    except Exception as e:
+        status = "down"
+        detail = str(e)[:300]
+    return {
+        "status": status,
+        "latency_ms": int((time.time() - t0) * 1000),
+        "detail": detail,
+        "code": code,
+        "checked_at": _opt_now_ms(),
+    }
+
+
+def _opt_probe_components(ids=None, background=False):
+    if not _OPT_COMPONENT_PROBE_LOCK.acquire(False):
+        if background:
+            return None
+        raise ApiError("组件检测正在进行，请稍后再试")
+    try:
+        wanted = None
+        if ids is not None:
+            wanted = set(str(x) for x in ids if str(x))
+        with _OPT_LOCK:
+            comps = [dict(c) for c in (_OPT_STORE.get("components") or [])
+                     if isinstance(c, dict)]
+        if wanted is not None:
+            comps = [c for c in comps if str(c.get("id") or "") in wanted]
+        elif background:
+            comps = [c for c in comps if c.get("enabled")]
+        if not comps:
+            return _opt_components_view()
+        results = {}
+
+        def one(c):
+            return c.get("id"), _opt_probe_component(c)
+
+        with ThreadPoolExecutor(max_workers=min(8, len(comps))) as ex:
+            futs = [ex.submit(one, c) for c in comps]
+            for f in futs:
+                try:
+                    cid, res = f.result()
+                    results[cid] = res
+                except Exception:
+                    continue
+        with _OPT_LOCK:
+            for c in (_OPT_STORE.get("components") or []):
+                if isinstance(c, dict) and c.get("id") in results:
+                    c["last"] = results[c["id"]]
+            try:
+                _opt_store_save_locked()
+            except Exception:
+                pass
+        return _opt_components_view()
+    finally:
+        _OPT_COMPONENT_PROBE_LOCK.release()
+
+
+def _opt_component_loop():
+    time.sleep(10)
+    while True:
+        try:
+            with _OPT_LOCK:
+                any_enabled = any(c.get("enabled") for c in
+                                  (_OPT_STORE.get("components") or [])
+                                  if isinstance(c, dict))
+            if any_enabled:
+                _opt_probe_components(background=True)
+        except Exception:
+            pass
+        time.sleep(_OPT_COMPONENT_LOOP_INTERVAL)
+
+
+_OPT_STORE = _opt_store_load()
+
+
+# ---- 分发策略：名称化导出、模板、按名称映射导入（兼容原 npb-pod / npb-vm CSV）
+def _opt_df_rows(env, path):
+    j = env_request(env, path)
+    if isinstance(j, dict):
+        st = j.get("OPT_STATUS")
+        if st and st != "SUCCESS":
+            raise ApiError((j.get("DESCRIPTION") or j.get("ERROR_MESSAGE")
+                            or j.get("OPT_STATUS_CH") or st)[:300])
+        data = j.get("DATA")
+    else:
+        data = j
+    if data is None:
+        data = []
+    if not isinstance(data, list):
+        raise ApiError("DeepFlow 返回的数据不是数组")
+    return [r for r in data if isinstance(r, dict) and not r.get("DELETED_AT")]
+
+
+def _opt_npb_fetch_resources(env):
+    rows = {}
+    errors = []
+    keys = list(_OPT_NPB_PATHS.keys())
+
+    def one(key):
+        try:
+            if key == "tunnels":
+                data = _npb_data(env, _OPT_NPB_PATHS[key]) or []
+            else:
+                data = _opt_df_rows(env, _OPT_NPB_PATHS[key])
+            if not isinstance(data, list):
+                raise ApiError("返回数据不是数组")
+            return key, data, None
+        except Exception as e:
+            return key, [], str(e)[:300]
+
+    with ThreadPoolExecutor(max_workers=min(8, len(keys))) as ex:
+        for key, data, err in ex.map(one, keys):
+            rows[key] = data
+            if err:
+                errors.append({"resource": key, "error": err})
+    return rows, errors
+
+
+def _opt_npb_name_map(rows):
+    by_id = {}
+    for r in rows or []:
+        name = _res_txt(r, "NAME", "HOSTNAME", "DISPLAY_NAME")
+        if not name:
+            continue
+        for k in ("ID", "LCUUID"):
+            v = r.get(k)
+            if v not in (None, ""):
+                by_id[str(v)] = name
+    return by_id
+
+
+def _opt_npb_entries(rows):
+    cluster = _opt_npb_name_map(rows.get("pod_clusters") or [])
+    namespace = _opt_npb_name_map(rows.get("pod_namespaces") or [])
+    epc = _opt_npb_name_map(rows.get("epcs") or [])
+    az = _opt_npb_name_map(rows.get("azs") or [])
+    out = {}
+    for key, data in (rows or {}).items():
+        entries = []
+        for r in data or []:
+            if not isinstance(r, dict):
+                continue
+            rid = r.get("ID")
+            if rid in (None, "", 0, "0"):
+                rid = r.get("LCUUID")
+            if rid in (None, ""):
+                continue
+            name = _res_txt(r, "NAME", "HOSTNAME", "DISPLAY_NAME")
+            if not name:
+                continue
+            e = {"id": rid, "name": name}
+            if key in ("pod_namespaces", "pod_groups", "pod_services", "pods"):
+                cl = _res_txt(r, "POD_CLUSTER_NAME")
+                if not cl and r.get("POD_CLUSTER_ID") not in (None, ""):
+                    cl = cluster.get(str(r.get("POD_CLUSTER_ID")), "")
+                if cl:
+                    e["cluster"] = cl
+            if key in ("pod_groups", "pod_services", "pods"):
+                ns = _res_txt(r, "POD_NAMESPACE_NAME")
+                if not ns and r.get("POD_NAMESPACE_ID") not in (None, ""):
+                    ns = namespace.get(str(r.get("POD_NAMESPACE_ID")), "")
+                if ns:
+                    e["namespace"] = ns
+            if key in ("vms", "epcs", "vl2s"):
+                ep = _res_txt(r, "EPC_NAME")
+                if not ep and r.get("EPC_ID") not in (None, ""):
+                    ep = epc.get(str(r.get("EPC_ID")), "")
+                if ep:
+                    e["epc"] = ep
+            if key in ("vms", "epcs", "vl2s"):
+                azn = _res_txt(r, "AZ_NAME")
+                if not azn and r.get("AZ") not in (None, ""):
+                    azn = az.get(str(r.get("AZ")), "")
+                if azn:
+                    e["az"] = azn
+            entries.append(e)
+        out[key] = entries
+    return out
+
+
+def _opt_npb_ref_value(entry, key):
+    d = {"name": entry.get("name") or ""}
+    for ctx in ("cluster", "namespace", "epc", "az"):
+        if entry.get(ctx):
+            d[ctx] = entry.get(ctx)
+    if len(d) == 1:
+        return d["name"]
+    return d
+
+
+def _opt_npb_export(env):
+    policies = _npb_data(env, "/api/talker/v1/deepflow/npb-policies/") or []
+    rows, errors = _opt_npb_fetch_resources(env)
+    entries = _opt_npb_entries(rows)
+    by_id = {}
+    for key, items in entries.items():
+        idx = {}
+        for e in items:
+            idx[str(e.get("id"))] = e
+        by_id[key] = idx
+    out = []
+    for p in policies:
+        if not isinstance(p, dict):
+            continue
+        item = {}
+        for k in _OPT_NPB_CREATE_FIELDS:
+            if k in p:
+                item[k] = p.get(k)
+        refs = {}
+        for field, spec in _OPT_NPB_REF_SPECS.items():
+            if field not in p:
+                continue
+            res_key, is_list = spec
+            raw = p.get(field)
+            vals = raw if isinstance(raw, list) else ([] if raw in (None, "") else [raw])
+            names = []
+            missing = False
+            for v in vals:
+                e = (by_id.get(res_key) or {}).get(str(v))
+                if not e:
+                    missing = True
+                    break
+                names.append(_opt_npb_ref_value(e, res_key))
+            if missing:
+                continue
+            refs[field] = names if is_list else (names[0] if names else None)
+        if refs:
+            item["ref_names"] = refs
+        out.append(item)
+    return {
+        "format": "deepflow-dashboard-npb-policies",
+        "version": 1,
+        "env_id": env.get("id"),
+        "env_name": env.get("name") or env.get("id"),
+        "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "policies": out,
+        "lookup_errors": errors,
+        "notes": ("ref_names 记录策略引用的资源名称（工作负载 / 命名空间 / 云主机会带上下文）；"
+                  "导入时按名称在目标环境重新解析成 ID。跨环境导入前请确认目标环境存在同名资源。"),
+    }
+
+
+def _opt_npb_resolve_one(entries, ref, label):
+    if isinstance(ref, dict):
+        name = _opt_text(ref.get("name"), 300)
+        ctx = {}
+        for k in ("cluster", "namespace", "epc", "az"):
+            v = _opt_text(ref.get(k), 300)
+            if v:
+                ctx[k] = v
+    else:
+        name = _opt_text(ref, 300)
+        ctx = {}
+    if not name:
+        raise ApiError("%s 引用名称为空" % label)
+    cands = [e for e in (entries or []) if str(e.get("name") or "") == name]
+    if not cands:
+        cands = [e for e in (entries or [])
+                 if str(e.get("name") or "").casefold() == name.casefold()]
+    for k, v in ctx.items():
+        cands = [e for e in cands
+                 if not e.get(k) or str(e.get(k)).casefold() == v.casefold()]
+    if not cands:
+        hint = ""
+        if ctx:
+            hint = "（上下文：%s）" % "，".join("%s=%s" % (k, v) for k, v in ctx.items())
+        raise ApiError("目标环境不存在%s「%s」%s" % (label, name, hint))
+    if len(cands) > 1:
+        raise ApiError("目标环境存在多个同名%s「%s」，请补充 cluster / namespace / epc / az 上下文"
+                       % (label, name))
+    return cands[0].get("id")
+
+
+def _opt_npb_resolve_policy(item, entries):
+    if not isinstance(item, dict):
+        raise ApiError("策略条目必须是对象")
+    payload = {}
+    for k in _OPT_NPB_CREATE_FIELDS:
+        if k in item:
+            payload[k] = item.get(k)
+    if not payload.get("NAME"):
+        payload["NAME"] = item.get("name")
+    if not _opt_text(payload.get("NAME"), 300):
+        raise ApiError("策略名称 NAME 不能为空")
+    refs = item.get("ref_names") if isinstance(item.get("ref_names"), dict) else {}
+    for field, (res_key, is_list) in _OPT_NPB_REF_SPECS.items():
+        if field not in refs:
+            continue
+        raw = refs.get(field)
+        if is_list:
+            vals = raw if isinstance(raw, list) else ([] if raw in (None, "") else [raw])
+            ids = []
+            for v in vals:
+                ids.append(_opt_npb_resolve_one(entries.get(res_key) or [], v, field))
+            payload[field] = ids
+        else:
+            if raw in (None, ""):
+                payload[field] = None
+            else:
+                payload[field] = _opt_npb_resolve_one(
+                    entries.get(res_key) or [], raw, field)
+    return payload
+
+
+def _opt_npb_pod_payload(name, ports, cluster_id, ns_id, pg_id, pg_name, tunnel_id, vni):
+    return {
+        "NAME": name,
+        "SRC_TYPE": 3, "DST_TYPE": None, "SRC_SUB_TYPE": 32, "DST_SUB_TYPE": None,
+        "PROTOCOL": None,
+        "SRC_PORTS": ",".join(ports or []), "DST_PORTS": "",
+        "SRC_IP": [], "DST_IP": [],
+        "SRC_EPC_ID": None, "DST_EPC_ID": None,
+        "SRC_VM_ID": [], "DST_VM_ID": [],
+        "SRC_VL2_ID": [], "DST_VL2_ID": [],
+        "SRC_POD_GROUP_ID": [pg_id], "DST_POD_GROUP_ID": [],
+        "SRC_POD_SERVICE_ID": [], "DST_POD_SERVICE_ID": [],
+        "SRC_POD_CLUSTER_ID": cluster_id, "DST_POD_CLUSTER_ID": None,
+        "DST_POD_ID": [], "SRC_POD_ID": [],
+        "SRC_POD_GROUP_NAME": [pg_name] if pg_name else [],
+        "DST_POD_GROUP_NAME": [],
+        "SRC_POD_NAMESPACE_ID": ns_id, "DST_POD_NAMESPACE_ID": None,
+        "SRC_POD_SERVICE_NAME": [], "DST_POD_SERVICE_NAME": [],
+        "DISTRIBUTE": 1, "PAYLOAD_SLICE": None,
+        "NPB_TUNNEL_ID": tunnel_id, "TEAM_ID": 1, "DIRECTION": 1,
+        "TAP_TYPE": 3, "VTAP_IDS": [], "BUSINESS_ID": 1,
+        "VNI": str(vni), "STATE": 1,
+    }
+
+
+def _opt_npb_vm_payload(name, ports, epc_id, vm_ids, tunnel_id, vni):
+    return {
+        "NAME": name,
+        "SRC_TYPE": 1, "DST_TYPE": None, "SRC_SUB_TYPE": 11, "DST_SUB_TYPE": None,
+        "PROTOCOL": None,
+        "SRC_PORTS": ",".join(ports or []), "DST_PORTS": "",
+        "SRC_IP": [], "DST_IP": [],
+        "SRC_EPC_ID": epc_id, "DST_EPC_ID": None,
+        "SRC_VM_ID": list(vm_ids or []), "DST_VM_ID": [],
+        "SRC_VL2_ID": [], "DST_VL2_ID": [],
+        "SRC_POD_GROUP_ID": [], "DST_POD_GROUP_ID": [],
+        "SRC_POD_SERVICE_ID": [], "DST_POD_SERVICE_ID": [],
+        "SRC_POD_CLUSTER_ID": None, "DST_POD_CLUSTER_ID": None,
+        "DST_POD_ID": [], "SRC_POD_ID": [],
+        "SRC_POD_GROUP_NAME": [], "DST_POD_GROUP_NAME": [],
+        "SRC_POD_NAMESPACE_ID": None, "DST_POD_NAMESPACE_ID": None,
+        "SRC_POD_SERVICE_NAME": [], "DST_POD_SERVICE_NAME": [],
+        "DISTRIBUTE": 1, "PAYLOAD_SLICE": None,
+        "NPB_TUNNEL_ID": tunnel_id, "TEAM_ID": 1, "DIRECTION": 1,
+        "TAP_TYPE": 3, "VTAP_IDS": [], "BUSINESS_ID": 1,
+        "VNI": str(vni), "STATE": 1,
+    }
+
+
+def _opt_npb_parse_rule(rule):
+    text = _opt_text(rule, 2000)
+    out = {"ports": [], "cluster": "", "pod_group": "", "namespace": "",
+           "vpc": "", "az": "", "vms": []}
+    m = re.search(r"端口[：:]\s*([0-9\s]+)", text)
+    if m:
+        out["ports"] = [x for x in m.group(1).split() if x]
+    m = re.search(r"集群[：:]\s*([^\s]+)", text)
+    if m:
+        out["cluster"] = m.group(1).strip()
+    m = re.search(r"工作负载[：:]\s*([^\(（]+)[\(（]([^\)）]+)[\)）]", text)
+    if m:
+        out["pod_group"] = m.group(1).strip()
+        out["namespace"] = m.group(2).strip()
+    m = re.search(r"VPC[：:]\s*([^\(（]+)[\(（]([^\)）]+)[\)）]", text)
+    if m:
+        out["vpc"] = m.group(1).strip()
+        out["az"] = m.group(2).strip()
+    vpc_end = text.rfind(")")
+    if vpc_end < 0:
+        vpc_end = text.rfind("）")
+    port_at = text.find("端口")
+    if port_at < 0:
+        port_at = text.find("端口:")
+    if port_at < 0:
+        port_at = text.find("端口：")
+    section = text[vpc_end + 1:] if vpc_end >= 0 else text
+    if port_at >= 0 and vpc_end >= 0:
+        section = text[vpc_end + 1:port_at]
+    elif port_at >= 0:
+        section = text[:port_at]
+    m = re.search(r"云服务器[：:]\s*(.+)", section)
+    if m:
+        out["vms"] = [x for x in m.group(1).split() if x]
+    return out
+
+
+def _opt_npb_csv_rows(text):
+    try:
+        reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
+        headers = reader.fieldnames or []
+        need = ["名称", "采集点过滤规则", "分发点", "流量标签"]
+        for k in need:
+            if k not in headers:
+                raise ApiError("CSV 缺少必需列：%s（当前列：%s）" % (k, "、".join(headers)))
+        return [dict(r) for r in reader]
+    except ApiError:
+        raise
+    except Exception as e:
+        raise ApiError("CSV 解析失败：%s" % e)
+
+
+def _opt_npb_csv_payload(row, entries):
+    name = _opt_text(row.get("名称"), 300)
+    rule = _opt_text(row.get("采集点过滤规则"), 2000)
+    tunnel_name = _opt_text(row.get("分发点"), 300)
+    vni_raw = _opt_text(row.get("流量标签"), 30)
+    if not name:
+        raise ApiError("名称不能为空")
+    if not tunnel_name:
+        raise ApiError("分发点不能为空")
+    try:
+        vni = int(vni_raw)
+    except Exception:
+        raise ApiError("流量标签 VNI 必须是整数")
+    if vni < 0 or vni > 16777215:
+        raise ApiError("流量标签 VNI 超出 0-16777215")
+    info = _opt_npb_parse_rule(rule)
+    for p in info["ports"]:
+        try:
+            pn = int(p)
+        except Exception:
+            raise ApiError("端口格式无效：%s" % p)
+        if pn < 0 or pn > 65535:
+            raise ApiError("端口超出范围：%s" % p)
+    tunnel_id = _opt_npb_resolve_one(entries.get("tunnels") or [],
+                                     tunnel_name, "分发点")
+    if info["cluster"] and info["pod_group"] and info["namespace"]:
+        cluster_id = _opt_npb_resolve_one(entries.get("pod_clusters") or [],
+                                          info["cluster"], "容器集群")
+        ns_id = _opt_npb_resolve_one(entries.get("pod_namespaces") or [],
+                                     {"name": info["namespace"], "cluster": info["cluster"]},
+                                     "命名空间")
+        pg_id = _opt_npb_resolve_one(entries.get("pod_groups") or [],
+                                     {"name": info["pod_group"],
+                                      "cluster": info["cluster"],
+                                      "namespace": info["namespace"]},
+                                     "工作负载")
+        return _opt_npb_pod_payload(name, info["ports"], cluster_id, ns_id,
+                                    pg_id, info["pod_group"], tunnel_id, vni)
+    if info["vpc"] and info["vms"]:
+        epc_id = _opt_npb_resolve_one(entries.get("epcs") or [],
+                                      info["vpc"], "VPC / EPC")
+        vm_ids = []
+        for vm in info["vms"]:
+            ctx = {"name": vm, "epc": info["vpc"]}
+            if info["az"]:
+                ctx["az"] = info["az"]
+            vm_ids.append(_opt_npb_resolve_one(entries.get("vms") or [],
+                                               ctx, "云主机"))
+        return _opt_npb_vm_payload(name, info["ports"], epc_id, vm_ids,
+                                   tunnel_id, vni)
+    raise ApiError("采集点过滤规则无法识别：需要「集群 + 工作负载(命名空间)」"
+                   "或「VPC (可用区) + 云服务器」")
+
+
+def _opt_npb_import_payloads(text):
+    t = str(text or "").lstrip("\ufeff").strip()
+    if not t:
+        raise ApiError("导入内容为空")
+    if t[0] in "[{":
+        try:
+            data = json.loads(t)
+        except Exception as e:
+            raise ApiError("JSON 解析失败：%s" % e)
+        if isinstance(data, dict):
+            items = data.get("policies")
+            if items is None:
+                items = data.get("items")
+        else:
+            items = data
+        if not isinstance(items, list):
+            raise ApiError("JSON 需要包含 policies 数组")
+        return "json", items
+    return "csv", _opt_npb_csv_rows(t)
+
+
+def _opt_npb_template_json():
+    pod = _opt_npb_pod_payload(
+        "示例-工作负载分发", ["80", "443"], 0, 0, 0, "", 0, "1")
+    pod.update({
+        "SRC_POD_CLUSTER_ID": None, "SRC_POD_NAMESPACE_ID": None,
+        "SRC_POD_GROUP_ID": [], "SRC_POD_GROUP_NAME": [],
+        "NPB_TUNNEL_ID": None,
+        "ref_names": {
+            "NPB_TUNNEL_ID": "请替换为分发点名称",
+            "SRC_POD_CLUSTER_ID": "请替换为容器集群名称",
+            "SRC_POD_NAMESPACE_ID": {"name": "请替换为命名空间",
+                                     "cluster": "请替换为容器集群名称"},
+            "SRC_POD_GROUP_ID": [{"name": "请替换为工作负载名称",
+                                  "namespace": "请替换为命名空间",
+                                  "cluster": "请替换为容器集群名称"}],
+        },
+    })
+    vm = _opt_npb_vm_payload(
+        "示例-云主机分发", ["80"], None, [], None, "2")
+    vm.update({
+        "ref_names": {
+            "NPB_TUNNEL_ID": "请替换为分发点名称",
+            "SRC_EPC_ID": "请替换为 VPC / EPC 名称",
+            "SRC_VM_ID": [{"name": "请替换为云主机名称",
+                           "epc": "请替换为 VPC / EPC 名称",
+                           "az": "请替换为可用区名称"}],
+        },
+    })
+    return {
+        "format": "deepflow-dashboard-npb-policies",
+        "version": 1,
+        "notes": ("这是分发策略导入模板。按目标环境修改 ref_names 中的资源名称，"
+                  "NAME 改成不重复的策略名；导入时按名称解析为 DeepFlow 资源 ID。"
+                  "也可以直接导入本平台导出的 JSON。"),
+        "policies": [pod, vm],
+    }
+
+
+def _opt_npb_template_csv():
+    rows = [
+        ["名称", "采集点过滤规则", "分发点", "流量标签"],
+        ["示例-工作负载分发", "端口：80 443 集群：集群名称 工作负载：工作负载名称(命名空间)",
+         "分发点名称", "1"],
+        ["示例-云主机分发", "VPC：VPC名称 (可用区名称) 云服务器：云主机1 云主机2 端口：80 443",
+         "分发点名称", "2"],
+    ]
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    for r in rows:
+        w.writerow(r)
+    return "\ufeff" + buf.getvalue()
+
+
+def _opt_npb_create(env, payload):
+    j = env_request(env, "/api/talker/v1/deepflow/npb-policies/", payload, method="POST")
+    if isinstance(j, dict):
+        st = j.get("OPT_STATUS")
+        if st and st != "SUCCESS":
+            raise ApiError((j.get("DESCRIPTION") or j.get("ERROR_MESSAGE")
+                            or j.get("OPT_STATUS_CH") or st)[:300])
+    return j
+
+
+def _opt_npb_policies(env):
+    data = _npb_data(env, "/api/talker/v1/deepflow/npb-policies/") or []
+    return [p for p in data if isinstance(p, dict)]
+
+
+def _opt_npb_import_worker(job_id, env, text, dry_run=False, delay=0.2):
+    rows, res_errors = _opt_npb_fetch_resources(env)
+    entries = _opt_npb_entries(rows)
+    fmt, items = _opt_npb_import_payloads(text)
+    existing = set(str(p.get("NAME") or "") for p in _opt_npb_policies(env))
+    _opt_job_set(job_id, total=len(items),
+                 meta={"format": fmt, "resource_errors": res_errors,
+                       "dry_run": bool(dry_run)})
+    for item in items:
+        name = ""
+        try:
+            if fmt == "csv":
+                name = _opt_text((item or {}).get("名称"), 300)
+                payload = _opt_npb_csv_payload(item or {}, entries)
+            else:
+                name = _opt_text((item or {}).get("NAME"), 300)
+                payload = _opt_npb_resolve_policy(item, entries)
+            if not name:
+                name = _opt_text(payload.get("NAME"), 300)
+            if name in existing:
+                _opt_job_add(job_id, name, "skip", "目标环境已存在同名策略，已跳过", "导入策略")
+                continue
+            if dry_run:
+                _opt_job_add(job_id, name, "ok", "演练：名称和资源引用解析通过，未创建", "导入策略")
+                continue
+            _opt_npb_create(env, payload)
+            existing.add(name)
+            _opt_job_add(job_id, name, "ok", "已创建分发策略", "导入策略")
+            if delay > 0:
+                time.sleep(min(2.0, delay))
+        except Exception as e:
+            _opt_job_add(job_id, name or "未命名策略", "fail", str(e)[:400], "导入策略")
+
+
+# ---- 云资源录入：按云平台 / 区域 / 可用区 / VPC / 子网批量创建云主机与网口
+def _opt_cloud_options(env):
+    defs = [
+        ("domains", "/api/deepflow-server/v2/domains/"),
+        ("regions", "/api/deepflow-server/v2/regions/"),
+        ("azs", "/api/deepflow-server/v2/azs/"),
+        ("epcs", "/api/deepflow-server/v2/epcs/"),
+        ("subnets", "/api/deepflow-server/v2/subnets/"),
+    ]
+    rows = {}
+    errors = []
+
+    def one(item):
+        key, path = item
+        try:
+            return key, _opt_df_rows(env, path), None
+        except Exception as e:
+            return key, [], str(e)[:300]
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        for key, data, err in ex.map(one, defs):
+            rows[key] = data
+            if err:
+                errors.append({"resource": key, "error": err})
+    dom_idx = {}
+    for r in rows["domains"]:
+        for k in ("LCUUID", "ID"):
+            if r.get(k) not in (None, ""):
+                dom_idx[str(r.get(k))] = (r.get("NAME") or r.get("DISPLAY_NAME") or "")
+    reg_idx = {}
+    for r in rows["regions"]:
+        for k in ("LCUUID", "ID"):
+            if r.get(k) not in (None, ""):
+                reg_idx[str(r.get(k))] = r.get("NAME") or r.get("LABEL") or ""
+    az_idx = {}
+    for r in rows["azs"]:
+        for k in ("LCUUID", "ID"):
+            if r.get(k) not in (None, ""):
+                az_idx[str(r.get(k))] = r.get("NAME") or r.get("LABEL") or ""
+    domains = []
+    for r in rows["domains"]:
+        if _res_int(r.get("TYPE")) == 23:
+            continue
+        did = r.get("LCUUID") or r.get("ID")
+        if did in (None, ""):
+            continue
+        domains.append({
+            "id": did, "name": r.get("NAME") or r.get("DISPLAY_NAME") or str(did),
+            "type": r.get("TYPE"), "enabled": _res_int(r.get("ENABLED")) != 0,
+        })
+    regions = []
+    for r in rows["regions"]:
+        rid = r.get("LCUUID") or r.get("ID")
+        if rid in (None, ""):
+            continue
+        doms = []
+        for x in (r.get("DOMAIN_LCUUIDS") or []):
+            if x not in (None, ""):
+                doms.append(x)
+        if r.get("DOMAIN") not in (None, ""):
+            doms.append(r.get("DOMAIN"))
+        regions.append({
+            "id": rid, "name": r.get("NAME") or r.get("LABEL") or str(rid),
+            "domains": list(dict.fromkeys(doms)),
+        })
+    azs = []
+    for r in rows["azs"]:
+        aid = r.get("LCUUID") or r.get("ID")
+        if aid in (None, ""):
+            continue
+        azs.append({
+            "id": aid, "name": r.get("NAME") or r.get("LABEL") or str(aid),
+            "region": r.get("REGION") or "", "domain": r.get("DOMAIN") or "",
+        })
+    epcs = []
+    for r in rows["epcs"]:
+        eid = r.get("ID")
+        if eid in (None, "", 0, "0"):
+            continue
+        epcs.append({
+            "id": eid, "lcuuid": r.get("LCUUID") or "",
+            "name": r.get("NAME") or str(eid),
+            "domain": r.get("DOMAIN") or "", "region": r.get("REGION") or "",
+            "az": r.get("AZ") or "", "subnets": r.get("SUBNETS") or [],
+            "cidr": r.get("CIDR") or "", "subnet_count": r.get("SUBNET_COUNT"),
+        })
+    subnets = []
+    for r in rows["subnets"]:
+        sid = r.get("ID")
+        if sid in (None, "", 0, "0"):
+            continue
+        subnets.append({
+            "id": sid, "lcuuid": r.get("LCUUID") or "",
+            "name": r.get("NAME") or str(sid),
+            "epc_id": r.get("EPC_ID"), "epc_name": r.get("EPC_NAME") or "",
+            "az": r.get("AZ") or "", "region": r.get("REGION") or "",
+            "domain": r.get("DOMAIN") or "",
+            "cidr": _res_networks(r) or r.get("CIDR") or "",
+        })
+    domains.sort(key=lambda x: str(x.get("name") or "").casefold())
+    regions.sort(key=lambda x: str(x.get("name") or "").casefold())
+    azs.sort(key=lambda x: str(x.get("name") or "").casefold())
+    epcs.sort(key=lambda x: str(x.get("name") or "").casefold())
+    subnets.sort(key=lambda x: str(x.get("name") or "").casefold())
+    return {
+        "environment": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
+        "domains": domains, "regions": regions, "azs": azs,
+        "epcs": epcs, "subnets": subnets,
+        "errors": errors, "generated_at": _opt_now_ms(),
+    }
+
+
+def _opt_cloud_find(items, value, label):
+    for x in items or []:
+        if str(x.get("id")) == str(value):
+            return x
+    raise ApiError("%s不存在或已被删除" % label)
+
+
+def _opt_cloud_norm_mac(v):
+    s = _opt_text(v, 40).replace("-", ":").lower()
+    if not s or not re.match(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$", s):
+        raise ApiError("MAC 格式无效（示例 00:00:00:00:00:01）")
+    return s
+
+
+def _opt_cloud_norm_ip(v):
+    s = _opt_text(v, 80)
+    try:
+        return str(ipaddress.ip_address(s))
+    except Exception:
+        raise ApiError("IP 格式无效：%s" % s)
+
+
+def _opt_cloud_post(env, path, payload, label):
+    try:
+        j = env_request(env, path, payload, method="POST")
+    except Exception as e:
+        raise ApiError("%s失败：%s" % (label, str(e)[:300]))
+    if isinstance(j, dict):
+        st = j.get("OPT_STATUS")
+        if st and st != "SUCCESS":
+            raise ApiError("%s失败：%s" % (
+                label, str(j.get("DESCRIPTION") or j.get("ERROR_MESSAGE")
+                           or j.get("OPT_STATUS_CH") or st)[:300]))
+        return j
+    return j
+
+
+def _opt_cloud_import_worker(job_id, env, body):
+    rows_in = body.get("rows")
+    if not isinstance(rows_in, list) or not rows_in:
+        raise ApiError("没有待录入的云主机 / IP")
+    if len(rows_in) > 2000:
+        raise ApiError("单次最多录入 2000 条，请分批执行")
+    dry_run = _opt_as_bool(body.get("dry_run"), False)
+    reuse = _opt_as_bool(body.get("reuse_existing_vm"), True)
+    try:
+        delay = max(0.0, min(5.0, float(body.get("delay_seconds") or 0.2)))
+    except Exception:
+        delay = 0.2
+    ifname = _opt_text(body.get("ifname") or "eth0", 32) or "eth0"
+    if not re.match(r"^[A-Za-z0-9_.:-]{1,32}$", ifname):
+        raise ApiError("网卡名称格式无效")
+    opts = _opt_cloud_options(env)
+    domain = _opt_cloud_find(opts["domains"], body.get("domain_id"), "云平台")
+    region = _opt_cloud_find(opts["regions"], body.get("region_id"), "区域")
+    az = _opt_cloud_find(opts["azs"], body.get("az_id"), "可用区")
+    epc = _opt_cloud_find(opts["epcs"], body.get("epc_id"), "VPC / EPC")
+    subnet = _opt_cloud_find(opts["subnets"], body.get("subnet_id"), "子网")
+    if region.get("domains") and str(domain.get("id")) not in [str(x) for x in region["domains"]]:
+        raise ApiError("所选区域不属于该云平台")
+    if az.get("region") and str(az.get("region")) != str(region.get("id")):
+        raise ApiError("所选可用区不属于该区域")
+    if epc.get("region") and str(epc.get("region")) != str(region.get("id")):
+        raise ApiError("所选 VPC / EPC 不属于该区域")
+    if epc.get("domain") and str(epc.get("domain")) != str(domain.get("id")):
+        raise ApiError("所选 VPC / EPC 不属于该云平台")
+    if str(subnet.get("epc_id")) != str(epc.get("id")):
+        raise ApiError("所选子网不属于该 VPC / EPC")
+    htype = 1
+    try:
+        htype = int(body.get("htype") or 1)
+    except Exception:
+        htype = 1
+    rows = []
+    seen_names = set()
+    seen_ips = set()
+    for idx, raw in enumerate(rows_in, 1):
+        if not isinstance(raw, dict):
+            raise ApiError("第 %d 行格式无效" % idx)
+        name = _opt_text(raw.get("name"), 200)
+        if not name or re.search(r"[\x00-\x1f]", name):
+            raise ApiError("第 %d 行云主机名称无效" % idx)
+        mac = _opt_cloud_norm_mac(raw.get("mac"))
+        ip = _opt_cloud_norm_ip(raw.get("ip"))
+        old_name = name.casefold()
+        if old_name in seen_names:
+            raise ApiError("批次内云主机名称重复：%s" % name)
+        if ip in seen_ips:
+            raise ApiError("批次内 IP 重复：%s" % ip)
+        seen_names.add(old_name)
+        seen_ips.add(ip)
+        rows.append({"name": name, "ip": ip, "mac": mac})
+    try:
+        vms0 = _opt_df_rows(env, "/api/deepflow-server/v2/vms")
+        vifs0 = _opt_df_rows(env, "/api/deepflow-server/v2/vinterfaces")
+    except Exception as e:
+        raise ApiError("读取现有云资源失败：%s" % str(e)[:300])
+    existing_vms = {}
+    for v in vms0:
+        nm = _res_txt(v, "NAME", "HOSTNAME")
+        if nm:
+            existing_vms.setdefault(nm, []).append(v)
+    existing_ips = set()
+    for v in vifs0:
+        for ip in (v.get("IPS") or []):
+            existing_ips.add(str(ip))
+    before_ids = set(str(v.get("ID")) for v in vms0)
+    _opt_job_set(job_id, total=len(rows),
+                 meta={"domain": domain.get("name"), "region": region.get("name"),
+                       "az": az.get("name"), "epc": epc.get("name"),
+                       "subnet": subnet.get("name"),
+                       "dry_run": bool(dry_run)})
+    results = {}
+
+    def put(i, status, message, action=""):
+        results[i] = (status, message, action)
+
+    pending = []
+    for idx, r in enumerate(rows):
+        name, ip = r["name"], r["ip"]
+        if ip in existing_ips:
+            put(idx, "skip", "IP %s 已存在网卡，跳过" % ip, "录入网口")
+            continue
+        olds = existing_vms.get(name)
+        if olds and not reuse:
+            put(idx, "skip", "云主机已存在，未复用（已关闭复用选项）", "创建云主机")
+            continue
+        if dry_run:
+            if olds:
+                put(idx, "ok", "演练：复用已存在云主机，并创建网口 %s / %s" % (ip, r["mac"]),
+                    "复用云主机+网口")
+            else:
+                put(idx, "ok", "演练：创建云主机与网口 %s / %s" % (ip, r["mac"]),
+                    "创建云主机+网口")
+            continue
+        pending.append(idx)
+
+    # 第一阶段：创建不存在的云主机；已存在的按复用处理。
+    new_names = []
+    created_names = {}
+    for idx in pending:
+        r = rows[idx]
+        olds = existing_vms.get(r["name"])
+        if olds:
+            try:
+                vid = max(olds, key=lambda x: int(x.get("ID") or 0)).get("ID")
+            except Exception:
+                vid = olds[0].get("ID")
+            if vid in (None, ""):
+                put(idx, "fail", "已存在云主机但没有可用 ID", "复用云主机")
+            else:
+                r["vm_id"] = vid
+                r["reused"] = True
+            continue
+        payload = {
+            "NAME": r["name"], "REGION": region.get("id"),
+            "AZ": az.get("id"), "DOMAIN": domain.get("id"),
+            "EPC_ID": epc.get("id"), "HTYPE": htype,
+        }
+        try:
+            j = _opt_cloud_post(env, "/api/deepflow-server/v2/vms", payload, "创建云主机")
+            data = j.get("DATA") if isinstance(j, dict) else None
+            vid = data.get("ID") if isinstance(data, dict) else None
+            if vid not in (None, ""):
+                r["vm_id"] = vid
+            else:
+                new_names.append(idx)
+            r["created"] = True
+            r["vm_name"] = r["name"]
+        except Exception as e:
+            put(idx, "fail", str(e)[:400], "创建云主机")
+            continue
+        if delay > 0:
+            time.sleep(min(2.0, delay))
+
+    # 云主机创建接口未返回 ID 时，重新拉一次列表，按「新增且同名」定位。
+    if new_names:
+        locate = {}
+        for attempt in range(4):
+            try:
+                vms1 = _opt_df_rows(env, "/api/deepflow-server/v2/vms")
+                for v in vms1:
+                    if str(v.get("ID")) in before_ids:
+                        continue
+                    nm = _res_txt(v, "NAME", "HOSTNAME")
+                    if not nm:
+                        continue
+                    old = locate.get(nm)
+                    if old is None or int(v.get("ID") or 0) > int(old.get("ID") or 0):
+                        locate[nm] = v
+            except Exception:
+                pass
+            missing = [i for i in new_names if rows[i]["name"] not in locate]
+            if not missing:
+                break
+            time.sleep(0.8)
+        for idx in new_names:
+            v = locate.get(rows[idx]["name"])
+            if v and v.get("ID") not in (None, ""):
+                rows[idx]["vm_id"] = v.get("ID")
+            else:
+                put(idx, "fail", "云主机创建请求成功，但未在资源清单中找到新 ID；"
+                                  "请稍后刷新资源确认，避免重复创建", "创建云主机")
+
+    # 第二阶段：创建网口。
+    for idx in pending:
+        if idx in results:
+            continue
+        r = rows[idx]
+        vid = r.get("vm_id")
+        if vid in (None, ""):
+            put(idx, "fail", "未取得云主机 ID，无法创建网口", "创建网口")
+            continue
+        payload = {
+            "DEVICE_ID": vid, "DEVICE_TYPE": 1,
+            "SUBNET_ID": subnet.get("id"), "IPS": [r["ip"]],
+            "MAC": r["mac"], "NAME": ifname,
+        }
+        try:
+            _opt_cloud_post(env, "/api/deepflow-server/v2/vinterfaces", payload, "创建网口")
+            msg = ("复用云主机" if r.get("reused") else "创建云主机") + \
+                  "并创建网口 %s / %s" % (r["ip"], r["mac"])
+            put(idx, "ok", msg, "创建/复用云主机+网口")
+        except Exception as e:
+            if r.get("created"):
+                msg = "云主机已创建，但网口创建失败：%s" % str(e)[:300]
+            else:
+                msg = str(e)[:400]
+            put(idx, "fail", msg, "创建网口")
+        if delay > 0:
+            time.sleep(min(2.0, delay))
+    for idx, r in enumerate(rows):
+        st, msg, action = results.get(idx, ("fail", "未处理", ""))
+        _opt_job_add(job_id, "%s / %s" % (r["name"], r["ip"]), st, msg, action)
+    if not dry_run:
+        with _RES_CACHE_LOCK:
+            _RES_CACHE.pop(env.get("id"), None)
+        with _INV_CACHE_LOCK:
+            for k in [k for k in _INV_CACHE if k and k[0] == env.get("id")]:
+                _INV_CACHE.pop(k, None)
+
+
+# ---- 采集器：镜像 / 版本列表、批量升级、安装命令与配置生成
+def _opt_rev_num(v):
+    m = re.search(r"(\d+)(?!.*\d)", str(v or ""))
+    return int(m.group(1)) if m else None
+
+
+def _opt_arch_norm(v):
+    s = str(v or "").strip().lower()
+    if s in ("x86", "x86_64", "amd64", "x64"):
+        return "x86_64"
+    if s in ("aarch", "aarch64", "arm64"):
+        return "aarch64"
+    return s
+
+
+def _opt_agents_overview(env):
+    defs = [
+        ("vtaps", "/api/deepflow-server/v1/vtaps/"),
+        ("repo", "/api/deepflow-server/v1/vtap-repo/"),
+        ("groups", "/api/deepflow-server/v1/vtap-groups/"),
+        ("controllers", "/api/deepflow-server/v1/controllers/"),
+    ]
+    rows = {}
+    errors = {}
+
+    def one(item):
+        key, path = item
+        try:
+            return key, _opt_df_rows(env, path), None
+        except Exception as e:
+            return key, [], str(e)[:300]
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for key, data, err in ex.map(one, defs):
+            rows[key] = data
+            if err:
+                errors[key] = err
+    if errors.get("vtaps"):
+        raise ApiError("读取 DeepFlow 采集器列表失败：" + errors["vtaps"])
+    agents = []
+    for r in rows["vtaps"]:
+        nm = _opt_text(r.get("NAME"), 200)
+        if not nm:
+            continue
+        typ = _res_int(r.get("TYPE"))
+        st = _res_int(r.get("STATE"))
+        agents.append({
+            "name": nm, "id": r.get("ID"), "lcuuid": r.get("LCUUID") or "",
+            "type": typ, "type_label": _VTAP_TYPE_LABEL.get(typ, "未知"),
+            "arch": _opt_arch_norm(r.get("ARCH")), "arch_raw": r.get("ARCH") or "",
+            "state": st, "state_label": _VTAP_STATE_LABEL.get(st, "未知"),
+            "revision": r.get("REVISION") or "",
+            "revision_num": _opt_rev_num(r.get("REVISION")),
+            "complete_revision": r.get("COMPLETE_REVISION") or "",
+            "expected_revision": r.get("EXPECTED_REVISION") or "",
+            "upgrade_package": r.get("UPGRADE_PACKAGE") or "",
+            "group": r.get("VTAP_GROUP_NAME") or "",
+            "group_lcuuid": r.get("VTAP_GROUP_LCUUID") or "",
+            "cluster": r.get("POD_CLUSTER_NAME") or "",
+            "controller": r.get("CONTROLLER_IP") or r.get("CUR_CONTROLLER_IP") or "",
+            "os": r.get("OS") or "",
+            "current_k8s_image": r.get("CURRENT_K8S_IMAGE") or "",
+            "boot_time": r.get("BOOT_TIME") or 0,
+        })
+    agents.sort(key=lambda x: str(x.get("name") or "").casefold())
+    images = []
+    for r in rows["repo"]:
+        nm = _opt_text(r.get("NAME"), 500)
+        if not nm:
+            continue
+        images.append({
+            "name": nm, "arch": _opt_arch_norm(r.get("ARCH")),
+            "arch_raw": r.get("ARCH") or "", "os": r.get("OS") or "",
+            "branch": r.get("BRANCH") or "", "rev_count": r.get("REV_COUNT") or "",
+            "revision_num": _opt_rev_num(r.get("REV_COUNT")),
+            "commit_id": r.get("COMMIT_ID") or "",
+            "k8s_image": r.get("K8S_IMAGE") or "",
+            "updated_at": r.get("UPDATED_AT") or "",
+        })
+    images.sort(key=lambda x: (-(x.get("revision_num") or 0), x.get("name") or ""))
+    groups = []
+    for r in rows["groups"]:
+        groups.append({
+            "id": r.get("ID"), "name": r.get("NAME") or "",
+            "short_uuid": r.get("SHORT_UUID") or "",
+            "lcuuid": r.get("LCUUID") or "",
+            "team_id": r.get("TEAM_ID"),
+        })
+    groups.sort(key=lambda x: str(x.get("name") or "").casefold())
+    group_counts = Counter(a.get("group") for a in agents if a.get("group"))
+    for g in groups:
+        g["count"] = group_counts.get(g.get("name"), 0)
+    controllers = []
+    for r in rows["controllers"]:
+        controllers.append({
+            "ip": r.get("IP") or "", "nat_ip": r.get("NAT_IP") or "",
+            "nat_ip_enabled": bool(_res_int(r.get("NAT_IP_ENABLED"))),
+            "name": r.get("NAME") or "", "state": r.get("STATE"),
+            "pod_ip": r.get("POD_IP") or "",
+        })
+    host_count = len([a for a in agents if (a.get("type") or 0) <= 6])
+    container_count = len([a for a in agents if (a.get("type") or 0) in (7, 8)])
+    return {
+        "environment": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
+        "agents": agents, "images": images, "groups": groups,
+        "controllers": controllers,
+        "summary": {
+            "agents": len(agents),
+            "host_agents": host_count,
+            "container_agents": container_count,
+            "running": len([a for a in agents if a.get("state") == 1]),
+            "images": len(images),
+        },
+        "errors": errors,
+        "generated_at": _opt_now_ms(),
+    }
+
+
+def _opt_api_patch(env, path, payload, label):
+    try:
+        j = env_request(env, path, payload, method="PATCH")
+    except Exception as e:
+        raise ApiError("%s失败：%s" % (label, str(e)[:300]))
+    if isinstance(j, dict):
+        st = j.get("OPT_STATUS")
+        if st and st != "SUCCESS":
+            raise ApiError("%s失败：%s" % (
+                label, str(j.get("DESCRIPTION") or j.get("ERROR_MESSAGE")
+                           or j.get("OPT_STATUS_CH") or st)[:300]))
+    return j
+
+
+def _opt_agent_upgrade_worker(job_id, env, body):
+    info = _opt_agents_overview(env)
+    scope = str(body.get("scope") or "host").lower()
+    if scope not in ("host", "container", "all"):
+        scope = "host"
+    state_scope = str(body.get("state_scope") or "running").lower()
+    arch_filter = _opt_arch_norm(body.get("arch")) if body.get("arch") else ""
+    names_filter = body.get("agents")
+    if isinstance(names_filter, str):
+        names_filter = [x.strip() for x in names_filter.split(",") if x.strip()]
+    if not isinstance(names_filter, list):
+        names_filter = []
+    names_filter = set(str(x) for x in names_filter if str(x))
+    dry_run = _opt_as_bool(body.get("dry_run"), False)
+    try:
+        delay = max(0.0, min(10.0, float(body.get("delay_seconds") or 1.0)))
+    except Exception:
+        delay = 1.0
+    raw_map = body.get("images") if isinstance(body.get("images"), dict) else {}
+    image_map = {}
+    for k, v in raw_map.items():
+        if v:
+            image_map[_opt_arch_norm(k)] = _opt_text(v, 500)
+    images_by_name = {str(i.get("name")): i for i in info.get("images") or []}
+    target_fallback = None
+    try:
+        target_fallback = int(body.get("target_revision")) if body.get("target_revision") not in (None, "") else None
+    except Exception:
+        target_fallback = None
+    selected = []
+    for a in info.get("agents") or []:
+        if names_filter and a.get("name") not in names_filter:
+            continue
+        typ = a.get("type") or 0
+        if scope == "host" and typ > 6:
+            continue
+        if scope == "container" and typ not in (7, 8):
+            continue
+        if arch_filter and a.get("arch") != arch_filter:
+            continue
+        if state_scope == "running" and a.get("state") != 1:
+            continue
+        selected.append(a)
+    _opt_job_set(job_id, total=len(selected),
+                 meta={"scope": scope, "state_scope": state_scope,
+                       "arch": arch_filter, "images": image_map,
+                       "dry_run": bool(dry_run)})
+    for a in selected:
+        arch = a.get("arch") or ""
+        img_name = image_map.get(arch) or ""
+        try:
+            if not img_name:
+                raise ApiError("没有为架构 %s 选择升级镜像" % (arch or "未知"))
+            img = images_by_name.get(img_name)
+            if not img:
+                raise ApiError("升级镜像不存在：%s" % img_name)
+            if img.get("arch") and img.get("arch") != arch:
+                raise ApiError("镜像架构 %s 与采集器架构 %s 不一致" % (
+                    img.get("arch"), arch))
+            target = img.get("revision_num") or target_fallback
+            if target is None:
+                raise ApiError("镜像没有 REV_COUNT，且未填写目标版本")
+            cur = a.get("revision_num")
+            if cur is None:
+                raise ApiError("当前版本无法解析：%s" % (a.get("revision") or "未上报"))
+            if cur >= target:
+                _opt_job_add(job_id, a.get("name"), "skip",
+                             "当前版本 %s 已不低于目标 %s" % (cur, target),
+                             "升级采集器")
+                continue
+            if dry_run:
+                _opt_job_add(job_id, a.get("name"), "ok",
+                             "演练：%s → %s，镜像 %s" % (cur, target, img_name),
+                             "升级采集器")
+                continue
+            path = "/api/deepflow-server/v1/upgrade/vtap/%s/" % urllib.parse.quote(
+                str(a.get("lcuuid") or ""), safe="")
+            _opt_api_patch(env, path, {"image_name": img_name}, "下发升级")
+            _opt_job_add(job_id, a.get("name"), "ok",
+                         "%s → %s，镜像 %s" % (cur, target, img_name),
+                         "升级采集器")
+            if delay > 0:
+                time.sleep(delay)
+        except Exception as e:
+            _opt_job_add(job_id, a.get("name"), "fail", str(e)[:400], "升级采集器")
+
+
+def _opt_install_script(env, body):
+    info = _opt_agents_overview(env)
+    group_ref = _opt_text(body.get("group"), 200)
+    group = None
+    if group_ref:
+        for g in info.get("groups") or []:
+            if group_ref in (str(g.get("name")), str(g.get("short_uuid")),
+                             str(g.get("lcuuid")), str(g.get("id"))):
+                group = g
+                break
+        if not group:
+            raise ApiError("采集器组不存在：%s" % group_ref)
+    raw_ctrls = body.get("controllers")
+    if isinstance(raw_ctrls, str):
+        raw_ctrls = re.split(r"[\s,;，；]+", raw_ctrls)
+    if not isinstance(raw_ctrls, list):
+        raw_ctrls = []
+    controllers = []
+    for c in raw_ctrls:
+        ip = _opt_text(c, 253)
+        if not ip:
+            continue
+        ok = False
+        try:
+            ipaddress.ip_address(ip)
+            ok = True
+        except Exception:
+            if re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$", ip):
+                ok = True
+        if not ok:
+            raise ApiError("控制器地址格式无效：%s" % ip)
+        if ip not in controllers:
+            controllers.append(ip)
+    if not controllers:
+        raise ApiError("至少选择一个控制器 IP")
+    try:
+        cport = int(body.get("controller_port") or 20035)
+    except Exception:
+        cport = 20035
+    if cport < 1 or cport > 65535:
+        raise ApiError("控制器端口必须在 1-65535 之间")
+    yaml_lines = ["controller-ips:"]
+    for ip in controllers:
+        yaml_lines.append("  - %s" % ip)
+    if cport != 20035:
+        yaml_lines.append("controller-port: %d" % cport)
+    if group:
+        yaml_lines.append('vtap-group-id-request: "%s"' % (group.get("short_uuid") or ""))
+    yaml_text = "\n".join(yaml_lines) + "\n"
+    script_lines = [
+        "#!/usr/bin/env bash",
+        "# 在目标主机上执行；需要 root 权限与 systemd。",
+        "# 用法：bash install-deepflow-agent.sh [安装包路径，默认 /tmp/deepflow-agent.rpm]",
+        "set -euo pipefail",
+        'PKG="${1:-/tmp/deepflow-agent.rpm}"',
+        'YAML="/etc/deepflow-agent.yaml"',
+        'if [ "$(id -u)" -ne 0 ]; then echo "请使用 root 或 sudo 执行" >&2; exit 1; fi',
+        'if [ ! -f "$PKG" ]; then',
+        '  echo "未找到安装包：$PKG" >&2',
+        '  echo "请先把 deepflow-agent 的 rpm/deb 包传到目标主机，或在第一个参数传入路径" >&2',
+        '  exit 1',
+        "fi",
+        'case "$PKG" in',
+        '  *.deb) DEB=1 ;;',
+        '  *.rpm) DEB=0 ;;',
+        '  *) if command -v dpkg >/dev/null 2>&1; then DEB=1; else DEB=0; fi ;;',
+        "esac",
+        'if [ "$DEB" = "1" ]; then',
+        '  command -v dpkg >/dev/null 2>&1 || { echo "缺少 dpkg" >&2; exit 1; }',
+        '  dpkg -i "$PKG"',
+        "else",
+        '  command -v rpm >/dev/null 2>&1 || { echo "缺少 rpm" >&2; exit 1; }',
+        '  rpm -Uvh "$PKG"',
+        "fi",
+        'if [ -f "$YAML" ]; then cp -a "$YAML" "$YAML.bak.$(date +%s)"; fi',
+        'cat > "$YAML" <<\'EOF_DF_AGENT\'',
+        yaml_text.rstrip("\n"),
+        "EOF_DF_AGENT",
+        "systemctl daemon-reload || true",
+        "systemctl enable deepflow-agent",
+        "systemctl restart deepflow-agent",
+        "sleep 2",
+        "systemctl --no-pager --full status deepflow-agent || true",
+        'echo "安装完成。可用 systemctl status deepflow-agent / journalctl -u deepflow-agent -n 50 检查。"',
+    ]
+    return {
+        "environment": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
+        "group": group,
+        "controllers": controllers,
+        "controller_port": cport,
+        "yaml": yaml_text,
+        "script": "\n".join(script_lines) + "\n",
+        "notes": [
+            "该脚本只生成安装命令与配置，不会在平台侧自动执行。",
+            "安装包需提前传到目标主机；脚本默认读取 /tmp/deepflow-agent.rpm，可按参数传入实际路径。",
+            "脚本会覆盖 /etc/deepflow-agent.yaml，覆盖前会按时间戳备份。",
+            "vtap-group-id-request 使用采集器组的 SHORT_UUID；不选组时不下发该字段。",
+        ],
+    }
+
+
+# ---- 数据盘容量与数据库表大小（通过免密 SSH 在目标存储 / DeepFlow 节点执行命令）
+def _opt_storage_clean(env, body, existing=None):
+    body = body if isinstance(body, dict) else {}
+    existing = existing if isinstance(existing, dict) else {}
+    ssh_cfg = _inspection_ssh_config(env)
+    host = _opt_text(body.get("host") if "host" in body else existing.get("host"), 253)
+    if not host:
+        raise ApiError("执行主机不能为空")
+    if not re.match(r"^[A-Za-z0-9._:\-\[\]]{1,253}$", host):
+        raise ApiError("执行主机格式无效")
+    user = _opt_text(body.get("user") if "user" in body else existing.get("user")
+                     or ssh_cfg["user"], 64)
+    if not re.match(r"^[A-Za-z0-9._-]{1,64}$", user or ""):
+        raise ApiError("SSH 用户名格式无效")
+    try:
+        port = int(body.get("port") if "port" in body else existing.get("port")
+                   or ssh_cfg["port"])
+    except Exception:
+        raise ApiError("SSH 端口必须是数字")
+    if port < 1 or port > 65535:
+        raise ApiError("SSH 端口必须在 1-65535 之间")
+    out = {"host": host, "user": user, "port": port}
+    for key, default in (
+            ("disk_command", _OPT_STORAGE_DISK_CMD),
+            ("mysql_command", _OPT_STORAGE_MYSQL_CMD),
+            ("clickhouse_command", _OPT_STORAGE_CH_CMD)):
+        val = body.get(key) if key in body else existing.get(key)
+        out[key] = _opt_text(val if val not in (None,) else default, 4000)
+    if not any(out.get(k) for k in ("disk_command", "mysql_command", "clickhouse_command")):
+        raise ApiError("至少保留一条采集命令")
+    return out
+
+
+def _opt_storage_suggest_host(env, stored=None):
+    stored = stored if isinstance(stored, dict) else {}
+    if stored.get("host"):
+        return stored.get("host")
+    ssh_cfg = _inspection_ssh_config(env)
+    if ssh_cfg.get("extra_hosts"):
+        return ssh_cfg["extra_hosts"][0]
+    if env.get("kubeHost"):
+        return env.get("kubeHost")
+    try:
+        rows = _opt_df_rows(env, "/api/deepflow-server/v1/controllers/")
+        for r in rows:
+            if r.get("IP"):
+                return r.get("IP")
+    except Exception:
+        pass
+    return ""
+
+
+def _opt_storage_view(env):
+    with _OPT_LOCK:
+        stored = dict((_OPT_STORE.get("storage") or {}).get(env.get("id")) or {})
+    ssh_cfg = _inspection_ssh_config(env)
+    default_host = _opt_storage_suggest_host(env, stored)
+    cfg = {
+        "host": stored.get("host") or default_host or "",
+        "user": stored.get("user") or ssh_cfg["user"],
+        "port": stored.get("port") or ssh_cfg["port"],
+        "disk_command": stored.get("disk_command") or _OPT_STORAGE_DISK_CMD,
+        "mysql_command": stored.get("mysql_command") or _OPT_STORAGE_MYSQL_CMD,
+        "clickhouse_command": stored.get("clickhouse_command") or _OPT_STORAGE_CH_CMD,
+    }
+    return {
+        "environment": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
+        "config": cfg,
+        "stored": bool(stored),
+        "suggested_host": default_host,
+        "ssh_enabled": bool(ssh_cfg.get("enabled")),
+        "ssh_client": bool(shutil.which("ssh")),
+        "defaults": {
+            "disk_command": _OPT_STORAGE_DISK_CMD,
+            "mysql_command": _OPT_STORAGE_MYSQL_CMD,
+            "clickhouse_command": _OPT_STORAGE_CH_CMD,
+        },
+        "generated_at": _opt_now_ms(),
+    }
+
+
+def _opt_storage_save(env, body):
+    with _OPT_LOCK:
+        existing = dict((_OPT_STORE.get("storage") or {}).get(env.get("id")) or {})
+    cfg = _opt_storage_clean(env, body, existing)
+    with _OPT_LOCK:
+        st = _OPT_STORE.setdefault("storage", {})
+        st[env.get("id")] = cfg
+        _opt_store_save_locked()
+    return cfg
+
+
+def _opt_parse_df(stdout):
+    rows = []
+    invalid = 0
+    for line in str(stdout or "").splitlines():
+        if not line.strip() or line.startswith("Filesystem"):
+            continue
+        parts = line.split(None, 5)
+        if len(parts) < 6:
+            invalid += 1
+            continue
+        try:
+            size = int(parts[1]) * 1024
+            used = int(parts[2]) * 1024
+            avail = int(parts[3]) * 1024
+        except Exception:
+            invalid += 1
+            continue
+        pct = None
+        try:
+            pct = float(str(parts[4]).rstrip("%"))
+        except Exception:
+            pass
+        rows.append({
+            "filesystem": parts[0], "mount": parts[5],
+            "size_bytes": size, "used_bytes": used, "avail_bytes": avail,
+            "use_pct": pct,
+        })
+    rows.sort(key=lambda x: -(x.get("used_bytes") or 0))
+    if not rows and str(stdout or "").strip():
+        raise ValueError("df 输出格式无法解析")
+    return rows
+
+
+def _opt_parse_mysql(stdout):
+    rows = []
+    invalid = 0
+    for line in str(stdout or "").splitlines():
+        if not line.strip() or line.startswith("mysql:"):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 5:
+            invalid += 1
+            continue
+        try:
+            data_bytes = int(parts[3])
+        except Exception:
+            data_bytes = 0
+        try:
+            index_bytes = int(parts[4])
+        except Exception:
+            index_bytes = 0
+        try:
+            nrows = int(parts[2])
+        except Exception:
+            nrows = 0
+        rows.append({
+            "database": parts[0], "table": parts[1],
+            "rows": nrows, "data_bytes": data_bytes, "index_bytes": index_bytes,
+            "total_bytes": data_bytes + index_bytes,
+        })
+    rows.sort(key=lambda x: -(x.get("total_bytes") or 0))
+    if not rows and str(stdout or "").strip() and invalid:
+        raise ValueError("MySQL 输出格式无法解析")
+    return rows
+
+
+def _opt_parse_clickhouse(stdout):
+    rows = []
+    invalid = 0
+    for line in str(stdout or "").splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        if len(parts) < 5:
+            invalid += 1
+            continue
+        try:
+            size = int(float(parts[2]))
+        except Exception:
+            size = 0
+        try:
+            nrows = int(float(parts[3]))
+        except Exception:
+            nrows = 0
+        try:
+            parts_n = int(float(parts[4]))
+        except Exception:
+            parts_n = 0
+        rows.append({
+            "database": parts[0], "table": parts[1],
+            "total_bytes": size, "rows": nrows, "parts": parts_n,
+        })
+    rows.sort(key=lambda x: -(x.get("total_bytes") or 0))
+    if not rows and str(stdout or "").strip() and invalid:
+        raise ValueError("ClickHouse 输出格式无法解析")
+    return rows
+
+
+def _opt_storage_run(env, cfg):
+    if not cfg.get("host"):
+        raise ApiError("请先填写执行主机")
+    if not shutil.which("ssh"):
+        return {"ok": False, "error": "运行环境未安装 ssh 客户端", "host": cfg.get("host")}
+    user = _opt_text(cfg.get("user"), 64)
+    host = _opt_text(cfg.get("host"), 253)
+    if not re.match(r"^[A-Za-z0-9._-]{1,64}$", user) or not re.match(
+            r"^[A-Za-z0-9._:\-\[\]]{1,253}$", host):
+        raise ApiError("SSH 主机或用户名格式无效")
+    try:
+        port = int(cfg.get("port") or 22)
+    except Exception:
+        port = 22
+    probe = _inspection_ssh_exec(host, user, port, "true", timeout=10, max_stdout=100)
+    if not probe.get("ok"):
+        return {
+            "ok": False, "host": host, "user": user, "port": port,
+            "error": "SSH 连接失败：" + (probe.get("stderr") or probe.get("stdout") or "未知错误"),
+            "ssh": probe, "generated_at": _opt_now_ms(),
+        }
+    commands = {
+        "disk": ("disk", cfg.get("disk_command") or "", _opt_parse_df),
+        "mysql": ("mysql", cfg.get("mysql_command") or "", _opt_parse_mysql),
+        "clickhouse": ("clickhouse", cfg.get("clickhouse_command") or "",
+                       _opt_parse_clickhouse),
+    }
+
+    def one(item):
+        key, cmd, parser = item
+        if not cmd.strip():
+            return key, {"ok": True, "skipped": True, "rows": [], "command": ""}
+        res = _inspection_ssh_exec(host, user, port, cmd, timeout=35,
+                                   max_stdout=1000000)
+        out = {"ok": bool(res.get("ok")), "rows": [],
+               "command": cmd, "exit_code": res.get("exit_code"),
+               "elapsed_ms": res.get("elapsed_ms"), "skipped": False}
+        if not res.get("ok"):
+            out["error"] = (res.get("stderr") or res.get("stdout") or "命令执行失败")[:800]
+        raw = res.get("stdout") or ""
+        try:
+            rows = parser(raw)
+            out["rows"] = rows
+            if key == "disk":
+                out["total_bytes"] = sum(r.get("size_bytes") or 0 for r in rows)
+                out["max_pct"] = max([r.get("use_pct") or 0 for r in rows] or [0])
+            else:
+                out["total_bytes"] = sum(r.get("total_bytes") or 0 for r in rows)
+            if res.get("truncated"):
+                out["truncated"] = True
+        except Exception as e:
+            out["rows"] = []
+            out["ok"] = False
+            out["error"] = str(e)[:500]
+            out["stdout_sample"] = raw[:1000]
+        return key, out
+
+    result = {"ok": True, "host": host, "user": user, "port": port,
+              "ssh": probe, "generated_at": _opt_now_ms()}
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        for key, out in ex.map(one, commands.values()):
+            result[key] = out
+    return result
+
+
+# ---- 云平台密钥解密（DeepFlow 控制器使用 MD5(ca.crt) 作为 AES-256-CBC 密钥）
+def _opt_key_info():
+    path = _OPT_CLOUD_CA_PATH
+    out = {
+        "default_path": path, "available": False, "size": 0,
+        "algorithm": "AES-256-CBC；key=MD5(ca.crt)，IV=key 前 16 字节；PKCS#7 填充",
+    }
+    try:
+        st = os.stat(path)
+        if os.path.isfile(path):
+            out["available"] = True
+            out["size"] = st.st_size
+    except Exception:
+        pass
+    return out
+
+
+def _opt_key_decrypt(body):
+    body = body if isinstance(body, dict) else {}
+    cipher = _opt_text(body.get("ciphertext"), 20000).strip().strip('"').strip("'")
+    if not cipher:
+        raise ApiError("请输入密文")
+    ca_bytes = None
+    source = "default_ca_file"
+    ca_b64 = body.get("ca_b64")
+    if ca_b64:
+        try:
+            s = str(ca_b64).strip()
+            if s.startswith("data:") and "," in s:
+                s = s.split(",", 1)[1]
+            ca_bytes = base64.b64decode(s)
+        except Exception:
+            raise ApiError("CA 证书文件编码无效")
+        source = "uploaded_ca_file"
+    elif body.get("ca_content") is not None:
+        ca_bytes = str(body.get("ca_content") or "").encode("utf-8")
+        source = "provided_ca_text"
+    if ca_bytes is None:
+        try:
+            with open(_OPT_CLOUD_CA_PATH, "rb") as f:
+                ca_bytes = f.read()
+        except Exception as e:
+            raise ApiError("无法读取平台默认 CA 文件 %s：%s；请在页面粘贴 CA 内容或上传 ca.crt"
+                           % (_OPT_CLOUD_CA_PATH, e))
+    if not ca_bytes:
+        raise ApiError("CA 证书内容为空")
+    if len(ca_bytes) > 1024 * 1024:
+        raise ApiError("CA 证书内容过大")
+    key = hashlib.md5(ca_bytes).hexdigest().encode("ascii")
+    try:
+        plain = _probe_aes_decrypt_b64(cipher, key)
+    except Exception as e:
+        raise ApiError("解密失败：密文或 CA 证书不匹配（%s）" % str(e)[:200])
+    return {
+        "ok": True,
+        "plaintext": plain,
+        "key_source": source,
+        "default_path": _OPT_CLOUD_CA_PATH,
+        "algorithm": "AES-256-CBC；key=MD5(ca.crt)，IV=key 前 16 字节",
+    }
+
+
 # 首页（未登录产品介绍页）公开的安装包信息；只暴露文件名、大小、更新时间与 SHA256。
 _PUBLIC_PACKAGES = (
     ("linux", "deepflow-dashboard.tar.gz", "/api/download-package?platform=linux"),
@@ -14695,7 +16760,7 @@ _PACKAGE_META_LOCK = threading.Lock()
 _PAGE_FILES = frozenset((
     "index.html", "landing.html", "dashboard.html",
     "business-wall.html", "service-wall.html", "operations.html", "environment.html",
-    "probe.html", "npb-check.html", "changes.html",
+    "probe.html", "npb-check.html", "changes.html", "ops-tools.html",
 ))
 
 
@@ -15000,6 +17065,103 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({
                 "envs": [public_env(e) for e in STORE["envs"]],
                 "active": STORE.get("active")}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/npb/export":
+            env = find_env(qs.get("env", [None])[0])
+            if not env:
+                self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                payload = json.dumps(_opt_npb_export(env), ensure_ascii=False, indent=2)
+            except ApiError as e:
+                self._send(502, json.dumps({"error": str(e)}, ensure_ascii=False))
+                return
+            except Exception as e:
+                self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
+                return
+            safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(env.get("id") or "env"))
+            fn = "npb-policies-%s-%s.json" % (safe, time.strftime("%Y%m%d-%H%M"))
+            self._send(200, payload, "application/json; charset=utf-8",
+                       extra_headers={"Content-Disposition": 'attachment; filename="%s"' % fn})
+            return
+
+        if path == "/api/ops-tools/npb/template":
+            fmt = (qs.get("format", ["json"])[0] or "json").lower()
+            if fmt in ("csv", "cvs"):
+                text = _opt_npb_template_csv()
+                self._send(200, text, "text/csv; charset=utf-8",
+                           extra_headers={"Content-Disposition":
+                                          'attachment; filename="npb-policies-template.csv"'})
+            else:
+                text = json.dumps(_opt_npb_template_json(), ensure_ascii=False, indent=2)
+                self._send(200, text, "application/json; charset=utf-8",
+                           extra_headers={"Content-Disposition":
+                                          'attachment; filename="npb-policies-template.json"'})
+            return
+
+        if path == "/api/ops-tools/cloud-options":
+            env = find_env(qs.get("env", [None])[0])
+            if not env:
+                self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                self._send(200, json.dumps(_opt_cloud_options(env), ensure_ascii=False))
+            except ApiError as e:
+                self._send(502, json.dumps({"error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/agents":
+            env = find_env(qs.get("env", [None])[0])
+            if not env:
+                self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                self._send(200, json.dumps(_opt_agents_overview(env), ensure_ascii=False))
+            except ApiError as e:
+                self._send(502, json.dumps({"error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/components":
+            self._send(200, json.dumps(_opt_components_view(), ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/storage":
+            env = find_env(qs.get("env", [None])[0])
+            if not env:
+                self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                self._send(200, json.dumps(_opt_storage_view(env), ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/cloud-key":
+            self._send(200, json.dumps(_opt_key_info(), ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/jobs":
+            jid = qs.get("id", [None])[0]
+            if jid:
+                job = _opt_job_get(jid)
+                if not job:
+                    self._send(404, json.dumps({"error": "任务不存在"}, ensure_ascii=False))
+                    return
+                self._send(200, json.dumps({"ok": True, "job": job}, ensure_ascii=False))
+                return
+            try:
+                limit = int(qs.get("limit", ["20"])[0] or 20)
+            except ValueError:
+                limit = 20
+            self._send(200, json.dumps({
+                "ok": True,
+                "jobs": _opt_jobs_list(qs.get("env", [None])[0] or None, limit),
+            }, ensure_ascii=False))
             return
 
         if path in ("/api/npb-policies", "/api/npb-check"):
@@ -15711,6 +17873,190 @@ class Handler(BaseHTTPRequestHandler):
         if _upgrade_handle_post(self, path, body):
             return
 
+        if path == "/api/ops-tools/npb/import":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            raw = body.get("data")
+            if isinstance(raw, (dict, list)):
+                raw = json.dumps(raw, ensure_ascii=False)
+            text = str(raw or "")
+            if not text.strip():
+                self._send(400, json.dumps({"ok": False, "error": "请上传或粘贴 JSON / CSV 内容"}, ensure_ascii=False))
+                return
+            if len(text.encode("utf-8")) > 2 * 1024 * 1024:
+                self._send(400, json.dumps({"ok": False, "error": "导入文件不能超过 2MB"}, ensure_ascii=False))
+                return
+            dry_run = _opt_as_bool(body.get("dry_run"), False)
+            try:
+                job = _opt_job_start(
+                    "npb_import", env,
+                    ("演练导入分发策略" if dry_run else "导入分发策略"),
+                    lambda jid: _opt_npb_import_worker(
+                        jid, env, text, dry_run=dry_run,
+                        delay=float(body.get("delay_seconds") or 0.2)),
+                    dry_run=dry_run)
+                self._send(200, json.dumps({"ok": True, "job": job}, ensure_ascii=False))
+            except ApiError as e:
+                self._send(409, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/cloud/import":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            dry_run = _opt_as_bool(body.get("dry_run"), False)
+            try:
+                job = _opt_job_start(
+                    "cloud_import", env,
+                    ("演练录入云资源" if dry_run else "录入云资源"),
+                    lambda jid: _opt_cloud_import_worker(jid, env, body),
+                    dry_run=dry_run)
+                self._send(200, json.dumps({"ok": True, "job": job}, ensure_ascii=False))
+            except ApiError as e:
+                self._send(409, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/agents/upgrade":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            dry_run = _opt_as_bool(body.get("dry_run"), False)
+            try:
+                job = _opt_job_start(
+                    "agent_upgrade", env,
+                    ("演练批量升级采集器" if dry_run else "批量升级采集器"),
+                    lambda jid: _opt_agent_upgrade_worker(jid, env, body),
+                    dry_run=dry_run)
+                self._send(200, json.dumps({"ok": True, "job": job}, ensure_ascii=False))
+            except ApiError as e:
+                self._send(409, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/agents/install":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                self._send(200, json.dumps(_opt_install_script(env, body), ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/components/save":
+            with _OPT_LOCK:
+                cid = _opt_text(body.get("id"), 40)
+                comps = _OPT_STORE.setdefault("components", [])
+                existing = next((c for c in comps if str(c.get("id")) == cid), None) if cid else None
+            comp, err = _opt_component_clean(body, existing)
+            if err:
+                self._send(400, json.dumps({"ok": False, "error": err}, ensure_ascii=False))
+                return
+            with _OPT_LOCK:
+                comps = _OPT_STORE.setdefault("components", [])
+                if existing:
+                    for i, c in enumerate(comps):
+                        if str(c.get("id")) == str(existing.get("id")):
+                            comps[i] = comp
+                            break
+                else:
+                    comps.append(comp)
+                _opt_store_save_locked()
+            self._send(200, json.dumps({
+                "ok": True, "component": _opt_component_public(comp),
+                **_opt_components_view(),
+            }, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/components/delete":
+            cid = _opt_text(body.get("id"), 40)
+            if not cid:
+                self._send(400, json.dumps({"ok": False, "error": "缺少组件 ID"}, ensure_ascii=False))
+                return
+            with _OPT_LOCK:
+                comps = _OPT_STORE.get("components") or []
+                before = len(comps)
+                _OPT_STORE["components"] = [c for c in comps if str(c.get("id")) != cid]
+                _opt_store_save_locked()
+            self._send(200, json.dumps({
+                "ok": True, "removed": before - len(_OPT_STORE.get("components") or []),
+                **_opt_components_view(),
+            }, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/components/probe":
+            ids = body.get("ids")
+            if ids is not None and not isinstance(ids, list):
+                self._send(400, json.dumps({"ok": False, "error": "ids 必须是数组"}, ensure_ascii=False))
+                return
+            try:
+                view = _opt_probe_components(ids=ids)
+                self._send(200, json.dumps({"ok": True, **view}, ensure_ascii=False))
+            except ApiError as e:
+                self._send(409, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/storage/save":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                cfg = _opt_storage_save(env, body)
+                self._send(200, json.dumps({"ok": True, "config": cfg}, ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/storage/run":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                has_fields = any(k in body for k in (
+                    "host", "user", "port", "disk_command", "mysql_command",
+                    "clickhouse_command"))
+                if has_fields:
+                    cfg = _opt_storage_save(env, body)
+                else:
+                    with _OPT_LOCK:
+                        stored = dict((_OPT_STORE.get("storage") or {}).get(env.get("id")) or {})
+                    cfg = stored if stored else _opt_storage_view(env).get("config") or {}
+                result = _opt_storage_run(env, cfg)
+                self._send(200, json.dumps({"ok": True, "config": cfg,
+                                            "result": result}, ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/cloud-key/decrypt":
+            try:
+                self._send(200, json.dumps(_opt_key_decrypt(body), ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
         if path == "/api/probe/tasks":
             try:
                 task, history_reset = _probe_save_task(body)
@@ -16063,6 +18409,7 @@ if __name__ == "__main__":
     threading.Thread(target=_report_mail_loop, daemon=True).start()
     threading.Thread(target=_probe_scheduler_loop, daemon=True).start()
     threading.Thread(target=_inspection_scheduler_loop, daemon=True).start()
+    threading.Thread(target=_opt_component_loop, daemon=True).start()
     if os.environ.get("DF_OPEN_BROWSER", "").strip() == "1":
         # start.bat 专用：确认端口已成功绑定后再打开浏览器，失败时不会误开页面
         t = threading.Timer(0.4, _open_browser, args=(f"http://127.0.0.1:{PORT}/",))

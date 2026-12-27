@@ -1,5 +1,18 @@
 # 更新记录
 
+## 0.316 (2026-12-27)
+- **新增「平台运维工具箱」**（`/ops-tools.html`，首页「平台运维」列第 4 张卡，功能下拉第 10 项），把原半自动脚本 / 手工运维动作收进平台，7 个页签：
+  - **分发策略导出 / 导入 / 模板**：导出当前环境全部分发策略为 JSON，策略里所有分发点 / 集群 / 命名空间 / 工作负载 / 服务 / Pod / 云主机 / VPC / 子网 / 采集器的引用同时写成带上下文的 `ref_names`，导入时按名称在目标环境重新解析为 ID；支持 JSON 模板、CSV 模板和原 `npb-pod / npb-vm` 的 CSV 采集点过滤规则；同名策略跳过，支持仅演练。
+  - **云平台资源录入**：云平台 → 区域 → 可用区 → VPC / EPC → 子网级联选择，按行批量创建云主机与网口（`v2/vms` + `v2/vinterfaces`），支持复用已存在云主机 / 跳过已有 IP / 仅演练，逐条返回成功、跳过或失败原因。
+  - **采集器批量升级**：读取采集器仓库镜像，按类型、架构、状态过滤，x86_64 / aarch64 分别选择目标镜像；只升级当前版本低于目标版本的采集器，调用 `/v1/upgrade/vtap/{lcuuid}/`（与 `deepflow-ctl agent-upgrade` 等价），默认仅演练。
+  - **采集器安装**：选择采集器组、控制器地址和端口，生成 `deepflow-agent.yaml` 与目标主机上的 rpm / deb 安装脚本；使用组 SHORT_UUID，覆盖配置前备份；平台只生成脚本，不自动登录主机执行。
+  - **开源组件监控**：支持 MySQL / Redis / ClickHouse / Prometheus / Grafana / Elasticsearch / Nginx / Kafka / ZooKeeper / RabbitMQ / PostgreSQL / MongoDB / etcd / MinIO / 自定义 TCP；MySQL 只读握手、Redis PING、HTTP GET / TCP，不执行写操作。启用的组件由后台每 60 秒探测一次。
+  - **数据盘容量与数据库表大小**：通过免密 SSH 在指定节点执行 `df`、MySQL `information_schema.tables`、ClickHouse `system.parts`，展示挂载点容量与全部表大小，命令可编辑，SSH 失败按错误返回，不伪造 0。
+  - **云平台密钥解密**：按 DeepFlow 控制器算法（`key=MD5(ca.crt)` 十六进制字符串，AES-256-CBC，IV=key 前 16 字节，PKCS#7）解密密文；可用平台默认 CA 或上传 / 粘贴 `ca.crt`；明文只返回页面，不落盘、不写日志。
+- **后台任务与持久化**：批量导入 / 录入 / 升级使用统一任务 API（`/api/ops-tools/jobs`）记录进度与逐条结果；组件配置、最近状态、存储采集配置和任务记录保存到 `DATA_DIR/ops_tools.json`（`.gitignore` 已排除），服务重启后将未完成任务标记为已中断。`do_GET` / `do_POST` 均走登录守卫。
+- **页面与文档**：新增 `static/ops-tools.html`（复用公共主题、面包屑、功能下拉、搜索下拉、帮助、退出、访客心跳、版本号和无环境引导）；首页、`feature-nav.js`、产品介绍页、帮助手册、`README.md`、`skills/SKILL.md`、`CHANGELOG.md` 同步；新增静态回归测试 `tests/test_ops_tools_static.py`，并把工具箱加入 env-guide 的功能页列表。
+- **验证**：Python 3.6.8 编译通过；NPB 导出 / 改名导入 / CSV 真实资源名 dry-run 通过；云资源录入使用 5 级有效级联 dry-run 通过；采集器 host / all dry-run 正确区分跳过与将升级；安装脚本生成、组件监控本机 HTTP 探测、密钥已知向量解密、SSH 存储失败路径均通过；浏览器验证页面 7 个页签、10 项功能菜单、600px 无横向溢出。**真实云资源创建、真实采集器升级、真实 SSH 存储采集未在客户 / 演示环境执行**，上线前请按环境实际权限另行验证。
+
 ## 0.315 (2026-12-27)
 - **首页右上角新增 GitHub 仓库入口**：未登录产品介绍页的顶部导航、登录后功能首页的右上角都加了 `https://github.com/Hmuer/deepflow-dashboard` 外链（GitHub 图标 + 文案，新标签打开，移动端只显示图标）。帮助手册与 `skills/SKILL.md` 的页面说明同步；仅加外链，不涉及服务端逻辑，版本升至 0.315 并重新打包。
 
