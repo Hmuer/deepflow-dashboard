@@ -128,6 +128,30 @@
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  function syncUploadDisplay(input) {
+    if (!input || !input.closest) return;
+    const wrap = input.closest(".ot-upload");
+    if (!wrap) return;
+    const name = wrap.querySelector("[data-upload-name]");
+    const action = wrap.querySelector(".ot-upload-action");
+    const file = input.files && input.files[0];
+    const empty = wrap.dataset.uploadEmpty || "未选择文件";
+    if (name) name.textContent = file ? file.name : empty;
+    if (action) action.textContent = file ? "更换文件" : "选择文件";
+    wrap.classList.toggle("has-file", !!file);
+    wrap.title = file ? file.name + "（" + fmtBytes(file.size) + "）" : empty;
+  }
+  function initUploads() {
+    document.querySelectorAll(".ot-upload").forEach((wrap) => {
+      const input = wrap.querySelector('input[type="file"]');
+      if (!input) return;
+      if (!input.dataset.uploadBound) {
+        input.dataset.uploadBound = "1";
+        input.addEventListener("change", () => syncUploadDisplay(input));
+      }
+      syncUploadDisplay(input);
+    });
+  }
   function loading(on, text) {
     $("otToast").hidden = !on;
     if (text) $("otToastText").textContent = text;
@@ -2325,6 +2349,7 @@
       state.installPkgs = r;
       applyInstallLimits();
       fileInput.value = "";
+      syncUploadDisplay(fileInput);
       renderInstallPackages();
       renderInstallVersions();
       updateInstallHints();
@@ -3539,6 +3564,7 @@
     $("keyCipher").value = "";
     $("keyCaText").value = "";
     $("keyCaFile").value = "";
+    syncUploadDisplay($("keyCaFile"));
     clearKeyResult();
     setMsg("keyMsg", "");
   }
@@ -3902,6 +3928,7 @@
   async function init() {
     bindTabs();
     bindEvents();
+    initUploads();
     initSearchSelects();
     try {
       await loadEnvs();

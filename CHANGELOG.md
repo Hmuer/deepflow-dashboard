@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.335 (2026-12-27)
+- **统一重做文件上传控件**：分发策略 CSV、云资源 CSV、安装包、ca.crt 四个上传点不再直接显示原生 `input[type=file]`，统一改为共享的 `.ot-upload`：上传图标、文件名 / 空态文案、右侧「选择文件 / 更换文件」动作；支持键盘焦点、禁用态和选中态。原生 input 保留原 id / accept 供现有提交逻辑读取，文件选择 / 清空 / 安装包上传成功后的界面状态由 `syncUploadDisplay` 同步。
+- **覆盖范围**：六个独立运维工具页与旧 `/ops-tools.html` 聚合页同步；样式集中在 `static/ops-tools.css`，逻辑在 `static/ops-tools.js`。
+- **验证**：新增静态断言检查四个上传点、共享 JS/CSS、不再裸露原生文件输入；全量 unittest 168 项通过。Playwright 以真实文件选择器验证 NPB / 云资源 / 安装包 / ca.crt 四个上传点显示文件名与「更换文件」，解密页清空后恢复空态，1440px 与暗色主题无控制台错误。
+
 ## 0.334 (2026-12-27)
 - **云资源录入只保留 CSV 全量导入**：移除「按级联快速录入」卡片、云平台 / 区域 / 可用区 / VPC / 子网下拉、<code>名称 IP MAC</code> 文本框及对应的快捷录入 JS；<code>/ops-cloud.html</code> 与旧聚合页 <code>/ops-tools.html</code> 都只保留 CSV 模板下载、文件 / 粘贴导入、仅演练和逐行结果。服务端移除旧 <code>GET /api/ops-tools/cloud-options</code>、<code>POST /api/ops-tools/cloud/import</code> 及 <code>_opt_cloud_options</code> / <code>_opt_cloud_import_worker</code>；CSV 全量录入逻辑（区域及以下按需创建、按名称 + 父级复用、导入前全量内存演练、IP/MAC/同名网卡/CIDR 冲突整批拦截、云平台需已存在）保持不变。帮助手册、<code>skills/SKILL.md</code>、首页卡片 / 产品介绍页文案同步；<code>tests/test_cloud_csv.py</code> 增加 CSV-only 静态断言（两个页面无旧快捷控件、<code>ops-tools.js</code> 无旧函数、服务端无旧接口）。
 - **验证**：全量 unittest 167 项通过；<code>python3 -m py_compile server.py report_render.py</code> 通过；模板 / dry-run 行为不变。未执行真实云资源创建。

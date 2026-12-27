@@ -92,7 +92,14 @@
       <h3>安装包管理</h3>
       <p class="ot-desc">可上传官方非容器安装包（<code>.rpm</code> / <code>.deb</code> / 官方 <code>deepflow-agent-rpm.zip</code> / <code>deepflow-agent-deb.zip</code>），保存到平台数据目录，后续可反复使用；版本需人工填写（如 <code>v7.0</code>），架构 / 包格式 / 包内版本由包内元数据自动识别；单包 ≤200MB、总 ≤2GB；二进制 tar.gz 与容器镜像不支持。版本标签用于安装时选择，请与 DeepFlow Server 版本匹配，且不得高于 Server 版本。</p>
       <div class="ot-row install-pkg-form">
-        <label class="ot-field"><span>安装包文件</span><input type="file" id="installPkgFile" accept=".rpm,.deb,.zip"></label>
+        <div class="ot-field"><span>安装包文件</span>
+          <label class="ot-upload" data-upload-empty="未选择安装包">
+            <input type="file" id="installPkgFile" class="ot-upload-input" accept=".rpm,.deb,.zip">
+            <span class="ot-upload-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><polyline points="7 9 12 4 17 9"/><path d="M20 16v3a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-3"/></svg></span>
+            <span class="ot-upload-name" data-upload-name>未选择安装包</span>
+            <span class="ot-upload-action">选择文件</span>
+          </label>
+        </div>
         <label class="ot-field"><span>版本标签（人工填写）</span><input type="text" id="installPkgVersion" placeholder="如 v7.0" autocomplete="off" maxlength="32"></label>
         <button type="button" class="ot-btn primary" id="installPkgUpload">上传安装包</button>
       </div>

@@ -65,7 +65,12 @@
       <p class="ot-desc">每行是一条完整链路。云平台需先在 DeepFlow 中存在（创建云平台需要类型、凭据或同步配置）；区域、可用区、VPC、子网、云主机、网口不存在时创建，存在时按名称和父级复用。子网不存在时必须填写 <code>子网CIDR</code>。一个云主机有多块网卡时写多行（云主机名称相同，IP / MAC / 网卡名称不同）。</p>
       <div class="ot-row">
         <a class="ot-btn" href="/api/ops-tools/cloud/template" title="下载 CSV 模板">CSV 模板</a>
-        <input type="file" id="cloudCsvFile" accept=".csv,text/csv" class="ot-input" style="max-width:340px">
+        <label class="ot-upload" data-upload-empty="未选择 CSV 文件">
+          <input type="file" id="cloudCsvFile" class="ot-upload-input" accept=".csv,text/csv">
+          <span class="ot-upload-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><polyline points="7 9 12 4 17 9"/><path d="M20 16v3a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-3"/></svg></span>
+          <span class="ot-upload-name" data-upload-name>未选择 CSV 文件</span>
+          <span class="ot-upload-action">选择文件</span>
+        </label>
         <label class="ot-check"><input type="checkbox" id="cloudCsvDry" checked> 仅演练（只校验，不创建）</label>
       </div>
       <textarea id="cloudCsvText" class="ot-textarea" rows="7" placeholder="云平台,区域,可用区,VPC,子网,子网CIDR,云主机,IP,MAC,网卡名称,云主机类型,子网类型,子网是否VIP&#10;..."></textarea>

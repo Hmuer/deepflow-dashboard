@@ -160,6 +160,33 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertNotIn('group: "平台运维"', nav)
         self.assertIn("运维工具三大类共 16 项功能", read_static("landing.html"))
 
+    def test_upload_controls_share_custom_component(self):
+        cases = [
+            ("ops-npb.html", "npbFile", ".csv,text/csv"),
+            ("ops-cloud.html", "cloudCsvFile", ".csv,text/csv"),
+            ("ops-install.html", "installPkgFile", ".rpm,.deb,.zip"),
+            ("ops-key.html", "keyCaFile", ".crt,.pem,.txt"),
+        ]
+        for filename, input_id, accept in cases:
+            page = read_static(filename)
+            with self.subTest(page=filename):
+                self.assertEqual(page.count('class="ot-upload"'), 1)
+                self.assertIn('id="%s" class="ot-upload-input" accept="%s"' % (input_id, accept), page)
+                self.assertIn('data-upload-name', page)
+                self.assertIn('data-upload-empty=', page)
+                self.assertIn('class="ot-upload-action"', page)
+                self.assertNotIn('class="ot-input" style="max-width:340px"', page)
+        legacy = read_static("ops-tools.html")
+        self.assertEqual(legacy.count('class="ot-upload"'), 4)
+        js = read_static("ops-tools.js")
+        self.assertIn("function syncUploadDisplay(input)", js)
+        self.assertIn("function initUploads()", js)
+        self.assertIn("syncUploadDisplay(fileInput);", js)
+        self.assertIn("syncUploadDisplay($(\"keyCaFile\"));", js)
+        css = read_static("ops-tools.css")
+        self.assertIn(".ot-upload {", css)
+        self.assertIn(".ot-upload-input {", css)
+
     def test_toolbox_api_routes_exist(self):
         with open(os.path.join(ROOT, "server.py"), "r", encoding="utf-8") as fh:
             src = fh.read()
