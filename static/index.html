@@ -35,8 +35,8 @@
   .home-lead { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
   .home-stats { display: flex; align-items: stretch; gap: 1px; background: var(--line); border: 1px solid var(--line); }
   .home-stat { display: flex; flex-direction: column; gap: 5px; min-width: 108px; padding: 11px 16px 10px; background: var(--panel); }
-  .home-stat b { font-family: var(--display); font-size: 22px; line-height: 1.05; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
-  .home-stat > span { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); letter-spacing: .06em; white-space: nowrap; }
+  .home-stat b { font-family: var(--display); font-size: 19px; line-height: 1.05; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+  .home-stat > span { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); letter-spacing: .06em; white-space: nowrap; }
   .home-online-dot { width: 6px; height: 6px; background: var(--green); animation: home-online-pulse 2.4s ease-in-out infinite; }
   @keyframes home-online-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
   .home-cols { display: flex; flex-direction: column; gap: 28px; margin: 24px 0 30px; animation: home-rise .35s ease both; }
@@ -47,7 +47,6 @@
   .home-col-idx::before { content: ""; width: 6px; height: 6px; background: var(--accent); }
   .home-col-head h3 { margin: 0; font-family: var(--display); font-size: 17px; font-weight: 600; letter-spacing: .02em; color: var(--text); }
   .home-col-count { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
-  .home-col-desc { flex-basis: 100%; margin: 1px 0 0; font-size: 11.5px; line-height: 1.65; color: var(--dim); }
   .home-col-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; align-items: stretch; }
   .home-tile { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 13px 13px 12px; border: 1px solid var(--line); background: linear-gradient(180deg, var(--panel2), var(--panel)); color: inherit; text-decoration: none; cursor: pointer; transition: border-color .18s, transform .18s, box-shadow .18s; }
   .home-tile::before { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 1px; background: var(--accent); opacity: 0; transition: opacity .18s; }
@@ -183,7 +182,6 @@
         <span class="home-col-idx">01</span>
         <h3 id="home-type-business-title">业务观测</h3>
         <span class="home-col-count">3 项</span>
-        <p class="home-col-desc">业务全景、健康看板与链路拨测</p>
       </div>
       <div class="home-col-list">
         <a class="home-tile" href="/business-wall.html" title="一屏扫视当前环境的全部业务系统：按健康分自动标记正常 / 需关注 / 风险 / 无数据，展示请求、错误率、时延、超时与请求走势；点击业务卡片进入该业务的服务墙，再点击服务进入该服务的业务健康看板。">
@@ -221,7 +219,6 @@
         <span class="home-col-idx">02</span>
         <h3 id="home-type-runtime-title">运营观测</h3>
         <span class="home-col-count">3 项</span>
-        <p class="home-col-desc">平台运营、运行状态与资源资产</p>
       </div>
       <div class="home-col-list">
         <a class="home-tile" href="/operations.html" title="统计用户访问 DeepFlow 的功能使用情况：用户 / 团队活跃度、功能模块访问（页面来源）、API 调用 Top，以及数据搜索 / 导出输出监控。">
@@ -259,7 +256,6 @@
         <span class="home-col-idx">03</span>
         <h3 id="home-type-assure-title">运维工具</h3>
         <span class="home-col-count">10 项</span>
-        <p class="home-col-desc">分发链路、合规巡检、版本变更、六项运维工具与组件监控</p>
       </div>
       <div class="home-col-list">
         <a class="home-tile" href="/npb-check.html" title="分发链路诊断：输入 DeepFlow 流量分发策略名称，用拓扑图串起策略过滤、业务流量、采集器采集、分发发送、分发点和消费方接收，自动指出策略禁用、采集器丢包 / 重启、系统负载、分发发送队列异常、队列 / 熔断与资源同步问题。">
