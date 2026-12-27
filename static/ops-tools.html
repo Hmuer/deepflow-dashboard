@@ -236,15 +236,14 @@
     <div class="npb-layout">
       <div class="ot-card npb-import">
         <h3>导入分发策略</h3>
-        <p class="ot-desc">上传或粘贴 CSV；支持本平台导出的宽表，也兼容旧版四列 <code>名称,采集点过滤规则,分发点,流量标签</code>。导入到相同或另一个环境时，按资源名称重新解析 ID。</p>
+        <p class="ot-desc">上传 CSV 文件；支持本平台导出的宽表，也兼容旧版四列 <code>名称,采集点过滤规则,分发点,流量标签</code>。请先用右侧「CSV 模板」或「导出当前环境策略」准备文件，导入时按资源名称重新解析 ID。</p>
         <div class="ot-row">
           <input type="file" id="npbFile" accept=".csv,text/csv" class="ot-input" style="max-width:340px">
           <label class="ot-check"><input type="checkbox" id="npbDry" checked> 仅演练（校验名称与资源引用，不创建）</label>
         </div>
-        <textarea id="npbText" class="ot-textarea" rows="8" placeholder="或将导出的 CSV / 模板内容粘贴到这里；选择文件时以文件内容为准。"></textarea>
         <div class="ot-row">
           <button type="button" class="ot-btn primary" id="npbImportBtn">开始导入</button>
-          <span class="ot-hint">仅支持 CSV；同名策略默认跳过；导入结果会在上方任务区逐条列出。</span>
+          <span class="ot-hint">仅支持 CSV 文件上传；同名策略默认跳过；导入结果会在上方任务区逐条列出。</span>
         </div>
         <div class="ot-msg" id="npbMsg"></div>
         <div class="ot-note">CSV 中多个值用分号 <code>;</code> 分隔；资源上下文写成 <code>名称 (集群=… / 命名空间=…)</code> 或 <code>名称 (VPC=… / 可用区=…)</code>。旧版四列规则仍可导入：<code>端口：80 443 集群：容器集群 工作负载：工作负载(命名空间)</code> 或 <code>VPC：VPC名称 (可用区) 云服务器：vm1 vm2 端口：80</code>。</div>
@@ -941,21 +940,24 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
   function npbImport() {
     const btn = $("npbImportBtn");
     (async () => {
-      let text = $("npbText").value || "";
       const file = $("npbFile").files && $("npbFile").files[0];
-      if (file) {
-        try { text = await readFileText(file); }
-        catch (e) { setMsg("npbMsg", e.message, "err"); return; }
+      if (!file) {
+        setMsg("npbMsg", "请选择 CSV 文件。", "err");
+        return;
       }
+      let text;
+      try { text = await readFileText(file); }
+      catch (e) { setMsg("npbMsg", e.message, "err"); return; }
       if (!String(text || "").trim()) {
-        setMsg("npbMsg", "请选择 CSV 文件，或粘贴 CSV 内容。", "err");
+        setMsg("npbMsg", "CSV 文件内容为空。", "err");
         return;
       }
       const dry = $("npbDry").checked;
       const ok = await confirmAction(
         dry ? "演练导入分发策略" : "导入分发策略",
-        (dry ? "将只校验名称与资源引用，不创建策略。" : "将创建导入内容中的分发策略；目标环境已有同名策略会跳过。") +
-          "\n\n环境：" + (state.envName || state.envId) + "\n内容长度：" + text.length + " 字符",
+        (dry ? "将只校验名称与资源引用，不创建策略。" : "将创建 CSV 文件中的分发策略；目标环境已有同名策略会跳过。") +
+          "\n\n环境：" + (state.envName || state.envId) +
+          "\n文件：" + file.name + "（" + fmtBytes(file.size) + "）",
         dry ? "开始演练" : "开始导入");
       if (!ok) return;
       btn.disabled = true;

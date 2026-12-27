@@ -16291,7 +16291,7 @@ def _opt_npb_csv_payload(row, entries):
 def _opt_npb_import_payloads(text):
     t = str(text or "").lstrip("\ufeff").strip()
     if not t:
-        raise ApiError("导入内容为空")
+        raise ApiError("CSV 文件内容为空")
     if t[0] in "[{":
         raise ApiError("仅支持 CSV 格式导入；请使用 CSV 模板或本平台导出的 CSV 文件")
     headers, rows = _opt_npb_csv_read(t)
@@ -19866,11 +19866,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             raw = body.get("data")
             if isinstance(raw, (dict, list)):
-                self._send(400, json.dumps({"ok": False, "error": "仅支持 CSV 格式，请上传或粘贴 CSV 内容"}, ensure_ascii=False))
+                self._send(400, json.dumps({"ok": False, "error": "仅支持 CSV 文件，请上传 CSV 文件"}, ensure_ascii=False))
                 return
             text = str(raw or "")
             if not text.strip():
-                self._send(400, json.dumps({"ok": False, "error": "请上传或粘贴 CSV 内容"}, ensure_ascii=False))
+                self._send(400, json.dumps({"ok": False, "error": "请上传 CSV 文件"}, ensure_ascii=False))
                 return
             if len(text.encode("utf-8")) > 2 * 1024 * 1024:
                 self._send(400, json.dumps({"ok": False, "error": "导入文件不能超过 2MB"}, ensure_ascii=False))

@@ -68,6 +68,15 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertLess(pane.index('id="npbImportBtn"'),
                         pane.index('id="npbExportLink"'))
 
+    def test_npb_import_is_file_only(self):
+        html = read_static("ops-tools.html")
+        pane = html[html.index('id="pane-npb"'):html.index('id="pane-cloud"')]
+        self.assertIn('id="npbFile"', pane)
+        self.assertNotIn('id="npbText"', pane)
+        self.assertNotIn("粘贴", pane)
+        self.assertNotIn("npbText", html)
+        self.assertIn("上传 CSV 文件", pane)
+
     def test_home_navigation_landing_and_help_list_the_toolbox(self):
         self.assertIn('href="/ops-tools.html"', read_static("index.html"))
         self.assertIn("共 10 项", read_static("index.html"))
