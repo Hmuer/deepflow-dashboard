@@ -8,6 +8,8 @@ changes.json
 upgrade_compare.json
 ops_tools.json
 component_monitor.json
+agent_packages/
+agent_install_known_hosts
 change_runs/
 inspection_runs/
 data/

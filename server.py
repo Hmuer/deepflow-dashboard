@@ -19428,10 +19428,18 @@ def _opt_pkg_extract_zip(zip_path, workdir):
             dest = os.path.join(workdir, re.sub(r"[^A-Za-z0-9_.-]", "_", base)[:120])
             try:
                 with zf.open(zi) as src, open(dest, "wb") as dst:
-                    shutil.copyfileobj(src, dst, 1024 * 1024)
+                    written = 0
+                    while True:
+                        chunk = src.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        written += len(chunk)
+                        if written > _OPT_PKG_MAX_BYTES:
+                            raise ValueError("解压后安装包超过单包大小上限")
+                        dst.write(chunk)
                 _opt_pkg_inspect_file(dest)
                 return dest, base
-            except ValueError as e:
+            except Exception as e:
                 errors.append("%s：%s" % (base, str(e)[:120]))
                 try:
                     os.remove(dest)
@@ -19789,15 +19797,15 @@ def _opt_install_target_clean(raw, idx, default_port=22, default_user="root"):
     pw = raw.get("password")
     if not isinstance(pw, str) or pw == "":
         raise ApiError("目标节点 %s 缺少登录密码" % host[:80])
-    if len(pw) > 1024 or "\x00" in pw:
-        raise ApiError("目标节点 %s 的登录密码无效（过长或包含 NUL）" % host[:80])
+    if len(pw) > 1024 or any(c in pw for c in ("\x00", "\n", "\r")):
+        raise ApiError("目标节点 %s 的登录密码无效（过长或包含换行 / NUL）" % host[:80])
     sudo_pw = raw.get("sudo_password")
     if sudo_pw is None:
         sudo_pw = ""
     if not isinstance(sudo_pw, str):
         raise ApiError("目标节点 %s 的 sudo 密码格式无效" % host[:80])
-    if len(sudo_pw) > 1024 or "\x00" in sudo_pw:
-        raise ApiError("目标节点 %s 的 sudo 密码无效（过长或包含 NUL）" % host[:80])
+    if len(sudo_pw) > 1024 or any(c in sudo_pw for c in ("\x00", "\n", "\r")):
+        raise ApiError("目标节点 %s 的 sudo 密码无效（过长或包含换行 / NUL）" % host[:80])
     return {"host": h, "port": port, "user": user,
             "password": pw, "sudo_password": sudo_pw}
 
@@ -20302,7 +20310,6 @@ def _opt_install_start(env, body, mode):
     caps = _opt_install_capabilities()
     if not caps.get("ready"):
         raise ApiError("无法执行远程安装：%s；仍可使用「生成手动安装脚本」" % (caps.get("reason") or "当前平台不支持"))
-    cfg = _opt_install_config(env, body)
     version = str(body.get("version") or "").strip()
     if not _OPT_PKG_VERSION_RE.match(version):
         raise ApiError("请选择安装包版本")
@@ -20310,6 +20317,8 @@ def _opt_install_start(env, body, mode):
     if not pkgs:
         raise ApiError("版本 %s 没有可用安装包，请先上传" % version)
     targets = _opt_install_targets_clean(body.get("targets"))
+    # 先校验本地参数并快速失败，再读取 DeepFlow 的采集器组 / 控制器地址。
+    cfg = _opt_install_config(env, body)
     force = _opt_as_bool(body.get("force"), False)
     overwrite_config = _opt_as_bool(body.get("overwrite_config"), True)
     warnings = list(cfg.get("warnings") or [])
