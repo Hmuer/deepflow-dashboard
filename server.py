@@ -9652,6 +9652,45 @@ def _paes_key(key):
     return bytes(key), _paes_expand_key(key)
 
 
+def _paes_clean_b64(text):
+    """与 decrypt_secret_key.py 一致：去掉所有空白，并剥离首尾引号。"""
+    if isinstance(text, bytes):
+        text = text.decode("ascii")
+    elif not isinstance(text, str):
+        text = "" if text is None else str(text)
+    s = "".join(text.split())
+    return s.strip("\"'")
+
+
+def _paes_decrypt_cbc_bytes(ct, key):
+    """AES-CBC + PKCS#7 解密，返回去掉填充后的原始明文字节；不强制 UTF-8。"""
+    raw, (rks, nr) = _paes_key(key)
+    if not ct or len(ct) % 16:
+        raise ValueError("ciphertext is not a multiple of the AES block size")
+    prev = raw[:16]
+    out = bytearray()
+    for i in range(0, len(ct), 16):
+        blk = ct[i:i + 16]
+        dec = _paes_decrypt_block(blk, rks, nr)
+        out += bytes(a ^ b for a, b in zip(dec, prev))
+        prev = blk
+    pad = out[-1]
+    if pad < 1 or pad > 16 or out[-pad:] != bytes([pad]) * pad:
+        raise ValueError("invalid padding")
+    return bytes(out[:-pad])
+
+
+def _paes_decrypt_b64_bytes(text, key):
+    s = _paes_clean_b64(text)
+    if not s:
+        raise ValueError("invalid base64 data")
+    try:
+        ct = base64.b64decode(s, validate=True)
+    except Exception as e:
+        raise ValueError("invalid base64 data") from e
+    return _paes_decrypt_cbc_bytes(ct, key)
+
+
 def _probe_aes_encrypt_b64(text, key):
     raw, (rks, nr) = _paes_key(key)
     data = text.encode("utf-8") if isinstance(text, str) else bytes(text)
@@ -9668,26 +9707,20 @@ def _probe_aes_encrypt_b64(text, key):
 
 
 def _probe_aes_decrypt_b64(text, key):
-    raw, (rks, nr) = _paes_key(key)
-    if isinstance(text, bytes):
-        text = text.decode("ascii")
-    try:
-        ct = base64.b64decode(text)
-    except Exception as e:
-        raise ValueError("invalid base64 data") from e
-    if not ct or len(ct) % 16:
-        raise ValueError("ciphertext is not a multiple of the AES block size")
-    prev = raw[:16]
-    out = bytearray()
-    for i in range(0, len(ct), 16):
-        blk = ct[i:i + 16]
-        dec = _paes_decrypt_block(blk, rks, nr)
-        out += bytes(a ^ b for a, b in zip(dec, prev))
-        prev = blk
-    pad = out[-1]
-    if pad < 1 or pad > 16 or out[-pad:] != bytes([pad]) * pad:
-        raise ValueError("invalid padding")
-    return bytes(out[:-pad]).decode("utf-8")
+    return _paes_decrypt_b64_bytes(text, key).decode("utf-8")
+
+
+def _paes_self_test():
+    """NIST FIPS-197 附录 C.3 的 AES-256 单块测试向量（同 decrypt_secret_key.py --self-test）。"""
+    key = bytes.fromhex("000102030405060708090a0b0c0d0e0f"
+                        "101112131415161718191a1b1c1d1e1f")
+    plain = bytes.fromhex("00112233445566778899aabbccddeeff")
+    cipher = bytes.fromhex("8ea2b7ca516745bfeafc49904b496089")
+    _, (rks, nr) = _paes_key(key)
+    return {
+        "ok": _paes_decrypt_block(cipher, rks, nr) == plain,
+        "vector": "FIPS-197 C.3 AES-256",
+    }
 
 
 def _probe_key(env):
@@ -14696,6 +14729,8 @@ _OPT_JOB_KEEP = 40
 _OPT_JOB_RESULT_KEEP = 2000
 _OPT_CLOUD_CA_PATH = (os.environ.get("DF_CLOUD_CA_PATH") or
                       "/run/secrets/kubernetes.io/serviceaccount/ca.crt")
+_OPT_KEY_CA_MAX = 1024 * 1024
+_OPT_KEY_CIPHER_MAX = 20000
 _OPT_COMPONENT_PROBE_LOCK = threading.Lock()
 _OPT_COMPONENT_LOOP_INTERVAL = 60.0
 _OPT_COMPONENT_KINDS = OrderedDict((
@@ -16691,11 +16726,14 @@ def _opt_key_info():
     out = {
         "default_path": path, "available": False, "size": 0,
         "algorithm": "AES-256-CBC；key=MD5(ca.crt)，IV=key 前 16 字节；PKCS#7 填充",
+        "max_ca_bytes": _OPT_KEY_CA_MAX,
+        "max_ciphertext_chars": _OPT_KEY_CIPHER_MAX,
+        "self_test": _paes_self_test(),
     }
     try:
         st = os.stat(path)
         if os.path.isfile(path):
-            out["available"] = True
+            out["available"] = os.access(path, os.R_OK)
             out["size"] = st.st_size
     except Exception:
         pass
@@ -16704,47 +16742,77 @@ def _opt_key_info():
 
 def _opt_key_decrypt(body):
     body = body if isinstance(body, dict) else {}
-    cipher = _opt_text(body.get("ciphertext"), 20000).strip().strip('"').strip("'")
+    cipher = _paes_clean_b64(body.get("ciphertext"))
     if not cipher:
         raise ApiError("请输入密文")
+    if len(cipher) > _OPT_KEY_CIPHER_MAX:
+        raise ApiError("密文过长（Base64 字符数上限 %d）；本工具用于解密云平台凭据，通常不会这么长"
+                       % _OPT_KEY_CIPHER_MAX)
     ca_bytes = None
     source = "default_ca_file"
     ca_b64 = body.get("ca_b64")
     if ca_b64:
+        s = str(ca_b64).strip()
+        if s.startswith("data:") and "," in s:
+            s = s.split(",", 1)[1]
+        s = _paes_clean_b64(s)
+        if len(s) > _OPT_KEY_CA_MAX * 4 // 3 + 16:
+            raise ApiError("CA 证书文件过大（上限 1 MB）")
         try:
-            s = str(ca_b64).strip()
-            if s.startswith("data:") and "," in s:
-                s = s.split(",", 1)[1]
-            ca_bytes = base64.b64decode(s)
+            ca_bytes = base64.b64decode(s, validate=True)
         except Exception:
             raise ApiError("CA 证书文件编码无效")
         source = "uploaded_ca_file"
     elif body.get("ca_content") is not None:
-        ca_bytes = str(body.get("ca_content") or "").encode("utf-8")
+        ca_text = str(body.get("ca_content") or "")
+        if len(ca_text) > _OPT_KEY_CA_MAX:
+            raise ApiError("CA 证书内容过大（上限 1 MB）")
+        ca_bytes = ca_text.encode("utf-8")
         source = "provided_ca_text"
     if ca_bytes is None:
         try:
             with open(_OPT_CLOUD_CA_PATH, "rb") as f:
-                ca_bytes = f.read()
+                ca_bytes = f.read(_OPT_KEY_CA_MAX + 1)
         except Exception as e:
             raise ApiError("无法读取平台默认 CA 文件 %s：%s；请在页面粘贴 CA 内容或上传 ca.crt"
                            % (_OPT_CLOUD_CA_PATH, e))
     if not ca_bytes:
         raise ApiError("CA 证书内容为空")
-    if len(ca_bytes) > 1024 * 1024:
-        raise ApiError("CA 证书内容过大")
+    if len(ca_bytes) > _OPT_KEY_CA_MAX:
+        raise ApiError("CA 证书内容过大（上限 1 MB）；请确认选择的是 DeepFlow 控制器使用的 ca.crt")
     key = hashlib.md5(ca_bytes).hexdigest().encode("ascii")
     try:
-        plain = _probe_aes_decrypt_b64(cipher, key)
-    except Exception as e:
-        raise ApiError("解密失败：密文或 CA 证书不匹配（%s）" % str(e)[:200])
-    return {
+        ct = base64.b64decode(cipher, validate=True)
+    except Exception:
+        raise ApiError("密文不是有效的 Base64；请去掉空白与引号后重新复制")
+    if not ct or len(ct) % 16:
+        raise ApiError("密文长度不正确：Base64 解码后应为 16 字节的整数倍，请确认密文完整")
+    try:
+        plain_bytes = _paes_decrypt_cbc_bytes(ct, key)
+    except ValueError:
+        raise ApiError("解密失败：PKCS#7 填充校验失败，通常是 ca.crt 与控制器加密时使用的不一致，或密文不完整")
+    out = {
         "ok": True,
-        "plaintext": plain,
+        "plaintext": "",
+        "utf8": True,
+        "byte_length": len(plain_bytes),
         "key_source": source,
+        "key_source_label": {
+            "default_ca_file": "平台默认 CA 文件",
+            "uploaded_ca_file": "上传的 ca.crt",
+            "provided_ca_text": "粘贴的 CA 文本",
+        }.get(source, source),
         "default_path": _OPT_CLOUD_CA_PATH,
-        "algorithm": "AES-256-CBC；key=MD5(ca.crt)，IV=key 前 16 字节",
+        "algorithm": "AES-256-CBC；key=MD5(ca.crt)，IV=key 前 16 字节；PKCS#7 填充",
     }
+    try:
+        out["plaintext"] = plain_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        # 与脚本一致：原始字节不一定是 UTF-8。JSON 不能承载任意字节，另给 Base64 以便前端无损展示。
+        out["utf8"] = False
+        out["plaintext"] = plain_bytes.decode("utf-8", "replace")
+        out["plaintext_b64"] = base64.b64encode(plain_bytes).decode("ascii")
+    return out
 
 
 # 首页（未登录产品介绍页）公开的安装包信息；只暴露文件名、大小、更新时间与 SHA256。

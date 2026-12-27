@@ -412,15 +412,16 @@
   <div class="ot-pane" id="pane-key" data-pane="key" hidden>
     <div class="ot-card">
       <h3>云平台密钥解密</h3>
-      <p class="ot-desc">DeepFlow 控制器使用 <code>MD5(ca.crt)</code> 的十六进制字符串作为 AES-256-CBC 密钥（IV 为密钥前 16 字节、PKCS#7 填充）加密云平台凭据。本工具可用平台默认 CA 文件，或上传 / 粘贴 <code>ca.crt</code>，解密一段密文。</p>
+      <p class="ot-desc">DeepFlow 控制器使用 <code>MD5(ca.crt)</code> 的十六进制字符串作为 AES-256-CBC 密钥（IV 为密钥前 16 字节、PKCS#7 填充）加密云平台凭据。本工具优先使用平台默认 CA 文件（DeepFlow 控制器在 Kubernetes 中也从同一路径读取），也可上传 / 粘贴控制器实际使用的 <code>ca.crt</code>，解密一段密文。</p>
       <div class="ot-note" id="keyCaInfo"></div>
+      <div class="ot-note" id="keyAlgoInfo"></div>
       <div class="ot-row">
         <label class="ot-check"><input type="radio" name="keyCaMode" value="default" checked> 使用平台默认 CA 文件</label>
         <label class="ot-check"><input type="radio" name="keyCaMode" value="upload"> 上传 / 粘贴 CA 证书</label>
       </div>
       <div id="keyUploadWrap" class="ot-grid2" style="margin-top:8px">
         <label class="ot-field"><span>上传 ca.crt（按文件原始字节计算 MD5）</span><input type="file" id="keyCaFile" class="ot-input" accept=".crt,.pem,.txt"></label>
-        <label class="ot-field"><span>或粘贴 CA 文本（需保留原始换行）</span><textarea id="keyCaText" class="ot-textarea" rows="3" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+        <label class="ot-field"><span>或粘贴 CA 文本（需保留原始换行；浏览器会把 CRLF 归一为 LF，建议优先上传文件）</span><textarea id="keyCaText" class="ot-textarea" rows="3" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
       </div>
       <label class="ot-field" style="margin-top:10px"><span>密文（Base64）</span><textarea id="keyCipher" class="ot-textarea" rows="5" placeholder="粘贴 DeepFlow 存储的加密密钥 / 凭据密文"></textarea></label>
       <div class="ot-row">
@@ -431,10 +432,11 @@
       <div class="ot-msg" id="keyMsg"></div>
       <div id="keyResultWrap" hidden>
         <h4>解密结果</h4>
+        <div class="ot-note" id="keyResultMeta"></div>
         <pre class="ot-pre" id="keyResult"></pre>
-        <div class="ot-row"><button type="button" class="ot-btn small" data-copy="keyResult">复制明文</button></div>
+        <div class="ot-row"><button type="button" class="ot-btn small" id="keyCopyBtn" data-copy="keyResult">复制明文</button></div>
       </div>
-      <div class="ot-note">安全提示：能执行本功能的人可以读取云平台凭据。请只在受控运维环境使用，并提供与 DeepFlow 控制器实际使用的 <code>ca.crt</code> 完全一致的字节内容（包括末尾换行）。</div>
+      <div class="ot-note">安全提示：能执行本功能的人可以读取云平台凭据。请只在受控运维环境使用，并提供与 DeepFlow 控制器实际使用的 <code>ca.crt</code> 完全一致的字节内容（包括末尾换行）。明文只保留在当前页面内存中，离开页签 / 页面时自动清除；原始明文不是合法 UTF-8 时改用 Base64 展示。</div>
     </div>
   </div>
 
@@ -718,6 +720,7 @@
     if (!["npb", "cloud", "agents", "install", "components", "storage", "key"].includes(name)) {
       name = "npb";
     }
+    const prev = state.tab;
     state.tab = name;
     document.querySelectorAll("#otTabs .ot-tab").forEach((b) => {
       const on = b.dataset.tab === name;
@@ -728,6 +731,10 @@
       p.hidden = p.dataset.pane !== name;
     });
     try { history.replaceState(null, "", "#" + name); } catch (e) {}
+    if (prev === "key" && name !== "key") {
+      clearKeyResult();
+      setMsg("keyMsg", "");
+    }
     loadTab(name);
   }
   function loadTab(name) {
@@ -1572,13 +1579,19 @@
       const d = await api("/api/ops-tools/cloud-key");
       state.keyInfo = d;
       $("keyCaInfo").textContent = d.available
-        ? "平台默认 CA 文件可用：" + d.default_path + "（" + fmtInt(d.size) + " 字节）。也可以上传 / 粘贴完全一致的 ca.crt。"
+        ? "平台默认 CA 文件可用：" + d.default_path + "（" + fmtInt(d.size) + " 字节）。如果工作台与 DeepFlow 控制器不在同一集群 / 主机环境，请改用控制器实际使用的 ca.crt。"
         : "平台默认 CA 文件不可用：" + d.default_path + "。请上传或粘贴 DeepFlow 控制器使用的 ca.crt。";
       const defaultRadio = document.querySelector('input[name="keyCaMode"][value="default"]');
       if (defaultRadio) defaultRadio.disabled = !d.available;
       if (!d.available) {
         const up = document.querySelector('input[name="keyCaMode"][value="upload"]');
         if (up) up.checked = true;
+      }
+      const st = d.self_test || {};
+      if (typeof st.ok === "boolean") {
+        $("keyAlgoInfo").textContent = st.ok
+          ? "AES-256 算法自检通过（" + (st.vector || "FIPS-197 C.3") + "）。"
+          : "AES-256 算法自检未通过（" + (st.vector || "FIPS-197 C.3") + "），请检查服务端 Python 运行环境。";
       }
       syncKeyMode();
     } catch (e) {
@@ -1591,6 +1604,20 @@
   }
   function syncKeyMode() {
     $("keyUploadWrap").hidden = keyMode() !== "upload";
+  }
+  function clearKeyResult() {
+    $("keyResult").textContent = "";
+    $("keyResultMeta").textContent = "";
+    $("keyResultWrap").hidden = true;
+    const cb = $("keyCopyBtn");
+    if (cb) cb.textContent = "复制明文";
+  }
+  function clearKeyAll() {
+    $("keyCipher").value = "";
+    $("keyCaText").value = "";
+    $("keyCaFile").value = "";
+    clearKeyResult();
+    setMsg("keyMsg", "");
   }
   async function decryptKey() {
     const btn = $("keyDecryptBtn");
@@ -1611,12 +1638,27 @@
     }
     btn.disabled = true;
     setMsg("keyMsg", "");
-    $("keyResultWrap").hidden = true;
+    clearKeyResult();
     try {
       const r = await postJSON("/api/ops-tools/cloud-key/decrypt", body);
-      $("keyResult").textContent = r.plaintext || "";
+      const label = r.key_source_label || r.key_source || "";
+      const bytes = typeof r.byte_length === "number" ? fmtInt(r.byte_length) : "";
+      let meta = "CA 来源：" + label + (bytes ? " · 明文 " + bytes + " 字节" : "");
+      if (r.utf8 === false) {
+        $("keyResult").textContent = r.plaintext_b64 || "";
+        $("keyCopyBtn").textContent = "复制 Base64";
+        meta += "。原始明文不是合法 UTF-8，下面显示 Base64，复制后需要先 Base64 解码。";
+      } else {
+        const text = r.plaintext || "";
+        $("keyResult").textContent = text;
+        $("keyCopyBtn").textContent = "复制明文";
+        if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) {
+          meta += "。明文包含不可见控制字符，请留意复制时是否丢失内容。";
+        }
+      }
+      $("keyResultMeta").textContent = meta;
       $("keyResultWrap").hidden = false;
-      setMsg("keyMsg", "解密成功（来源：" + (r.key_source || "") + "）。", "ok");
+      setMsg("keyMsg", "解密成功（CA 来源：" + label + "）。", "ok");
     } catch (e) {
       setMsg("keyMsg", e.message, "err");
     } finally {
@@ -1689,13 +1731,9 @@
     $("stFilter").addEventListener("input", renderStorage);
     document.querySelectorAll('input[name="keyCaMode"]').forEach((r) => r.addEventListener("change", syncKeyMode));
     $("keyDecryptBtn").addEventListener("click", decryptKey);
-    $("keyClearBtn").addEventListener("click", () => {
-      $("keyCipher").value = "";
-      $("keyCaText").value = "";
-      $("keyCaFile").value = "";
-      $("keyResult").textContent = "";
-      $("keyResultWrap").hidden = true;
-      setMsg("keyMsg", "");
+    $("keyClearBtn").addEventListener("click", clearKeyAll);
+    window.addEventListener("pagehide", () => {
+      try { clearKeyAll(); } catch (e) {}
     });
     document.addEventListener("click", (e) => {
       const b = e.target.closest("[data-copy]");
