@@ -19084,16 +19084,21 @@ def _opt_install_config(env, body):
         groups_raw, gerr = fg.result()
         controllers_raw, cerr = fc.result()
 
+    def group_obj(r):
+        return {
+            "id": r.get("ID"), "name": r.get("NAME") or "",
+            "short_uuid": r.get("SHORT_UUID") or "",
+            "lcuuid": r.get("LCUUID") or "",
+            "team_id": r.get("TEAM_ID"),
+        }
+
     group_ref = _opt_text(body.get("group"), 200)
     group = None
+    group_is_default = False
+    warnings = []
     if group_ref:
         for r in groups_raw:
-            cand = {
-                "id": r.get("ID"), "name": r.get("NAME") or "",
-                "short_uuid": r.get("SHORT_UUID") or "",
-                "lcuuid": r.get("LCUUID") or "",
-                "team_id": r.get("TEAM_ID"),
-            }
+            cand = group_obj(r)
             if group_ref in (cand["name"], cand["short_uuid"], cand["lcuuid"],
                              str(cand["id"])):
                 group = cand
@@ -19102,6 +19107,26 @@ def _opt_install_config(env, body):
             if gerr:
                 raise ApiError("读取采集器组失败，无法解析所选采集器组：%s" % gerr)
             raise ApiError("采集器组不存在：%s" % group_ref)
+    else:
+        # 未指定采集器组时使用 DeepFlow 的 Default 组（name=default / ID=1），
+        # 与界面「Default（默认组）」选项一致。
+        for r in groups_raw:
+            cand = group_obj(r)
+            if str(cand.get("name") or "").strip().lower() == "default":
+                group = cand
+                break
+        if group is None:
+            for r in groups_raw:
+                cand = group_obj(r)
+                if str(cand.get("id") or "").strip() == "1":
+                    group = cand
+                    break
+        group_is_default = group is not None
+        if group is None:
+            if gerr:
+                warnings.append("读取采集器组失败，无法写入 Default 组：%s" % gerr)
+            else:
+                warnings.append("当前环境未找到 Default 采集器组，本次不写入 vtap-group-id-request")
 
     raw_ctrls = body.get("controllers")
     if isinstance(raw_ctrls, str):
@@ -19139,14 +19164,15 @@ def _opt_install_config(env, body):
         yaml_lines.append("  - %s" % ip)
     if cport != _OPT_CONTROLLER_PORT_DEFAULT:
         yaml_lines.append("controller-port: %d" % cport)
-    if group:
+    if group and group.get("short_uuid"):
         yaml_lines.append('vtap-group-id-request: "%s"' % (group.get("short_uuid") or ""))
+    elif group:
+        warnings.append("采集器组 %s 缺少 SHORT_UUID，未写入 vtap-group-id-request" % (
+            group.get("name") or group.get("id") or "Default"))
     yaml_text = "\n".join(yaml_lines) + "\n"
-    warnings = []
-    if gerr and not group_ref:
-        warnings.append("读取采集器组失败（不影响不指定组）：%s" % gerr)
     return {
         "group": group,
+        "group_default": group_is_default,
         "controllers": controllers,
         "controller_port": cport,
         "yaml": yaml_text,
@@ -19209,7 +19235,7 @@ def _opt_install_script(env, body):
             "安装包需提前传到目标主机；脚本默认读取 /tmp/deepflow-agent.rpm，可按参数传入实际路径（.deb 也可）。",
             "脚本会覆盖 /etc/deepflow-agent.yaml，覆盖前会按时间戳备份。",
             "控制器端口默认 30035（DeepFlow Agent 默认 controller-port）；若服务器直接暴露其它端口请修改端口字段。",
-            "vtap-group-id-request 使用采集器组的 SHORT_UUID；不选组时不下发该字段。",
+            "vtap-group-id-request 使用采集器组的 SHORT_UUID；不指定组时使用 Default 组的 SHORT_UUID（未找到 Default 组或读取失败时不下发该字段并告警）。",
         ],
         "warnings": cfg.get("warnings") or [],
     }
@@ -19233,7 +19259,6 @@ _OPT_INSTALL_SSH_CONNECT_TIMEOUT = 8
 _OPT_INSTALL_TRANSFER_TIMEOUT = 300
 _OPT_INSTALL_EXEC_TIMEOUT = 180
 _OPT_CONTROLLER_PORT_DEFAULT = 30035
-_OPT_PKG_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$")
 _OPT_INSTALL_HOST_RE = re.compile(
     r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*"
     r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
@@ -19307,11 +19332,6 @@ def _opt_version_key(v):
     nums = [int(x) for x in re.findall(r"\d+", str(v or ""))]
     padded = tuple(nums + [0] * (6 - len(nums)))[:6]
     return (1 if nums else 0, padded, str(v or "").casefold())
-
-
-def _opt_version_major(v):
-    m = re.search(r"(\d+)", str(v or ""))
-    return int(m.group(1)) if m else None
 
 
 def _opt_int_or_none(v):
@@ -19566,37 +19586,78 @@ def _opt_pkg_extract_zip(zip_path, workdir):
         raise ValueError("zip 中没有可用的 deepflow-agent 安装包（%s）" % ("；".join(errors[:3]) or "不支持的文件"))
 
 
+def _opt_pkg_version_text(p):
+    return str(p.get("pkg_version") or "").strip()
+
+
+def _opt_pkg_build_key(p):
+    """同一构建（rev）的 x86_64 / aarch64、rpm / deb 包归为一组，安装时按目标架构自动匹配。"""
+    rev = p.get("rev")
+    if rev in (None, ""):
+        rev = _opt_pkg_rev(p.get("pkg_version"))
+    if rev is not None and str(rev).strip() != "":
+        return "rev:%s" % str(rev).strip()
+    return "ver:%s" % (_opt_pkg_version_text(p) or str(p.get("id") or ""))
+
+
+def _opt_pkg_build_label(pkgs):
+    vals = []
+    for p in pkgs:
+        pv = _opt_pkg_version_text(p)
+        if pv and pv not in vals:
+            vals.append(pv)
+    if not vals:
+        return "unknown"
+    return " / ".join(vals)
+
+
+def _opt_pkg_norm(p):
+    """规范化安装包记录；兼容旧数据（旧版带人工 version 标签，无 build/rev）。"""
+    q = dict(p) if isinstance(p, dict) else {}
+    if q.get("rev") in (None, ""):
+        q["rev"] = _opt_pkg_rev(q.get("pkg_version"))
+    q["build"] = _opt_pkg_build_key(q)
+    q["build_label"] = _opt_pkg_version_text(q)
+    q.pop("version", None)
+    return q
+
+
 def _opt_pkg_public(p):
+    q = _opt_pkg_norm(p)
     return {
-        "id": p.get("id") or "", "name": p.get("name") or "",
-        "version": p.get("version") or "", "arch": p.get("arch") or "",
-        "format": p.get("format") or "", "pkg_version": p.get("pkg_version") or "",
-        "rev": p.get("rev"), "filename": p.get("filename") or "",
-        "source": p.get("source") or "", "size": p.get("size") or 0,
-        "sha256": p.get("sha256") or "", "uploaded_at": p.get("uploaded_at") or 0,
-        "uploaded_by": p.get("uploaded_by") or "", "note": p.get("note") or "",
+        "id": q.get("id") or "", "name": q.get("name") or "",
+        "build": q.get("build") or "", "build_label": q.get("build_label") or "",
+        "pkg_version": q.get("pkg_version") or "", "rev": q.get("rev"),
+        "arch": q.get("arch") or "", "format": q.get("format") or "",
+        "filename": q.get("filename") or "", "source": q.get("source") or "",
+        "size": q.get("size") or 0, "sha256": q.get("sha256") or "",
+        "uploaded_at": q.get("uploaded_at") or 0,
+        "uploaded_by": q.get("uploaded_by") or "", "note": q.get("note") or "",
     }
 
 
 def _opt_pkg_all():
     with _OPT_LOCK:
-        return [dict(p) for p in (_OPT_STORE.get("agent_packages") or [])
+        return [_opt_pkg_norm(p) for p in (_OPT_STORE.get("agent_packages") or [])
                 if isinstance(p, dict)]
 
 
 def _opt_pkg_view():
     pkgs = _opt_pkg_all()
     pkgs.sort(key=lambda p: (str(p.get("arch") or ""), str(p.get("format") or "")))
-    pkgs.sort(key=lambda p: _opt_version_key(str(p.get("version") or "")), reverse=True)
-    versions = OrderedDict()
+    pkgs.sort(key=lambda p: _opt_version_key(_opt_pkg_version_text(p)), reverse=True)
+    groups = OrderedDict()
     for p in pkgs:
-        v = str(p.get("version") or "")
-        g = versions.get(v)
+        bk = _opt_pkg_build_key(p)
+        g = groups.get(bk)
         if not g:
-            g = {"version": v, "count": 0, "arches": OrderedDict(),
-                 "formats": [], "revs": []}
-            versions[v] = g
+            g = {"build": bk, "label": "", "count": 0, "package_ids": [],
+                 "arches": OrderedDict(), "formats": [], "revs": [], "size": 0}
+            groups[bk] = g
         g["count"] += 1
+        g["size"] += int(p.get("size") or 0)
+        if p.get("id") and p.get("id") not in g["package_ids"]:
+            g["package_ids"].append(p.get("id"))
         fmts = g["arches"].setdefault(str(p.get("arch") or ""), [])
         f = str(p.get("format") or "")
         if f and f not in fmts:
@@ -19605,19 +19666,21 @@ def _opt_pkg_view():
             g["formats"].append(f)
         if p.get("rev") is not None and p.get("rev") not in g["revs"]:
             g["revs"].append(p.get("rev"))
-    vlist = []
-    for v, g in versions.items():
-        vlist.append({
-            "version": v, "count": g["count"],
-            "arches": {k: sorted(vv) for k, vv in g["arches"].items()},
-            "formats": sorted(g["formats"]), "revs": sorted(g["revs"]),
-        })
+    for bk, g in groups.items():
+        g["label"] = _opt_pkg_build_label([p for p in pkgs if _opt_pkg_build_key(p) == bk])
+    builds = list(groups.values())
+    builds.sort(key=lambda g: _opt_version_key(g.get("label") or ""), reverse=True)
+    for g in builds:
+        g["arches"] = {k: sorted(vv) for k, vv in g["arches"].items()}
+        g["formats"] = sorted(g["formats"])
+        g["revs"] = sorted(g["revs"])
     total = sum(int(p.get("size") or 0) for p in pkgs)
     return {
         "ok": True,
         "packages": [_opt_pkg_public(p) for p in pkgs],
-        "versions": vlist,
-        "summary": {"packages": len(pkgs), "versions": len(vlist), "total_bytes": total},
+        "builds": builds,
+        "summary": {"packages": len(pkgs), "builds": len(builds),
+                    "total_bytes": total},
         "limits": {"max_bytes": _OPT_PKG_MAX_BYTES,
                    "total_max_bytes": _OPT_PKG_TOTAL_MAX,
                    "max_targets": _OPT_INSTALL_MAX_TARGETS,
@@ -19660,41 +19723,15 @@ def _opt_pkg_delete(pid):
     return _opt_pkg_view()
 
 
-def _opt_pkg_rename(pid, version):
-    version = str(version or "").strip()
-    if not _OPT_PKG_VERSION_RE.match(version):
-        raise ApiError("版本标识无效：请填写 1-32 位字母 / 数字 / . _ + -，例如 v7.0")
-    pid = _opt_text(pid, 40)
-    if pid in _opt_running_install_pkg_ids():
-        raise ApiError("该安装包正在被安装 / 检测任务使用，请等待任务结束")
-    with _OPT_LOCK:
-        pkgs = _OPT_STORE.setdefault("agent_packages", [])
-        rec = next((p for p in pkgs if str(p.get("id")) == pid), None)
-        if not rec:
-            raise ApiError("安装包不存在")
-        for p in pkgs:
-            if p is not rec and p.get("version") == version \
-                    and p.get("arch") == rec.get("arch") \
-                    and p.get("format") == rec.get("format"):
-                raise ApiError("版本 %s 已存在相同架构 / 格式的安装包" % version)
-        rec["version"] = version
-        rec["updated_at"] = _opt_now_ms()
-        _opt_store_save_locked()
-    return _opt_pkg_view()
-
-
 def _opt_pkg_upload(handler, parsed):
     if not handler._auth_user():
         handler._send(401, json.dumps({"ok": False, "error": "未登录", "login": True},
                                       ensure_ascii=False))
         return
     qs = urllib.parse.parse_qs(parsed.query)
-    version = str((qs.get("version") or [""])[0] or "").strip()
     filename = str((qs.get("filename") or [""])[0] or "").strip()
     filename = os.path.basename(filename.replace("\\", "/"))[:200]
     try:
-        if not _OPT_PKG_VERSION_RE.match(version):
-            raise ValueError("版本标识无效：请填写 1-32 位字母 / 数字 / . _ + -，例如 v7.0")
         if not filename:
             raise ValueError("缺少文件名")
         low = filename.lower()
@@ -19750,13 +19787,17 @@ def _opt_pkg_upload(handler, parsed):
             pkg_sha = sha.hexdigest() if pkg_path == raw_path else _opt_pkg_sha256(pkg_path)
             with _OPT_LOCK:
                 all_pkgs = _OPT_STORE.setdefault("agent_packages", [])
+                meta_norm = dict(meta)
+                meta_norm["rev"] = meta.get("rev")
+                build = _opt_pkg_build_key(meta_norm)
+                build_label = _opt_pkg_version_text(meta_norm)
                 dup = next((p for p in all_pkgs
-                            if p.get("version") == version
+                            if _opt_pkg_build_key(p) == build
                             and p.get("arch") == meta["arch"]
                             and p.get("format") == meta["format"]), None)
                 if dup:
-                    raise ValueError("已存在相同版本 / 架构 / 格式的安装包：%s / %s / %s；如需替换请先在列表中删除" % (
-                        version, meta["arch"], meta["format"]))
+                    raise ValueError("已存在相同安装包（%s / %s / %s）；如需替换请先在安装包管理中删除旧包" % (
+                        build_label or build, meta["arch"], meta["format"]))
                 if sum(int(p.get("size") or 0) for p in all_pkgs) + size > _OPT_PKG_TOTAL_MAX:
                     raise ValueError("安装包存储空间不足，请先删除旧安装包")
                 pid = "pkg_" + uuid.uuid4().hex[:12]
@@ -19767,7 +19808,8 @@ def _opt_pkg_upload(handler, parsed):
                 except OSError:
                     shutil.move(pkg_path, final_path)
                 rec = {
-                    "id": pid, "name": meta["name"], "version": version,
+                    "id": pid, "name": meta["name"],
+                    "build": build, "build_label": build_label,
                     "arch": meta["arch"], "format": meta["format"],
                     "pkg_version": meta["pkg_version"], "rev": meta.get("rev"),
                     "filename": source_name, "source": filename,
@@ -19786,8 +19828,9 @@ def _opt_pkg_upload(handler, parsed):
                     except Exception:
                         pass
                     raise
+            view = _opt_pkg_view()
             handler._send(200, json.dumps({
-                "ok": True, "package": _opt_pkg_public(rec), **_opt_pkg_view(),
+                "ok": True, "package": _opt_pkg_public(rec), **view,
             }, ensure_ascii=False))
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
@@ -19800,7 +19843,7 @@ def _opt_pkg_upload(handler, parsed):
 
 
 def _opt_pkg_init():
-    """启动时清理缺失文件对应的元数据与残留上传临时目录。"""
+    """启动时清理缺失文件对应的元数据、迁移旧版安装包记录与残留上传临时目录。"""
     changed = False
     with _OPT_LOCK:
         pkgs = _OPT_STORE.get("agent_packages") or []
@@ -19810,7 +19853,10 @@ def _opt_pkg_init():
                 continue
             stored = os.path.basename(str(p.get("stored") or ""))
             if stored and os.path.isfile(os.path.join(_OPT_PKG_DIR, stored)):
-                kept.append(p)
+                np = _opt_pkg_norm(p)
+                if np != p:
+                    changed = True
+                kept.append(np)
             else:
                 changed = True
         _OPT_STORE["agent_packages"] = kept
@@ -20271,7 +20317,7 @@ def _opt_remote_install_error(res):
 
 def _opt_agent_install_node(target, plan, spec):
     dry_run = bool(spec.get("dry_run"))
-    version = spec.get("version") or ""
+    build_label = spec.get("label") or spec.get("build") or "所选安装包"
     force = bool(spec.get("force"))
     overwrite = bool(spec.get("overwrite_config"))
     probe = _opt_ssh_run(target, _OPT_INSTALL_PROBE_SCRIPT,
@@ -20301,10 +20347,10 @@ def _opt_agent_install_node(target, plan, spec):
         same_arch = sorted(set(str(p.get("format") or "") for p in (spec.get("packages") or [])
                                if p.get("arch") == arch and p.get("format")))
         if same_arch:
-            return "fail", "目标架构 %s 缺少版本 %s 的 %s 安装包（该架构已有：%s；当前已上传：%s）；请上传对应格式的安装包" % (
-                arch, version, fmt, ", ".join(same_arch), ", ".join(avail) or "无")
-        return "fail", "目标架构 %s 缺少版本 %s 的安装包（需要 %s/%s；当前已上传：%s）；请上传对应架构的安装包" % (
-            arch, version, arch, fmt, ", ".join(avail) or "无")
+            return "fail", "所选安装包 %s 缺少目标架构 %s 的 %s 包（该架构已有：%s；当前构建包含：%s）；请上传对应的 %s 安装包" % (
+                build_label, arch, fmt, ", ".join(same_arch), ", ".join(avail) or "无", fmt)
+        return "fail", "所选安装包 %s 缺少目标架构 %s 的安装包（需要 %s/%s；当前构建包含：%s）；请上传 %s 架构的安装包" % (
+            build_label, arch, arch, fmt, ", ".join(avail) or "无", arch)
     inst = _opt_installed_info(info.get("installed") or "")
     svc = (info.get("service") or "").strip()
     same = _opt_installed_same(inst, pkg)
@@ -20393,7 +20439,8 @@ def _opt_agent_install_worker(job_id, spec):
         plan[(str(p.get("arch") or ""), str(p.get("format") or ""))] = p
     current = _opt_job_get(job_id) or {}
     meta = dict(current.get("meta") or {})
-    meta.update({"package_ids": [p.get("id") for p in pkgs],
+    meta.update({"build": spec.get("build"), "label": spec.get("label"),
+                 "package_ids": [p.get("id") for p in pkgs],
                  "target_count": len(targets)})
     _opt_job_set(job_id, total=len(targets), meta=meta)
     action = "检测目标" if spec.get("dry_run") else "安装采集器"
@@ -20404,8 +20451,10 @@ def _opt_agent_install_worker(job_id, spec):
 
         def redact(msg):
             s = str(msg or "")
-            for sec in secrets:
-                if sec:
+            # 消息本身不会拼接密码；这里做替换兜底，跳过过短密码，避免把 x86_64 之类的
+            # 正常文本误替换成 ***（1~3 位密码也不会出现在 ssh / sudo 错误输出中）。
+            for sec in sorted([x for x in secrets if x], key=len, reverse=True):
+                if len(sec) >= 4:
                     s = s.replace(sec, "***")
             return re.sub(r"\s+", " ", s).strip()[:400]
 
@@ -20430,32 +20479,39 @@ def _opt_install_start(env, body, mode):
     caps = _opt_install_capabilities()
     if not caps.get("ready"):
         raise ApiError("无法执行远程安装：%s；仍可使用「生成手动安装脚本」" % (caps.get("reason") or "当前平台不支持"))
-    version = str(body.get("version") or "").strip()
-    if not _OPT_PKG_VERSION_RE.match(version):
-        raise ApiError("请选择安装包版本")
-    pkgs = [p for p in _opt_pkg_all() if str(p.get("version") or "") == version]
+    all_pkgs = _opt_pkg_all()
+    build = str(body.get("build") or "").strip()
+    if not build:
+        # 兼容旧调用：仍接受版本标签 / pkg_version；新页面只传 build。
+        legacy = str(body.get("version") or "").strip()
+        if legacy:
+            cand = [p for p in all_pkgs
+                    if legacy in (_opt_pkg_version_text(p),
+                                  _opt_pkg_build_key(p))]
+            if cand:
+                build = _opt_pkg_build_key(cand[0])
+    if not build:
+        raise ApiError("请选择安装包")
+    pkgs = [p for p in all_pkgs if _opt_pkg_build_key(p) == build]
     if not pkgs:
-        raise ApiError("版本 %s 没有可用安装包，请先上传" % version)
+        raise ApiError("所选安装包不存在或已删除，请重新选择")
+    build_label = _opt_pkg_build_label(pkgs)
     targets = _opt_install_targets_clean(body.get("targets"))
     # 先校验本地参数并快速失败，再读取 DeepFlow 的采集器组 / 控制器地址。
     cfg = _opt_install_config(env, body)
     force = _opt_as_bool(body.get("force"), False)
     overwrite_config = _opt_as_bool(body.get("overwrite_config"), True)
     warnings = list(cfg.get("warnings") or [])
-    env_ver = str(env.get("version") or "")
-    sm = _opt_version_major(version)
-    em = _opt_version_major(env_ver)
-    if sm is not None and em is not None and sm > em:
-        warnings.append("所选采集器版本 %s 高于环境配置的 DeepFlow 版本 %s；采集器版本不得高于 Server 版本，否则可能注册失败" % (version, env_ver))
     spec = {
-        "version": version, "packages": [dict(p) for p in pkgs],
+        "build": build, "label": build_label, "packages": [dict(p) for p in pkgs],
         "targets": targets, "config": cfg,
         "force": force, "overwrite_config": overwrite_config,
         "dry_run": dry_run,
     }
-    title = ("检测目标节点（不安装）" if dry_run else "批量安装采集器 %s" % version)
+    title = ("检测目标节点（不安装）" if dry_run else "批量安装采集器 %s" % build_label)
     meta = {
-        "version": version, "package_ids": [p.get("id") for p in pkgs],
+        "build": build, "label": build_label,
+        "package_ids": [p.get("id") for p in pkgs],
         "target_count": len(targets), "force": force,
         "overwrite_config": overwrite_config, "mode": mode,
         "warnings": warnings,
@@ -24068,17 +24124,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ops-tools/agent-packages/delete":
             try:
                 out = _opt_pkg_delete((body or {}).get("id"))
-                self._send(200, json.dumps(out, ensure_ascii=False))
-            except ApiError as e:
-                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
-            except Exception as e:
-                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
-            return
-
-        if path == "/api/ops-tools/agent-packages/rename":
-            try:
-                out = _opt_pkg_rename((body or {}).get("id"),
-                                      (body or {}).get("version"))
                 self._send(200, json.dumps(out, ensure_ascii=False))
             except ApiError as e:
                 self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))

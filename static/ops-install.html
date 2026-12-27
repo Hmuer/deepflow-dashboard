@@ -39,7 +39,7 @@
     </div>
   </div>
 
-  <div class="ot-sub">上传非容器安装包，批量 SSH 到目标主机检测并安装 deepflow-agent；也支持生成手动安装脚本。</div>
+  <div class="ot-sub">选择安装包与采集器组，粘贴目标主机后用 SSH 批量检测并安装 deepflow-agent；平台无法直连时也可生成手动安装脚本。</div>
 
   <div class="ot-job" id="jobCard" hidden role="status" aria-live="polite">
     <div class="ot-job-head">
@@ -60,94 +60,82 @@
   </div>
 
   <div class="ot-pane" id="pane-install" data-pane="install">
-    <div class="ot-card" id="installCfgCard">
-      <h3>采集器安装（仅非容器主机）</h3>
-      <p class="ot-desc">通过 SSH 登录目标主机，按目标架构自动选择本页上传的安装包并安装。只支持非容器类型（物理机 / 虚拟机，systemd + rpm / dpkg）；不支持容器 / K8s / Docker 类型采集器。控制器端口默认 30035（DeepFlow Agent 默认 controller-port；若服务器直接暴露其他端口可改）。目标主机必须能访问所填控制器地址与端口；平台运行环境需能 SSH 到目标主机。</p>
-      <div class="ot-grid3">
-        <label class="ot-field"><span>安装包版本（人工指定）</span><select id="installVersion"></select></label>
-        <label class="ot-field"><span>采集器组</span><select id="installGroup"></select></label>
-        <label class="ot-field"><span>控制器端口（默认 30035）</span><input type="number" id="installPort" min="1" max="65535" value="30035"></label>
+    <div class="ot-card install-cfg" id="installCfgCard">
+      <div class="install-card-head">
+        <h3>采集器安装（仅非容器主机）</h3>
+        <span class="install-scope-tag">仅非容器 · systemd · rpm / deb</span>
       </div>
-      <label class="ot-field install-controllers-field"><span>控制器地址（IP / 域名，可逗号分隔）</span><input type="text" id="installControllers" placeholder="10.0.0.1,10.0.0.2"></label>
+      <p class="ot-desc">通过 SSH 登录目标主机，按目标架构与包管理器自动匹配同一构建的安装包并安装。只支持非容器主机（物理机 / 虚拟机，systemd + rpm / dpkg）；不支持容器 / K8s / Docker。目标主机需能访问控制器地址与端口，平台运行环境需能 SSH 到目标主机。</p>
+      <div class="install-cfg-row">
+        <div class="ot-field install-pkg-field">
+          <span>安装包</span>
+          <div class="install-pkg-pick">
+            <select id="installPackage" aria-label="安装包"></select>
+            <button type="button" class="ot-btn small" id="installPkgManageBtn">上传安装包</button>
+          </div>
+        </div>
+        <label class="ot-field install-group-field"><span>采集器组</span><select id="installGroup"><option value="">Default（默认组）</option></select></label>
+        <label class="ot-field install-port-field"><span>控制器端口</span><input type="number" id="installPort" min="1" max="65535" value="30035"></label>
+      </div>
+      <label class="ot-field install-controllers-field"><span>控制器地址（IP / 域名，可逗号分隔）</span><input type="text" id="installControllers" placeholder="10.0.0.1,10.0.0.2" autocomplete="off" spellcheck="false"></label>
       <div class="ot-controller-list" id="installControllerInfo"></div>
       <div class="ot-row install-check-row">
         <label class="ot-check"><input type="checkbox" id="installForce"> 强制重装（已安装同版本也重新安装）</label>
-        <label class="ot-check"><input type="checkbox" id="installOverwrite" checked> 覆盖已有 /etc/deepflow-agent.yaml（默认勾选；不勾选则保留已有配置）</label>
+        <label class="ot-check"><input type="checkbox" id="installOverwrite" checked> 覆盖已有 /etc/deepflow-agent.yaml（原配置先备份）</label>
       </div>
       <div class="install-hints">
-        <div class="ot-msg" id="installCoverageHint"></div>
+        <div class="ot-msg" id="installCoverageHint" hidden></div>
         <div class="ot-msg" id="installEnvHint"></div>
-        <div class="ot-msg" id="installCapHint"></div>
       </div>
-      <div class="ot-row">
-        <button type="button" class="ot-btn" id="installCheckBtn">检测目标节点</button>
-        <button type="button" class="ot-btn primary" id="installRunBtn">开始安装</button>
-        <span class="ot-hint">检测为 dry-run，不安装；安装前会二次确认。</span>
-      </div>
-      <div class="ot-msg" id="installMsg"></div>
-      <div class="ot-note">本页只支持非容器主机（物理机 / 虚拟机，systemd + rpm / dpkg）；不支持容器 / K8s / Docker 类型采集器。目标主机必须能访问所填控制器地址与端口；平台运行环境需能 SSH 到目标主机。</div>
     </div>
 
-    <div class="ot-card" id="installPkgCard">
-      <h3>安装包管理</h3>
-      <p class="ot-desc">可上传官方非容器安装包（<code>.rpm</code> / <code>.deb</code> / 官方 <code>deepflow-agent-rpm.zip</code> / <code>deepflow-agent-deb.zip</code>），保存到平台数据目录，后续可反复使用；版本需人工填写（如 <code>v7.0</code>），架构 / 包格式 / 包内版本由包内元数据自动识别；单包 ≤200MB、总 ≤2GB；二进制 tar.gz 与容器镜像不支持。版本标签用于安装时选择，请与 DeepFlow Server 版本匹配，且不得高于 Server 版本。</p>
-      <div class="ot-row install-pkg-form">
-        <div class="ot-field"><span>安装包文件</span>
-          <label class="ot-upload" data-upload-empty="未选择安装包">
-            <input type="file" id="installPkgFile" class="ot-upload-input" accept=".rpm,.deb,.zip">
-            <span class="ot-upload-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><polyline points="7 9 12 4 17 9"/><path d="M20 16v3a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-3"/></svg></span>
-            <span class="ot-upload-name" data-upload-name>未选择安装包</span>
-            <span class="ot-upload-action">选择文件</span>
-          </label>
+    <div class="ot-card install-targets" id="installTargetsCard">
+      <div class="install-card-head">
+        <h3>目标节点</h3>
+        <span class="install-count" id="installTargetCount">共 0 台</span>
+        <span class="install-result-summary" id="installResultSummary"></span>
+      </div>
+      <p class="ot-desc">粘贴目标 IP（每行一个，可 <code>IP</code>、<code>IP:端口</code>、<code>用户名@IP</code>、<code>用户名@IP:端口</code>，支持 <code>#</code> 注释）；仅支持非容器 systemd 主机（物理机 / 虚拟机）。同一主机端口只保留一个，最多 200 个。</p>
+      <div class="install-bulk">
+        <label class="ot-field install-bulk-text">
+          <span>目标列表（每行一个）</span>
+          <textarea id="installTargetText" class="ot-textarea" rows="3" placeholder="10.0.0.11&#10;10.0.0.12:2222&#10;root@10.0.0.13&#10;admin@10.0.0.14:22"></textarea>
+        </label>
+        <div class="install-bulk-creds">
+          <div class="install-cred-grid">
+            <label class="ot-field"><span>默认用户名</span><input type="text" id="installTargetUser" value="root" autocomplete="off" spellcheck="false"></label>
+            <label class="ot-field"><span>默认 SSH 端口</span><input type="number" id="installTargetPort" min="1" max="65535" value="22"></label>
+            <label class="ot-field"><span>默认登录密码</span><input type="password" id="installTargetPassword" autocomplete="new-password" placeholder="用于新添加节点"></label>
+            <label class="ot-field"><span>默认 sudo 密码（可选）</span><input type="password" id="installTargetSudo" autocomplete="new-password" placeholder="未配置 NOPASSWD 时填写"></label>
+          </div>
         </div>
-        <label class="ot-field"><span>版本标签（人工填写）</span><input type="text" id="installPkgVersion" placeholder="如 v7.0" autocomplete="off" maxlength="32"></label>
-        <button type="button" class="ot-btn primary" id="installPkgUpload">上传安装包</button>
       </div>
-      <div class="install-progress" id="installPkgProgress" hidden>
-        <div class="ot-bar"><i id="installPkgProgressBar"></i></div>
-        <div class="install-progress-text" id="installPkgProgressText"></div>
-      </div>
-      <div class="ot-msg" id="installPkgMsg"></div>
-      <div class="ot-row"><span class="ot-hint" id="installPkgSummary"></span></div>
-      <div class="ot-table-wrap">
-        <table class="ot-table" id="installPkgTable">
-          <thead><tr><th>版本</th><th>架构</th><th>格式</th><th>包内版本 (rev)</th><th class="num">大小</th><th>SHA256</th><th>上传时间</th><th>操作</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <div class="ot-note">包内版本 / rev 由安装包元数据自动识别；版本标签仅用于本页选择与展示。上传的安装包保存在平台数据目录，任务记录中只保存包 ID 与版本，不保存二进制。删除正在被检测 / 安装任务使用的安装包会被拒绝。</div>
-    </div>
-
-    <div class="ot-card" id="installTargetsCard">
-      <h3>目标节点（仅非容器主机）</h3>
-      <p class="ot-desc">每行可写 <code>IP</code>、<code>IP:端口</code>、<code>用户名@IP</code>、<code>用户名@IP:端口</code>；默认凭据用于新添加的行，表内每行可单独修改；同一主机端口只保留一个；最多 200 个；目标需为可用的非容器 Linux（systemd + rpm/dpkg），且 sshd 允许密码登录。目标主机必须能访问所填控制器地址与端口；平台运行环境需能 SSH 到目标主机。</p>
-      <div class="install-target-defaults">
-        <label class="ot-field"><span>默认 SSH 端口</span><input type="number" id="installTargetPort" min="1" max="65535" value="22"></label>
-        <label class="ot-field"><span>默认用户名</span><input type="text" id="installTargetUser" value="root" autocomplete="off"></label>
-        <label class="ot-field"><span>默认登录密码</span><input type="password" id="installTargetPassword" autocomplete="new-password" placeholder="用于新添加的行"></label>
-        <label class="ot-field"><span>默认 sudo 密码（可选）</span><input type="password" id="installTargetSudo" autocomplete="new-password" placeholder="未配置 NOPASSWD 时填写"></label>
-      </div>
-      <label class="ot-field"><span>批量目标（每行一个）</span><textarea id="installTargetText" class="ot-textarea" rows="4" placeholder="10.0.0.11&#10;10.0.0.12:2222&#10;root@10.0.0.13&#10;admin@10.0.0.14:22"></textarea></label>
       <div class="ot-row install-target-tools">
         <button type="button" class="ot-btn primary" id="installTargetAdd">解析并添加节点</button>
-        <button type="button" class="ot-btn small" id="installApplyDefaults">将默认凭据应用到全部节点</button>
-        <button type="button" class="ot-btn small" id="installClearPasswords">清空所有密码</button>
-        <button type="button" class="ot-btn small danger" id="installClearTargets">清空节点</button>
-        <span class="ot-hint" id="installTargetCount">尚未添加节点</span>
+        <button type="button" class="ot-btn small" id="installApplyDefaults">将默认凭据应用到全部</button>
+        <button type="button" class="ot-btn small" id="installClearPasswords">清空密码</button>
+        <button type="button" class="ot-btn small danger" id="installClearTargets">清空列表</button>
+        <span class="ot-hint">默认凭据只用于新添加节点，添加后可逐台编辑。</span>
       </div>
       <div class="ot-msg" id="installTargetMsg"></div>
-      <div class="ot-table-wrap">
-        <table class="ot-table" id="installTargetTable">
-          <thead><tr><th>节点</th><th>端口</th><th>用户名</th><th>密码</th><th>sudo 密码</th><th>结果</th><th>操作</th></tr></thead>
-          <tbody></tbody>
-        </table>
+      <div class="install-node-list" id="installTargetList"></div>
+      <div class="install-action-bar" id="installActionBar">
+        <div class="install-action-info">
+          <div class="install-action-summary" id="installActionSummary">正在加载安装包与平台能力…</div>
+          <div class="install-cap" id="installCapHint"></div>
+        </div>
+        <div class="install-action-btns">
+          <button type="button" class="ot-btn" id="installCheckBtn">检测目标节点</button>
+          <button type="button" class="ot-btn primary" id="installRunBtn">开始安装</button>
+        </div>
       </div>
-      <div class="ot-note">安全提示：密码只保存在当前页面内存并随检测 / 安装请求发送；平台不持久化保存密码（SSH 认证时临时写入一次性 0600 askpass 文件，用后立即删除），不写入平台数据文件、任务记录与日志；刷新或离开页面即清空。目标需为可用的非容器 Linux（systemd + rpm / dpkg），且 sshd 允许密码登录。同一主机端口只保留一个；目标主机必须能访问所填控制器地址与端口，平台运行环境需能 SSH 到目标主机。</div>
+      <div class="ot-msg" id="installMsg"></div>
+      <div class="ot-note">安全提示：密码只保存在当前页面内存并随检测 / 安装请求发送；SSH 认证时临时使用一次性 0600 askpass 文件并立即删除；不写入平台数据文件、任务记录与日志；刷新或离开页面即清空，不写入 localStorage。仅支持密码认证，不支持 SSH 私钥 / 跳板机。</div>
     </div>
 
     <details class="ot-card" id="installManualCard">
       <summary>无法通过 SSH 直连时：生成手动安装脚本</summary>
-      <p class="ot-desc">平台无法 SSH 到目标主机（或运行环境缺少 OpenSSH / 版本过低、Windows 部署）时，仍可按上方所选采集器组、控制器与端口生成 <code>deepflow-agent.yaml</code> 与 bash 安装脚本，复制到目标主机手动执行。脚本同样仅用于非容器主机（systemd + rpm / dpkg），安装包需自行上传到目标主机。</p>
+      <p class="ot-desc">平台无法 SSH 到目标主机（或运行环境缺少 OpenSSH / 版本过低、Windows 部署）时，仍可按上方所选采集器组、控制器地址与端口生成 <code>deepflow-agent.yaml</code> 与 bash 安装脚本，复制到目标主机手动执行。脚本仅用于非容器主机（systemd + rpm / dpkg），安装包需自行上传到目标主机。</p>
       <div class="ot-row">
         <button type="button" class="ot-btn" id="installGenBtn">生成安装脚本</button>
         <span class="ot-hint">安装包需自行上传到目标主机；脚本会备份已有配置。</span>
@@ -165,11 +153,44 @@
         </div>
         <div class="ot-note" id="installNotes"></div>
       </div>
-      <div class="ot-note">脚本读取上方「采集器组 / 控制器地址 / 控制器端口」（默认 30035），不读取目标节点列表；仅用于非容器主机，安装包需自行上传到目标主机。</div>
+      <div class="ot-note">脚本读取上方「采集器组 / 控制器地址 / 控制器端口」（默认 30035），不读取目标节点列表与安装包选择；未指定采集器组时写入 Default 组；仅用于非容器主机，安装包需自行上传到目标主机。</div>
     </details>
   </div>
 
   <div class="ot-foot">DeepFlow · 采集器安装 · <span class="js-app-version"></span></div>
+</div>
+
+<div class="modal-mask install-pkg-mask" id="installPkgModal" hidden>
+  <div class="modal install-pkg-modal" role="dialog" aria-modal="true" aria-labelledby="installPkgModalTitle">
+    <div class="modal-head">
+      <h2 id="installPkgModalTitle">安装包管理</h2>
+      <button type="button" class="x" id="installPkgModalX" aria-label="关闭">×</button>
+    </div>
+    <p class="ot-desc install-pkg-modal-desc">上传官方非容器安装包（<code>.rpm</code> / <code>.deb</code> / <code>deepflow-agent-*.zip</code>，仅 systemd 版；不支持 tar.gz 与容器镜像）。上传后自动识别架构、格式、包版本 / rev 与 SHA256，无需填写版本标签；单包 ≤200MB、总量 ≤2GB；可一次选择多个文件。</p>
+    <div class="install-pkg-drop" id="installPkgDrop" role="button" tabindex="0" aria-label="选择或拖入安装包文件">
+      <div class="install-pkg-drop-title">拖拽安装包到此处，或点击选择文件</div>
+      <div class="install-pkg-drop-sub">支持多选 · .rpm / .deb / deepflow-agent-*.zip · 仅 systemd 非容器版</div>
+    </div>
+    <input type="file" id="installPkgFile" accept=".rpm,.deb,.zip" multiple hidden>
+    <div class="install-progress" id="installPkgProgress" hidden>
+      <div class="ot-bar"><i id="installPkgProgressBar"></i></div>
+      <div class="install-progress-text" id="installPkgProgressText"></div>
+    </div>
+    <div class="ot-msg" id="installPkgMsg"></div>
+    <div class="install-pkg-summary-row">
+      <span class="ot-hint" id="installPkgSummary"></span>
+      <span class="ot-hint">按构建 / 版本倒序；删除正在被任务使用的安装包会被拒绝</span>
+    </div>
+    <div class="ot-table-wrap install-pkg-table-wrap">
+      <table class="ot-table" id="installPkgTable">
+        <thead><tr><th>安装包</th><th>架构</th><th>格式</th><th class="num">大小</th><th>上传时间</th><th>操作</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="ot-btn primary" id="installPkgModalClose">完成</button>
+    </div>
+  </div>
 </div>
 
 <div class="modal-mask" id="otModal" hidden>
