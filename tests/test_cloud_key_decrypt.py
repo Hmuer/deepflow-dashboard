@@ -123,12 +123,25 @@ class CloudKeyDecryptTests(unittest.TestCase):
             html = fh.read()
         for snippet in (
             'id="keyAlgoInfo"', 'id="keyResultMeta"', 'id="keyCopyBtn"',
+            'id="keyResultEmpty"', "key-layout", "CA 文件在哪里？",
             "AES-256 算法自检通过", "clearKeyResult();", "clearKeyAll",
             'window.addEventListener("pagehide"', "原始明文不是合法 UTF-8",
             "key_source_label", "浏览器会把 CRLF 归一为 LF",
+            "kubectl get pods -A | grep -i deepflow-server",
+            "kube-root-ca.crt", "docker inspect",
+            "/run/secrets/kubernetes.io/serviceaccount/ca.crt",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, html)
+        help_path = os.path.join(ROOT, "static", "help-content.html")
+        with open(help_path, "r", encoding="utf-8") as fh:
+            help_html = fh.read()
+        for snippet in (
+            "CA 文件从哪里找", "kubectl get pods -A | grep -i deepflow-server",
+            "kube-root-ca.crt",
+        ):
+            with self.subTest(help_snippet=snippet):
+                self.assertIn(snippet, help_html)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,8 @@
 # 更新记录
 
+## 0.320 (2026-12-27)
+- **云平台密钥解密页面改版**：密钥页签改为左右两栏布局——左侧按「1 选择 CA 证书 → 2 输入密文」组织，CA 来源改成两张可选卡片，默认 CA 可用 / 不可用用不同颜色提示；右侧固定显示「解密结果」和常驻的「CA 文件在哪里？」帮助卡片，未解密时显示结果占位，窄屏（≤1100px）自动单列。帮助卡片直接给出 DeepFlow 控制器固定读取的 `/run/secrets/kubernetes.io/serviceaccount/ca.crt`，以及查找控制器 Pod、`kubectl exec ... cat`、`kube-root-ca.crt` ConfigMap、`docker inspect` 挂载源文件等获取方式；帮助手册与 `skills/SKILL.md` 同步。算法自检移到「算法与安全」卡片，解密结果 / 切换页签后的占位状态同步修正。仅改页面与文档，不涉及接口 / 算法；验证：10 项密钥单测、内联 JS 语法检查、1440px / 390px 浏览器渲染无横向溢出、上传 CA 后解密成功、切换页签后结果自动清除。
+
 ## 0.318 (2026-12-27)
 - **开源组件监控移到「平台运行状态」并按 DeepFlow 实际依赖重做**：移除工具箱页的「开源组件监控」页签和手工组件表单（工具箱剩 6 项）；在平台运行状态新增「开源组件监控 · DeepFlow 依赖」卡片。后端新增 `GET /api/env-dependencies?env=`（60 秒缓存），从 DeepFlow `v2/pods` 的 `LABEL` 解析 `app:deepflow` + `component:*`，并以存在 `component=deepflow-server` 的集群 / 命名空间作为 DeepFlow 管理范围，识别 MySQL、Redis、ClickHouse、RabbitMQ、Grafana、Kafka、ZooKeeper、Elasticsearch、InfluxDB、Prometheus、MinIO、etcd、Kube State Metrics；不会把集群里其他业务的同名 MySQL / Redis 算进来。Kubernetes 行展示管理集群的节点 Ready / Pod 运行状态（`v2/pod-nodes` / `v2/pods`）；ClickHouse 另用 `v1/ck_version` 验证连接并显示版本。MySQL / Redis / ClickHouse 未发现时保留行并标「未发现」；其他组件只有发现 Pod 才显示。该监控只反映 Pod / 集群状态，不代表 SQL / Redis 连接可用，也不探测集群外实例。
 - 首页「平台运维工具箱」卡片、产品介绍页、帮助手册和 `skills/SKILL.md` 同步：组件监控移到平台运行状态，工具箱描述改为 6 项；旧 `/api/ops-tools/components*` 接口保留兼容但页面不再调用，后台组件探测循环不再启动。新增静态回归检查（工具箱 6 个页签、平台运行状态依赖卡、`/api/env-dependencies` 路由）和 `tests/test_env_dependencies.py`（标签解析、DeepFlow 管理范围识别、其他业务 MySQL 不混入、Kubernetes 节点异常判定）。
