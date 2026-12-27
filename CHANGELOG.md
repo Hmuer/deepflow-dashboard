@@ -1,8 +1,7 @@
 # 更新记录
 
-## 0.320 (2026-12-27)
-- **云平台密钥解密页面改版**：密钥页签改为左右两栏布局——左侧按「1 选择 CA 证书 → 2 输入密文」组织，CA 来源改成两张可选卡片，默认 CA 可用 / 不可用用不同颜色提示；右侧固定显示「解密结果」和常驻的「CA 文件在哪里？」帮助卡片，未解密时显示结果占位，窄屏（≤1100px）自动单列。帮助卡片直接给出 DeepFlow 控制器固定读取的 `/run/secrets/kubernetes.io/serviceaccount/ca.crt`，以及查找控制器 Pod、`kubectl exec ... cat`、`kube-root-ca.crt` ConfigMap、`docker inspect` 挂载源文件等获取方式；帮助手册与 `skills/SKILL.md` 同步。算法自检移到「算法与安全」卡片，解密结果 / 切换页签后的占位状态同步修正。仅改页面与文档，不涉及接口 / 算法；验证：10 项密钥单测、内联 JS 语法检查、1440px / 390px 浏览器渲染无横向溢出、上传 CA 后解密成功、切换页签后结果自动清除。
-- **分发策略导入 / 导出改为左右两栏**：平台运维工具箱的分发策略页签改为左侧导入、右侧导出两张卡片；导入卡保留文件 / 粘贴、仅演练和任务提示，导出卡保留导出按钮、CSV 模板、当前环境策略数和分发链路诊断入口，窄屏（≤1100px）自动单列。仅改页面布局，不涉及接口。
+## 0.322 (2026-12-27)
+- **云资源录入支持 CSV 全量导入（云平台 → 区域 → 可用区 → VPC → 子网 → 云主机 → MAC）**：平台运维工具箱的云资源录入页新增「CSV 全量录入」卡片和 CSV 模板下载（`GET /api/ops-tools/cloud/template`）。每行是一条完整链路，列 `云平台,区域,可用区,VPC,子网,子网CIDR,云主机,IP,MAC,网卡名称,云主机类型,子网类型,子网是否VIP`；区域 / 可用区 / VPC / 子网 / 云主机 / 网口不存在时按需创建（`v2/regions`、`v2/azs`、`v2/epcs`、`v2/subnets`、`v2/vms`、`v2/vinterfaces`，字段与 DeepFlow 页面新建表单一致），存在时按名称和父级复用；子网不存在时必须填写 CIDR；一个云主机多块网卡写多行。云平台本身必须已在 DeepFlow 中存在（创建云平台需要类型、凭据或同步配置，不能只靠名称），缺失时明确报错。`POST /api/ops-tools/cloud/import-csv` 启动后台任务：先做全量内存演练，发现格式、IP/MAC 冲突、同名网卡冲突、缺少 CIDR、同名资源类型不一致时整批终止且不创建任何资源；实际导入逐行记录创建 / 复用结果，支持仅演练。批次最多 2000 行、CSV ≤ 4MB；表头支持中英文别名，子网类型 / 是否 VIP 接受 3/4、0/1 及 内网/外网、是/否。原「按级联快速录入」保留，只创建云主机与网口。新增 `tests/test_cloud_csv.py`（解析、模板、复用 / 创建计划、IP/MAC 冲突、实际创建 payload 字段 mock、静态页面与接口检查）；帮助手册、`skills/SKILL.md` 同步。验证：全量 unittest 98 项通过；真实 demo 环境 dry-run 使用已有链路复用并规划新网口，未知云平台与 IP 冲突返回明确错误，未执行真实云资源创建。
 
 ## 0.321 (2026-12-27)
 - **采集器批量升级增强**（平台运维工具箱）：
@@ -12,6 +11,10 @@
   - **选择与安全**：`POST /api/ops-tools/agents/upgrade` 支持 `agents`（名称）与 `agent_ids` / `agent_lcuuids`（LCUUID）显式选择；显式传空选择不再回退为全部；三个选择键都缺省时保持旧的“全部匹配过滤”行为。显式选择仍受 scope / arch / state_scope 过滤，`state_scope` 会去空白 / 统一小写。省略 `dry_run` 默认只演练；缺少 LCUUID 的采集器不再下发 `/upgrade/vtap//` 而记为失败；路由对显式未知 `env` 返回 400 而非回退第一个环境；`delay_seconds=0` 按 0 处理。任务 `meta.selection` 只记录选择数量，不保存完整名单。
   - **结果回填原采集器列表**：逐条结果追加 `lcuuid` / `arch` / `image_kind` / `from_revision` / `target_revision` / `target_image`；页面按 lcuuid 优先、名称回退把结果回填到原表格「执行结果」列（成功 / 跳过 / 失败 + 原因、版本变化、目标镜像）。`agent_upgrade` 任务不再在顶部任务卡渲染独立结果表，只保留进度 / 统计并提示结果位置；刷新 / 重进页面读取该环境最近一次 `agent_upgrade` 任务回填结果，运行中任务恢复轮询，切换环境清空选择与结果。表格最多显示前 200 个匹配采集器（未显示行仍按已选状态处理），任务记录最多保留 2000 条逐条结果。
   - 帮助手册、首页卡片 / 产品介绍页描述、`skills/SKILL.md` 同步；新增 `tests/test_agent_upgrade.py`（23 个离线用例）与 `tests/test_agent_upgrade_static.py`（22 个静态回归）。验证：全量 unittest 通过；真实 demo 环境只读 / dry-run 验证类型识别、范围匹配镜像、单个 / 多个 / 全选、结果回填；未执行真实采集器升级。
+
+## 0.320 (2026-12-27)
+- **云平台密钥解密页面改版**：密钥页签改为左右两栏布局——左侧按「1 选择 CA 证书 → 2 输入密文」组织，CA 来源改成两张可选卡片，默认 CA 可用 / 不可用用不同颜色提示；右侧固定显示「解密结果」和常驻的「CA 文件在哪里？」帮助卡片，未解密时显示结果占位，窄屏（≤1100px）自动单列。帮助卡片直接给出 DeepFlow 控制器固定读取的 `/run/secrets/kubernetes.io/serviceaccount/ca.crt`，以及查找控制器 Pod、`kubectl exec ... cat`、`kube-root-ca.crt` ConfigMap、`docker inspect` 挂载源文件等获取方式；帮助手册与 `skills/SKILL.md` 同步。算法自检移到「算法与安全」卡片，解密结果 / 切换页签后的占位状态同步修正。仅改页面与文档，不涉及接口 / 算法；验证：10 项密钥单测、内联 JS 语法检查、1440px / 390px 浏览器渲染无横向溢出、上传 CA 后解密成功、切换页签后结果自动清除。
+- **分发策略导入 / 导出改为左右两栏**：平台运维工具箱的分发策略页签改为左侧导入、右侧导出两张卡片；导入卡保留文件 / 粘贴、仅演练和任务提示，导出卡保留导出按钮、CSV 模板、当前环境策略数和分发链路诊断入口，窄屏（≤1100px）自动单列。仅改页面布局，不涉及接口。
 
 ## 0.318 (2026-12-27)
 - **开源组件监控移到「平台运行状态」并按 DeepFlow 实际依赖重做**：移除工具箱页的「开源组件监控」页签和手工组件表单（工具箱剩 6 项）；在平台运行状态新增「开源组件监控 · DeepFlow 依赖」卡片。后端新增 `GET /api/env-dependencies?env=`（60 秒缓存），从 DeepFlow `v2/pods` 的 `LABEL` 解析 `app:deepflow` + `component:*`，并以存在 `component=deepflow-server` 的集群 / 命名空间作为 DeepFlow 管理范围，识别 MySQL、Redis、ClickHouse、RabbitMQ、Grafana、Kafka、ZooKeeper、Elasticsearch、InfluxDB、Prometheus、MinIO、etcd、Kube State Metrics；不会把集群里其他业务的同名 MySQL / Redis 算进来。Kubernetes 行展示管理集群的节点 Ready / Pod 运行状态（`v2/pod-nodes` / `v2/pods`）；ClickHouse 另用 `v1/ck_version` 验证连接并显示版本。MySQL / Redis / ClickHouse 未发现时保留行并标「未发现」；其他组件只有发现 Pod 才显示。该监控只反映 Pod / 集群状态，不代表 SQL / Redis 连接可用，也不探测集群外实例。

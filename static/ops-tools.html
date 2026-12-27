@@ -269,7 +269,23 @@
 
   <div class="ot-pane" id="pane-cloud" data-pane="cloud" hidden>
     <div class="ot-card">
-      <h3>云平台资源录入</h3>
+      <h3>CSV 全量录入（云平台 → 区域 → 可用区 → VPC → 子网 → 云主机 → MAC）</h3>
+      <p class="ot-desc">每行是一条完整链路。云平台需先在 DeepFlow 中存在（创建云平台需要类型、凭据或同步配置）；区域、可用区、VPC、子网、云主机、网口不存在时创建，存在时按名称和父级复用。子网不存在时必须填写 <code>子网CIDR</code>。一个云主机有多块网卡时写多行（云主机名称相同，IP / MAC / 网卡名称不同）。</p>
+      <div class="ot-row">
+        <a class="ot-btn" href="/api/ops-tools/cloud/template" title="下载 CSV 模板">CSV 模板</a>
+        <input type="file" id="cloudCsvFile" accept=".csv,text/csv" class="ot-input" style="max-width:340px">
+        <label class="ot-check"><input type="checkbox" id="cloudCsvDry" checked> 仅演练（只校验，不创建）</label>
+      </div>
+      <textarea id="cloudCsvText" class="ot-textarea" rows="7" placeholder="云平台,区域,可用区,VPC,子网,子网CIDR,云主机,IP,MAC,网卡名称,云主机类型,子网类型,子网是否VIP&#10;..."></textarea>
+      <div class="ot-row">
+        <button type="button" class="ot-btn primary" id="cloudCsvRunBtn">开始导入</button>
+        <span class="ot-hint" id="cloudCsvPreview">尚未解析输入</span>
+      </div>
+      <div class="ot-msg" id="cloudCsvMsg"></div>
+      <div class="ot-note">CSV 列：<code>云平台,区域,可用区,VPC,子网,子网CIDR,云主机,IP,MAC,网卡名称,云主机类型,子网类型,子网是否VIP</code>。子网类型 3=外网 / 4=内网（默认 4）；云主机类型 1=虚拟机/计算、2=裸金属/计算、3=虚拟机/网络、4=裸金属/网络、5=虚拟机/存储、6=裸金属/存储（默认 1）；子网是否VIP 填 0/1（默认 0）。模板中的示例行请替换或删除后再实际导入。</div>
+    </div>
+    <div class="ot-card">
+      <h3>按级联快速录入</h3>
       <p class="ot-desc">在 DeepFlow 中批量录入云主机与网口，等价于原「批量录入虚拟机及 IP」脚本。先选云平台 / 区域 / 可用区 / VPC / 子网，再逐行填写 <code>名称 IP MAC</code>。</p>
       <div class="ot-grid5">
         <label class="ot-field"><span>云平台</span><select id="cloudDomain"></select></label>
@@ -289,7 +305,7 @@
         <span class="ot-hint" id="cloudPreview">尚未解析输入</span>
       </div>
       <div class="ot-msg" id="cloudMsg"></div>
-      <div class="ot-note">录入会调用 DeepFlow 的 <code>v2/vms</code> 与 <code>v2/vinterfaces</code>。任务结果会区分跳过、创建成功、复用、只创建了云主机但网口失败等情况；建议先用「仅演练」确认。</div>
+      <div class="ot-note">快速录入只创建云主机与网口（<code>v2/vms</code> + <code>v2/vinterfaces</code>），区域 / 可用区 / VPC / 子网需已存在；需要从云平台到 MAC 全链路创建时请用上方 CSV 全量录入。任务结果会区分跳过、创建成功、复用、只创建了云主机但网口失败等情况；建议先用「仅演练」确认。</div>
     </div>
   </div>
 
@@ -1146,6 +1162,66 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
     })();
   }
 
+  function updateCloudCsvPreview() {
+    const text = ($("cloudCsvText").value || "").trim();
+    const file = $("cloudCsvFile").files && $("cloudCsvFile").files[0];
+    if (!text && !file) {
+      $("cloudCsvPreview").textContent = "尚未解析输入";
+      return;
+    }
+    if (file) {
+      $("cloudCsvPreview").textContent = "将使用文件：" + file.name;
+      return;
+    }
+    const lines = text ? text.split(/\r?\n/).filter((x) => x.trim()).length : 0;
+    $("cloudCsvPreview").textContent = lines > 0
+      ? ("已输入 " + lines + " 行（含表头）")
+      : "尚未解析输入";
+  }
+  function cloudCsvImport() {
+    const btn = $("cloudCsvRunBtn");
+    (async () => {
+      if (!state.envId) {
+        setMsg("cloudCsvMsg", "请先配置 DeepFlow 环境", "err");
+        return;
+      }
+      let text = $("cloudCsvText").value || "";
+      const file = $("cloudCsvFile").files && $("cloudCsvFile").files[0];
+      if (file) {
+        try { text = await readFileText(file); }
+        catch (e) { setMsg("cloudCsvMsg", e.message, "err"); return; }
+      }
+      if (!String(text || "").trim()) {
+        setMsg("cloudCsvMsg", "请选择 CSV 文件，或粘贴 CSV 内容。", "err");
+        return;
+      }
+      const dry = $("cloudCsvDry").checked;
+      const ok = await confirmAction(
+        dry ? "演练 CSV 云资源录入" : "确认 CSV 云资源录入",
+        (dry ? "将只校验 CSV 与现有资源，不创建任何资源。" :
+          "将按 CSV 创建缺失的区域 / 可用区 / VPC / 子网 / 云主机 / 网口，并复用已存在的资源。云平台必须已存在。") +
+          "\n\n环境：" + (state.envName || state.envId) +
+          "\n内容长度：" + text.length + " 字符" +
+          "\n模式：" + (dry ? "仅演练（不写入）" : "实际创建"),
+        dry ? "开始演练" : "开始导入");
+      if (!ok) return;
+      btn.disabled = true;
+      setMsg("cloudCsvMsg", "");
+      try {
+        const r = await postJSON("/api/ops-tools/cloud/import-csv", {
+          env: state.envId, data: text, dry_run: dry, delay_seconds: 0.1,
+        });
+        state.jobDone = () => loadCloudOptions();
+        await trackJob(r.job);
+      } catch (e) {
+        setMsg("cloudCsvMsg", e.message, "err");
+      } finally {
+        btn.disabled = false;
+        updateCloudCsvPreview();
+      }
+    })();
+  }
+
   // ---------------- agents ----------------
   const AGENT_IMAGE_SELECTS = {
     host: { x86_64: "agentImageX86", aarch64: "agentImageArm" },
@@ -1990,6 +2066,13 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
     $("cloudSubnet").addEventListener("change", updateCloudPreview);
     $("cloudRows").addEventListener("input", updateCloudPreview);
     $("cloudRunBtn").addEventListener("click", cloudRun);
+    $("cloudCsvRunBtn").addEventListener("click", cloudCsvImport);
+    $("cloudCsvText").addEventListener("input", updateCloudCsvPreview);
+    $("cloudCsvFile").addEventListener("change", () => {
+      const f = $("cloudCsvFile").files && $("cloudCsvFile").files[0];
+      setMsg("cloudCsvMsg", f ? "已选择文件：" + f.name + "（" + fmtBytes(f.size) + "）" : "", "");
+      updateCloudCsvPreview();
+    });
     ["agentScope", "agentArch", "agentStateScope", "agentImageX86", "agentImageArm",
      "agentImageK8sX86", "agentImageK8sArm"].forEach((id) => {
       $(id).addEventListener("change", renderAgentPreview);

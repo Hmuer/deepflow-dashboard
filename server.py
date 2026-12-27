@@ -16753,6 +16753,1061 @@ def _opt_cloud_import_worker(job_id, env, body):
                 _INV_CACHE.pop(k, None)
 
 
+# ---- 云资源 CSV 全量录入：复用云平台，按需创建区域 / 可用区 / VPC / 子网 / 云主机 / 网口
+_OPT_CLOUD_CSV_COLUMNS = (
+    ("云平台", "domain"),
+    ("区域", "region"),
+    ("可用区", "az"),
+    ("VPC", "epc"),
+    ("子网", "subnet"),
+    ("子网CIDR", "cidr"),
+    ("云主机", "vm"),
+    ("IP", "ip"),
+    ("MAC", "mac"),
+    ("网卡名称", "ifname"),
+    ("云主机类型", "htype"),
+    ("子网类型", "net_type"),
+    ("子网是否VIP", "is_vip"),
+)
+_OPT_CLOUD_CSV_LABELS = dict((field, label) for label, field in _OPT_CLOUD_CSV_COLUMNS)
+_OPT_CLOUD_CSV_REQUIRED = ("domain", "region", "az", "epc", "subnet", "vm", "ip", "mac")
+_OPT_CLOUD_CSV_ALIASES = {}
+for _label, _field in _OPT_CLOUD_CSV_COLUMNS:
+    _aliases = set([_label, _field.upper()])
+    if _label.casefold() != _field.upper().casefold():
+        _aliases.add("%s(%s)" % (_label, _field.upper()))
+        _aliases.add("%s（%s）" % (_label, _field.upper()))
+    for _alias in _aliases:
+        _OPT_CLOUD_CSV_ALIASES[_alias] = _field
+_OPT_CLOUD_CSV_ALIASES.update({
+    "云平台名称": "domain", "区域名称": "region", "可用区名称": "az",
+    "VPC名称": "epc", "EPC名称": "epc", "VPC / EPC": "epc", "VPC/EPC": "epc",
+    "VPC（EPC）": "epc", "EPC": "epc",
+    "子网名称": "subnet", "子网网段": "cidr", "CIDR": "cidr", "NETS": "cidr",
+    "云主机名称": "vm", "云服务器": "vm", "云服务器名称": "vm", "VM名称": "vm",
+    "IP地址": "ip", "IPS": "ip", "MAC地址": "mac",
+    "网卡": "ifname", "网卡名": "ifname", "IFNAME": "ifname",
+    "HTYPE": "htype", "NET_TYPE": "net_type", "IS_VIP": "is_vip",
+})
+_OPT_CLOUD_CSV_ALIASES_CI = dict(
+    (k.casefold(), v) for k, v in _OPT_CLOUD_CSV_ALIASES.items())
+_OPT_CLOUD_CSV_PATHS = (
+    ("domains", "/api/deepflow-server/v2/domains/", "云平台"),
+    ("regions", "/api/deepflow-server/v2/regions/", "区域"),
+    ("azs", "/api/deepflow-server/v2/azs/", "可用区"),
+    ("epcs", "/api/deepflow-server/v2/epcs/", "VPC / EPC"),
+    ("subnets", "/api/deepflow-server/v2/subnets/", "子网"),
+    ("vms", "/api/deepflow-server/v2/vms", "云主机"),
+    ("vifs", "/api/deepflow-server/v2/vinterfaces", "网口"),
+)
+_OPT_CLOUD_KINDS = ("domains", "regions", "azs", "epcs", "subnets", "vms", "vifs")
+
+
+def _opt_cloud_txt(v):
+    return str(v if v is not None else "").strip()
+
+
+def _opt_cloud_name_match(row, value):
+    return _opt_cloud_txt(row.get("NAME")).casefold() == _opt_cloud_txt(value).casefold()
+
+
+def _opt_cloud_id_match(row, value):
+    v = _opt_cloud_txt(value).casefold()
+    if not v:
+        return False
+    for k in ("LCUUID", "ID"):
+        if _opt_cloud_txt(row.get(k)).casefold() == v:
+            return True
+    return False
+
+
+def _opt_cloud_idnum(row):
+    try:
+        return int(row.get("ID") or 0)
+    except Exception:
+        return 0
+
+
+def _opt_cloud_ukey(row):
+    return _opt_cloud_txt(row.get("LCUUID")) or _opt_cloud_txt(row.get("ID"))
+
+
+def _opt_cloud_num(v):
+    s = _opt_cloud_txt(v)
+    if not s:
+        return ""
+    try:
+        return int(s)
+    except Exception:
+        return s
+
+
+def _opt_cloud_parent_ok(row, **expected):
+    for k, v in expected.items():
+        ev = _opt_cloud_txt(v).casefold()
+        rv = _opt_cloud_txt(row.get(k)).casefold()
+        if ev and rv and ev != rv:
+            return False
+    return True
+
+
+def _opt_cloud_idx_add(index, key, row):
+    if key is None:
+        return
+    index.setdefault(key, []).append(row)
+
+
+def _opt_cloud_build_index(state):
+    idx = {}
+    for kind in _OPT_CLOUD_KINDS:
+        idx[kind + "_name"] = {}
+        idx[kind + "_id"] = {}
+    idx["vifs_ip"] = {}
+    idx["vifs_mac"] = {}
+    idx["vifs_dev_name"] = {}
+    for kind in _OPT_CLOUD_KINDS:
+        for r in state[kind]:
+            name = _opt_cloud_txt(r.get("NAME")).casefold()
+            if name:
+                _opt_cloud_idx_add(idx[kind + "_name"], name, r)
+            for k in ("LCUUID", "ID"):
+                v = _opt_cloud_txt(r.get(k)).casefold()
+                if v:
+                    idx[kind + "_id"][v] = r
+    for r in state["vifs"]:
+        for ip in _opt_cloud_vif_ips(r):
+            _opt_cloud_idx_add(idx["vifs_ip"], ip, r)
+        mac = _opt_cloud_mac_soft(r.get("MAC"))
+        if mac:
+            _opt_cloud_idx_add(idx["vifs_mac"], mac, r)
+        dev = _opt_cloud_txt(r.get("DEVICE_ID"))
+        nm = _opt_cloud_txt(r.get("NAME"))
+        if dev and nm:
+            _opt_cloud_idx_add(idx["vifs_dev_name"], (dev, nm.casefold()), r)
+    return idx
+
+
+def _opt_cloud_state_add(state, kind, row):
+    if not row:
+        return
+    ukey = _opt_cloud_ukey(row)
+    if ukey and ukey in state["known"][kind]:
+        return
+    state[kind].append(row)
+    if ukey:
+        state["known"][kind].add(ukey)
+    idx = state["index"]
+    name = _opt_cloud_txt(row.get("NAME")).casefold()
+    if name:
+        _opt_cloud_idx_add(idx[kind + "_name"], name, row)
+    for k in ("LCUUID", "ID"):
+        v = _opt_cloud_txt(row.get(k)).casefold()
+        if v:
+            idx[kind + "_id"][v] = row
+    if kind == "vifs":
+        for ip in _opt_cloud_vif_ips(row):
+            _opt_cloud_idx_add(idx["vifs_ip"], ip, row)
+        mac = _opt_cloud_mac_soft(row.get("MAC"))
+        if mac:
+            _opt_cloud_idx_add(idx["vifs_mac"], mac, row)
+        dev = _opt_cloud_txt(row.get("DEVICE_ID"))
+        nm = _opt_cloud_txt(row.get("NAME"))
+        if dev and nm:
+            _opt_cloud_idx_add(idx["vifs_dev_name"], (dev, nm.casefold()), row)
+
+
+def _opt_cloud_find_one(state, kind, value, label, parent_ok=None):
+    v = _opt_cloud_txt(value)
+    if not v:
+        return None, 0, []
+    idx = state["index"]
+    r = idx.get(kind + "_id", {}).get(v.casefold())
+    if r:
+        if parent_ok and not parent_ok(r):
+            raise ApiError("%s %s 已存在，但属于其他父级，不能复用" % (label, v))
+        return r, 1, []
+    hits = idx.get(kind + "_name", {}).get(v.casefold(), [])
+    if not hits:
+        return None, 0, []
+    if parent_ok:
+        same = [x for x in hits if parent_ok(x)]
+        others = [x for x in hits if not parent_ok(x)]
+        if same:
+            return max(same, key=_opt_cloud_idnum), len(same), others
+        return None, 0, others
+    return max(hits, key=_opt_cloud_idnum), len(hits), []
+
+
+def _opt_cloud_find_domain(state, value):
+    v = _opt_cloud_txt(value)
+    idx = state["index"]
+    r = idx["domains_id"].get(v.casefold())
+    if r:
+        return r
+    hits = idx["domains_name"].get(v.casefold(), [])
+    if not hits:
+        raise ApiError("云平台 %s 不存在；DeepFlow 创建云平台需要类型、凭据或同步配置，"
+                       "请先在 DeepFlow 中创建云平台" % v)
+    if len(hits) > 1:
+        raise ApiError("云平台名称 %s 不唯一（匹配到 %d 个），请改用云平台 LCUUID"
+                       % (v, len(hits)))
+    return hits[0]
+
+
+def _opt_cloud_vif_ips(row):
+    raw = row.get("IPS")
+    if isinstance(raw, (list, tuple)):
+        return [_opt_cloud_txt(x) for x in raw if _opt_cloud_txt(x)]
+    s = _opt_cloud_txt(raw)
+    return [s] if s else []
+
+
+def _opt_cloud_mac_soft(v):
+    return _opt_cloud_txt(v).replace("-", ":").lower()
+
+
+def _opt_cloud_vif_desc(row):
+    parts = []
+    for k, label in (("DEVICE_NAME", "云主机"), ("DEVICE_ID", "DEVICE_ID"),
+                     ("SUBNET_NAME", "子网"), ("SUBNET_ID", "SUBNET_ID")):
+        v = _opt_cloud_txt(row.get(k))
+        if v:
+            parts.append("%s=%s" % (label, v))
+    ips = _opt_cloud_vif_ips(row)
+    if ips:
+        parts.append("IP=" + ",".join(ips))
+    mac = _opt_cloud_mac_soft(row.get("MAC"))
+    if mac:
+        parts.append("MAC=" + mac)
+    name = _opt_cloud_txt(row.get("NAME"))
+    if name:
+        parts.append("网卡=" + name)
+    return " / ".join(parts) or "未知"
+
+
+def _opt_cloud_vif_match(row, subnet_id, ip, mac, device_id, ifname):
+    if _opt_cloud_txt(row.get("SUBNET_ID")) != _opt_cloud_txt(subnet_id):
+        return False
+    if ip not in _opt_cloud_vif_ips(row):
+        return False
+    if _opt_cloud_mac_soft(row.get("MAC")) != _opt_cloud_mac_soft(mac):
+        return False
+    if device_id not in (None, ""):
+        rdev = _opt_cloud_txt(row.get("DEVICE_ID"))
+        if rdev and rdev != _opt_cloud_txt(device_id):
+            return False
+    rname = _opt_cloud_txt(row.get("NAME"))
+    if rname and ifname and rname.casefold() != ifname.casefold():
+        return False
+    return True
+
+
+def _opt_cloud_check_vif(state, subnet_id, ip, mac, device_id, ifname):
+    idx = state["index"]
+    candidates = []
+    seen = set()
+    for r in idx.get("vifs_ip", {}).get(ip, []):
+        if id(r) not in seen:
+            seen.add(id(r))
+            candidates.append(r)
+    for r in idx.get("vifs_mac", {}).get(_opt_cloud_mac_soft(mac), []):
+        if id(r) not in seen:
+            seen.add(id(r))
+            candidates.append(r)
+    can_reuse = bool(_opt_cloud_txt(subnet_id)) and bool(_opt_cloud_txt(device_id))
+    exact = []
+    for r in candidates:
+        ip_hit = ip in _opt_cloud_vif_ips(r)
+        mac_hit = bool(mac) and _opt_cloud_mac_soft(r.get("MAC")) == _opt_cloud_mac_soft(mac)
+        if can_reuse and _opt_cloud_vif_match(r, subnet_id, ip, mac, device_id, ifname):
+            exact.append(r)
+            continue
+        if ip_hit and mac_hit and _opt_cloud_txt(r.get("SUBNET_ID")) == _opt_cloud_txt(subnet_id):
+            rdev = _opt_cloud_txt(r.get("DEVICE_ID"))
+            if not device_id or not rdev or rdev == _opt_cloud_txt(device_id):
+                return None, "网口 %s / %s 已存在，但网卡名称为 %s，与输入 %s 不一致（%s）" % (
+                    ip, mac, _opt_cloud_txt(r.get("NAME")) or "空", ifname,
+                    _opt_cloud_vif_desc(r))
+        if ip_hit:
+            return None, "IP %s 已被其他网口占用（%s）" % (ip, _opt_cloud_vif_desc(r))
+        if mac_hit:
+            return None, "MAC %s 已被其他网口占用（%s）" % (mac, _opt_cloud_vif_desc(r))
+    if len(exact) > 1:
+        return None, "存在 %d 个相同 IP / MAC 的网口，无法确定复用哪一个" % len(exact)
+    if exact:
+        target = exact[0]
+        if device_id and ifname:
+            for r in idx.get("vifs_dev_name", {}).get(
+                    (_opt_cloud_txt(device_id), ifname.casefold()), []):
+                if r is target:
+                    continue
+                return None, "云主机已存在同名网卡 %s（%s），请为新增网卡指定不同名称" % (
+                    ifname, _opt_cloud_vif_desc(r))
+        return target, None
+    if device_id and ifname:
+        for r in idx.get("vifs_dev_name", {}).get(
+                (_opt_cloud_txt(device_id), ifname.casefold()), []):
+            return None, "云主机已存在同名网卡 %s（%s），请为新增网卡指定不同名称" % (
+                ifname, _opt_cloud_vif_desc(r))
+    return None, None
+
+
+def _opt_cloud_subnet_cidrs(row):
+    raw = row.get("NETS")
+    out = []
+    if isinstance(raw, (list, tuple)):
+        for n in raw:
+            if isinstance(n, dict):
+                p = _opt_cloud_txt(n.get("PREFIX"))
+                mask = n.get("NETMASK")
+                if p:
+                    s = "%s/%s" % (p, mask) if mask not in (None, "") else p
+                    try:
+                        out.append(str(ipaddress.ip_network(s, strict=False)))
+                    except Exception:
+                        out.append(s)
+            else:
+                s = _opt_cloud_txt(n)
+                if s:
+                    try:
+                        out.append(str(ipaddress.ip_network(s, strict=False)))
+                    except Exception:
+                        out.append(s)
+    elif raw:
+        s = _opt_cloud_txt(raw)
+        try:
+            out.append(str(ipaddress.ip_network(s, strict=False)))
+        except Exception:
+            out.append(s)
+    return list(dict.fromkeys(out))
+
+
+def _opt_cloud_synth(kind, key, name, **kw):
+    ident = "dry:%s:%s" % (kind, key)
+    row = {"ID": ident, "LCUUID": ident, "NAME": name, "_dry": True}
+    row.update(kw)
+    return row
+
+
+def _opt_cloud_already_exists(msg):
+    s = str(msg or "").lower()
+    return "already exist" in s or "已存在" in s
+
+
+def _opt_cloud_candidates(data):
+    if isinstance(data, list):
+        return [r for r in data if isinstance(r, dict)]
+    if isinstance(data, dict):
+        return [data]
+    return []
+
+
+def _opt_cloud_create_locate(env, path, payload, list_path, label, match, known,
+                             require_lcuuid=True, require_id=False):
+    def usable(row):
+        if not row:
+            return False
+        if require_lcuuid and not _opt_cloud_txt(row.get("LCUUID")):
+            return False
+        if require_id and not _opt_cloud_txt(row.get("ID")):
+            return False
+        return bool(_opt_cloud_ukey(row))
+
+    def pick(rows):
+        hits = [r for r in rows if match(r)]
+        if not hits:
+            return None, False
+        new = [r for r in hits if _opt_cloud_ukey(r) not in known]
+        if new:
+            return max(new, key=_opt_cloud_idnum), True
+        return max(hits, key=_opt_cloud_idnum), False
+
+    try:
+        j = _opt_cloud_post(env, path, payload, label)
+        data = j.get("DATA") if isinstance(j, dict) else j
+        row, created = pick(_opt_cloud_candidates(data))
+        if usable(row):
+            return row, created
+    except ApiError as e:
+        if not _opt_cloud_already_exists(str(e)):
+            raise
+    last = None
+    for _attempt in range(4):
+        try:
+            rows = _opt_df_rows(env, list_path)
+        except Exception:
+            rows = []
+        row, created = pick(rows)
+        if usable(row):
+            return row, created
+        if row:
+            last = row
+        time.sleep(0.5)
+    if usable(last):
+        return last, False
+    raise ApiError("%s请求成功，但未在资源清单中找到新资源；请稍后刷新确认" % label)
+
+
+def _opt_cloud_create_region(env, state, name):
+    return _opt_cloud_create_locate(
+        env, "/api/deepflow-server/v2/regions", {"NAME": name},
+        "/api/deepflow-server/v2/regions/", "创建区域",
+        lambda r: _opt_cloud_name_match(r, name), state["known"]["regions"])
+
+
+def _opt_cloud_create_az(env, state, name, region, domain):
+    payload = {"NAME": name, "REGION": _opt_cloud_txt(region.get("LCUUID")),
+               "DOMAIN": _opt_cloud_txt(domain.get("LCUUID"))}
+    row, created = _opt_cloud_create_locate(
+        env, "/api/deepflow-server/v2/azs", payload,
+        "/api/deepflow-server/v2/azs/", "创建可用区",
+        lambda r: _opt_cloud_name_match(r, name) and _opt_cloud_parent_ok(
+            r, REGION=region.get("LCUUID"), DOMAIN=domain.get("LCUUID")),
+        state["known"]["azs"])
+    if not _opt_cloud_txt(row.get("REGION")):
+        row["REGION"] = region.get("LCUUID")
+    if not _opt_cloud_txt(row.get("DOMAIN")):
+        row["DOMAIN"] = domain.get("LCUUID")
+    if not _opt_cloud_txt(row.get("REGION_NAME")):
+        row["REGION_NAME"] = region.get("NAME")
+    if not _opt_cloud_txt(row.get("DOMAIN_NAME")):
+        row["DOMAIN_NAME"] = domain.get("NAME")
+    return row, created
+
+
+def _opt_cloud_create_epc(env, state, name, region, domain):
+    payload = {"NAME": name, "REGION": _opt_cloud_txt(region.get("LCUUID")),
+               "DOMAIN": _opt_cloud_txt(domain.get("LCUUID"))}
+    row, created = _opt_cloud_create_locate(
+        env, "/api/deepflow-server/v2/epcs", payload,
+        "/api/deepflow-server/v2/epcs/", "创建 VPC",
+        lambda r: _opt_cloud_name_match(r, name) and _opt_cloud_parent_ok(
+            r, REGION=region.get("LCUUID"), DOMAIN=domain.get("LCUUID")),
+        state["known"]["epcs"], require_id=True)
+    if not _opt_cloud_txt(row.get("REGION")):
+        row["REGION"] = region.get("LCUUID")
+    if not _opt_cloud_txt(row.get("DOMAIN")):
+        row["DOMAIN"] = domain.get("LCUUID")
+    if not _opt_cloud_txt(row.get("REGION_NAME")):
+        row["REGION_NAME"] = region.get("NAME")
+    if not _opt_cloud_txt(row.get("DOMAIN_NAME")):
+        row["DOMAIN_NAME"] = domain.get("NAME")
+    return row, created
+
+
+def _opt_cloud_create_subnet(env, state, row, region, az, epc):
+    payload = {
+        "NAME": row["subnet"],
+        "REGION": _opt_cloud_txt(region.get("LCUUID")),
+        "AZ": _opt_cloud_txt(az.get("LCUUID")),
+        "EPC_ID": _opt_cloud_num(epc.get("ID")),
+        "NET_TYPE": row["net_type"],
+        "NETS": list(row["cidrs"]),
+        "IS_VIP": row["is_vip"],
+    }
+    sub, created = _opt_cloud_create_locate(
+        env, "/api/deepflow-server/v2/subnets", payload,
+        "/api/deepflow-server/v2/subnets/", "创建子网",
+        lambda r: _opt_cloud_name_match(r, row["subnet"]) and _opt_cloud_parent_ok(
+            r, EPC_ID=epc.get("ID")),
+        state["known"]["subnets"], require_id=True)
+    if not _opt_cloud_txt(sub.get("EPC_ID")):
+        sub["EPC_ID"] = epc.get("ID")
+    if not _opt_cloud_txt(sub.get("AZ")):
+        sub["AZ"] = az.get("LCUUID")
+    if not _opt_cloud_txt(sub.get("REGION")):
+        sub["REGION"] = region.get("LCUUID")
+    if not _opt_cloud_txt(sub.get("EPC_NAME")):
+        sub["EPC_NAME"] = epc.get("NAME")
+    if not _opt_cloud_txt(sub.get("AZ_NAME")):
+        sub["AZ_NAME"] = az.get("NAME")
+    if not _opt_cloud_txt(sub.get("REGION_NAME")):
+        sub["REGION_NAME"] = region.get("NAME")
+    if not sub.get("NETS"):
+        sub["NETS"] = list(row["cidrs"])
+    return sub, created
+
+
+def _opt_cloud_create_vm(env, state, row, domain, region, az, epc):
+    payload = {
+        "NAME": row["vm"],
+        "REGION": _opt_cloud_txt(region.get("LCUUID")),
+        "DOMAIN": _opt_cloud_txt(domain.get("LCUUID")),
+        "AZ": _opt_cloud_txt(az.get("LCUUID")),
+        "EPC_ID": _opt_cloud_num(epc.get("ID")),
+        "HTYPE": row["htype"],
+    }
+    vm, created = _opt_cloud_create_locate(
+        env, "/api/deepflow-server/v2/vms", payload,
+        "/api/deepflow-server/v2/vms", "创建云主机",
+        lambda r: _opt_cloud_name_match(r, row["vm"]) and _opt_cloud_parent_ok(
+            r, DOMAIN=domain.get("LCUUID"), REGION=region.get("LCUUID"),
+            AZ=az.get("LCUUID"), EPC_ID=epc.get("ID")),
+        state["known"]["vms"], require_id=True)
+    if not _opt_cloud_txt(vm.get("DOMAIN")):
+        vm["DOMAIN"] = domain.get("LCUUID")
+    if not _opt_cloud_txt(vm.get("REGION")):
+        vm["REGION"] = region.get("LCUUID")
+    if not _opt_cloud_txt(vm.get("AZ")):
+        vm["AZ"] = az.get("LCUUID")
+    if not _opt_cloud_txt(vm.get("EPC_ID")):
+        vm["EPC_ID"] = epc.get("ID")
+    if not _opt_cloud_txt(vm.get("DOMAIN_NAME")):
+        vm["DOMAIN_NAME"] = domain.get("NAME")
+    if not _opt_cloud_txt(vm.get("REGION_NAME")):
+        vm["REGION_NAME"] = region.get("NAME")
+    if not _opt_cloud_txt(vm.get("AZ_NAME")):
+        vm["AZ_NAME"] = az.get("NAME")
+    if not _opt_cloud_txt(vm.get("EPC_NAME")):
+        vm["EPC_NAME"] = epc.get("NAME")
+    return vm, created
+
+
+def _opt_cloud_create_vif(env, payload, known):
+    def find_in(rows):
+        for r in rows:
+            if _opt_cloud_vif_match(
+                    r, payload.get("SUBNET_ID"), payload["IPS"][0], payload["MAC"],
+                    payload.get("DEVICE_ID"), payload.get("NAME")):
+                return r
+        return None
+    try:
+        j = _opt_cloud_post(env, "/api/deepflow-server/v2/vinterfaces", payload, "创建网口")
+        data = j.get("DATA") if isinstance(j, dict) else j
+        r = find_in(_opt_cloud_candidates(data))
+        if r:
+            ukey = _opt_cloud_ukey(r)
+            return r, (ukey not in known if ukey else True)
+        return {
+            "ID": "", "LCUUID": "",
+            "DEVICE_ID": payload.get("DEVICE_ID"), "DEVICE_TYPE": payload.get("DEVICE_TYPE"),
+            "SUBNET_ID": payload.get("SUBNET_ID"), "IPS": list(payload.get("IPS") or []),
+            "MAC": payload.get("MAC"), "NAME": payload.get("NAME"),
+            "_synthetic": True,
+        }, True
+    except ApiError as e:
+        if not _opt_cloud_already_exists(str(e)):
+            raise
+        rows = _opt_df_rows(env, "/api/deepflow-server/v2/vinterfaces")
+        r = find_in(rows)
+        if r:
+            return r, False
+        raise
+
+
+def _opt_cloud_csv_headers(headers):
+    hmap = {}
+    unknown = []
+    for h in headers:
+        if not h:
+            continue
+        field = _OPT_CLOUD_CSV_ALIASES_CI.get(h.casefold())
+        if not field:
+            unknown.append(h)
+            continue
+        if field in hmap:
+            raise ApiError("CSV 列重复：%s 与 %s 都对应 %s" % (hmap[field], h, field))
+        hmap[field] = h
+    if unknown:
+        raise ApiError("CSV 存在无法识别的列：%s；请使用 CSV 模板" % "、".join(unknown))
+    missing = [_OPT_CLOUD_CSV_LABELS[f] for f in _OPT_CLOUD_CSV_REQUIRED if f not in hmap]
+    if missing:
+        raise ApiError("CSV 缺少必需列：%s" % "、".join(missing))
+    return hmap
+
+
+def _opt_cloud_csv_int(text, default, minv, maxv, label, line):
+    s = _opt_cloud_txt(text)
+    if not s:
+        return default
+    try:
+        n = int(s, 10)
+    except Exception:
+        raise ApiError("第 %d 行：%s 必须是整数：%s" % (line, label, s))
+    if n < minv or n > maxv:
+        raise ApiError("第 %d 行：%s 必须在 %d-%d 之间：%s" % (line, label, minv, maxv, s))
+    return n
+
+
+def _opt_cloud_csv_cidrs(text, line):
+    s = _opt_cloud_txt(text)
+    if not s:
+        return []
+    out = []
+    for part in re.split(r"[,;\s]+", s):
+        if not part:
+            continue
+        try:
+            out.append(str(ipaddress.ip_network(part, strict=False)))
+        except Exception:
+            raise ApiError("第 %d 行：子网CIDR 格式无效：%s" % (line, part))
+    return list(dict.fromkeys(out))
+
+
+def _opt_cloud_csv_parse(text):
+    t = str(text or "").lstrip("\ufeff").strip()
+    if not t:
+        raise ApiError("CSV 内容为空")
+    if t[0] in "[{":
+        raise ApiError("仅支持 CSV 格式，请使用 CSV 模板或上传 .csv 文件")
+    headers, rows = _opt_npb_csv_read(t)
+    hmap = _opt_cloud_csv_headers(headers)
+    out = []
+    for idx, raw in enumerate(rows, start=1):
+        row = {}
+        for field, header in hmap.items():
+            row[field] = _opt_cloud_txt(raw.get(header))
+        if not any(row.values()):
+            continue
+        for field in _OPT_CLOUD_CSV_REQUIRED:
+            if not row.get(field):
+                raise ApiError("第 %d 行：%s 不能为空" % (idx, _OPT_CLOUD_CSV_LABELS[field]))
+        for field in ("domain", "region", "az", "epc", "subnet", "vm"):
+            if re.search(r"[\x00-\x1f]", row.get(field) or ""):
+                raise ApiError("第 %d 行：%s 含有控制字符" % (idx, _OPT_CLOUD_CSV_LABELS[field]))
+        try:
+            row["ip"] = _opt_cloud_norm_ip(row["ip"])
+            row["mac"] = _opt_cloud_norm_mac(row["mac"])
+        except ApiError as e:
+            raise ApiError("第 %d 行：%s" % (idx, e))
+        row["ifname"] = row.get("ifname") or "eth0"
+        if not re.match(r"^[A-Za-z0-9_.:-]{1,32}$", row["ifname"]):
+            raise ApiError("第 %d 行：网卡名称格式无效（最多 32 个字母 / 数字 / . _ : -）" % idx)
+        row["htype"] = _opt_cloud_csv_int(row.get("htype"), 1, 1, 6, "云主机类型", idx)
+        raw_net_type = _opt_cloud_txt(row.get("net_type"))
+        if raw_net_type in ("内网", "LAN", "lan"):
+            row["net_type"] = 4
+        elif raw_net_type in ("外网", "WAN", "wan"):
+            row["net_type"] = 3
+        else:
+            row["net_type"] = _opt_cloud_csv_int(
+                raw_net_type, 4, 3, 4, "子网类型", idx)
+        raw_vip = _opt_cloud_txt(row.get("is_vip"))
+        if raw_vip == "是":
+            row["is_vip"] = 1
+        elif raw_vip == "否":
+            row["is_vip"] = 0
+        else:
+            row["is_vip"] = 1 if _opt_as_bool(raw_vip, False) else 0
+        row["cidrs"] = _opt_cloud_csv_cidrs(row.get("cidr"), idx)
+        row["line"] = idx
+        out.append(row)
+    if not out:
+        raise ApiError("CSV 没有数据行")
+    if len(out) > 2000:
+        raise ApiError("单次最多录入 2000 行，请分批执行")
+    seen = {}
+    for row in out:
+        sig = (
+            row["ip"], row["mac"], row["domain"].casefold(), row["region"].casefold(),
+            row["az"].casefold(), row["epc"].casefold(), row["subnet"].casefold(),
+            row["vm"].casefold(), row["ifname"].casefold(),
+        )
+        for key, label in ((row["ip"], "IP"), (row["mac"], "MAC")):
+            old = seen.get((label, key))
+            if old is not None and old[0] != sig:
+                raise ApiError("第 %d 行与第 %d 行 %s %s 重复，"
+                               "但所属层级 / 云主机 / 网卡不同" % (
+                                   row["line"], old[1], label, key))
+            if old is None:
+                seen[(label, key)] = (sig, row["line"])
+    subnet_specs = {}
+    vm_specs = {}
+    for row in out:
+        skey = (row["domain"].casefold(), row["region"].casefold(),
+                row["az"].casefold(), row["epc"].casefold(),
+                row["subnet"].casefold())
+        spec = (row["net_type"], row["is_vip"])
+        if skey in subnet_specs:
+            old_spec, old_line, old_cidrs = subnet_specs[skey]
+            if old_spec != spec:
+                raise ApiError("第 %d 行与第 %d 行子网 %s 的类型 / VIP 不一致" % (
+                    row["line"], old_line, row["subnet"]))
+            if row["cidrs"] and old_cidrs and set(row["cidrs"]) != old_cidrs:
+                raise ApiError("第 %d 行与第 %d 行子网 %s 的 CIDR 不一致" % (
+                    row["line"], old_line, row["subnet"]))
+            if row["cidrs"]:
+                subnet_specs[skey] = (old_spec, old_line, set(row["cidrs"]))
+        else:
+            subnet_specs[skey] = (spec, row["line"], set(row["cidrs"]))
+        vkey = skey + (row["vm"].casefold(),)
+        if vkey in vm_specs and vm_specs[vkey][0] != row["htype"]:
+            raise ApiError("第 %d 行与第 %d 行云主机 %s 的类型不一致" % (
+                row["line"], vm_specs[vkey][1], row["vm"]))
+        if vkey not in vm_specs:
+            vm_specs[vkey] = (row["htype"], row["line"])
+    return out
+
+
+def _opt_cloud_csv_state(env):
+    def one(item):
+        key, path, label = item
+        try:
+            return key, _opt_df_rows(env, path), None
+        except Exception as e:
+            return key, [], "%s：%s" % (label, str(e)[:300])
+    state = {}
+    errors = []
+    with ThreadPoolExecutor(max_workers=7) as ex:
+        for key, rows, err in ex.map(one, _OPT_CLOUD_CSV_PATHS):
+            state[key] = rows
+            if err:
+                errors.append(err)
+    if errors:
+        raise ApiError("读取现有云资源失败：" + "；".join(errors))
+    state["known"] = {}
+    for kind in _OPT_CLOUD_KINDS:
+        state["known"][kind] = set(
+            _opt_cloud_ukey(r) for r in state[kind] if _opt_cloud_ukey(r))
+    state["index"] = _opt_cloud_build_index(state)
+    return state
+
+
+def _opt_cloud_csv_sim_state(state):
+    sim = {}
+    for kind in _OPT_CLOUD_KINDS:
+        sim[kind] = list(state[kind])
+    sim["known"] = dict((kind, set(state["known"][kind])) for kind in _OPT_CLOUD_KINDS)
+    sim["index"] = _opt_cloud_build_index(sim)
+    return sim
+
+
+def _opt_cloud_csv_plan(row, state, domain):
+    warnings = []
+    domain_lcuuid = _opt_cloud_txt(domain.get("LCUUID"))
+    region, n, _others = _opt_cloud_find_one(state, "regions", row["region"], "区域")
+    if region:
+        if n > 1:
+            warnings.append("同名区域 %d 个，复用 ID 最大的一条" % n)
+        region_lcuuid = _opt_cloud_txt(region.get("LCUUID"))
+        raw_doms = region.get("DOMAIN_LCUUIDS")
+        if isinstance(raw_doms, (list, tuple)):
+            dom_ids = [_opt_cloud_txt(x) for x in raw_doms if _opt_cloud_txt(x)]
+        else:
+            dom_ids = [_opt_cloud_txt(raw_doms)] if _opt_cloud_txt(raw_doms) else []
+        if dom_ids and domain_lcuuid and domain_lcuuid not in dom_ids:
+            warnings.append("区域 %s 未关联云平台 %s，将按名称继续创建下级资源" % (
+                _opt_cloud_txt(region.get("NAME")) or row["region"],
+                _opt_cloud_txt(domain.get("NAME")) or row["domain"]))
+    else:
+        region_lcuuid = ""
+
+    if region:
+        az, n, others = _opt_cloud_find_one(
+            state, "azs", row["az"], "可用区",
+            parent_ok=lambda r: _opt_cloud_parent_ok(
+                r, REGION=region_lcuuid, DOMAIN=domain_lcuuid))
+        if az and n > 1:
+            warnings.append("同名可用区 %d 个，复用 ID 最大的一条" % n)
+        if not az and others:
+            warnings.append("同名可用区已存在于其他区域 / 云平台，本次在指定父级下新建")
+    else:
+        az, n, others = None, 0, []
+
+    if region:
+        epc, n, others = _opt_cloud_find_one(
+            state, "epcs", row["epc"], "VPC",
+            parent_ok=lambda r: _opt_cloud_parent_ok(
+                r, REGION=region_lcuuid, DOMAIN=domain_lcuuid))
+        if epc and n > 1:
+            warnings.append("同名 VPC %d 个，复用 ID 最大的一条" % n)
+        if not epc and others:
+            warnings.append("同名 VPC 已存在于其他区域 / 云平台，本次在指定父级下新建")
+    else:
+        epc, n, others = None, 0, []
+
+    if epc:
+        epc_id = _opt_cloud_txt(epc.get("ID"))
+        subnet, n, others = _opt_cloud_find_one(
+            state, "subnets", row["subnet"], "子网",
+            parent_ok=lambda r: _opt_cloud_parent_ok(r, EPC_ID=epc_id))
+        if subnet and n > 1:
+            warnings.append("同名子网 %d 个，复用 ID 最大的一条" % n)
+        if subnet:
+            old_net_type = _opt_cloud_txt(subnet.get("NET_TYPE"))
+            if old_net_type and old_net_type != str(row["net_type"]):
+                warnings.append("子网 %s 已存在，类型为 %s，与输入 %s 不一致（不修改）" % (
+                    _opt_cloud_txt(subnet.get("NAME")) or row["subnet"],
+                    old_net_type, row["net_type"]))
+            old_vip = _opt_cloud_txt(subnet.get("IS_VIP"))
+            if old_vip and old_vip != str(row["is_vip"]):
+                warnings.append("子网 %s 已存在，VIP 为 %s，与输入 %s 不一致（不修改）" % (
+                    _opt_cloud_txt(subnet.get("NAME")) or row["subnet"],
+                    old_vip, row["is_vip"]))
+        if not subnet and others:
+            warnings.append("同名子网已存在于其他 VPC，本次在指定 VPC 下新建")
+    else:
+        epc_id = ""
+        subnet, n, others = None, 0, []
+
+    if subnet and row["cidrs"]:
+        existing_cidrs = _opt_cloud_subnet_cidrs(subnet)
+        if set(existing_cidrs) != set(row["cidrs"]):
+            warnings.append("子网 %s 已存在，CIDR 为 %s，与输入 %s 不一致（不修改）" % (
+                _opt_cloud_txt(subnet.get("NAME")) or row["subnet"],
+                ",".join(existing_cidrs) or "空", ",".join(row["cidrs"])))
+    if not subnet and not row["cidrs"]:
+        raise ApiError("子网 %s 不存在，需要填写 子网CIDR" % row["subnet"])
+
+    if region and az and epc:
+        vm, n, others = _opt_cloud_find_one(
+            state, "vms", row["vm"], "云主机",
+            parent_ok=lambda r: _opt_cloud_parent_ok(
+                r, DOMAIN=domain_lcuuid, REGION=region_lcuuid,
+                AZ=_opt_cloud_txt(az.get("LCUUID")), EPC_ID=epc_id))
+        if vm and n > 1:
+            warnings.append("同名云主机 %d 个，复用 ID 最大的一条" % n)
+        if vm:
+            old_htype = _opt_cloud_txt(vm.get("HTYPE"))
+            if old_htype and old_htype != str(row["htype"]):
+                warnings.append("云主机 %s 已存在，类型为 %s，与输入 %s 不一致（不修改）" % (
+                    _opt_cloud_txt(vm.get("NAME")) or row["vm"],
+                    old_htype, row["htype"]))
+        if not vm and others:
+            warnings.append("同名云主机已存在于其他 VPC / 区域，本次在指定父级下新建")
+    else:
+        vm, n, others = None, 0, []
+
+    subnet_id = _opt_cloud_txt(subnet.get("ID")) if subnet else ""
+    vm_id = _opt_cloud_txt(vm.get("ID")) if vm else ""
+    vif, conflict = _opt_cloud_check_vif(
+        state, subnet_id if subnet and vm else "", row["ip"], row["mac"],
+        vm_id, row["ifname"])
+    if conflict:
+        raise ApiError(conflict)
+    return {
+        "row": row, "domain": domain, "region": region, "az": az, "epc": epc,
+        "subnet": subnet, "vm": vm, "vif": vif, "warnings": warnings,
+    }
+
+
+def _opt_cloud_csv_apply(env, state, plan, dry_run, delay=0.1):
+    row = plan["row"]
+    domain = plan["domain"]
+    actions = ["复用云平台 %s" % (
+        _opt_cloud_txt(domain.get("NAME")) or row["domain"])]
+    warnings = list(plan["warnings"])
+
+    def pause():
+        if not dry_run and delay > 0:
+            time.sleep(min(2.0, delay))
+
+    region = plan["region"]
+    if region:
+        actions.append("复用区域 %s" % (
+            _opt_cloud_txt(region.get("NAME")) or row["region"]))
+    else:
+        if dry_run:
+            region = _opt_cloud_synth("region", row["region"], row["region"])
+            actions.append("将创建区域 %s" % row["region"])
+        else:
+            region, created = _opt_cloud_create_region(env, state, row["region"])
+            actions.append(("创建" if created else "复用") + "区域 %s" % (
+                _opt_cloud_txt(region.get("NAME")) or row["region"]))
+            pause()
+        _opt_cloud_state_add(state, "regions", region)
+
+    az = plan["az"]
+    if az:
+        actions.append("复用可用区 %s" % (
+            _opt_cloud_txt(az.get("NAME")) or row["az"]))
+    else:
+        if dry_run:
+            az = _opt_cloud_synth(
+                "az", "%s:%s" % (_opt_cloud_txt(region.get("LCUUID")), row["az"]),
+                row["az"],
+                REGION=_opt_cloud_txt(region.get("LCUUID")),
+                DOMAIN=_opt_cloud_txt(domain.get("LCUUID")),
+                REGION_NAME=_opt_cloud_txt(region.get("NAME")),
+                DOMAIN_NAME=_opt_cloud_txt(domain.get("NAME")))
+            actions.append("将创建可用区 %s" % row["az"])
+        else:
+            az, created = _opt_cloud_create_az(env, state, row["az"], region, domain)
+            actions.append(("创建" if created else "复用") + "可用区 %s" % (
+                _opt_cloud_txt(az.get("NAME")) or row["az"]))
+            pause()
+        _opt_cloud_state_add(state, "azs", az)
+
+    epc = plan["epc"]
+    if epc:
+        actions.append("复用 VPC %s" % (_opt_cloud_txt(epc.get("NAME")) or row["epc"]))
+    else:
+        if dry_run:
+            epc = _opt_cloud_synth(
+                "epc", "%s:%s:%s" % (
+                    _opt_cloud_txt(domain.get("LCUUID")),
+                    _opt_cloud_txt(region.get("LCUUID")), row["epc"]),
+                row["epc"],
+                REGION=_opt_cloud_txt(region.get("LCUUID")),
+                DOMAIN=_opt_cloud_txt(domain.get("LCUUID")),
+                REGION_NAME=_opt_cloud_txt(region.get("NAME")),
+                DOMAIN_NAME=_opt_cloud_txt(domain.get("NAME")))
+            actions.append("将创建 VPC %s" % row["epc"])
+        else:
+            epc, created = _opt_cloud_create_epc(env, state, row["epc"], region, domain)
+            actions.append(("创建" if created else "复用") + " VPC %s" % (
+                _opt_cloud_txt(epc.get("NAME")) or row["epc"]))
+            pause()
+        _opt_cloud_state_add(state, "epcs", epc)
+
+    subnet = plan["subnet"]
+    if subnet:
+        actions.append("复用子网 %s" % (
+            _opt_cloud_txt(subnet.get("NAME")) or row["subnet"]))
+    else:
+        if dry_run:
+            subnet = _opt_cloud_synth(
+                "subnet", "%s:%s" % (_opt_cloud_txt(epc.get("ID")), row["subnet"]),
+                row["subnet"], EPC_ID=_opt_cloud_txt(epc.get("ID")),
+                AZ=_opt_cloud_txt(az.get("LCUUID")),
+                REGION=_opt_cloud_txt(region.get("LCUUID")),
+                NETS=list(row["cidrs"]),
+                EPC_NAME=_opt_cloud_txt(epc.get("NAME")),
+                AZ_NAME=_opt_cloud_txt(az.get("NAME")),
+                REGION_NAME=_opt_cloud_txt(region.get("NAME")))
+            actions.append("将创建子网 %s（%s）" % (row["subnet"], ",".join(row["cidrs"])))
+        else:
+            subnet, created = _opt_cloud_create_subnet(
+                env, state, row, region, az, epc)
+            actions.append(("创建" if created else "复用") + "子网 %s" % (
+                _opt_cloud_txt(subnet.get("NAME")) or row["subnet"]))
+            pause()
+        _opt_cloud_state_add(state, "subnets", subnet)
+
+    vm = plan["vm"]
+    if vm:
+        actions.append("复用云主机 %s" % (_opt_cloud_txt(vm.get("NAME")) or row["vm"]))
+    else:
+        if dry_run:
+            vm = _opt_cloud_synth(
+                "vm", "%s:%s:%s:%s:%s" % (
+                    _opt_cloud_txt(domain.get("LCUUID")),
+                    _opt_cloud_txt(region.get("LCUUID")),
+                    _opt_cloud_txt(az.get("LCUUID")),
+                    _opt_cloud_txt(epc.get("ID")), row["vm"]),
+                row["vm"],
+                DOMAIN=_opt_cloud_txt(domain.get("LCUUID")),
+                REGION=_opt_cloud_txt(region.get("LCUUID")),
+                AZ=_opt_cloud_txt(az.get("LCUUID")),
+                EPC_ID=_opt_cloud_txt(epc.get("ID")),
+                HTYPE=row["htype"],
+                DOMAIN_NAME=_opt_cloud_txt(domain.get("NAME")),
+                REGION_NAME=_opt_cloud_txt(region.get("NAME")),
+                AZ_NAME=_opt_cloud_txt(az.get("NAME")),
+                EPC_NAME=_opt_cloud_txt(epc.get("NAME")))
+            actions.append("将创建云主机 %s" % row["vm"])
+        else:
+            vm, created = _opt_cloud_create_vm(
+                env, state, row, domain, region, az, epc)
+            actions.append(("创建" if created else "复用") + "云主机 %s" % (
+                _opt_cloud_txt(vm.get("NAME")) or row["vm"]))
+            pause()
+        _opt_cloud_state_add(state, "vms", vm)
+
+    vif = plan["vif"]
+    if vif:
+        actions.append("复用网口 %s / %s" % (row["ip"], row["mac"]))
+    else:
+        if dry_run:
+            vif = _opt_cloud_synth(
+                "vif", "%s:%s" % (_opt_cloud_txt(subnet.get("ID")), row["ip"]),
+                row["ifname"], DEVICE_ID=_opt_cloud_txt(vm.get("ID")),
+                DEVICE_TYPE=1, SUBNET_ID=_opt_cloud_txt(subnet.get("ID")),
+                IPS=[row["ip"]], MAC=row["mac"], NAME=row["ifname"],
+                DEVICE_NAME=_opt_cloud_txt(vm.get("NAME")),
+                SUBNET_NAME=_opt_cloud_txt(subnet.get("NAME")))
+            actions.append("将创建网口 %s / %s" % (row["ip"], row["mac"]))
+        else:
+            vif, created = _opt_cloud_create_vif(env, {
+                "DEVICE_ID": _opt_cloud_num(vm.get("ID")),
+                "DEVICE_TYPE": 1,
+                "SUBNET_ID": _opt_cloud_num(subnet.get("ID")),
+                "IPS": [row["ip"]], "MAC": row["mac"],
+                "NAME": row["ifname"],
+            }, state["known"]["vifs"])
+            actions.append(("创建" if created else "复用") + "网口 %s / %s" % (
+                row["ip"], row["mac"]))
+            pause()
+        _opt_cloud_state_add(state, "vifs", vif)
+
+    return actions, warnings
+
+
+def _opt_cloud_csv_worker(job_id, env, text, dry_run=False, delay=0.1):
+    rows = _opt_cloud_csv_parse(text)
+    state = _opt_cloud_csv_state(env)
+    domains = []
+    errors = []
+    for row in rows:
+        try:
+            domains.append(_opt_cloud_find_domain(state, row["domain"]))
+        except ApiError as e:
+            errors.append("第 %d 行：%s" % (row["line"], e))
+            domains.append(None)
+    if errors:
+        raise ApiError("；".join(errors[:5]) +
+                       ("；等共 %d 条错误" % len(errors) if len(errors) > 5 else ""))
+    _opt_job_set(job_id, total=len(rows),
+                 meta={"mode": "csv", "dry_run": bool(dry_run), "rows": len(rows)})
+
+    # 先做一次纯内存演练，发现格式 / 冲突 / 缺少 CIDR 等问题时直接终止，不创建任何资源。
+    sim = _opt_cloud_csv_sim_state(state)
+    for row, domain in zip(rows, domains):
+        try:
+            plan = _opt_cloud_csv_plan(row, sim, domain)
+            _opt_cloud_csv_apply(env, sim, plan, True, 0)
+        except ApiError as e:
+            raise ApiError("导入前校验失败（第 %d 行，%s）：%s" % (
+                row["line"], row["vm"], e))
+
+    for row, domain in zip(rows, domains):
+        label = "%s / %s / %s / %s / %s / %s %s" % (
+            row["domain"], row["region"], row["az"], row["epc"], row["subnet"],
+            row["vm"], row["ip"])
+        try:
+            plan = _opt_cloud_csv_plan(row, state, domain)
+            actions, warnings = _opt_cloud_csv_apply(env, state, plan, dry_run, delay)
+            msg = "；".join(actions)
+            if warnings:
+                msg = "注意：" + "；".join(warnings) + "。" + msg
+            if dry_run:
+                msg = "演练：" + msg
+            all_exist = plan["vif"] is not None and all(
+                plan.get(k) is not None for k in ("region", "az", "epc", "subnet", "vm"))
+            _opt_job_add(job_id, label, "skip" if all_exist else "ok", msg, "CSV 全量录入")
+        except Exception as e:
+            _opt_job_add(job_id, label, "fail", str(e)[:500], "CSV 全量录入")
+    if not dry_run:
+        with _RES_CACHE_LOCK:
+            _RES_CACHE.pop(env.get("id"), None)
+        with _INV_CACHE_LOCK:
+            for k in [k for k in _INV_CACHE if k and k[0] == env.get("id")]:
+                _INV_CACHE.pop(k, None)
+
+
+def _opt_cloud_template_csv():
+    headers = [label for label, _field in _OPT_CLOUD_CSV_COLUMNS]
+    samples = [
+        {
+            "domain": "示例云平台", "region": "示例区域", "az": "示例可用区",
+            "epc": "示例VPC", "subnet": "示例子网", "cidr": "10.0.0.0/24",
+            "vm": "示例云主机", "ip": "10.0.0.1", "mac": "00:00:00:00:00:01",
+            "ifname": "eth0", "htype": "1", "net_type": "4", "is_vip": "0",
+        },
+        {
+            "domain": "示例云平台", "region": "示例区域", "az": "示例可用区",
+            "epc": "示例VPC", "subnet": "示例子网", "cidr": "10.0.0.0/24",
+            "vm": "示例云主机", "ip": "10.0.0.2", "mac": "00:00:00:00:00:02",
+            "ifname": "eth1", "htype": "1", "net_type": "4", "is_vip": "0",
+        },
+    ]
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(headers)
+    for item in samples:
+        w.writerow([item.get(field, "") for _label, field in _OPT_CLOUD_CSV_COLUMNS])
+    return "\ufeff" + buf.getvalue()
+
 # ---- 采集器：镜像 / 版本列表、批量升级、安装命令与配置生成
 def _opt_rev_num(v):
     m = re.search(r"(\d+)(?!.*\d)", str(v or ""))
@@ -18025,6 +19080,12 @@ class Handler(BaseHTTPRequestHandler):
                                       'attachment; filename="npb-policies-template.csv"'})
             return
 
+        if path == "/api/ops-tools/cloud/template":
+            self._send(200, _opt_cloud_template_csv(), "text/csv; charset=utf-8",
+                       extra_headers={"Content-Disposition":
+                                      'attachment; filename="cloud-resources-template.csv"'})
+            return
+
         if path == "/api/ops-tools/cloud-options":
             env = find_env(qs.get("env", [None])[0])
             if not env:
@@ -18841,6 +19902,37 @@ class Handler(BaseHTTPRequestHandler):
                     "cloud_import", env,
                     ("演练录入云资源" if dry_run else "录入云资源"),
                     lambda jid: _opt_cloud_import_worker(jid, env, body),
+                    dry_run=dry_run)
+                self._send(200, json.dumps({"ok": True, "job": job}, ensure_ascii=False))
+            except ApiError as e:
+                self._send(409, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/cloud/import-csv":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            text = str((body or {}).get("data") or (body or {}).get("csv") or "")
+            if not text.strip():
+                self._send(400, json.dumps({"ok": False, "error": "请上传或粘贴 CSV 内容"}, ensure_ascii=False))
+                return
+            if len(text.encode("utf-8")) > 4 * 1024 * 1024:
+                self._send(400, json.dumps({"ok": False, "error": "CSV 文件不能超过 4MB"}, ensure_ascii=False))
+                return
+            dry_run = _opt_as_bool((body or {}).get("dry_run"), False)
+            try:
+                delay = max(0.0, min(5.0, float((body or {}).get("delay_seconds") or 0.1)))
+            except Exception:
+                delay = 0.1
+            try:
+                job = _opt_job_start(
+                    "cloud_import", env,
+                    ("演练 CSV 云资源录入" if dry_run else "CSV 云资源录入"),
+                    lambda jid: _opt_cloud_csv_worker(
+                        jid, env, text, dry_run=dry_run, delay=delay),
                     dry_run=dry_run)
                 self._send(200, json.dumps({"ok": True, "job": job}, ensure_ascii=False))
             except ApiError as e:
