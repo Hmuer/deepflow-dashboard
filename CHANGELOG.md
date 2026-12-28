@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.366 (2026-12-28)
+- **简化 DeepFlow 跳转后的过滤条件**：服务 / 实例链接不再叠加多个条件，搜索栏只保留一个条件。
+  - **服务级**：有 `auto_service` 资源 ID 时用 `auto_service = <ID>`（V7、V6 未归属业务 / 未选业务）；V6.6 业务定义服务从 SEARCH_PARAMS 只取一个代表性条件（跳过 `pod_cluster`，优先 `pod_service > pod_group > lb > auto_service > pod`，demo 的 `redis` 服务为 `pod_service : *redis*`）；都没有时用 `auto_service : *<服务名>*` 名称搜索。
+  - **实例级**：Pod 实例用 `pod : <pod 名>`（按用户指定的名称搜索口径），其他实例用 `auto_instance : <实例名>`；不再追加服务条件或 `auto_instance` ID。
+  - 已在 DeepFlow demo 控制台验证 `pod_service : *redis*`、`pod : ticket-redis-798d58f98d-f6nvq`、`auto_service : *redis*` 均可正常过滤；补充 `tests/test_deepflow_links.py` 的服务 ID → V6 单条件 → 名称搜索优先级及 Pod / 非 Pod 实例条件断言。
+  - 更新 `skills/SKILL.md`、`static/help-content.html`；版本 0.366，发布包已重建。
 ## 0.365 (2026-12-28)
 - **修正 0.363 的验证范围说明**：V6 的目标页（服务监控 / 调用链追踪 / 实例条件）已用浏览器打开验证；V7 只验证了页面入口与链接生成，未用控制台账号登录 DeepFlow Cloud 目标页（当前只有 API Key）。实现与帮助口径不变。
 

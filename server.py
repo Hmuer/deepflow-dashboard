@@ -1992,8 +1992,8 @@ def _df_map_link(env, biz_lcuuid):
 
 def _df_trace_link(conds):
     """服务 / 实例级别入口：DeepFlow 应用观测 → 调用链追踪。
-    condition 使用 DeepFlow 搜索条件的 JSON 结构；`auto_service` /
-    `auto_instance` 等资源标签必须传资源 ID，不能传显示名。"""
+    condition 使用 DeepFlow 搜索条件的 JSON 结构。资源标签用 `=` 时必须传
+    资源 ID；按名称搜索用 LIKE (`:`)，例如 `pod : pod_name` / `auto_service : *name*`。"""
     if not conds:
         return None
     link = _df_link("/traces/span-list", {
@@ -2016,10 +2016,12 @@ def _df_tag_cond(key, op, vals):
     return {"type": "tag", "key": str(key), "op": str(op or "="), "val": vals}
 
 
-def _v6_df_service_conditions(sp):
-    """把 v6.6.9 业务服务的 SEARCH_PARAMS 条件转成 DeepFlow 调用链搜索条件。
-    口径与 `_v6_app_where` 保持一致：有 s 用 s、否则用 dual、只有 c 忽略；
-    IP 条件同样忽略整个服务；只按 pod_cluster 过滤的服务不生成链接。"""
+def _v6_df_service_condition(sp):
+    """从 v6.6.9 业务服务的 SEARCH_PARAMS 中挑一个最能代表该服务的条件。
+    只带一个条件，避免把 pod_cluster / pod_service / pod 等全部条件都塞到
+    调用链页面；口径与 `_v6_app_where` 保持一致：有 s 用 s、否则用 dual、
+    只有 c 忽略；IP 条件忽略整个服务；只按 pod_cluster 过滤的服务不生成链接。
+    优先级：pod_service（服务名）> pod_group > lb > auto_service > pod > 其他。"""
     if not isinstance(sp, dict):
         return None
 
@@ -2033,7 +2035,6 @@ def _v6_df_service_conditions(sp):
     else:
         return None
     conds = []
-    keys = set()
     for direction in dirs:
         for blk in (sp.get(direction) or []):
             for cond in (blk.get("condition") or []):
@@ -2042,16 +2043,21 @@ def _v6_df_service_conditions(sp):
                     continue
                 if "ip" in key.lower():
                     return None
-                keys.add(key)
+                if key == "pod_cluster":
+                    continue
                 vals = cond.get("val")
                 if not isinstance(vals, list):
                     vals = [vals]
                 if not vals:
                     continue
                 conds.append(_df_tag_cond(key, cond.get("op") or "=", vals))
-    if not conds or keys == {"pod_cluster"}:
+    if not conds:
         return None
-    return conds
+    for prefer in ("pod_service", "pod_group", "lb", "auto_service", "pod"):
+        for cond in conds:
+            if cond.get("key") == prefer:
+                return cond
+    return conds[0]
 
 
 def _df_service_ids_conditions(ids):
@@ -2072,14 +2078,36 @@ def _df_service_ids_conditions(ids):
     return [_df_tag_cond("auto_service", "=", clean)]
 
 
-def _df_instance_conditions(base_conds, instance_id):
-    if not base_conds or instance_id in (None, ""):
+def _df_service_name_condition(name):
+    """服务名兜底：DeepFlow 资源条件用 `=` 时只认 ID；名称搜索用 LIKE (`:`)
+    并带首尾通配符，例如 `auto_service : *redis*`。"""
+    if not name:
         return None
-    try:
-        instance_id = int(instance_id)
-    except (TypeError, ValueError):
+    return _df_tag_cond("auto_service", "LIKE", ["*" + str(name) + "*"])
+
+
+def _df_service_trace_link(name, ids=None, sp=None):
+    """服务级 DeepFlow 调用链入口：优先 auto_service ID；V6 业务服务其次取
+    SEARCH_PARAMS 中代表性的单个条件；最后退到 auto_service 名称搜索。"""
+    conds = _df_service_ids_conditions(ids)
+    if not conds and sp:
+        cond = _v6_df_service_condition(sp)
+        if cond:
+            conds = [cond]
+    if not conds:
+        cond = _df_service_name_condition(name)
+        if cond:
+            conds = [cond]
+    return _df_trace_link(conds)
+
+
+def _df_instance_name_condition(name, node_type=None):
+    """实例名搜索：Pod 实例用 `pod : <pod 名>`（用户指定口径），其他实例
+    用 `auto_instance : <实例名>`；都是单个条件，不再叠加服务条件。"""
+    if not name:
         return None
-    return list(base_conds) + [_df_tag_cond("auto_instance", "=", [instance_id])]
+    key = "pod" if str(node_type or "").lower() == "pod" else "auto_instance"
+    return _df_tag_cond(key, "LIKE", [str(name)])
 
 
 def _v6_prefetch_value_names(env, svcs):
@@ -2680,8 +2708,7 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                 "timeouts": r.get("timeouts", 0) or 0,
                 "business": biz_map.get(name),
                 "spark": sparks.get(name, [])[-30:]}
-        link = _df_trace_link(
-            _df_service_ids_conditions(service_ids_by_name.get(name)))
+        link = _df_service_trace_link(name, service_ids_by_name.get(name))
         if link:
             item["deepflow"] = link
         return item
@@ -2732,8 +2759,7 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
             item = {"name": nm, "requests": tot, "error_ratio": errv,
                     "rrt": rrtv, "timeouts": sum(v for _, v in to),
                     "business": biz_name, "spark": [v for _, v in rq[-30:]]}
-            link = _df_trace_link(
-                _v6_df_service_conditions(sv.get("SEARCH_PARAMS") or {}))
+            link = _df_service_trace_link(nm, None, sv.get("SEARCH_PARAMS") or {})
             if link:
                 item["deepflow"] = link
             service_items.append(item)
@@ -2878,14 +2904,14 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
     if service:
         _inst = []
         inst_series = {}
-        _inst_base = None
         if v6_svcs:
             _sv = next((x for x in v6_svcs if x.get("NAME") == service), None)
             if _sv is not None:
-                _inst_base = _v6_df_service_conditions(_sv.get("SEARCH_PARAMS") or {})
-        if not _inst_base:
-            _inst_base = _df_service_ids_conditions(service_ids_by_name.get(service))
-        service_deepflow = _df_trace_link(_inst_base)
+                service_deepflow = _df_service_trace_link(
+                    service, None, _sv.get("SEARCH_PARAMS") or {})
+        if not service_deepflow:
+            service_deepflow = _df_service_trace_link(
+                service, service_ids_by_name.get(service))
         try:
             for _r in (f_inst_series.result() or []):
                 _nm = _r.get("auto_instance")
@@ -2907,8 +2933,8 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                 _item = {"name": _nm, "requests": _tot, "error_ratio": _errv,
                          "rrt": _rrtv, "timeouts": sum(v for _, v in _to),
                          "spark": [v for _, v in _rq[-30:]]}
-                _link = _df_trace_link(_df_instance_conditions(
-                    _inst_base, _r.get("auto_instance_id")))
+                _icond = _df_instance_name_condition(_nm, _r.get("node_type"))
+                _link = _df_trace_link([_icond] if _icond else None)
                 if _link:
                     _item["deepflow"] = _link
                 _inst.append(_item)

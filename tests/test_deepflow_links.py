@@ -66,15 +66,52 @@ class DeepFlowLinkUnitTests(unittest.TestCase):
                                   "op": "=", "val": [10, 5]}])
         self.assertIsNone(server._df_service_ids_conditions([]))
 
-    def test_instance_condition_appends_auto_instance(self):
-        base = server._df_service_ids_conditions([10])
-        conds = server._df_instance_conditions(base, "67977")
-        self.assertEqual(conds[-1], {"type": "tag", "key": "auto_instance",
-                                     "op": "=", "val": [67977]})
-        self.assertEqual(len(conds), 2)
-        self.assertIsNone(server._df_instance_conditions(base, None))
+    def test_service_name_condition_uses_like_wildcards(self):
+        self.assertEqual(
+            server._df_service_name_condition("redis"),
+            {"type": "tag", "key": "auto_service", "op": "LIKE",
+             "val": ["*redis*"]})
+        self.assertIsNone(server._df_service_name_condition(""))
 
-    def test_v6_service_conditions_follow_dashboard_where_rules(self):
+    def test_service_link_prefers_id_then_v6_condition_then_name(self):
+        id_link = server._df_service_trace_link("redis", [10])
+        id_cond = json.loads(id_link["params"]["condition"])["condition"]
+        self.assertEqual(id_cond, [{"type": "tag", "key": "auto_service",
+                                    "op": "=", "val": [10]}])
+
+        sp = {"dual": [{"condition": [
+            {"op": "=", "key": "pod_cluster", "val": [35]},
+            {"op": "LIKE", "key": "pod_service", "val": ["*redis*"],
+             "rsType": "input", "isForbidden": True},
+            {"op": "=", "key": "pod", "val": [67977]},
+        ]}]}
+        v6_link = server._df_service_trace_link("redis", None, sp)
+        v6_cond = json.loads(v6_link["params"]["condition"])["condition"]
+        self.assertEqual(v6_cond, [{"type": "tag", "key": "pod_service",
+                                    "op": "LIKE", "val": ["*redis*"]}])
+
+        name_link = server._df_service_trace_link("redis", None)
+        name_cond = json.loads(name_link["params"]["condition"])["condition"]
+        self.assertEqual(name_cond, [{"type": "tag", "key": "auto_service",
+                                      "op": "LIKE", "val": ["*redis*"]}])
+
+    def test_instance_name_condition_uses_pod_for_pods(self):
+        self.assertEqual(
+            server._df_instance_name_condition(
+                "ticket-redis-798d58f98d-f6nvq", "pod"),
+            {"type": "tag", "key": "pod", "op": "LIKE",
+             "val": ["ticket-redis-798d58f98d-f6nvq"]})
+        self.assertEqual(
+            server._df_instance_name_condition("vm-1", "vm"),
+            {"type": "tag", "key": "auto_instance", "op": "LIKE",
+             "val": ["vm-1"]})
+        self.assertEqual(
+            server._df_instance_name_condition("pod-x", None),
+            {"type": "tag", "key": "auto_instance", "op": "LIKE",
+             "val": ["pod-x"]})
+        self.assertIsNone(server._df_instance_name_condition(""))
+
+    def test_v6_service_condition_is_single_and_follows_where_rules(self):
         sp = {
             "c": [{"condition": []}],
             "s": [{"condition": []}],
@@ -85,20 +122,19 @@ class DeepFlowLinkUnitTests(unittest.TestCase):
                 {"op": "=", "key": "pod", "val": [67977]},
             ]}],
         }
-        conds = server._v6_df_service_conditions(sp)
-        self.assertEqual([c["key"] for c in conds],
-                         ["pod_cluster", "pod_service", "pod"])
-        self.assertEqual(conds[1]["op"], "LIKE")
-        self.assertNotIn("isForbidden", conds[1])
+        cond = server._v6_df_service_condition(sp)
+        self.assertEqual(cond, {"type": "tag", "key": "pod_service",
+                                "op": "LIKE", "val": ["*redis*"]})
+        self.assertNotIn("isForbidden", cond)
         # s 存在时只用 s；只有 c / IP / 只按 pod_cluster 的服务不生成链接。
         s_sp = {"s": [{"condition": [{"op": "=", "key": "pod", "val": [1]}]}],
                 "dual": [{"condition": [{"op": "=", "key": "pod", "val": [2]}]}]}
-        self.assertEqual(server._v6_df_service_conditions(s_sp)[0]["val"], [1])
-        self.assertIsNone(server._v6_df_service_conditions(
+        self.assertEqual(server._v6_df_service_condition(s_sp)["val"], [1])
+        self.assertIsNone(server._v6_df_service_condition(
             {"c": [{"condition": [{"op": "=", "key": "pod", "val": [1]}]}]}))
-        self.assertIsNone(server._v6_df_service_conditions(
+        self.assertIsNone(server._v6_df_service_condition(
             {"s": [{"condition": [{"op": "=", "key": "pod_node_ip", "val": ["1.1.1.1"]}]}]}))
-        self.assertIsNone(server._v6_df_service_conditions(
+        self.assertIsNone(server._v6_df_service_condition(
             {"s": [{"condition": [{"op": "=", "key": "pod_cluster", "val": [1]}]}]}))
 
 
@@ -119,8 +155,11 @@ class DeepFlowLinkStaticTests(unittest.TestCase):
             "def _df_map_link(env, biz_lcuuid)",
             "def _df_trace_link(conds)",
             "def _df_service_ids_conditions(ids)",
-            "def _df_instance_conditions(base_conds, instance_id)",
-            "def _v6_df_service_conditions(sp)",
+            "def _df_service_name_condition(name)",
+            "def _df_service_trace_link(name, ids=None, sp=None)",
+            "def _df_instance_name_condition(name, node_type=None)",
+            "def _v6_df_service_condition(sp)",
+            'key = "pod" if str(node_type or "").lower() == "pod" else "auto_instance"',
             '"service_deepflow": service_deepflow',
             'item["deepflow"] = link',
             'tile["deepflow"] = _dfl',

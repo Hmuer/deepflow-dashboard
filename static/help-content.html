@@ -109,7 +109,7 @@
 <h3 data-group="guide">DeepFlow 下钻</h3>
 <ul>
   <li><b>业务级</b>：DeepFlow 6.6 打开业务观测 → 服务监控并选中该业务（<code>/universal-map/service-list?lcuuid=…</code>）；DeepFlow 7.x 打开业务观测 → 全景拓扑（<code>/universal-map/service-map?id=…</code>）。业务级入口位于业务全景状态卡片、服务墙顶部和业务健康看板顶部；未归属业务没有 DeepFlow 业务 ID，不显示入口。</li>
-  <li><b>服务 / 实例级</b>：打开应用观测 → 调用链追踪（<code>/traces/span-list</code>），把当前业务 / 服务的筛选条件带过去。V7 按 <code>auto_service</code> 资源 ID 过滤（同名服务的多个 ID 合并）；V6.6 业务定义的服务按该服务在 DeepFlow 中的业务服务条件（<code>pod_cluster</code> / <code>pod_service</code> / <code>pod</code> 等）过滤；实例再追加 <code>auto_instance</code> 资源 ID。服务墙每张卡片、业务健康看板健康 Top 每行以及服务 / 实例级异常事件都有入口。</li>
+  <li><b>服务 / 实例级</b>：打开应用观测 → 调用链追踪（<code>/traces/span-list</code>），搜索栏只预置<b>一个</b>条件。服务级优先用 DeepFlow 内部的 <code>auto_service</code> 资源 ID（同名服务的多个 ID 合并）；V6.6 业务定义的服务优先取其服务级名称条件（例如 <code>pod_service : *redis*</code>），没有可用条件时用 <code>auto_service : *服务名*</code> 名称搜索。实例级只带名称条件：Pod 实例 <code>pod : pod_name</code>，非 Pod 实例 <code>auto_instance : 实例名</code>；不再叠加服务条件。服务墙每张卡片、业务健康看板健康 Top 每行以及服务 / 实例级异常事件都有入口。</li>
   <li><b>时间窗口</b>：链接会带上当前页面看到的时间范围；DeepFlow 的调用链追踪与 V6.6 服务监控会按该范围打开，V7.x 业务全景拓扑以 DeepFlow 页面自身的时间选择为准。时间范围不参与服务端缓存，切换时间后链接随之变化。</li>
   <li><b>登录与权限</b>：跳转只打开同一个 DeepFlow 控制台，不会代填 DeepFlow 账号；若浏览器未登录 DeepFlow 或当前账号没有对应组织 / 视图权限，会先进入 DeepFlow 登录页或由 DeepFlow 提示无权限。</li>
 </ul>
