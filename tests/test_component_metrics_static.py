@@ -77,6 +77,7 @@ class ComponentMetricsStaticTests(unittest.TestCase):
             "cm-chart-axis", "analysisOpen", "cm-badge",
             "prefers-reduced-motion", "backdrop-filter: blur(16px)",
             "--cm-chart-1", "grid-column: 1 / -1",
+            '[data-count="5"]', "dataset.count", "grid-template-columns: repeat(6",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, self.page)

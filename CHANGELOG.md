@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.376 (2026-12-29)
+- **5 组件总览排布适配**：Grafana / Kube State Metrics 退出后默认只剩 5 个组件，原 4 列网格会形成 4+1 单卡悬空。总览容器 `#cmOverviewCards` 写入 `data-count`；`data-count=5` 且 ≥1100px 时改为 6 轨 3+2 排布：第一行 Kubernetes / MySQL / Redis 三张等宽卡（各 span 2），第二行 ClickHouse / RabbitMQ 两张宽卡（各 span 3）填满整行，≥1340px 时第二行宽卡的 4 项当前指标横向排开；<1100px 仍走 2/1 列自适应。1500 / 1440 / 1366px 均能一屏展示 5 个组件。
+- **测试 / 文档**：静态断言补 `[data-count="5"]` 与 `dataset.count`；Playwright 验证 1500 / 1440 / 1366 / 1280 / 1024 / 600px 排布与指标不截断。Demo 与本地均已升级到 0.376。
+
 ## 0.375 (2026-12-29)
 - **Grafana / Kube State Metrics 退出监控范围**：新增 `_CM_EXCLUDED_COMPONENTS = ("grafana", "kube-state-metrics")`。`_cm_view` 不再生成这两个组件，`_cm_component_configs` / `_cm_collect_env` 过滤显式采集请求，`_cm_collect_kube_metrics` 不再映射 KSM Pod 或采集 Deployment / StatefulSet / DaemonSet / PVC 对象数；页面不再出现它们的标签、卡片、配置行与自动采集队列。旧分析器、Prometheus 行构造和 `_CM_KEY_METRICS` 保留仅供兼容历史数据与单测。`_cm_view` / 指标面板说明同步去掉 KSM 与 Grafana 采样、模板与官方模板中的 KSM 项。
 - **Demo 环境采集修复**：登录 Demo 虚拟机（内部 `10.1.21.69`）排查，确认 Redis 返回 `NOAUTH Authentication required.`、ClickHouse `default` 用户认证失败、Grafana 健康检查不可达；为 Demo 补配 Redis / ClickHouse 连接密码并重新采集，两者恢复 `analysis=ok`、当前指标恢复，ClickHouse 在第二次采样后补齐 QPS 速率；运行时清理 Grafana / KSM 的旧结果与历史序列（不提交、不改变其他环境配置）。Demo 升级到 0.375。

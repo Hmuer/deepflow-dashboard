@@ -1043,6 +1043,22 @@
     .cm-comp-card { padding: 12px 11px 10px; }
     .cm-comp-card-foot { gap: 5px 6px; }
   }
+  /* 5 个组件（去掉 Grafana / KSM 后的默认组合）：3+2 排布，第二行两张宽卡填满，
+     避免 4+1 留下大片空白；第二行宽卡的 4 项指标横排。 */
+  @media (min-width: 1100px) {
+    .cm-ov-cards[data-count="5"] {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    .cm-ov-cards[data-count="5"] .cm-comp-card { grid-column: span 2; }
+    .cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(4),
+    .cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(5) { grid-column: span 3; }
+  }
+  @media (min-width: 1340px) {
+    .cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(4) .cm-kms,
+    .cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(5) .cm-kms {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
 </style>
 </head>
 <body>
@@ -1884,6 +1900,7 @@
     $("cmOverviewCards").innerHTML = comps.length
       ? comps.map(componentCard).join("")
       : '<div class="cm-empty">没有组件</div>';
+    $("cmOverviewCards").dataset.count = String(comps.length);
     $("cmListHint").textContent = "最后更新 " + fmtTime(d.generated_at) +
       ((d.dependency_errors || []).length ? " · DeepFlow 资源读取部分失败" : "");
     $("cmCollectAll").disabled = !((d.kpis || {}).enabled);
