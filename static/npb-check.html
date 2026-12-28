@@ -178,6 +178,10 @@
   .npb-ov-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
   .npb-ov-grid .npb-card { margin-bottom: 0; min-width: 0; }
   .npb-ov-table { min-width: 560px; }
+  .npb-ov-agent-table { min-width: 860px; }
+  .npb-ov-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
+  .npb-ov-tools .npb-btn.active { border-color: var(--accent); color: var(--accent); }
+  .npb-ov-tools .npb-btn:disabled { opacity: .45; cursor: default; }
   .npb-chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   .npb-chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line2); background: var(--panel2); padding: 2px 7px; font-family: var(--mono); font-size: 10px; color: var(--muted); white-space: nowrap; }
   .npb-chip.bad { color: var(--red); border-color: var(--red); }
@@ -300,6 +304,11 @@
 
       <div class="npb-card" id="npbOvTopAgentCard">
         <h3>采集器分发流量 / 包量 Top <span class="hint" id="npbOvTopAgentHint"></span></h3>
+        <div class="npb-ov-tools" id="npbOvAgentSort">
+          <span class="npb-search-label">排序</span>
+          <button type="button" class="npb-btn active" data-ov-agent-sort="matched" title="按 traffic_policy 策略匹配流量排序">策略匹配流量</button>
+          <button type="button" class="npb-btn" data-ov-agent-sort="sender" title="按 npb_packet_sender 分发发送流量排序">分发发送流量</button>
+        </div>
         <div class="npb-table-wrap" id="npbOvTopAgent"></div>
         <div class="npb-muted" id="npbOvTopAgentNote"></div>
       </div>
@@ -444,6 +453,7 @@
     envId: "", minutes: 60, custom: null, policy: "", policies: [],
     data: null, loading: false, reqSeq: 0, stageFilter: null,
     tab: "overview", ovData: null, ovLoading: false, ovReqSeq: 0, ovStale: true,
+    ovAgentSort: "matched",
   };
 
   function syncTimeInputs() {
@@ -657,13 +667,13 @@
     load();
   }
 
-  function ovTable(headers, rows) {
+  function ovTable(headers, rows, extraCls) {
     if (!rows.length) return "";
     const th = headers.map((h) => {
       if (typeof h === "string") return `<th>${esc(h)}</th>`;
       return `<th class="${esc(h.cls || "")}">${esc(h.t)}</th>`;
     }).join("");
-    return `<table class="npb-table npb-ov-table"><thead><tr>${th}</tr></thead><tbody>${rows.map((r) => `<tr>${r}</tr>`).join("")}</tbody></table>`;
+    return `<table class="npb-table npb-ov-table ${esc(extraCls || "")}"><thead><tr>${th}</tr></thead><tbody>${rows.map((r) => `<tr>${r}</tr>`).join("")}</tbody></table>`;
   }
   function ovKpi(label, valueHtml, subHtml, cls) {
     return `<div class="npb-kpi ${esc(cls || "")}">` +
@@ -675,6 +685,10 @@
   function ovDiagBtn(id) {
     if (id == null || id === "") return `<span class="npb-muted">—</span>`;
     return `<button type="button" class="npb-btn" data-npb-diagnose="${esc(String(id))}">诊断</button>`;
+  }
+  function ovPolicyName(x) {
+    return esc(x.name || "") +
+      (x.id != null && x.id !== "" ? ` <span class="npb-muted">#${esc(String(x.id))}</span>` : "");
   }
   function ovStateChips(o) {
     const out = [];
@@ -700,6 +714,7 @@
       me.traffic ? "策略匹配流量" : "",
       me.prev ? "上一周期流量" : "",
       me.lookback ? "回看窗口流量" : "",
+      me.agent ? "采集器策略匹配流量" : "",
       me.sender ? "采集器分发发送" : "",
       re.tunnels ? "分发点列表" : "",
     ].filter(Boolean);
@@ -725,12 +740,20 @@
       if ((s.unknown_packets || 0) > 0) parts.push("未归属名称 " + fmt(s.unknown_packets) + " 包");
       trafficSub = parts.join('<span class="sep">·</span>');
     }
-    let senderSub = "";
-    if (me.sender) {
-      senderSub = "采集器分发发送查询失败";
+    let agentSub = "";
+    if (me.agent && me.sender) {
+      agentSub = "策略匹配与分发发送查询失败";
+    } else if (me.agent) {
+      agentSub = "策略匹配查询失败" + '<span class="sep">·</span>分发发送 ' +
+        fmt(s.sender_packets) + " 包 / " + bytes(s.sender_bytes);
+    } else if (me.sender) {
+      agentSub = "策略匹配 " + fmt(s.matched_agent_packets) + " 包 / " +
+        bytes(s.matched_agent_bytes) + '<span class="sep">·</span>分发发送查询失败';
     } else {
-      senderSub = bytes(s.sender_bytes) + '<span class="sep">·</span>有发送 ' +
-        fmt(s.sender_active) + " 个采集器";
+      agentSub = "策略匹配 " + fmt(s.matched_agent_packets) + " 包" +
+        '<span class="sep">·</span>分发发送 ' + fmt(s.sender_packets) + " 包 / " +
+        bytes(s.sender_bytes) + '<span class="sep">·</span>有匹配 ' +
+        fmt(s.matched_agent_active) + " 个采集器";
     }
     const attParts = [];
     if (ic.dropped_to_zero) attParts.push("流量掉0 " + fmt(ic.dropped_to_zero));
@@ -752,15 +775,15 @@
             re.tunnels ? "bad" : "ok"),
       ovKpi("策略匹配流量", s.traffic_packets == null ? "—" : fmt(s.traffic_packets) + "<small>包</small>",
             trafficSub, me.traffic ? "bad" : ""),
-      ovKpi("采集器分发发送", s.sender_packets == null ? "—" : fmt(s.sender_packets) + "<small>包</small>",
-            senderSub, me.sender ? "bad" : ""),
+      ovKpi("采集器分发流量", s.matched_agent_packets == null ? "—" : fmt(s.matched_agent_packets) + "<small>包</small>",
+            agentSub, (me.agent || me.sender) ? "bad" : ""),
       ovKpi("待关注项", fmt(attCount), attSub, attClass),
     ].join("");
 
     $("npbOvNotes").innerHTML = ovNoteLines(d.notes || []);
 
     const issueRows = (d.config_issues || []).map((x) =>
-      `<td class="name">${esc(x.name || "")}</td>` +
+      `<td class="name">${ovPolicyName(x)}</td>` +
       `<td>${esc(x.label || "")}</td>` +
       `<td class="wrap">${esc(x.text || "")}</td>` +
       `<td>${ovDiagBtn(x.id)}</td>`);
@@ -778,9 +801,10 @@
 
     const tp = d.top_policies || [];
     const tpRows = tp.map((x, i) => {
-      const nameBits = [esc(x.name || "")];
+      const nameBits = [ovPolicyName(x)];
       if (x.tunnel_name) nameBits.push(`<span class="npb-subline">分发点 ${esc(x.tunnel_name)}</span>`);
-      if (x.duplicate_name) nameBits.push(`<span class="npb-subline">同名策略，按名称合并统计</span>`);
+      if (x.scope) nameBits.push(`<span class="npb-subline">采集点 ${esc(x.scope)}</span>`);
+      if (x.duplicate_name) nameBits.push(`<span class="npb-subline">同名策略（按策略 ID 分别统计）</span>`);
       return `<td>${i + 1}</td>` +
         `<td class="name">${nameBits.join("")}</td>` +
         `<td>${ovStateChips({ enabled: x.enabled, valid: x.valid, distribute: x.distribute })}</td>` +
@@ -800,13 +824,14 @@
     const tpNotes = [];
     if ((d.unknown_traffic_total || 0) > 0) {
       const names = (d.unknown_traffic || []).slice(0, 5)
-        .map((x) => `${x.name}（${fmt(x.packets)} 包）`).join("、");
-      tpNotes.push(`另有 ${fmt(d.unknown_traffic_total)} 个流量名称不在当前策略列表，合计 ` +
+        .map((x) => `${x.name || "未命名"}${x.id ? "（ID " + x.id + "）" : ""}（${fmt(x.packets)} 包）`)
+        .join("、");
+      tpNotes.push(`另有 ${fmt(d.unknown_traffic_total)} 个策略 ID 不在当前策略列表，合计 ` +
         `${fmt(s.unknown_packets)} 包 / ${bytes(s.unknown_bytes)}，未计入本页策略统计` +
         `${names ? "：" + names : ""}${(d.unknown_traffic_total || 0) > 5 ? " 等" : ""}。`);
     }
     if ((s.duplicate_policy_names || []).length) {
-      tpNotes.push("存在同名策略（" + s.duplicate_policy_names.join("、") + "），流量按策略名合并统计。");
+      tpNotes.push("存在同名策略（" + s.duplicate_policy_names.join("、") + "）；流量按策略 ID 分别统计，不合并。");
     }
     $("npbOvTopPolicyNote").innerHTML = ovNoteLines(tpNotes);
 
@@ -841,29 +866,53 @@
     if (re.tunnels) ttNotes.push("分发点列表读取失败，分发点地址 / 协议无法展示：" + re.tunnels);
     $("npbOvTopTunnelNote").innerHTML = ovNoteLines(ttNotes);
 
-    const ta = d.top_agents || [];
+    const sortWanted = state.ovAgentSort === "sender" ? "sender" : "matched";
+    const effectiveSort = (sortWanted === "matched" && me.agent) ? "sender"
+      : ((sortWanted === "sender" && me.sender) ? "matched" : sortWanted);
+    const ta = (d.top_agents || []).slice().sort((a, b) => {
+      const kb = effectiveSort + "_bytes", kp = effectiveSort + "_packets";
+      return ((b[kb] || 0) - (a[kb] || 0)) ||
+        ((b[kp] || 0) - (a[kp] || 0)) ||
+        String(a.name || "").localeCompare(String(b.name || ""));
+    }).slice(0, 10);
+    document.querySelectorAll("[data-ov-agent-sort]").forEach((b) => {
+      const k = b.getAttribute("data-ov-agent-sort");
+      b.classList.toggle("active", k === effectiveSort);
+      b.disabled = (k === "matched" && !!me.agent) || (k === "sender" && !!me.sender);
+    });
     const taRows = ta.map((x, i) => {
       const nameBits = [esc(x.name || "")];
       if (x.ip) nameBits.push(`<span class="npb-subline">${esc(x.ip)}</span>`);
       return `<td>${i + 1}</td>` +
         `<td class="name">${nameBits.join("")}</td>` +
         `<td>${statusChip(AGENT_STATE_CLASS[x.state] || "unknown", x.state_text || x.state || "--")}</td>` +
-        `<td class="num">${esc(fmt(x.packets))}</td>` +
-        `<td class="num">${esc(bytes(x.bytes))}</td>` +
+        `<td class="num">${esc(fmt(x.matched_packets))}</td>` +
+        `<td class="num">${esc(bytes(x.matched_bytes))}</td>` +
+        `<td class="num">${esc(fmt(x.sender_packets))}</td>` +
+        `<td class="num">${esc(bytes(x.sender_bytes))}</td>` +
         `<td class="num">${esc(fmt(x.dropped))}</td>` +
-        `<td class="num">${esc(pct(x.share, 1))}</td>`;
+        `<td class="num">${esc(pct(effectiveSort === "sender" ? x.sender_share : x.matched_share, 1))}</td>`;
     });
-    $("npbOvTopAgentHint").textContent = me.sender
-      ? "采集器分发发送查询失败"
-      : `按分发发送流量 Top ${ta.length} / 有发送 ${fmt(s.sender_active)} 个采集器`;
-    $("npbOvTopAgent").innerHTML = me.sender
-      ? `<div class="npb-note-bad">采集器分发发送查询失败：${esc(me.sender)}</div>`
-      : (ovTable(["#", "采集器", "状态", { t: "分发发送包量", cls: "num" },
-                  { t: "分发发送流量", cls: "num" }, { t: "发送失败计数", cls: "num" },
-                  { t: "占比", cls: "num" }], taRows) ||
-         `<div class="npb-muted">当前窗口没有采集器上报分发发送流量。</div>`);
+    const metricLabel = effectiveSort === "sender" ? "分发发送流量" : "策略匹配流量";
+    const agentTotal = s.agent_total == null ? (d.top_agents || []).length : s.agent_total;
+    $("npbOvTopAgentHint").textContent = (me.agent && me.sender)
+      ? "策略匹配与分发发送查询失败"
+      : `按${metricLabel} Top ${ta.length} / 共 ${fmt(agentTotal)} 个有分发数据的采集器` +
+        `（匹配 ${fmt(s.matched_agent_active)} · 发送 ${fmt(s.sender_active)}）`;
+    $("npbOvTopAgent").innerHTML = (me.agent && me.sender)
+      ? `<div class="npb-note-bad">策略匹配与分发发送指标查询失败</div>`
+      : (ovTable(["#", "采集器", "状态",
+                  { t: "策略匹配包量", cls: "num" }, { t: "策略匹配流量", cls: "num" },
+                  { t: "分发发送包量", cls: "num" }, { t: "分发发送流量", cls: "num" },
+                  { t: "发送失败计数", cls: "num" }, { t: "占比", cls: "num" }], taRows,
+                 "npb-ov-agent-table") ||
+         `<div class="npb-muted">当前窗口没有采集器分发数据。</div>`);
     const taNotes = [];
+    if (me.agent) taNotes.push("采集器策略匹配流量查询失败：" + me.agent);
+    if (me.sender) taNotes.push("采集器分发发送查询失败：" + me.sender);
     if (re.vtaps) taNotes.push("采集器列表读取失败，采集器状态 / IP 无法补充：" + re.vtaps);
+    taNotes.push("策略匹配流量取 traffic_policy 按 agent 聚合（仅当前策略列表中的策略）；" +
+      "分发发送量取 npb_packet_sender.tx / tx_bytes；占比按当前排序指标计算。");
     taNotes.push("发送失败计数取 npb_packet_sender.metrics.tx_dropped，是采集器本机发送失败计数，不等同于分发丢包。");
     $("npbOvTopAgentNote").innerHTML = ovNoteLines(taNotes);
 
@@ -871,7 +920,8 @@
     const nt = ntAll.slice(0, 100);
     const lbDays = w.lookback_days || 7;
     const ntRows = nt.map((x) => {
-      const nameBits = [esc(x.name || "")];
+      const nameBits = [ovPolicyName(x)];
+      if (x.scope) nameBits.push(`<span class="npb-subline">采集点 ${esc(x.scope)}</span>`);
       if (x.invalid_description) nameBits.push(`<span class="npb-subline">${esc(x.invalid_description)}</span>`);
       return `<td class="name">${nameBits.join("")}</td>` +
         `<td><span class="npb-chip ${x.valid ? "ok" : "bad"}">${x.valid ? "有效" : "无效"}</span></td>` +
@@ -893,8 +943,9 @@
     const dz = dzAll.slice(0, 100);
     const dzErr = me.traffic || me.prev;
     const dzRows = dz.map((x) => {
-      const nameBits = [esc(x.name || "")];
+      const nameBits = [ovPolicyName(x)];
       if (x.tunnel_name) nameBits.push(`<span class="npb-subline">分发点 ${esc(x.tunnel_name)}</span>`);
+      if (x.scope) nameBits.push(`<span class="npb-subline">采集点 ${esc(x.scope)}</span>`);
       return `<td class="name">${nameBits.join("")}</td>` +
         `<td>${esc(x.tunnel_name || "--")}</td>` +
         `<td class="num">${esc(fmt(x.prev_packets))}</td>` +
@@ -1221,6 +1272,13 @@
     if (state.tab === "overview") loadOverview();
   });
   $("npbOvContent").addEventListener("click", (e) => {
+    const sortBtn = e.target.closest("[data-ov-agent-sort]");
+    if (sortBtn) {
+      if (sortBtn.disabled) return;
+      state.ovAgentSort = sortBtn.getAttribute("data-ov-agent-sort") === "sender" ? "sender" : "matched";
+      if (state.ovData) renderOverview(state.ovData);
+      return;
+    }
     const b = e.target.closest("[data-npb-diagnose]");
     if (!b) return;
     diagnosePolicy(b.getAttribute("data-npb-diagnose"));

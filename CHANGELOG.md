@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.367 (2026-12-28)
+- **流量分发总览改为按分发策略 ID 聚合**：`flow_metrics.traffic_policy` 优先按 `policy_id` 匹配当前策略列表（同名不同 ID 的策略不再合并；旧版本没有 `policy_id` 标签时回退策略名）；列表外的策略 ID / 名称只在 `unknown_traffic` 单独提示，不计入策略统计。分发点流量仍按 `npb_tunnel` 归集，旧版本回退策略配置的 `NPB_TUNNEL_ID`。Top 分发策略行新增策略 ID 与采集点资源范围摘要（容器服务 / 工作负载 / POD / IP 网段范围 / VPC / 云服务器）。`skills/SKILL.md` 补充 NPB 分发策略口径：分发策略不是按业务维度，策略可指定容器服务、工作负载、POD、IP / 网段、子网、IP 范围、云服务器等资源作为采集点，采集器匹配相关流量后发给策略指定的流量消费方（分发点）。
+- **采集器 Top 同时展示两套指标并支持切换排序**：新增 `traffic_policy` 按 `agent` 聚合的策略匹配流量（只统计当前策略列表中的策略），与 `deepflow_agent_npb_packet_sender` 的 `metrics.tx / tx_bytes` 分发发送量并列展示；页面按「策略匹配流量 / 分发发送流量」切换排序，占比按当前排序指标计算；KPI「采集器分发流量」同时显示匹配与发送量。总览接口 `summary` 新增 `matched_agent_packets / matched_agent_bytes / matched_agent_active / agent_total / policy_group_source`，`top_agents[]` 新增 `matched_packets / matched_bytes / matched_share` 并与发送侧字段并列；查询失败仍单独返回 `metric_errors.agent`，不把失败当 0。
+- **测试 / 文档**：`tests/test_npb_overview.py` 增加同名不同 ID 流量不合并、采集器双指标与排序字段断言；更新 `static/help-content.html`、`skills/SKILL.md` 的策略口径与总览说明。
+
 ## 0.366 (2026-12-28)
 - **简化 DeepFlow 跳转后的过滤条件**：服务 / 实例链接不再叠加多个条件，搜索栏只保留一个条件。
   - **服务级**：有 `auto_service` 资源 ID 时用 `auto_service = <ID>`（V7、V6 未归属业务 / 未选业务）；V6.6 业务定义服务从 SEARCH_PARAMS 只取一个代表性条件（跳过 `pod_cluster`，优先 `pod_service > pod_group > lb > auto_service > pod`，demo 的 `redis` 服务为 `pod_service : *redis*`）；都没有时用 `auto_service : *<服务名>*` 名称搜索。

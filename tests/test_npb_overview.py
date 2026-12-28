@@ -1,4 +1,4 @@
-"""Regression tests for the 流量分发分析 overview tab / API (0.361)."""
+"""Regression tests for the 流量分发分析 overview tab / API (0.361 / 0.367)."""
 
 import atexit
 import os
@@ -27,7 +27,8 @@ LB_START = END - 7 * 86400
 PREV_START = START - 3600
 
 POLICIES = [
-    {"ID": 1, "NAME": "p1", "STATE": 1, "VALID": 1, "DISTRIBUTE": 1, "NPB_TUNNEL_ID": 1},
+    {"ID": 1, "NAME": "p1", "STATE": 1, "VALID": 1, "DISTRIBUTE": 1, "NPB_TUNNEL_ID": 1,
+     "SRC_POD_GROUP_NAME": ["web-shop"]},
     {"ID": 2, "NAME": "p2", "STATE": 1, "VALID": 1, "DISTRIBUTE": 1, "NPB_TUNNEL_ID": 2},
     {"ID": 3, "NAME": "p3", "STATE": 1, "VALID": 0, "DISTRIBUTE": 1, "NPB_TUNNEL_ID": 1,
      "INVALID_DESCRIPTION": "规则无效"},
@@ -43,18 +44,27 @@ VTAPS = [
     {"NAME": "agentB", "CTRL_IP": "10.1.0.2", "STATE": 0, "ENABLE": 1},
 ]
 CUR_ROWS = [
-    {"policy": "p1", "npb_tunnel": "t1", "pkt": 100, "byt": 1000},
-    {"policy": "old", "npb_tunnel": "", "pkt": 30, "byt": 300},
+    {"policy_id": 1, "policy": "p1", "npb_tunnel": "t1", "pkt": 100, "byt": 1000},
+    {"policy_id": 33, "policy": "old", "npb_tunnel": "", "pkt": 30, "byt": 300},
+    # 与已配置策略同名但 ID 不同：不能按名称并入 p1
+    {"policy_id": 99, "policy": "p1", "npb_tunnel": "", "pkt": 20, "byt": 200},
 ]
 PREV_ROWS = [
-    {"policy": "p1", "pkt": 80, "byt": 800},
-    {"policy": "p2", "pkt": 50, "byt": 500},
-    {"policy": "old", "pkt": 10, "byt": 100},
+    {"policy_id": 1, "policy": "p1", "pkt": 80, "byt": 800},
+    {"policy_id": 2, "policy": "p2", "pkt": 50, "byt": 500},
+    {"policy_id": 33, "policy": "old", "pkt": 10, "byt": 100},
+    {"policy_id": 99, "policy": "p1", "pkt": 10, "byt": 100},
 ]
 LB_ROWS = [
-    {"policy": "p1", "pkt": 500, "byt": 5000},
-    {"policy": "p2", "pkt": 200, "byt": 2000},
-    {"policy": "old", "pkt": 100, "byt": 1000},
+    {"policy_id": 1, "policy": "p1", "pkt": 500, "byt": 5000},
+    {"policy_id": 2, "policy": "p2", "pkt": 200, "byt": 2000},
+    {"policy_id": 33, "policy": "old", "pkt": 100, "byt": 1000},
+    {"policy_id": 99, "policy": "p1", "pkt": 100, "byt": 1000},
+]
+AGENT_ROWS = [
+    {"policy_id": 1, "policy": "p1", "agent": "agentA", "pkt": 80, "byt": 800},
+    {"policy_id": 2, "policy": "p2", "agent": "agentB", "pkt": 20, "byt": 200},
+    {"policy_id": 33, "policy": "old", "agent": "agentA", "pkt": 100, "byt": 1000},
 ]
 SENDER_ROWS = [
     {"tag.host": "agentA", "tx": 100, "tx_bytes": 1000, "tx_dropped": 5},
@@ -84,9 +94,10 @@ def make_fake_top(fallback=False, lookback_error=False):
             if fallback:
                 raise Exception("Unknown expression identifier `npb_tunnel`")
             return CUR_ROWS
+        if "agent" in group:
+            return AGENT_ROWS
         if start == START and end == END:
-            return [{"policy": "p1", "pkt": 100, "byt": 1000},
-                    {"policy": "old", "pkt": 30, "byt": 300}]
+            return CUR_ROWS
         if start == PREV_START and end == START:
             return PREV_ROWS
         if start == LB_START and end == END:
@@ -116,22 +127,33 @@ class NpbOverviewBackendTests(unittest.TestCase):
         self.assertEqual(s["tunnel_referenced"], 2)
         self.assertEqual(s["traffic_packets"], 100)
         self.assertEqual(s["traffic_bytes"], 1000)
-        self.assertEqual(s["unknown_packets"], 30)
+        self.assertEqual(s["unknown_packets"], 50)
         self.assertEqual(s["prev_packets"], 130)
         self.assertEqual(s["tunnel_traffic_packets"], 100)
         self.assertEqual(s["unassigned_packets"], 0)
+        self.assertEqual(s["matched_agent_packets"], 100)
+        self.assertEqual(s["matched_agent_bytes"], 1000)
+        self.assertEqual(s["matched_agent_active"], 2)
         self.assertEqual(s["sender_packets"], 100)
         self.assertEqual(s["sender_active"], 1)
+        self.assertEqual(s["agent_total"], 2)
         self.assertEqual(s["tunnel_traffic_source"], "tag")
+        self.assertEqual(s["policy_group_source"], "id")
         self.assertEqual(s["issue_counts"],
                          {"no_traffic": 2, "dropped_to_zero": 1,
                           "invalid": 1, "tunnel_missing": 1})
         self.assertEqual([x["name"] for x in d["top_policies"]], ["p1"])
         self.assertEqual(d["top_policies"][0]["share"], 1.0)
+        self.assertIn("工作负载 web-shop", d["top_policies"][0]["scope"])
         self.assertEqual([x["name"] for x in d["top_tunnels"]], ["t1"])
         self.assertEqual(d["top_tunnels"][0]["ip"], "10.0.0.1")
-        self.assertEqual([x["name"] for x in d["top_agents"]], ["agentA"])
-        self.assertEqual(d["top_agents"][0]["state"], "ok")
+        agents = {x["name"]: x for x in d["top_agents"]}
+        self.assertEqual(sorted(agents), ["agentA", "agentB"])
+        self.assertEqual(agents["agentA"]["state"], "ok")
+        self.assertEqual(agents["agentA"]["matched_packets"], 80)
+        self.assertEqual(agents["agentA"]["sender_packets"], 100)
+        self.assertEqual(agents["agentB"]["matched_packets"], 20)
+        self.assertEqual(agents["agentB"]["sender_packets"], 0)
         self.assertEqual(sorted(x["name"] for x in d["no_traffic"]), ["p3", "p4"])
         self.assertTrue(all(x["lookback_packets"] == 0 for x in d["no_traffic"]))
         self.assertEqual([x["name"] for x in d["dropped_to_zero"]], ["p2"])
@@ -139,8 +161,10 @@ class NpbOverviewBackendTests(unittest.TestCase):
         self.assertEqual(
             sorted(x["type"] for x in d["config_issues"]),
             ["invalid", "tunnel_missing"])
-        self.assertEqual(d["unknown_traffic_total"], 1)
-        self.assertEqual(d["unknown_traffic"][0]["name"], "old")
+        self.assertEqual(d["unknown_traffic_total"], 2)
+        self.assertEqual([(x["id"], x["name"]) for x in d["unknown_traffic"]],
+                         [("33", "old"), ("99", "p1")])
+        self.assertEqual(s["unknown_packets"], 50)
         self.assertEqual(d["metric_errors"], {})
         self.assertEqual(d["resource_errors"], {})
 
@@ -208,6 +232,8 @@ class NpbOverviewStaticTests(unittest.TestCase):
             "npbOvTopAgent", "npbOvNoTraffic", "npbOvDrop",
             "持续无流量分发数据的策略", "流量突然掉 0 的分发策略",
             "采集器分发流量 / 包量 Top",
+            "data-ov-agent-sort", "npbOvAgentSort", "ovAgentSort",
+            "策略匹配包量", "分发发送包量",
             "/api/npb-overview", "/api/npb-check",
             "data-npb-diagnose",
         ):
