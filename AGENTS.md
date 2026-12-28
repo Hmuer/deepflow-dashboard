@@ -17,3 +17,7 @@
 - 构建 Windows 安装包：Windows 原生用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows\build_windows.ps1 -MakeNSIS <makensis.exe 路径>`（PowerShell 5.1+、NSIS 3.x）；Linux/WSL2 仍可用 `bash windows/build_windows.sh`（bash、python3、curl、unzip、makensis）。两套构建共用 NSIS 脚本与 `windows/package_windows_zip.py`，产物写到 `dist/`。仓库已附带 `windows/.cache/` 的 Python embeddable 与 WinSW，脚本每次使用前校验 SHA256，缺失或校验失败时自动下载。Linux 只能验证构建；Windows 服务 / 安装 / 卸载 / 托盘行为必须上 Windows 实测，可先用 `python windows\tests\test_portable_launcher.py`、`python windows\tests\smoke_windows_packages.py`（详见 `windows\INSTALL_WINDOWS.md` 与 `skills\SKILL.md` §10）。
 - 绝不提交：`environments.json`、`settings.json`、`sessions.json`、`probe.json`、`inspections.json`、`changes.json`、`upgrade_compare.json`、`change_runs/`、`inspection_runs/`、`dist/`（真实凭据、客户数据、构建产物）；`.gitignore` 已覆盖。新增运行时数据文件时同步更新 `.gitignore`。
 - 上线部署：生产机 `/opt/DeepFlow-dashboard` 的 systemd 服务 / 双写流程见 `skills/SKILL.md`。
+
+## 环境同步规则
+
+- **所有涉及按环境保存的改动，必须同时同步到 `environments.json` 中 `id=demo` 的 DeepFlow Demo 环境**（2026-12-28 用户明确要求，后续所有改动有效）。适用于巡检项执行设置 `checkSettings`、SSH / kubeconfig、开源组件监控、ClickHouse 容量采集、探针任务等；纯页面 / 后端代码改动本身对所有环境生效，无需重复写入。同步后切换到 demo 环境验证对应页面 / 接口。
