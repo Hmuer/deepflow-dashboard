@@ -156,7 +156,7 @@ class P1FrontendStaticTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertTrue(snippet in self.insp, "缺少：" + snippet)
         # 错误条位于标签栏之后、pane 之前，任意标签均可见
-        self.assertLess(self.insp.index('id="insLoadError"'), self.insp.index('id="insPaneOverview"'))
+        self.assertLess(self.insp.index('id="insLoadError"'), self.insp.index('id="insPaneResult"'))
         self.assertLess(self.insp.index('class="df-tabbar ev-tabbar"'), self.insp.index('id="insLoadError"'))
         # renderRun(null) 禁用导出
         self.assertIn('$("insExportBtn").disabled = !run;', self.insp)
@@ -191,7 +191,7 @@ class P1DocsStaticTests(unittest.TestCase):
 
     def test_skill_version_and_security_backup_docs(self):
         for snippet in (
-            "当前 `0.353`", "v0.353", "HOST=127.0.0.1",
+            "当前 `0.354`", "v0.354", "HOST=127.0.0.1",
             "_LOGIN_MAX_FAILS = 8", "_JSON_BODY_MAX", "32MB",
             "CSRF", "_csrf_reason", "接收人", "recipient_mode",
             "备份", "回滚", "保留最近 3 个", "0600",

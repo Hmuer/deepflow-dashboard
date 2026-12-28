@@ -149,6 +149,37 @@ INSPECTION_SERVER_CHECK_KEYS = {
     "时间同步": ("时间同步", "NTP", "ntp"),
     "MySQL数据库备份是否正常": ("MySQL", "mysql", "备份"),
 }
+# 巡检清单的稳定顺序（报告 / 设置页共用）。新增检查项时同步这里，
+# 设置页据此展示逐项执行配置；运行时的检查项仍由 _build_env_inspection 生成。
+INSPECTION_CHECK_ITEMS = [
+    ("系统", "磁盘使用率"),
+    ("系统", "系统负载"),
+    ("系统", "时间同步"),
+    ("系统", "K8S集群状态"),
+    ("系统", "所有POD状态"),
+    ("系统", "MySQL数据库备份是否正常"),
+    ("web", "控制器状态、监控曲线"),
+    ("web", "数据节点状态、监控曲线"),
+    ("web", "采集器状态、监控曲线"),
+    ("web", "云平台同步状态"),
+    ("web", "授权"),
+    ("web", "授权 / 维保到期"),
+    ("监控", "进程 CPU"),
+    ("监控", "采集器内存增长"),
+    ("监控", "采集器重启"),
+    ("监控", "eBPF 与内核版本"),
+    ("监控", "采集丢包"),
+    ("监控", "数据丢包"),
+    ("监控", "熔断阈值命中"),
+    ("监控", "告警指标"),
+    ("web", "网络观测"),
+    ("web", "应用观测"),
+    ("web", "流量分发"),
+]
+INSPECTION_CHECK_NAMES = tuple(name for _, name in INSPECTION_CHECK_ITEMS)
+INSPECTION_CHECK_NAME_SET = frozenset(INSPECTION_CHECK_NAMES)
+INSPECTION_CHECK_MODES = ("auto", "ssh", "manual")
+INSPECTION_CHECK_MAX_HOSTS = 30
 
 
 def _inspection_normalize(c):
@@ -321,6 +352,144 @@ def _inspection_kube_config(env):
                       or "/root/.kube/config",
         "context": str(e.get("kubeContext") or "").strip(),
     }
+
+
+def _inspection_check_settings(env):
+    """读取当前环境的逐项巡检执行设置（只返回可执行的已配置项）。"""
+    e = env if isinstance(env, dict) else {}
+    raw = e.get("checkSettings")
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for name in INSPECTION_CHECK_NAMES:
+        item = raw.get(name)
+        if not isinstance(item, dict):
+            continue
+        mode = str(item.get("mode") or "auto").strip().lower()
+        if mode not in INSPECTION_CHECK_MODES or mode == "auto":
+            continue
+        if mode == "manual":
+            out[name] = {"mode": "manual", "hosts": [], "path": "", "command": ""}
+            continue
+        hosts = []
+        raw_hosts = item.get("hosts")
+        if isinstance(raw_hosts, str):
+            raw_hosts = re.split(r"[\s,;]+", raw_hosts)
+        if isinstance(raw_hosts, list):
+            for h in raw_hosts:
+                h = str(h or "").strip()
+                if (h and h not in hosts
+                        and re.match(r"^[A-Za-z0-9._:-]{1,253}$", h)):
+                    hosts.append(h)
+                if len(hosts) >= INSPECTION_CHECK_MAX_HOSTS:
+                    break
+        path = str(item.get("path") or "").strip()
+        if (not path.startswith("/") or path == "/" or len(path) > 500):
+            path = ""
+        command = str(item.get("command") or "").strip()
+        if len(command) > 2000:
+            command = command[:2000]
+        if not path and not command:
+            continue
+        if "{path}" in command and not path:
+            continue
+        out[name] = {"mode": "ssh", "hosts": hosts,
+                     "path": path, "command": command}
+    return out
+
+
+def _inspection_check_fields(b, cur=None):
+    """校验并归一化当前环境的逐项巡检执行设置。"""
+    raw = None
+    if isinstance(b, dict) and ("check_settings" in b or "checkSettings" in b):
+        raw = b.get("check_settings") if "check_settings" in b else b.get("checkSettings")
+    elif isinstance(cur, dict):
+        raw = cur.get("checkSettings")
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        return None, "巡检项执行设置格式无效"
+    out = {}
+    for name, item in raw.items():
+        name = str(name or "").strip()
+        if name not in INSPECTION_CHECK_NAME_SET:
+            continue
+        if not isinstance(item, dict):
+            return None, "巡检项「%s」设置格式无效" % name
+        mode = str(item.get("mode") or "auto").strip().lower()
+        if mode not in INSPECTION_CHECK_MODES:
+            return None, "巡检项「%s」执行方式无效" % name
+        if mode == "auto":
+            continue
+        if mode == "manual":
+            out[name] = {"mode": "manual", "hosts": [], "path": "", "command": ""}
+            continue
+        raw_hosts = item.get("hosts", [])
+        if isinstance(raw_hosts, str):
+            raw_hosts = re.split(r"[\s,;]+", raw_hosts)
+        if not isinstance(raw_hosts, list):
+            return None, "巡检项「%s」目标节点格式无效" % name
+        hosts = []
+        for h in raw_hosts:
+            h = str(h or "").strip()
+            if not h:
+                continue
+            if not re.match(r"^[A-Za-z0-9._:-]{1,253}$", h):
+                return None, "巡检项「%s」目标节点格式无效：%s" % (name, h)
+            if h not in hosts:
+                hosts.append(h)
+        if len(hosts) > INSPECTION_CHECK_MAX_HOSTS:
+            return None, "巡检项「%s」目标节点最多 %d 个" % (
+                name, INSPECTION_CHECK_MAX_HOSTS)
+        path = str(item.get("path") or "").strip()
+        command = str(item.get("command") or "").strip()
+        if len(path) > 500:
+            return None, "巡检项「%s」检查目录过长" % name
+        if len(command) > 2000:
+            return None, "巡检项「%s」执行命令过长" % name
+        if "\x00" in path or "\x00" in command:
+            return None, "巡检项「%s」配置包含非法字符" % name
+        if path and (not path.startswith("/") or path == "/"
+                     or "\n" in path or "\r" in path):
+            return None, "巡检项「%s」检查目录必须是绝对路径" % name
+        if "\n" in command or "\r" in command:
+            return None, "巡检项「%s」执行命令需为单行" % name
+        if "{path}" in command and not path:
+            return None, "巡检项「%s」命令使用了 {path}，但未填写检查目录" % name
+        if not path and not command:
+            return None, "巡检项「%s」SSH 执行需要填写检查目录或执行命令" % name
+        out[name] = {"mode": "ssh", "hosts": hosts,
+                     "path": path, "command": command}
+    return {"checkSettings": out}, None
+
+
+def _inspection_check_items_view():
+    return [{"kind": kind, "name": name}
+            for kind, name in INSPECTION_CHECK_ITEMS]
+
+
+def _inspection_default_check_command(path):
+    """目录检查默认命令：列出最近文件，并判断 24 小时内是否有文件更新。"""
+    q = shlex.quote(path)
+    return ("find %s -maxdepth 1 -type f "
+            "-printf '%%TY-%%Tm-%%Td %%TH:%%TM %%p\\n' 2>/dev/null "
+            "| sort -r | head -n 3; "
+            "find %s -maxdepth 1 -type f -mtime -1 "
+            "| head -n 1 | grep -q ." % (q, q))
+
+
+def _inspection_resolve_check_command(cs):
+    command = str((cs or {}).get("command") or "").strip()
+    path = str((cs or {}).get("path") or "").strip()
+    if "{path}" in command:
+        if not path:
+            return "", "命令使用了 {path}，但未填写检查目录"
+        command = command.replace("{path}", shlex.quote(path))
+    if not command and path:
+        command = _inspection_default_check_command(path)
+    if not command:
+        return "", "未填写检查目录或执行命令"
+    return command, ""
 
 
 def _inspection_server_command_matches(name, server):
@@ -658,6 +827,128 @@ def _run_ssh_inspection(env, hosts, commands):
     elif base["skipped_hosts"]:
         base["reason"] = "部分主机免密 SSH 未配置或连接失败，已跳过这些主机"
     return base
+
+
+def _inspection_run_check_ssh(env, out, name, cs):
+    """按单个巡检项的设置执行 SSH 检查（目标节点 / 目录 / 命令）。"""
+    path = str((cs or {}).get("path") or "").strip()
+    command, err = _inspection_resolve_check_command(cs)
+    hosts = list((cs or {}).get("hosts") or [])
+    if not hosts:
+        hosts = _inspection_ssh_hosts(env, out)
+    base = {
+        "mode": "ssh", "name": name, "hosts": hosts, "path": path,
+        "command": command, "host_results": [], "state": "unknown",
+        "detail": "", "action": "",
+    }
+    if err:
+        base.update({
+            "detail": "巡检项「%s」SSH 执行配置无效：%s。" % (name, err),
+            "action": "在「巡检设置 → 巡检项执行」中填写检查目录或执行命令。",
+        })
+        return base
+    if not hosts:
+        base.update({
+            "detail": ("巡检项「%s」设置为 SSH 执行，但未发现目标主机"
+                       "（DeepFlow 未上报 server 主机，且未配置额外主机 / 指定节点）。" % name),
+            "action": "在「巡检设置 → 服务器命令巡检」填写额外主机，或在巡检项执行设置中指定目标节点。",
+        })
+        return base
+    server = _run_ssh_inspection(env, hosts, [{"name": name, "command": command}])
+    rows = server.get("hosts") or []
+    base["host_results"] = rows
+    base["ssh_reason"] = server.get("reason") or ""
+    ok_rows = [h for h in rows if h.get("status") == "ok"]
+    bad_rows = [h for h in rows if h.get("status") == "bad"]
+    skip_rows = [h for h in rows if h.get("status") == "skipped"]
+    dir_txt = ("，检查目录 %s" % path) if path else ""
+    if bad_rows:
+        parts = []
+        for h in bad_rows[:3]:
+            c = (h.get("commands") or [{}])[0]
+            msg = str(c.get("stderr") or c.get("stdout") or "").strip()
+            msg = msg.replace("\r", " ").replace("\n", " ")
+            code = c.get("exit_code")
+            parts.append("%s（%s%s）" % (
+                h.get("host"),
+                ("退出码 %s" % code) if code is not None else "无返回",
+                "：" + msg[:160] if msg else ""))
+        base.update({
+            "state": "bad",
+            "detail": "SSH 检查「%s」失败 %d / %d 台%s：%s。" % (
+                name, len(bad_rows), len(rows), dir_txt, "；".join(parts)),
+            "action": ("按命令输出检查目标主机；确认免密 SSH、检查目录与执行权限，"
+                       "可在「巡检设置 → 巡检项执行」调整目标节点 / 目录 / 命令。"),
+        })
+        return base
+    if skip_rows and ok_rows:
+        base.update({
+            "state": "manual",
+            "detail": "SSH 检查「%s」%d 台通过%s；%d 台免密 SSH 跳过：%s。" % (
+                name, len(ok_rows), dir_txt, len(skip_rows),
+                "、".join(str(h.get("host") or "-") for h in skip_rows[:5])),
+            "action": "为目标主机配置当前运行用户的免密 SSH 后重新巡检。",
+        })
+        return base
+    if not ok_rows:
+        base.update({
+            "detail": "SSH 检查「%s」未执行：%s。" % (
+                name, server.get("reason") or "免密 SSH 未配置或连接失败"),
+            "action": ("在「巡检设置 → 服务器命令巡检」开启服务器命令巡检并配置免密 SSH；"
+                       "确认目标节点可达。"),
+        })
+        return base
+    detail = "SSH 检查「%s」在 %d 台主机执行通过%s。" % (
+        name, len(ok_rows), dir_txt)
+    out_parts = []
+    for h in ok_rows[:3]:
+        c = (h.get("commands") or [{}])[0]
+        txt = str(c.get("stdout") or "").strip()
+        if txt:
+            out_parts.append("%s：%s" % (
+                h.get("host"), txt[:240].replace("\n", "；")))
+    if out_parts:
+        detail += " 输出：" + "；".join(out_parts)
+    base.update({"state": "ok", "detail": detail, "action": ""})
+    return base
+
+
+def _inspection_apply_check_settings(checks, env, out, check_settings):
+    """按逐项设置覆盖检查方式 / 结果；未设置或 auto 的项保持原逻辑。"""
+    settings = check_settings or {}
+    names = set(chk.get("name") for chk in (checks or []))
+    results = {}
+    for name in INSPECTION_CHECK_NAMES:
+        cs = settings.get(name)
+        if not cs or name not in names:
+            continue
+        if cs.get("mode") == "manual":
+            results[name] = {
+                "mode": "manual", "name": name, "state": "manual",
+                "hosts": [], "path": "", "command": "",
+                "host_results": [],
+                "detail": "已设置为人工确认，平台不自动判定该项。",
+                "action": "请核对现场情况后人工确认该项状态。",
+            }
+        elif cs.get("mode") == "ssh":
+            results[name] = _inspection_run_check_ssh(env, out, name, cs)
+    for chk in checks or []:
+        r = results.get(chk.get("name"))
+        if not r:
+            continue
+        if r.get("mode") == "manual":
+            chk["method"] = "manual"
+            chk["state"] = "manual"
+            detail = str(chk.get("detail") or "").strip()
+            chk["detail"] = ((detail + " ") if detail else "") + "已设置为人工确认，平台不自动判定该项。"
+            if not chk.get("action"):
+                chk["action"] = "请核对现场情况后人工确认该项状态。"
+        else:
+            chk["method"] = "ssh"
+            chk["state"] = r.get("state") or "unknown"
+            chk["detail"] = r.get("detail") or "SSH 检查未返回结果。"
+            chk["action"] = r.get("action") or ""
+    return checks, results
 
 
 def _inspection_kubectl_only(kube, args):
@@ -1009,6 +1300,9 @@ def _run_env_inspection(env, minutes=60, start_ts=None, end_ts=None, trigger="ma
         checks = _inspection_apply_server_checks(checks, server)
         kube = _run_kube_inspection(env)
         checks = _inspection_apply_kube_checks(checks, kube)
+        check_settings = _inspection_check_settings(env)
+        checks, check_results = _inspection_apply_check_settings(
+            checks, env, out, check_settings)
         run = {
             "id": "run_%s_%s" % (int(time.time() * 1000), uuid.uuid4().hex[:8]),
             "version": _app_version(),
@@ -1024,6 +1318,8 @@ def _run_env_inspection(env, minutes=60, start_ts=None, end_ts=None, trigger="ma
             "ssh": _inspection_ssh_config(env),
             "kube": _inspection_kube_config(env),
             "kube_result": kube,
+            "check_settings": check_settings,
+            "check_results": check_results,
         }
         _inspection_put_run(run)
         return run
@@ -25850,6 +26146,8 @@ class Handler(BaseHTTPRequestHandler):
                 "ssh": _inspection_ssh_config(env),
                 "kube": _inspection_kube_config(env),
                 "config": _inspection_config(),
+                "check_settings": _inspection_check_settings(env),
+                "check_items": _inspection_check_items_view(),
             }, ensure_ascii=False))
             return
 
@@ -26787,6 +27085,23 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(result, ensure_ascii=False))
             return
 
+        if path == "/api/env-inspection/checks":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            fields, err = _inspection_check_fields(body, env)
+            if err:
+                self._send(400, json.dumps({"ok": False, "error": err}, ensure_ascii=False))
+                return
+            env.update(fields)
+            save_store(STORE)
+            self._send(200, json.dumps({
+                "ok": True,
+                "check_settings": _inspection_check_settings(env),
+            }, ensure_ascii=False))
+            return
+
         if path == "/api/env-inspection/run":
             env = find_env(str((body or {}).get("env") or ""))
             if not env:
@@ -27180,6 +27495,7 @@ class Handler(BaseHTTPRequestHandler):
                 has_fields = any(k in body for k in (
                     "username", "password", "clear_password", "nodes", "scheme",
                     "insecure", "include_system", "schedule_enabled",
+                    "schedule_mode", "schedule_time", "schedule_weekdays",
                     "interval_minutes", "retention_days"))
                 if has_fields:
                     cfg = _opt_ck_config_save(env, body)

@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.354 (2026-12-28)
+- **系统状态巡检合并为三标签页**：原「巡检总览 / 巡检明细 / 服务器巡检」合并为「巡检结果」同页（总览 KPI 在上、明细清单居中、服务器命令巡检在明细卡片底部按主机展示；逐项 SSH 结果同时展示在对应检查项和服务器区）；「巡检设置」改为页面标签页，内含定时巡检 / 服务器命令巡检 / DeepFlow 集群 kubeconfig / 巡检项执行四个子页签；移除顶部「定时巡检」「巡检设置」按钮及两个弹窗。URL hash 改为 `#result/#history/#settings`，旧 `#overview/#details/#server` 映射到 `#result`；「立即巡检 / 导出报告」仍常驻标签栏右侧。
+- **逐项巡检执行设置**：`environments.json` 新增按环境保存的 `checkSettings`，每个检查项可设为自动 / SSH 命令 / 人工确认；SSH 模式可指定目标节点、检查目录、单行执行命令，命令支持 `{path}` 占位符，命令留空但填写目录时默认检查目录下 24 小时内是否有文件更新（用于 MySQL 备份等按节点 + 目录检查）。新增 `POST /api/env-inspection/checks`，`GET /api/env-inspection` 返回 `check_settings` 与 `check_items`；巡检记录新增 `check_settings / check_results`，SSH 未启用或失败标「无法检查」而不是通过。设置页支持从最近巡检结果回填 server 主机候选。
+- **测试 / 文档**：新增 `tests/test_inspection_check_settings.py`（7 项：校验 / 归一化、保留旧设置、目录命令与 `{path}` 替换、manual / SSH 覆盖、目录配置在巡检中的实际生效）；`tests/test_more_tabs_static.py`、`tests/test_p1_static.py` 适配三标签页与逐项设置；`static/help-content.html`、`skills/SKILL.md` 同步页面结构、hash、接口与口径。
+
 ## 0.353 (2026-12-28)
 - **开源组件监控改为「总览 + 每个组件一个标签页 + 配置」**：标签由组件发现结果动态生成（总览 / MySQL / Redis / ClickHouse / RabbitMQ / Grafana / Kube State Metrics / Kubernetes / 配置），支持 `#overview`、`#c-<组件>`、`#config` 直达；旧 `#status` 映射到总览，非法 hash 归一到 `#overview`。总览给出 6 张 KPI（组件 / 正常 / 需关注 / 异常 / 未完整监控 / 后台采集）、异常与关注项、可点击组件卡片；每个组件标签展示 Pod 与内部状态、运行状态 / 容量 / 高可用等分组、最近采集信息与「立即采集 / 配置 / 原始输出」。未采集内部指标的组件计入「未完整监控」而不是正常。
 - **连接参数与命令模板**：每个组件新增 host / port / user / password / db / url / data_dir 连接参数；配置弹窗按组件动态展示，配置页新增逐组件连接与采集配置表。密码只写不读（接口只返回 password_set，留空保留，勾选清除才清空），命令保存含 `{host}` 等占位符的模板，执行前替换；结果文件与界面中的命令先脱敏；MySQL 在 `kubectl exec` 下未填密码时仍回退 Pod 内 `$MYSQL_ROOT_PASSWORD`。旧默认命令自动升级到新的结构化默认命令（MySQL 的 SSH 模式不自动升级，需点「填入当前方式默认命令」确认）。

@@ -55,35 +55,61 @@ class MoreTabsStaticTests(unittest.TestCase):
     # ---------- inspection ----------
     def test_inspection_tabs_and_actions(self):
         page = self.insp
-        for val in ("overview", "details", "server", "history"):
+        for val in ("result", "history", "settings"):
             with self.subTest(tab=val):
                 self.assertIn('data-ins-tab="%s"' % val, page)
                 self.assertIn('data-ins-pane="%s"' % val, page)
-        for dom_id in ("insTabOverview", "insTabDetails", "insTabServer", "insTabHistory",
-                       "insPaneOverview", "insPaneDetails", "insPaneServer", "insPaneHistory",
+        # 总览 / 明细 / 服务器巡检合并为「巡检结果」，设置改为页面标签页
+        for old in ('data-ins-tab="overview"', 'data-ins-tab="details"',
+                    'data-ins-tab="server"', 'id="insTabOverview"',
+                    'id="insTabDetails"', 'id="insTabServer"',
+                    'id="insPaneOverview"', 'id="insPaneDetails"',
+                    'id="insPaneServer"', 'id="insDetailsBtn"',
+                    'id="scheduleModal"', 'id="inspectionModal"',
+                    'id="scheduleCfgBtn"', 'id="inspectionCfgBtn"'):
+            with self.subTest(old=old):
+                self.assertNotIn(old, page)
+        for dom_id in ("insTabResult", "insTabHistory", "insTabSettings",
+                       "insPaneResult", "insPaneHistory", "insPaneSettings",
                        "evInspectionCard", "insServerCard", "insHistoryCard",
                        "insOverviewCard", "insTable", "insServer", "insHistory",
-                       "insSearch", "insExportBtn", "insRunBtn", "insDetailsBtn",
-                       "scheduleModal", "inspectionModal", "setTabServer", "setTabKube"):
+                       "insSearch", "insExportBtn", "insRunBtn",
+                       "inspectionForm", "setTabSchedule", "setTabServer",
+                       "setTabKube", "setTabChecks", "setSchedulePane",
+                       "setServerPane", "setKubePane", "setChecksPane",
+                       "insCheckList", "insHostOptions", "insCfgMsg",
+                       "insEnabled", "insWindow", "insScheduleMode",
+                       "insInterval", "insWeekday", "insTime", "insNextRun",
+                       "insSettingsCard", "insSettingsSummary"):
             with self.subTest(dom_id=dom_id):
                 self.assertEqual(page.count('id="%s"' % dom_id), 1, "缺少或重复 ID：" + dom_id)
         # 立即巡检 / 导出报告常驻在标签栏动作区，不随标签隐藏
-        bar = page[page.index('class="df-tabbar'):page.index('id="insPaneOverview"')]
+        bar = page[page.index('class="df-tabbar'):page.index('id="insPaneResult"')]
         self.assertIn('class="df-tab-actions', bar)
         self.assertIn('id="insExportBtn"', bar)
         self.assertIn('id="insRunBtn"', bar)
-        # 明细/服务器/历史不再是折叠 <details>
+        # 总览 / 明细 / 服务器巡检不再是独立标签页或折叠 <details>
         self.assertNotIn('<details class="ev-card ev-fold-card" id="evInspectionCard"', page)
         self.assertNotIn('<details class="ev-card ev-fold-card" id="insServerCard"', page)
         self.assertNotIn('<details class="ev-card ev-fold-card" id="insHistoryCard"', page)
+        result = page[page.index('id="insPaneResult"'):page.index('id="insPaneHistory"')]
+        self.assertIn('id="insOverviewCard"', result)
+        self.assertIn('id="insServer"', result)
+        settings = page[page.index('id="insPaneSettings"'):]
+        self.assertIn('id="setSchedulePane"', settings)
+        self.assertIn('id="setChecksPane"', settings)
+        self.assertIn('id="insCheckList"', settings)
         # 标签/hash 逻辑
         for snippet in ("function insTabFromHash", "function setInsTab", "insTabFromHash()",
-                        "history.replaceState", "hashchange", "state.insTab"):
+                        "history.replaceState", "hashchange", "state.insTab",
+                        "INS_TAB_ALIAS", "function renderCheckSettings",
+                        "function collectCheckSettings", "check_settings",
+                        "/api/env-inspection/checks", "check_results"):
             with self.subTest(snippet=snippet):
                 self.assertTrue(snippet in page, "巡检页缺少：" + snippet)
-        # 异常芯片 / 历史查看仍切明细
+        # 异常芯片 / 历史查看仍定位到合并后的巡检结果
         self.assertIn("openInspectionDetails", page)
-        self.assertIn("setInsTab(\"details\"", page)
+        self.assertIn("setInsTab(\"result\"", page)
 
     # ---------- operations (0.342 reverted to single page + report modal) ----------
     def test_operations_reverted_to_single_page_and_modal(self):
@@ -209,7 +235,7 @@ class MoreTabsStaticTests(unittest.TestCase):
     # ---------- docs ----------
     def test_docs_describe_new_tabs(self):
         for text in (
-            "巡检总览", "巡检明细", "服务器巡检", "巡检历史",
+            "巡检结果", "巡检明细", "服务器命令巡检", "巡检历史", "巡检设置", "巡检项执行",
             "用户活跃度", "功能使用", "API 调用 Top", "数据输出", "报表推送",
             "组件标签页", "访问配置", "容量总览", "节点", "库表排行", "分区分布", "采集配置",
             "URL hash", "默认", "0.342 回退", "运营总览页右上角「报表推送」按钮",
@@ -217,7 +243,7 @@ class MoreTabsStaticTests(unittest.TestCase):
             with self.subTest(where="help", text=text):
                 self.assertTrue(text in self.help, "帮助缺少：" + text)
         for text in (
-            "巡检总览", "巡检明细", "服务器巡检", "巡检历史",
+            "巡检结果", "巡检明细", "服务器命令巡检", "巡检历史", "巡检设置", "巡检项执行",
             "用户活跃度", "功能使用", "API 调用 Top", "数据输出", "报表推送",
             "组件标签页", "访问配置", "容量总览", "库表排行", "分区分布", "采集配置",
             ".df-tabbar", "df-tabs", "0.342", "验证要点", "平台运营分析已回退单页",
