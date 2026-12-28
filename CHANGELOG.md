@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.374 (2026-12-28)
+- **总览重排为「当前指标驾驶舱」**：去掉大块健康 Hero 与单行组件列表，顶部改为紧凑状态条（整体状态、正常 / 需关注 / 异常 / 未完整计数与比例条、指标来源 / 自动刷新 / 当前指标数），下方以 4 列自适应卡片（1500 / 1440 / 1366px 为 4 列，1280px 为 3 列，≤760px 单列）展示 7 个开源组件，每个组件直接显示 4 项关键当前指标与迷你趋势，1500px 宽屏首屏即可看完所有组件；异常 / 关注卡片加左侧状态色条，异常项仍单独置顶。指标来源是 `component_metrics.json` 历史快照的「最后值 + 最近 24 点」，不是额外执行命令。
+- **每组件 4 项当前指标**：Kubernetes（节点 CPU / 内存 / 磁盘 / Ready）、MySQL（QPS / 连接 / 慢查询 / 数据盘）、Redis（内存 / 连接 / 命令每秒 / 键数量）、ClickHouse（QPS / 活跃查询 / 内存 / 磁盘）、RabbitMQ（消息 / 队列 / 连接 / 内存）、Grafana（HTTP 请求 / 并发 / 活跃用户 / 仪表盘）、Kube State Metrics（Pod 对象 / Deployment / DaemonSet / PVC）。`_CM_KEY_METRICS` + `_cm_key_metrics_for` 在 `GET /api/component-monitor` 中给每个组件加 `key_metrics` / `key_metrics_updated_at`；`_cm_metrics_view` 调 `_cm_view(include_key_metrics=False)` 避免重复计算。组件页顶部同步渲染同一组指标（`.cm-detail-kms`），KSM 无直接命令结果时显示 `最近指标` + `kubectl 采样`，不再误显示「尚未采集」或卡片「未启用采集」。`fmtNum` 新增 `int`（千分位）与 `rate` 格式。
+- **测试 / 文档**：新增 `test_key_metrics_map_builds_glanceable_overview_readings`（rate、ratio、ClickHouse QPS 求和、KSM Deployment/DaemonSet、K8s Ready、view 集成）；静态断言更新为 `.cm-opsbar` / `.cm-comp-card` / `.cm-kms` / `.cm-km-spark` / `keyMetricsHtml` / `miniSparkSvg` 等，并确认旧 `.cm-comp-row` / `.cm-health` / `#cmMetaStrip` 已退出；更新 `help-content.html`、`skills/SKILL.md`。Playwright 验证 1500px（4 列，7 卡全部首屏）、1440px（4 列）、1366px（4 列）、1280px（3 列）、600px（单列）暗 / 浅色总览与 MySQL 组件页，0 console error、指标值无截断。
+
 ## 0.373 (2026-12-28)
 - **开源组件监控页视觉重做（仅该页，其他页面不变）**：参考 `frontend-design` / `web-design-guidelines` 的设计规范，新增页面独立皮肤 `<style id="cm-redesign">`。总览从 6 张等权 KPI 卡改为「整体健康 Hero + 状态比例条 + 正常 / 需关注 / 异常 / 未完整计数」，组件列表从卡片墙改为单行组件条目（状态色点、缩略标识、摘要、关键指标、Pod / 内部状态、最近采集），标签栏加入总览 / 组件状态色点并固定吸顶；顶部增加指标来源 / 自动刷新 / 启用采集 / 管理范围上下文条。
 - **组件页与配置页**：组件页头改为缩略标识 + 名称 + 状态芯片 + 摘要，元信息拆成「最近采集 / 来源 / 耗时 / 退出码 / 自动刷新」；完整采集目标与原始命令只留在「原始输出」弹窗。面板圆角、字号、图例、坐标轴与暗 / 浅色图表调色板统一；统计面板增加 sparkline；「采集状态与容量」改为可折叠 details，并记住各组件展开状态。配置表命令列只显示「默认命令 / 自定义命令」徽标（完整命令在配置弹窗），配置页说明与 Grafana 官方模板说明折叠收纳，组件行加缩略标识；全页 600px 无横向溢出、移动端标签自动换行。

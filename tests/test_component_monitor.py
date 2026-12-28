@@ -562,6 +562,76 @@ class ComponentMonitorTests(unittest.TestCase):
         self.assertEqual(len(qps["points"]), 1)
         self.assertAlmostEqual(qps["points"][0][1], 5.0, places=3)
 
+    def test_key_metrics_map_builds_glanceable_overview_readings(self):
+        now = int(time.time() * 1000)
+        with server._CM_METRICS_LOCK:
+            server._CM_METRICS["envs"] = {"demo": {"series": {
+                "mysql": {
+                    "questions": [[now - 60000, 1000], [now, 4600]],
+                    "max_connections": [[now, 1000]],
+                    "threads_connected": [[now, 164]],
+                    "slow_queries": [[now - 60000, 0], [now, 0]],
+                    "disk_use_pct": [[now, 79]],
+                },
+                "clickhouse": {
+                    "select_queries": [[now - 60000, 100], [now, 400]],
+                    "insert_queries": [[now - 60000, 200], [now, 500]],
+                    "failed_queries": [[now - 60000, 0], [now, 0]],
+                    "active_queries": [[now, 1]],
+                    "tcp_connections": [[now, 99]],
+                    "memory_resident": [[now, 9000000000]],
+                    "disk_use_pct": [[now, 79]],
+                },
+                "kube-state-metrics": {
+                    "kube_pod_info": [[now, 78]],
+                    "deployments_available": [[now, 53]],
+                    "deployments_desired": [[now, 53]],
+                    "daemonsets_ready": [[now, 18]],
+                    "daemonsets_desired": [[now, 20]],
+                    "pvc_bound": [[now, 15]],
+                    "pvc_unbound": [[now, 0]],
+                },
+                "kubernetes": {
+                    "node_cpu_use_pct": [[now - 60000, 10], [now, 12.5]],
+                    "node_memory_use_pct": [[now - 60000, 88], [now, 89]],
+                    "node_disk_use_pct": [[now, 75]],
+                    "nodes_ready": [[now, 2]],
+                    "nodes_total": [[now, 2]],
+                },
+            }}}
+        mysql = {m["label"]: m for m in server._cm_key_metrics_for("demo", "mysql")}
+        self.assertAlmostEqual(mysql["QPS"]["value"], 60.0, places=2)
+        self.assertEqual(mysql["连接"]["value"], 164)
+        self.assertEqual(mysql["连接"]["sub_label"], "上限")
+        self.assertEqual(mysql["连接"]["sub_value"], 1000)
+        self.assertEqual(mysql["慢查询 / 秒"]["value"], 0)
+        self.assertEqual(mysql["数据盘"]["value"], 79)
+        self.assertGreater(mysql["QPS"]["updated_at"], 0)
+        ch = {m["label"]: m for m in server._cm_key_metrics_for("demo", "clickhouse")}
+        self.assertAlmostEqual(ch["QPS"]["value"], 10.0, places=2)
+        self.assertEqual(ch["QPS"]["sub_label"], "Failed")
+        self.assertAlmostEqual(ch["QPS"]["sub_value"], 0.0, places=2)
+        self.assertEqual(ch["活跃查询"]["value"], 1)
+        self.assertEqual(ch["活跃查询"]["sub_value"], 99)
+        self.assertEqual(ch["内存"]["value"], 9000000000)
+        ksm = {m["label"]: m for m in server._cm_key_metrics_for(
+            "demo", "kube-state-metrics")}
+        self.assertEqual(ksm["Pod 对象"]["value"], 78)
+        self.assertEqual(ksm["Deployment"]["text"], "53 / 53")
+        self.assertEqual(ksm["Deployment"]["sub_text"], "可用 / 期望")
+        self.assertEqual(ksm["DaemonSet"]["text"], "18 / 20")
+        self.assertEqual(ksm["PVC"]["value"], 15)
+        self.assertEqual(ksm["PVC"]["sub_value"], 0)
+        k8s = {m["label"]: m for m in server._cm_key_metrics_for("demo", "kubernetes")}
+        self.assertEqual(k8s["节点 Ready"]["text"], "2 / 2")
+        self.assertEqual(k8s["节点 CPU"]["value"], 12.5)
+        self.assertEqual(len(k8s["节点内存"]["points"]), 2)
+        # 主视图把同一份 key_metrics 挂到组件上，供总览卡片与组件页顶部共用。
+        view = server._cm_view(ENV)
+        mysql_view = [c for c in view["components"] if c["key"] == "mysql"][0]
+        self.assertEqual(len(mysql_view["key_metrics"]), 4)
+        self.assertGreater(mysql_view["key_metrics_updated_at"], 0)
+
     def test_rabbitmq_json_sections_are_supported(self):
         stdout = (
             "ping_exit 0\n"

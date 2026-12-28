@@ -12323,7 +12323,7 @@ def _cm_put_result(env_id, key, result):
         _cm_store_save_locked()
 
 
-def _cm_view(env, refresh=False):
+def _cm_view(env, refresh=False, include_key_metrics=True):
     try:
         _cm_ensure_env_record(env)
     except Exception:
@@ -12413,6 +12413,10 @@ def _cm_view(env, refresh=False):
             overall = "warn"
         else:
             overall = "unknown"
+        key_metrics = (_cm_key_metrics_for(str(env.get("id") or ""), key)
+                       if include_key_metrics else [])
+        km_updated = max(
+            [m.get("updated_at") or 0 for m in key_metrics] or [0])
         item = {
             "key": key,
             "label": "Kubernetes" if key == "kubernetes" else (dep.get("label") or labels.get(key, key)),
@@ -12431,6 +12435,8 @@ def _cm_view(env, refresh=False):
             "result": result,
             "analysis": analysis,
             "overall_state": overall,
+            "key_metrics": key_metrics,
+            "key_metrics_updated_at": km_updated,
         }
         components.append(item)
     overall_counts = {"ok": 0, "warn": 0, "bad": 0, "unknown": 0}
@@ -12527,7 +12533,7 @@ def _cm_view(env, refresh=False):
             "默认阈值：连接数 ≥75% 提醒 / ≥90% 异常，磁盘使用率 ≥80% 提醒 / ≥90% 异常，复制延迟 ≥60 秒提醒 / ≥300 秒异常，复制队列 ≥100 提醒 / ≥1000 异常；未识别的字段不会当成异常。",
             "Kubernetes 配置与环境设置共用（即系统状态巡检的 DeepFlow 集群 kubeconfig）：kubectl / kubectl exec 使用这里的执行节点、kubectl、kubeconfig、context，SSH 用户 / 端口复用系统状态巡检的服务器登录配置；关闭启用开关后系统状态巡检的 K8S / POD 检查走 Web API，组件监控的 kubectl / kubectl exec 采集也不可用。",
             "SSH 模式直接使用「SSH 直连」配置或组件级 SSH 覆盖，在执行主机执行完整 shell 命令；组件级 SSH 覆盖不影响 kubectl / kubectl exec。",
-            "连接密码只保存在运行时 component_monitor.json（0600），接口不回显；命令执行前才替换占位符，结果中的命令会脱敏。后台采集默认关闭，开启后按访问配置的间隔仅采集勾选了「启用」的组件。",
+            "连接密码只保存在运行时 component_monitor.json（0600），接口不回显；命令执行前才替换占位符，结果中的命令会脱敏。后台自动采集默认开启（默认 60 秒），只采集「启用采集」且开启「自动刷新」的组件。",
             "Grafana 风格面板：指标来源默认是「命令采集」，不访问 Prometheus——Kubernetes / KSM / 组件 Pod 资源由 kubectl 与 kubelet summary 采样，MySQL / Redis / ClickHouse / RabbitMQ / Grafana 按组件命令采集历史绘制；在配置里切换为「Prometheus」后，Kubernetes / KSM / 容器资源改走 Prometheus，并可按 exporter 显示 Grafana 官方模板（Kubernetes / Views / Global 15757、Kube-State-Metrics Overview 25091、MySQL Overview 7362、Redis Dashboard 763、RabbitMQ-Overview 10991）。",
         ],
     }
@@ -13385,6 +13391,167 @@ _CM_COMMON_RESOURCE_HISTORY_ROW = {
         ]},
     ],
 }
+
+# 总览 / 组件页顶部的「当前指标」摘要。只从历史快照取最后值，不额外执行命令；
+# 每个组件固定 4 个最能代表当前运行状态的指标，前端用同一套渲染逻辑。
+_CM_KEY_METRICS = {
+    "kubernetes": [
+        {"label": "节点 CPU", "metric": "node_cpu_use_pct", "unit": "percent"},
+        {"label": "节点内存", "metric": "node_memory_use_pct", "unit": "percent"},
+        {"label": "节点磁盘", "metric": "node_disk_use_pct", "unit": "percent"},
+        {"label": "节点 Ready", "ratio": ("nodes_ready", "nodes_total"),
+         "sub_text": "Ready / 总数"},
+    ],
+    "mysql": [
+        {"label": "QPS", "metric": "questions", "rate": True, "unit": "rate"},
+        {"label": "连接", "metric": "threads_connected", "unit": "int",
+         "sub_metric": "max_connections", "sub_label": "上限", "sub_unit": "int"},
+        {"label": "慢查询 / 秒", "metric": "slow_queries", "rate": True,
+         "unit": "rate"},
+        {"label": "数据盘", "metric": "disk_use_pct", "unit": "percent"},
+    ],
+    "redis": [
+        {"label": "内存", "metric": "used_memory", "unit": "bytes"},
+        {"label": "连接", "metric": "connected_clients", "unit": "int",
+         "sub_metric": "maxclients", "sub_label": "上限", "sub_unit": "int"},
+        {"label": "命令 / 秒", "metric": "ops_per_sec", "unit": "rate"},
+        {"label": "键数量", "metric": "keys", "unit": "int"},
+    ],
+    "clickhouse": [
+        {"label": "QPS", "sum_metrics": ("select_queries", "insert_queries"),
+         "rate": True, "unit": "rate", "sub_metric": "failed_queries",
+         "sub_rate": True, "sub_label": "Failed", "sub_unit": "rate"},
+        {"label": "活跃查询", "metric": "active_queries", "unit": "int",
+         "sub_metric": "tcp_connections", "sub_label": "TCP 连接", "sub_unit": "int"},
+        {"label": "内存", "metric": "memory_resident", "unit": "bytes"},
+        {"label": "磁盘", "metric": "disk_use_pct", "unit": "percent"},
+    ],
+    "rabbitmq": [
+        {"label": "消息", "metric": "messages", "unit": "int",
+         "sub_metric": "messages_ready", "sub_label": "待消费", "sub_unit": "int"},
+        {"label": "队列", "metric": "queues", "unit": "int",
+         "sub_metric": "consumers", "sub_label": "消费者", "sub_unit": "int"},
+        {"label": "连接", "metric": "connections", "unit": "int"},
+        {"label": "内存", "metric": "memory_rss", "unit": "bytes"},
+    ],
+    "grafana": [
+        {"label": "HTTP 请求 / 秒", "metric": "http_requests_total", "rate": True,
+         "unit": "rate"},
+        {"label": "并发请求", "metric": "http_requests_in_flight", "unit": "int"},
+        {"label": "活跃用户", "metric": "active_users", "unit": "int"},
+        {"label": "仪表盘", "metric": "dashboards", "unit": "int"},
+    ],
+    "kube-state-metrics": [
+        {"label": "Pod 对象", "metric": "kube_pod_info", "unit": "int"},
+        {"label": "Deployment",
+         "ratio": ("deployments_available", "deployments_desired"),
+         "sub_text": "可用 / 期望"},
+        {"label": "DaemonSet",
+         "ratio": ("daemonsets_ready", "daemonsets_desired"),
+         "sub_text": "Ready / 期望"},
+        {"label": "PVC", "metric": "pvc_bound", "unit": "int",
+         "sub_metric": "pvc_unbound", "sub_label": "非 Bound", "sub_unit": "int"},
+    ],
+}
+
+
+def _cm_key_metric_points(hist, metric, rate=False, max_points=0):
+    raw = (hist or {}).get(metric) if isinstance(hist, dict) else None
+    pts = []
+    for row in raw or []:
+        try:
+            pts.append([int(row[0]), float(row[1])])
+        except Exception:
+            continue
+    if rate:
+        pts = _cm_points_rate(pts)
+    if max_points and len(pts) > max_points:
+        pts = pts[-max_points:]
+    return pts
+
+
+def _cm_key_metric_sum_points(hist, metrics, rate=False, max_points=0):
+    combined = {}
+    for metric in metrics:
+        for ts, value in _cm_key_metric_points(
+                hist, metric, rate=rate, max_points=0):
+            combined[ts] = combined.get(ts, 0.0) + value
+    pts = [[ts, combined[ts]] for ts in sorted(combined)]
+    if max_points and len(pts) > max_points:
+        pts = pts[-max_points:]
+    return pts
+
+
+def _cm_key_num_text(value):
+    try:
+        num = float(value)
+    except Exception:
+        return "—"
+    if abs(num - round(num)) < 1e-9:
+        return str(int(round(num)))
+    return ("%.1f" % num).rstrip("0").rstrip(".")
+
+
+def _cm_key_metric_item(hist, spec, max_points=24):
+    item = {
+        "label": spec.get("label") or "",
+        "unit": spec.get("unit") or "short",
+        "value": None,
+        "points": [],
+        "updated_at": 0,
+    }
+    if spec.get("ratio"):
+        num_pts = _cm_key_metric_points(
+            hist, spec["ratio"][0], max_points=max_points)
+        den_pts = _cm_key_metric_points(
+            hist, spec["ratio"][1], max_points=max_points)
+        num = num_pts[-1][1] if num_pts else None
+        den = den_pts[-1][1] if den_pts else None
+        if num is not None and den is not None:
+            item["text"] = _cm_key_num_text(num) + " / " + _cm_key_num_text(den)
+            item["updated_at"] = max(num_pts[-1][0], den_pts[-1][0])
+        if len(num_pts) >= 2:
+            item["points"] = num_pts
+        if spec.get("sub_text"):
+            item["sub_text"] = spec["sub_text"]
+        return item
+    if spec.get("sum_metrics"):
+        pts = _cm_key_metric_sum_points(
+            hist, spec["sum_metrics"], rate=bool(spec.get("rate")),
+            max_points=max_points)
+    else:
+        pts = _cm_key_metric_points(
+            hist, spec.get("metric"), rate=bool(spec.get("rate")),
+            max_points=max_points)
+    if pts:
+        item["value"] = pts[-1][1]
+        item["updated_at"] = pts[-1][0]
+        if len(pts) >= 2:
+            item["points"] = pts
+    if spec.get("sub_metric"):
+        sub_pts = _cm_key_metric_points(
+            hist, spec["sub_metric"], rate=bool(spec.get("sub_rate")),
+            max_points=0)
+        if sub_pts:
+            item["sub_label"] = spec.get("sub_label") or ""
+            item["sub_value"] = sub_pts[-1][1]
+            item["sub_unit"] = spec.get("sub_unit") or item["unit"]
+    return item
+
+
+def _cm_key_metrics_for(env_id, key, max_points=24):
+    specs = _CM_KEY_METRICS.get(str(key or "")) or []
+    if not specs:
+        return []
+    hist = _cm_metrics_for(env_id, key)
+    out = []
+    for spec in specs:
+        try:
+            out.append(_cm_key_metric_item(hist, spec, max_points=max_points))
+        except Exception:
+            continue
+    return out
+
 
 _CM_EXPORTER_TEMPLATES = {
     "mysql": {
@@ -14484,7 +14651,7 @@ def _cm_prom_rows(env, key, comp, start_s, end_s, step, refresh=False):
 def _cm_metrics_view(env, range_seconds=3600, keys=None, refresh=False):
     range_seconds = _cm_as_int(range_seconds, 3600, 60, 7 * 86400)
     keys = [str(k) for k in (keys or []) if k]
-    view = _cm_view(env)
+    view = _cm_view(env, include_key_metrics=False)
     comps = {c.get("key"): c for c in view.get("components") or []}
     if not keys:
         keys = list(comps.keys())

@@ -64,24 +64,28 @@ class ComponentMetricsStaticTests(unittest.TestCase):
 
     def test_page_has_redesigned_console_layout(self):
         for snippet in (
-            '<style id="cm-redesign">', 'id="cmMetaStrip"',
-            'class="cm-health', 'class="cm-health-mark"',
-            'class="cm-comp-row"', 'class="cm-glyph',
+            '<style id="cm-redesign">', 'class="cm-opsbar',
+            'class="cm-comp-card', 'class="cm-kms', 'class="cm-km',
+            'class="cm-glyph', 'class="cm-km-spark', 'class="cm-ops-dot',
             'class="cm-tab-dot', 'class="cm-meta-item"',
             'class="cm-notes-panel"', "data-cm-analysis",
             "function glyphHtml", "function tabState",
-            "function overallStateFromKpis", "function contextChip",
-            "function sparklineSvg", "cm-stat-spark",
-            "cm-chart-axis", "analysisOpen",
-            "cm-notes-panel", "cm-badge", "prefers-reduced-motion",
-            "grid-template-areas", "backdrop-filter: blur(16px)",
+            "function overallStateFromKpis", "function keyMetricsHtml",
+            "function componentKeyMetrics", "function miniSparkSvg",
+            "function sparkGeometry", "key_metrics_updated_at",
+            "function sparklineSvg", "cm-stat-spark", "cm-detail-kms",
+            "cm-chart-axis", "analysisOpen", "cm-badge",
+            "prefers-reduced-motion", "backdrop-filter: blur(16px)",
             "--cm-chart-1", "grid-column: 1 / -1",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, self.page)
-        # 旧的 KPI 卡片与总览卡片结构已退出，列表改为单行组件条目；
-        # 配置表的命令列只显示「默认 / 自定义」徽标，完整命令留在配置弹窗与输出弹窗。
+        # 总览现在由紧凑状态条 + 每个组件 4 个关键指标卡片组成；
+        # 旧单行列表、旧健康 Hero、旧 KPI 卡片与旧上下文条均已退出。
         self.assertNotIn('id="cmContext"', self.page)
+        self.assertNotIn('id="cmMetaStrip"', self.page)
+        self.assertNotIn('class="cm-comp-row"', self.page)
+        self.assertNotIn('class="cm-health', self.page)
         self.assertNotIn('class="cm-ov-card"', self.page)
         self.assertNotIn("command_display.slice(0, 220)", self.page)
 
@@ -100,6 +104,8 @@ class ComponentMetricsStaticTests(unittest.TestCase):
             "def _cm_ensure_env_record", "def _cm_component_configs",
             "auto_refresh", "refresh_interval",
             '"auto_enabled": True', "def _cm_default_enabled",
+            "_CM_KEY_METRICS", "def _cm_key_metrics_for",
+            "key_metrics_updated_at",
             'path == "/api/component-monitor/metrics"',
             'path == "/api/component-monitor/prometheus/test"',
             "_cm_metrics_record(env_id, key, result)",
