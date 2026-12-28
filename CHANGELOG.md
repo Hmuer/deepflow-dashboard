@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.358 (2026-12-28)
+- **修复巡检设置页标签 / 输入框排版**：0.354 把巡检设置从弹窗搬进页面标签页时，表单字段仍沿用只作用于 `.modal form` 的样式，导致 `row1 / row2` 中的 label 与 input 挤在同一行、无间距；现改为页面级 `.ev-field` / `.ev-field-grid` 表单体系：label 单独一行、输入框统一 `34px` 高、`2 / 3` 列网格、移动端单列，说明改为独立的 `.ev-settings-note` 说明块，子页签改为下划线式。
+- **巡检项执行设置可读性**：23 个检查项按 系统 / Web / 监控 分组展示（组头含数量），每行标题 / 类型标签 / 执行方式下拉对齐，选择 SSH 后节点 / 目录 / 命令字段按 2 列展开；顶部摘要显示「全部使用平台默认 / 已自定义 N / 23 项」。页面保存栏恢复为表单底部常规布局，不再粘在视口底部遮挡内容。
+- **验证 / 文档**：`tests/test_more_tabs_static.py` 新增设置表单结构回归断言（禁止设置页再使用 `.modal` 专用 `row1 / row2`，要求 `.ev-field-grid` / `.ev-field.ev-check` / `.ev-settings-lead` / `.ev-settings-note`）；Playwright 验证浅色 / 深色、1600px 桌面与 600px 移动端：四个设置子页签正常、SSH 字段展开、`documentElement.scrollWidth == innerWidth`、0 console error。`skills/SKILL.md` 同步版本号。
+
 ## 0.357 (2026-12-28)
 - **开源组件监控的 Kubernetes 配置与系统状态巡检共用**：配置页新增「Kubernetes 配置（与系统状态巡检共用）」区域，字段与系统状态巡检的「DeepFlow 集群 kubeconfig」完全一致（启用 DeepFlow 集群 kubectl、执行节点、kubectl 路径、kubeconfig 路径、Context），并提供与巡检相同的「测试 kubeconfig」；保存 / 测试分别复用 `POST /api/env-inspection/kube` 与 `POST /api/env-inspection/kube/test`，直接读写环境配置，两处互相同步。组件监控不再另外保存 `kubectl / kubeconfig / context`，`access` 接口只保留 SSH 直连与后台采集配置。
 - **kubectl / kubectl exec 使用共享 K8s 配置**：采集时执行节点、kubectl、kubeconfig、context 来自环境 `kubeEnabled / kubeHost / kubectlPath / kubeconfigPath / kubeContext`，SSH 用户 / 端口复用系统状态巡检的 `sshUser / sshPort`；组件级 SSH 覆盖只影响 SSH 模式。`kubeEnabled=false` 时 kubectl / kubectl exec 直接报「未启用 DeepFlow 集群 kubectl 配置」，不执行命令；SSH 直连不受影响。`GET /api/component-monitor` 新增 `kube` 与 `env_ssh`，便于页面展示共享配置和当前 SSH 身份。

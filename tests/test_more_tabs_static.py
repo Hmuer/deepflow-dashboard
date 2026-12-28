@@ -99,6 +99,18 @@ class MoreTabsStaticTests(unittest.TestCase):
         self.assertIn('id="setSchedulePane"', settings)
         self.assertIn('id="setChecksPane"', settings)
         self.assertIn('id="insCheckList"', settings)
+        # 设置表单使用页面内的独立字段样式，不能复用只作用于 .modal 的 row1/row2
+        for snippet in ('class="ev-field-grid', 'class="ev-field ev-check"',
+                        'class="ev-settings-lead"', 'class="ev-settings-note"',
+                        'class="ev-settings-desc"', 'ev-checkcfg-group'):
+            with self.subTest(settings_snippet=snippet):
+                self.assertIn(snippet, settings)
+        for snippet in ('.ev-field-grid', '.ev-field.ev-check',
+                        '.ev-field-grid[hidden]'):
+            with self.subTest(settings_css=snippet):
+                self.assertIn(snippet, page)
+        self.assertNotIn('class="row2"', settings)
+        self.assertNotIn('class="row1"', settings)
         # 标签/hash 逻辑
         for snippet in ("function insTabFromHash", "function setInsTab", "insTabFromHash()",
                         "history.replaceState", "hashchange", "state.insTab",

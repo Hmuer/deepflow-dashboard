@@ -291,11 +291,10 @@
   .ev-history .ev-insp-table a:hover { text-decoration: underline; }
   #sshCommands { width: 100%; min-height: 120px; margin-top: 5px; background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); padding: 7px 9px; font-family: var(--mono); font-size: 11px; outline: none; resize: vertical; }
   #sshCommands:focus { border-color: var(--accent); }
-  .ev-modal-hint { font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.7; margin: 4px 0 10px; }
-  .ev-sched-info { margin: 4px 0 12px; padding: 9px 11px; border: 1px solid var(--line); border-left: 2px solid var(--line2); background: var(--panel2); font-family: var(--mono); font-size: 10.5px; line-height: 1.7; color: var(--muted); }
+  .ev-sched-info { margin: 2px 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-left: 2px solid var(--line2); background: var(--panel2); font-family: var(--sans); font-size: 11.5px; line-height: 1.7; color: var(--muted); }
   .ev-sched-info.on { border-left-color: var(--green); }
-  .ev-sched-info .next { color: var(--text); font-size: 11.5px; }
-  .ev-sched-info .next .k { color: var(--dim); font-size: 10px; margin-right: 4px; }
+  .ev-sched-info .next { color: var(--text); font-size: 13px; }
+  .ev-sched-info .next .k { color: var(--dim); font-size: 10.5px; margin-right: 4px; }
   .ev-sched-info .next b { color: var(--accent); font-weight: 600; }
   .ev-sched-info .hint { color: var(--dim); margin-top: 2px; }
   .ev-kube-test { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 8px; }
@@ -303,35 +302,71 @@
   .ev-kube-msg { flex: 1; min-width: 220px; font-family: var(--mono); font-size: 10.5px; line-height: 1.6; color: var(--dim); white-space: pre-wrap; }
   .ev-kube-msg.ok { color: var(--green); }
   .ev-kube-msg.bad { color: var(--red); }
-  .ev-modal-env { margin: -2px 0 10px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
-  .ev-modal-env b { color: var(--text); font-weight: 500; }
+  .ev-modal-env { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; font-family: var(--sans); font-size: 11.5px; color: var(--dim); }
+  .ev-modal-env b { color: var(--text); font-weight: 600; }
+  #insSettingsCard > .desc { font-family: var(--sans); font-size: 11.5px; line-height: 1.7; color: var(--dim); margin-bottom: 8px; }
   #inspectionForm .ev-set-scroll { padding-right: 4px; }
-  #inspectionForm .form-actions { padding-top: 10px; margin-top: 12px; border-top: 1px solid var(--line); }
-  .ev-set-tabs { position: sticky; top: 0; z-index: 2; display: flex; align-items: flex-end; gap: 0; border-bottom: 1px solid var(--line2); margin: 2px 0 12px; background: var(--panel); }
-  .ev-set-tab { background: transparent; border: 1px solid transparent; border-bottom: 0; color: var(--dim); padding: 7px 12px; font-family: var(--mono); font-size: 11px; cursor: pointer; }
-  .ev-set-tab:hover { color: var(--accent); }
-  .ev-set-tab.active { color: var(--text); border-color: var(--line2); background: var(--panel2); margin-bottom: -1px; }
+  #inspectionForm .form-actions { padding: 14px 0 2px; margin-top: 16px; border-top: 1px solid var(--line); background: var(--panel); }
+  .ev-set-tabs { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); margin: 0 0 16px; background: var(--panel); }
+  .ev-set-tab { background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--muted); padding: 9px 14px; font-family: var(--sans); font-size: 12.5px; cursor: pointer; }
+  .ev-set-tab:hover { color: var(--text); }
+  .ev-set-tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
   .ev-set-pane[hidden] { display: none !important; }
+  .ev-settings-lead { margin: 2px 0 14px; }
+  .ev-settings-lead h3 { margin: 0 0 5px; font-family: var(--display); font-size: 15px; font-weight: 600; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ev-settings-lead h3::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
+  .ev-settings-desc { margin: 0; font-family: var(--sans); font-size: 12px; line-height: 1.75; color: var(--dim); max-width: 1120px; }
+  .ev-scope-tag { display: inline-block; padding: 1px 6px; border: 1px solid var(--line); font-family: var(--mono); font-size: 9.5px; font-weight: 400; color: var(--dim); letter-spacing: 0; }
+  .ev-settings-note { margin: 4px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-left: 2px solid var(--line2); background: var(--panel2); font-family: var(--sans); font-size: 11.5px; line-height: 1.75; color: var(--muted); }
+  .ev-settings-note code { padding: 1px 4px; border: 1px solid var(--line); background: var(--soft-fill); font-family: var(--mono); font-size: 10.5px; color: var(--text); }
+  .ev-settings-desc code, .ev-field code { padding: 1px 4px; border: 1px solid var(--line); background: var(--soft-fill); font-family: var(--mono); font-size: 10.5px; color: var(--text); }
+  .ev-settings-subtitle { margin: 18px 0 8px; font-family: var(--display); font-size: 13.5px; font-weight: 600; letter-spacing: .04em; color: var(--text); display: flex; align-items: center; gap: 8px; }
+  .ev-settings-subtitle::before { content: ""; width: 5px; height: 5px; background: var(--accent); flex: none; }
+  .ev-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; align-items: end; margin: 0 0 14px; }
+  .ev-field-grid.ev-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ev-field-grid.ev-grid-1 { grid-template-columns: minmax(0, 1fr); }
+  .ev-field-grid.ev-subgrid { margin: 0; }
+  .ev-field-grid[hidden] { display: none !important; }
+  .ev-span-2 { grid-column: span 2; }
+  .ev-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; margin: 0; font-family: var(--sans); font-size: 11.5px; color: var(--muted); letter-spacing: normal; }
+  .ev-field > span { display: block; font-family: var(--sans); font-size: 11.5px; line-height: 1.5; color: var(--muted); }
+  .ev-field input, .ev-field select, .ev-field textarea { width: 100%; box-sizing: border-box; background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); border-radius: 0; font-family: var(--mono); font-size: 12px; outline: none; }
+  .ev-field input:not([type="checkbox"]), .ev-field select { height: 34px; padding: 0 10px; }
+  .ev-field textarea { min-height: 130px; padding: 8px 10px; line-height: 1.65; resize: vertical; }
+  .ev-field input:focus, .ev-field select:focus, .ev-field textarea:focus { border-color: var(--accent); }
+  .ev-field[hidden] { display: none !important; }
+  .ev-field.ev-check { flex-direction: row; align-items: center; gap: 8px; min-height: 34px; align-self: end; cursor: pointer; }
+  .ev-field.ev-check input[type="checkbox"] { width: 14px; height: 14px; margin: 0; padding: 0; accent-color: var(--accent); flex: none; }
+  .ev-field.ev-check > span { color: var(--text); font-size: 12px; line-height: 1.5; }
+  .ev-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 12px; }
   .ev-st.skipped { color: var(--muted); }
   .ev-ins-subhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 18px 0 10px; padding-top: 12px; border-top: 1px solid var(--line); }
   .ev-ins-subhead h4 { margin: 0; font-size: 13px; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; }
   .ev-ins-subhead h4::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
-  .ev-checkcfg { border: 1px solid var(--line); background: var(--panel2); margin-bottom: 8px; }
-  .ev-checkcfg-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px; flex-wrap: wrap; }
-  .ev-checkcfg-kind { flex: none; width: 44px; font-family: var(--mono); font-size: 10px; color: var(--dim); }
-  .ev-checkcfg-name { flex: 1; min-width: 180px; font-family: var(--sans); font-size: 12.5px; font-weight: 600; color: var(--text); }
-  .ev-checkcfg-head select, .ev-checkcfg-fields input { background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); height: 28px; padding: 0 7px; font-family: var(--mono); font-size: 11px; outline: none; }
+  .ev-checkcfg { border: 1px solid var(--line); background: var(--panel); margin-bottom: 10px; }
+  .ev-checkcfg-group { margin-bottom: 16px; }
+  .ev-checkcfg-group-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 0 2px 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  .ev-checkcfg-group-title { font-family: var(--display); font-size: 13px; font-weight: 600; letter-spacing: .04em; color: var(--text); }
+  .ev-checkcfg-group-desc { font-family: var(--sans); font-size: 11px; color: var(--dim); }
+  .ev-checkcfg-group-count { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .ev-checkcfg-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; flex-wrap: wrap; }
+  .ev-checkcfg-kind { flex: none; min-width: 34px; padding: 1px 6px; border: 1px solid var(--line); text-align: center; font-family: var(--mono); font-size: 9.5px; color: var(--dim); }
+  .ev-checkcfg-name { flex: 1; min-width: 180px; font-family: var(--sans); font-size: 13px; font-weight: 600; color: var(--text); }
+  .ev-checkcfg-head select, .ev-checkcfg-fields input { background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); height: 32px; padding: 0 9px; font-family: var(--mono); font-size: 12px; outline: none; box-sizing: border-box; }
   .ev-checkcfg-head select:focus, .ev-checkcfg-fields input:focus { border-color: var(--accent); }
-  .ev-checkcfg-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; padding: 9px 10px; border-top: 1px dashed var(--line); }
+  .ev-checkcfg-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; padding: 12px; border-top: 1px dashed var(--line); background: var(--panel2); }
   .ev-checkcfg-fields[hidden] { display: none !important; }
-  .ev-checkcfg-fields label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .ev-checkcfg-fields label { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-family: var(--sans); font-size: 11.5px; line-height: 1.5; color: var(--muted); }
   .ev-checkcfg-fields label.wide { grid-column: 1 / -1; }
-  .ev-checkcfg-hint { grid-column: 1 / -1; margin: 0; font-family: var(--mono); font-size: 10px; line-height: 1.7; color: var(--dim); }
-  .ev-checkcfg-note { margin: 0 0 10px; font-family: var(--mono); font-size: 10.5px; line-height: 1.7; color: var(--dim); }
+  .ev-checkcfg-hint { grid-column: 1 / -1; margin: 0; font-family: var(--sans); font-size: 11px; line-height: 1.65; color: var(--dim); }
   .ev-checkcfg-list { margin-top: 8px; }
   .ev-checks-summary { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
   @media (max-width: 760px) {
     .ev-checkcfg-fields { grid-template-columns: 1fr; }
+    .ev-field-grid, .ev-field-grid.ev-grid-3 { grid-template-columns: 1fr; }
+    .ev-span-2 { grid-column: auto; }
+    .ev-set-tabs { overflow-x: auto; }
+    .ev-set-tab { white-space: nowrap; }
   }
 </style>
 
@@ -465,11 +500,13 @@
           <button type="button" class="ev-set-tab" id="setTabChecks" data-set-tab="checks" role="tab" aria-selected="false" aria-controls="setChecksPane">巡检项执行</button>
         </div>
         <div class="ev-set-pane" id="setSchedulePane" role="tabpanel" aria-labelledby="setTabSchedule">
-        <h3>定时巡检（全局）</h3>
-        <p class="ev-modal-hint">定时巡检对所有已配置环境生效；支持按间隔执行或每周指定日期执行。服务器命令巡检 / kubeconfig / 巡检项执行设置在其他子页签中按当前环境维护。</p>
-        <div class="row2">
-          <label style="display:flex;align-items:center;gap:8px"><input id="insEnabled" type="checkbox" style="width:auto"> 启用定时巡检</label>
-          <label>巡检数据窗口
+        <div class="ev-settings-lead">
+          <h3>定时巡检 <span class="ev-scope-tag">全局</span></h3>
+          <p class="ev-settings-desc">定时巡检对所有已配置环境生效；支持按间隔执行或每周指定日期执行。服务器命令巡检 / kubeconfig / 巡检项执行设置在其他子页签中按当前环境维护。</p>
+        </div>
+        <div class="ev-field-grid">
+          <label class="ev-field ev-check"><input id="insEnabled" type="checkbox"><span>启用定时巡检</span></label>
+          <label class="ev-field"><span>巡检数据窗口</span>
             <select id="insWindow">
               <option value="5">5 分钟</option>
               <option value="15">15 分钟</option>
@@ -484,15 +521,13 @@
               <option value="43200">30 天</option>
             </select>
           </label>
-        </div>
-        <div class="row2">
-          <label>执行模式
+          <label class="ev-field"><span>执行模式</span>
             <select id="insScheduleMode">
               <option value="interval">按间隔执行</option>
               <option value="weekly">每周指定日期</option>
             </select>
           </label>
-          <label id="insIntervalField">执行间隔
+          <label class="ev-field" id="insIntervalField"><span>执行间隔</span>
             <select id="insInterval">
               <option value="5">5 分钟</option>
               <option value="15">15 分钟</option>
@@ -507,20 +542,20 @@
               <option value="43200">30 天（最长 1 月）</option>
             </select>
           </label>
-        </div>
-        <div class="row2" id="insWeeklyFields" hidden>
-          <label>每周
-            <select id="insWeekday">
-              <option value="0">周一</option>
-              <option value="1">周二</option>
-              <option value="2">周三</option>
-              <option value="3">周四</option>
-              <option value="4">周五</option>
-              <option value="5">周六</option>
-              <option value="6">周日</option>
-            </select>
-          </label>
-          <label>执行时间<input id="insTime" type="time"></label>
+          <div class="ev-field-grid ev-span-2 ev-subgrid" id="insWeeklyFields" hidden>
+            <label class="ev-field"><span>每周</span>
+              <select id="insWeekday">
+                <option value="0">周一</option>
+                <option value="1">周二</option>
+                <option value="2">周三</option>
+                <option value="3">周四</option>
+                <option value="4">周五</option>
+                <option value="5">周六</option>
+                <option value="6">周日</option>
+              </select>
+            </label>
+            <label class="ev-field"><span>执行时间</span><input id="insTime" type="time"></label>
+          </div>
         </div>
         <div class="ev-sched-info" id="insScheduleInfo">
           <div class="next"><span class="k" id="insNextRunLabel">下次执行</span> <b id="insNextRun">—</b></div>
@@ -528,48 +563,56 @@
         </div>
         </div>
         <div class="ev-set-pane" id="setServerPane" role="tabpanel" aria-labelledby="setTabServer" hidden>
-        <h3>服务器命令巡检</h3>
-        <div class="row2">
-          <label style="display:flex;align-items:center;gap:8px"><input id="sshEnabled" type="checkbox" style="width:auto"> 启用服务器命令巡检</label>
-          <label>SSH 用户<input id="sshUser" placeholder="root"></label>
-          <label style="width:120px">端口<input id="sshPort" type="number" min="1" max="65535" placeholder="22"></label>
+        <div class="ev-settings-lead">
+          <h3>服务器命令巡检 <span class="ev-scope-tag">当前环境</span></h3>
+          <p class="ev-settings-desc">通过免密 SSH 登录 DeepFlow 上报的 server 主机执行巡检命令；需提前在运行 Dashboard 的机器上配置当前运行用户的免密 SSH（BatchMode，不保存密码 / 私钥）。未配置或连接失败会跳过，不影响 Web API 巡检。</p>
         </div>
-        <div class="row1">
-          <label>额外主机（可选，逗号或换行分隔；默认使用 DeepFlow 上报的 server 主机）<input id="sshHosts" placeholder="10.0.0.1,10.0.0.2"></label>
+        <div class="ev-field-grid ev-grid-3">
+          <label class="ev-field ev-check"><input id="sshEnabled" type="checkbox"><span>启用服务器命令巡检</span></label>
+          <label class="ev-field"><span>SSH 用户</span><input id="sshUser" placeholder="root"></label>
+          <label class="ev-field"><span>端口</span><input id="sshPort" type="number" min="1" max="65535" placeholder="22"></label>
         </div>
-        <p class="ev-modal-hint">免密 SSH 要求：在运行 Dashboard 的机器上，用当前运行用户执行 <code>ssh root@目标IP true</code> 能直接成功（BatchMode，不需要输入密码）。未配置免密时页面会显示跳过原因；不保存密码 / 私钥。默认巡检目标为 controller / data node 的 server 主机。</p>
-        <h3>巡检命令（所有环境）</h3>
-        <div class="row1">
-          <label>每行一条，格式：<code>名称 | 命令</code>；命令退出码 0 视为通过，非 0 视为失败。默认命令覆盖时间同步 / 根分区 / 系统负载 / DeepFlow 服务 / 内核版本；MySQL 备份等按现场命令补充。单检查项的节点 / 目录 / 命令可在「巡检项执行」中单独设置。
+        <div class="ev-field-grid ev-grid-1">
+          <label class="ev-field"><span>额外主机（可选，逗号或换行分隔；默认使用 DeepFlow 上报的 server 主机）</span><input id="sshHosts" placeholder="10.0.0.1,10.0.0.2"></label>
+        </div>
+        <p class="ev-settings-note">免密 SSH 要求：在运行 Dashboard 的机器上，用当前运行用户执行 <code>ssh root@目标IP true</code> 能直接成功（BatchMode，不需要输入密码）。未配置免密时页面会显示跳过原因；不保存密码 / 私钥。默认巡检目标为 controller / data node 的 server 主机。</p>
+        <h4 class="ev-settings-subtitle">巡检命令（所有环境）</h4>
+        <div class="ev-field-grid ev-grid-1">
+          <label class="ev-field"><span>每行一条，格式：<code>名称 | 命令</code>；命令退出码 0 视为通过，非 0 视为失败。默认命令覆盖时间同步 / 根分区 / 系统负载 / DeepFlow 服务 / 内核版本；MySQL 备份等按现场命令补充。单检查项的节点 / 目录 / 命令可在「巡检项执行」中单独设置。</span>
             <textarea id="sshCommands" spellcheck="false"></textarea>
           </label>
         </div>
         </div>
         <div class="ev-set-pane" id="setKubePane" role="tabpanel" aria-labelledby="setTabKube" hidden>
-        <h3>DeepFlow 集群 kubeconfig</h3>
-        <div class="row2">
-          <label style="display:flex;align-items:center;gap:8px"><input id="insKubeEnabled" type="checkbox" style="width:auto"> 启用 DeepFlow 集群 kubectl 巡检</label>
-          <label>执行节点（IP / 主机名，复用当前环境 SSH 用户 / 端口）<input id="insKubeHost" placeholder="例如 10.1.21.70"></label>
+        <div class="ev-settings-lead">
+          <h3>DeepFlow 集群 kubeconfig <span class="ev-scope-tag">当前环境</span></h3>
+          <p class="ev-settings-desc">启用后，巡检清单的「K8S集群状态」「所有POD状态」通过 SSH 登录执行节点，使用 kubectl --kubeconfig 查询 DeepFlow Server 所在集群；不再使用 Web API 返回的全部容器集群。其他检查仍通过 DeepFlow Web API 巡检。kubeconfig 巡检复用当前环境 SSH 用户 / 端口，需要提前配置执行节点的免密 SSH；未启用时这两项保持 Web API 巡检。</p>
         </div>
-        <div class="row2">
-          <label>kubectl 路径<input id="insKubectlPath" placeholder="kubectl 或 /usr/local/bin/kubectl"></label>
-          <label>kubeconfig 路径（执行节点上的绝对路径）<input id="insKubeconfigPath" placeholder="/root/.kube/config"></label>
+        <div class="ev-field-grid ev-grid-3">
+          <label class="ev-field ev-check"><input id="insKubeEnabled" type="checkbox"><span>启用 DeepFlow 集群 kubectl 巡检</span></label>
+          <label class="ev-field ev-span-2"><span>执行节点（IP / 主机名，复用当前环境 SSH 用户 / 端口）</span><input id="insKubeHost" placeholder="例如 10.1.21.70"></label>
         </div>
-        <div class="row1">
-          <label>Context（可选；kubeconfig 有多个 context 时填写）<input id="insKubeContext" placeholder="留空使用当前 context"></label>
+        <div class="ev-field-grid">
+          <label class="ev-field"><span>kubectl 路径</span><input id="insKubectlPath" placeholder="kubectl 或 /usr/local/bin/kubectl"></label>
+          <label class="ev-field"><span>kubeconfig 路径（执行节点上的绝对路径）</span><input id="insKubeconfigPath" placeholder="/root/.kube/config"></label>
         </div>
-        <div class="ev-kube-test">
+        <div class="ev-field-grid ev-grid-1">
+          <label class="ev-field"><span>Context（可选；kubeconfig 有多个 context 时填写）</span><input id="insKubeContext" placeholder="留空使用当前 context"></label>
+        </div>
+        <div class="ev-row">
           <button type="button" id="insKubeTestBtn" class="ev-logout-btn">测试 kubeconfig</button>
           <span id="insKubeMsg" class="ev-kube-msg"></span>
         </div>
-        <p class="ev-modal-hint">启用后，巡检清单的「K8S集群状态」「所有POD状态」通过 SSH 登录执行节点，使用 kubectl --kubeconfig 查询 DeepFlow Server 所在集群；不再使用 Web API 返回的全部容器集群。其他检查仍通过 DeepFlow Web API 巡检。kubeconfig 巡检复用当前环境 SSH 用户 / 端口，需要提前配置执行节点的免密 SSH；未启用时这两项保持 Web API 巡检。</p>
+        <p class="ev-settings-note">kubectl / kubeconfig 路径均在执行节点上解析；不保存 kubeconfig 内容 / 密码 / 私钥。kubeconfig 文件必须已放在执行节点上，并给当前 SSH 用户读取权限。</p>
         </div>
         <div class="ev-set-pane" id="setChecksPane" role="tabpanel" aria-labelledby="setTabChecks" hidden>
-        <h3>巡检项执行设置</h3>
-        <p class="ev-checkcfg-note">默认「自动」按平台内置方式检查；可把任一项改为「SSH 命令」，指定目标节点、检查目录与执行命令，或改为「人工确认」。目标节点留空 = 使用 DeepFlow 上报的全部 server 主机 + 额外主机。检查目录填写绝对路径；命令可用 <code>{path}</code> 引用目录，留空命令时默认检查目录下 24 小时内是否有文件更新。配置按当前环境保存。</p>
+        <div class="ev-settings-lead">
+          <h3>巡检项执行 <span class="ev-scope-tag">当前环境</span></h3>
+          <p class="ev-settings-desc">默认「自动」按平台内置方式检查；可把任一项改为「SSH 命令」，指定目标节点、检查目录与执行命令，或改为「人工确认」。目标节点留空 = 使用 DeepFlow 上报的全部 server 主机 + 额外主机。检查目录填写绝对路径；命令可用 <code>{path}</code> 引用目录，留空命令时默认检查目录下 24 小时内是否有文件更新。配置按当前环境保存。</p>
+        </div>
         <div id="insCheckList" class="ev-checkcfg-list"></div>
         <datalist id="insHostOptions"></datalist>
-        <p class="ev-modal-hint">服务器命令巡检需先在「服务器命令巡检」页签启用并配置免密 SSH。SSH 检查失败会影响巡检健康度；未启用或连接失败时标记为「无法检查」，不会当作正常。</p>
+        <p class="ev-settings-note">服务器命令巡检需先在「服务器命令巡检」页签启用并配置免密 SSH。SSH 检查失败会影响巡检健康度；未启用或连接失败时标记为「无法检查」，不会当作正常。</p>
         </div>
         </div>
         <div class="form-actions">
@@ -1308,7 +1351,7 @@
     }).length;
     const sum = $("insSettingsSummary");
     if (sum) sum.textContent = rows.length
-      ? `当前环境 · 已自定义 ${custom} / ${rows.length} 项`
+      ? (custom ? `已自定义 ${custom} / ${rows.length} 项` : "全部使用平台默认")
       : "按当前环境保存";
   }
   function renderCheckSettings() {
@@ -1321,7 +1364,14 @@
       return;
     }
     const settings = state.checkSettings || {};
-    list.innerHTML = items.map((it) => {
+    const groups = [];
+    const byKind = {};
+    items.forEach((it) => {
+      const kind = it.kind || "其他";
+      if (!byKind[kind]) { byKind[kind] = []; groups.push(kind); }
+      byKind[kind].push(it);
+    });
+    const renderItem = (it) => {
       const s = settings[it.name] || {};
       const mode = s.mode || "auto";
       return `<div class="ev-checkcfg" data-check-name="${esc(it.name)}">
@@ -1344,6 +1394,17 @@
           <p class="ev-checkcfg-hint">退出码 0 视为通过；切换回「自动」后不再使用这里的节点 / 目录 / 命令。</p>
         </div>
       </div>`;
+    };
+    list.innerHTML = groups.map((kind) => {
+      const rows = byKind[kind];
+      return `<section class="ev-checkcfg-group">
+        <div class="ev-checkcfg-group-head">
+          <span class="ev-checkcfg-group-title">${esc(INS_KIND_LABEL[kind] || kind)}</span>
+          <span class="ev-checkcfg-group-desc">${esc(INS_KIND_DESC[kind] || "")}</span>
+          <span class="ev-checkcfg-group-count">${rows.length} 项</span>
+        </div>
+        ${rows.map(renderItem).join("")}
+      </section>`;
     }).join("");
     updateCheckSettingsSummary();
   }
