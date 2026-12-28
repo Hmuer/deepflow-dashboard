@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.361 (2026-12-28)
+- **「分发链路诊断」改为「流量分发分析」**：`/npb-check.html` 功能名、首页卡片、产品介绍页、功能切换下拉、帮助手册与运维工具入口同步更名；页面改为两个标签页：**流量分发总览**（默认，hash `#overview`）与**分发链路诊断**（原功能，hash `#diag`）。原页面环境 / 时间选择器保留，时间选择器改动时总览自动重载、诊断不自动执行；进入页面不会自动请求 `/api/npb-check`。
+- **新增流量分发总览**：展示分发策略数量（启用 / 有效 / 分发处理）、分发点数量（被启用策略引用 / 未被引用）、策略匹配流量（`flow_metrics.traffic_policy` Sum packet / byte）、采集器分发发送（`deepflow_agent_npb_packet_sender.metrics.tx / tx_bytes`），以及 Top 分发策略、Top 分发点、采集器分发流量 / 包量 Top；列出启用策略配置无效 / 分发点缺失、**持续无流量分发数据的策略**（启用且分发处理，回看最近 7 天；当前窗口更长时取当前窗口）与**流量突然掉 0 的分发策略**（上一等长窗口 >0、当前窗口 0）。Top 分发策略只统计当前策略列表中的策略名，列表外流量名称单独提示；分发点流量优先按 `traffic_policy.npb_tunnel` 标签归集，旧版本回退到策略配置的分发点。`tx_dropped` 只展示为发送失败计数，不等同分发丢包。策略后的「诊断」按钮切到诊断标签页并立即自检该策略。
+- **接口 / 测试 / 文档**：新增 `GET /api/npb-overview?env=&minutes=/start=/end=`（登录保护，返回 `summary / top_policies / top_tunnels / top_agents / no_traffic / dropped_to_zero / config_issues / unknown_traffic / metric_errors / resource_errors`）；指标查询失败单独返回错误，页面不把失败当 0。更新 `static/npb-check.html`、`static/index.html`、`static/landing.html`、`static/feature-nav.js`、`static/help-content.html`、`static/ops-npb.html`、`static/ops-tools.html`、`install_README.md`、`skills/SKILL.md`。
+
 ## 0.360 (2026-12-28)
 - **下载入口提供 Linux 在线安装 / 升级命令**：产品介绍页「部署与下载」新增命令卡，功能首页「下载安装包」菜单末尾显示同样命令并可一键复制（`curl -fsSL <当前访问地址>/install.sh | sudo bash`；非 root 去掉 `sudo`）。新增公开 `GET /install.sh`，返回 `online-install.sh` 引导脚本；脚本从同一实例下载 Linux 包并校验 SHA256，自动判断首次安装（调用包内 `install.sh`）或已有安装（root systemd / 用户 systemd / 后台 PID）并安全升级：停服务 → 备份运行时数据、旧代码、现有 unit 与旧 tar → 只替换代码 → 按原方式重启；不改写 unit / nginx / 防火墙，不覆盖配置和记录；启动失败自动回滚。相同版本默认跳过，`--force` 强制；备份目录可 `DF_BACKUP_DIR` 指定；找不到可管理服务时中止。
 - **服务端 Host 校验与公开范围**：引导脚本内嵌地址只接受可验证的 Host，非法 Host 回退 `127.0.0.1:PORT`；`/install.sh` 公开但不暴露配置 / 凭据，其他 API 登录保护不变。`install.sh` 安装时复制 `online-install.sh`，新版本继续提供最新在线引导脚本。

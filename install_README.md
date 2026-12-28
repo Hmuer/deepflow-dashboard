@@ -136,7 +136,7 @@ curl -fsSL http://<本系统地址>/install.sh | sudo bash
 |---|---|
 | `server.py` | 后端（标准库：http.server / urllib / ssl / smtplib / email / json / threading ...，单文件约 2.5 万行） |
 | `report_render.py` | 报表渲染：`render_operations_html`（HTML 邮件正文）、`render_probe_html`（拨测 HTML 报告）；旧 PNG 函数仅备用 |
-| `static/` | 前端：landing（未登录产品介绍页）、index（功能首页）、dashboard（业务健康看板）、business-wall（业务全景状态）、service-wall（服务墙）、operations（运营数据总览）、environment（运行环境总览）、inspection（系统状态巡检）、resource（资源资产清单）、probe（链路主动拨测）、npb-check（分发链路诊断）、changes（版本变更比对）、ops-tools 六个独立运维工具页、component-monitor（开源组件监控）、login、style.css、app.js、home-settings.js、help.js、help-content.html、logout.js、logo、loading.gif 等 |
+| `static/` | 前端：landing（未登录产品介绍页）、index（功能首页）、dashboard（业务健康看板）、business-wall（业务全景状态）、service-wall（服务墙）、operations（运营数据总览）、environment（运行环境总览）、inspection（系统状态巡检）、resource（资源资产清单）、probe（链路主动拨测）、npb-check（流量分发分析）、changes（版本变更比对）、ops-tools 六个独立运维工具页、component-monitor（开源组件监控）、login、style.css、app.js、home-settings.js、help.js、help-content.html、logout.js、logo、loading.gif 等 |
 | `environments.json.example` | DeepFlow 环境配置模板（复制为 `environments.json` 使用） |
 | `settings.json.example` | 平台配置模板：异常阈值、资源过滤、登录 auth、邮件推送 alert_push、报表推送 report_mail、巡检配置 inspection |
 | `install.sh` | 本地安装包的一键安装脚本（root / 非 root；不用于在线升级） |

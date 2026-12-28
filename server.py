@@ -5402,7 +5402,7 @@ _ENV_LICENSE_CHECKS = [
 ]
 
 
-# ------------------------------------------------------------ 分发链路诊断 (NPB)
+# ------------------------------------------------------------ 流量分发分析 (NPB：流量分发总览 + 分发链路诊断)
 # 说明：DeepFlow 流量分发（NPB）链路 = 策略匹配 -> 采集器采集 -> 分发发送 -> 分发点。
 # 这里的检查全部基于 DeepFlow 已上报的监控/资源数据，不读取采集器本地日志内容；
 # 采集器日志（如 UDP 发送队列满）只在丢包指标命中时作为人工排查入口提示。
@@ -5410,6 +5410,7 @@ _NPB_LOAD_WARN_RATIO = 0.7
 _NPB_QUEUE_WARN = 80.0
 _NPB_QUEUE_BAD = 100.0
 _NPB_AGENT_LIMIT = 100
+_NPB_OVERVIEW_LOOKBACK = 7 * 24 * 3600
 
 
 def _npb_seq(v):
@@ -7068,7 +7069,7 @@ def build_npb_check(env, policy_name=None, policy_id=None, minutes=60, start_ts=
 
 
 def build_npb_policy_list(env):
-    """分发链路诊断页面的策略下拉：只返回策略元数据，不返回任何采集器 / 环境凭据。"""
+    """流量分发分析页面的策略下拉：只返回策略元数据，不返回任何采集器 / 环境凭据。"""
     try:
         policies = _npb_data(env, "/api/talker/v1/deepflow/npb-policies/") or []
     except Exception as e:
@@ -7098,6 +7099,459 @@ def build_npb_policy_list(env):
         "env": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
         "policies": out,
         "tunnel_error": "无法读取分发点列表" if tunnels is None else "",
+    }
+
+
+def build_npb_overview(env, minutes=60, start_ts=None, end_ts=None):
+    """流量分发分析页「流量分发总览」：策略 / 分发点数量、Top 与异常策略。
+
+    口径：
+    - 策略匹配流量来自 flow_metrics.traffic_policy（Sum packet / byte），按策略名
+      聚合；表示匹配到策略的流量，不是消费方实际收到的流量。
+    - 分发点流量优先按 traffic_policy 的 npb_tunnel 标签聚合；旧版本没有该标签时，
+      回退为按策略名聚合后通过策略配置的 NPB_TUNNEL_ID 归集到分发点。
+    - 采集器分发发送来自 deepflow_agent_npb_packet_sender 的 metrics.tx / tx_bytes；
+      tx_dropped 只是采集器本机发送失败计数，不作为丢包判定。
+    - 持续无流量：启用且流量处理为分发的策略，在回看窗口（默认最近 7 天；当前检查
+      窗口超过 7 天时取当前检查窗口）内策略匹配流量为 0。
+    - 流量突然掉 0：启用且流量处理为分发的策略，上一等长窗口有匹配流量、当前窗口为 0。
+    """
+    minutes, start, end = _resolve_window(minutes, start_ts, end_ts)
+    if start >= end:
+        raise ApiError("开始时间必须早于结束时间")
+    if end - start > 30 * 24 * 3600:
+        raise ApiError("时间范围不能超过 30 天")
+    span = end - start
+    prev_start, prev_end = start - span, start
+    interval = 60 if minutes <= 120 else (300 if minutes <= 1440 else 900)
+    lookback_start = min(start, end - _NPB_OVERVIEW_LOOKBACK)
+    lookback_interval = 900
+    lookback_uses_current = lookback_start >= start
+    lookback_days = max(1, int(round((end - lookback_start) / 86400.0)))
+
+    try:
+        policies_raw = _npb_data(env, "/api/talker/v1/deepflow/npb-policies/") or []
+    except Exception as e:
+        raise ApiError("读取 DeepFlow 流量分发策略失败：" + str(e))
+    if not isinstance(policies_raw, list):
+        raise ApiError("DeepFlow 返回的流量分发策略格式异常")
+    policies = [p for p in policies_raw if isinstance(p, dict)]
+
+    def resource_list(path, label):
+        data = _npb_data(env, path) or []
+        if not isinstance(data, list):
+            raise ApiError(label + "返回格式异常")
+        return data
+
+    def traffic_current():
+        """优先按 policy + npb_tunnel 分组；npb_tunnel 标签不存在时回退到按策略分组。"""
+        try:
+            rows = _npb_top(env, "flow_metrics", "traffic_policy",
+                            [("Sum(`packet`)", "pkt"), ("Sum(`byte`)", "byt")],
+                            ["policy", "npb_tunnel"], None, start, end, interval,
+                            "20000", "1m")
+            return {"rows": rows, "tunnel_tag": True}
+        except Exception as e1:
+            try:
+                rows = _npb_top(env, "flow_metrics", "traffic_policy",
+                                [("Sum(`packet`)", "pkt"), ("Sum(`byte`)", "byt")],
+                                ["policy"], None, start, end, interval,
+                                "20000", "1m")
+                return {"rows": rows, "tunnel_tag": False,
+                        "tunnel_tag_error": str(e1)[:300]}
+            except Exception as e2:
+                raise ApiError("策略匹配流量查询失败：%s；回退查询也失败：%s"
+                               % (str(e1)[:200], str(e2)[:200]))
+
+    jobs = [
+        ("resource", "tunnels",
+         lambda: resource_list("/api/talker/v1/deepflow/npb-tunnels/", "分发点列表")),
+        ("resource", "vtaps",
+         lambda: resource_list("/api/deepflow-server/v1/vtaps/", "采集器列表")),
+        ("metric", "traffic", traffic_current),
+        ("metric", "prev",
+         lambda: _npb_top(env, "flow_metrics", "traffic_policy",
+                          [("Sum(`packet`)", "pkt"), ("Sum(`byte`)", "byt")],
+                          ["policy"], None, prev_start, prev_end, interval, "20000", "1m")),
+        ("metric", "sender",
+         lambda: _npb_top(env, "deepflow_tenant", "deepflow_agent_npb_packet_sender",
+                          [("Sum(`metrics.tx`)", "tx"),
+                           ("Sum(`metrics.tx_bytes`)", "tx_bytes"),
+                           ("Sum(`metrics.tx_dropped`)", "tx_dropped")],
+                          "`tag.host`", None, start, end, interval)),
+    ]
+    if not lookback_uses_current:
+        jobs.append((
+            "metric", "lookback",
+            lambda: _npb_top(env, "flow_metrics", "traffic_policy",
+                             [("Sum(`packet`)", "pkt"), ("Sum(`byte`)", "byt")],
+                             ["policy"], None, lookback_start, end, lookback_interval,
+                             "20000", "1m")))
+
+    resources = {}
+    metrics = {}
+    metric_errors = {}
+    resource_errors = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futs = [(kind, key, pool.submit(fn)) for kind, key, fn in jobs]
+        for kind, key, fut in futs:
+            try:
+                val = fut.result()
+            except Exception as e:
+                msg = str(e)[:300]
+                if kind == "resource":
+                    resource_errors[key] = msg
+                    resources[key] = None
+                else:
+                    metric_errors[key] = msg
+                    metrics[key] = None
+                continue
+            if kind == "resource":
+                resources[key] = val
+            else:
+                metrics[key] = val
+
+    tunnels = resources.get("tunnels")
+    tunnel_ok = isinstance(tunnels, list)
+    tunnels = tunnels if tunnel_ok else []
+    vtaps = resources.get("vtaps")
+    vtaps = vtaps if isinstance(vtaps, list) else []
+    tmap = {}
+    tunnel_by_name = {}
+    for t in tunnels:
+        if not isinstance(t, dict):
+            continue
+        tid = str(t.get("ID") if t.get("ID") is not None else "")
+        if tid and tid not in ("None", "null"):
+            tmap[tid] = t
+        nm = str(t.get("NAME") or "")
+        if nm and nm not in tunnel_by_name:
+            tunnel_by_name[nm] = t
+    vtap_by_name = {}
+    for v in vtaps:
+        if isinstance(v, dict) and v.get("NAME") not in (None, ""):
+            vtap_by_name[str(v.get("NAME"))] = v
+
+    def tunnel_type_text(v):
+        return {0: "VXLAN", 1: "ERSPAN", 4: "TCP-NPB"}.get(_npb_int(v), "未知协议")
+
+    def policy_info(p):
+        st = _npb_int(p.get("STATE"))
+        tid_num = _npb_int(p.get("NPB_TUNNEL_ID"))
+        tid = "" if tid_num is None else str(tid_num)
+        t = tmap.get(tid) if tid else None
+        return {
+            "id": p.get("ID"),
+            "name": str(p.get("NAME") or ""),
+            "state": st,
+            "enabled": st == 1,
+            "valid": _npb_int(p.get("VALID")) == 1,
+            "invalid_description": str(p.get("INVALID_DESCRIPTION") or ""),
+            "distribute": _npb_int(p.get("DISTRIBUTE")) == 1,
+            "tunnel_id": p.get("NPB_TUNNEL_ID"),
+            "tunnel_name": str((t or {}).get("NAME") or ""),
+            "has_tunnel": bool(tid),
+            "tunnel_exists": bool(t) if tid else False,
+        }
+
+    policy_infos = [policy_info(p) for p in policies]
+    policies_by_name = {}
+    for info in policy_infos:
+        if info["name"]:
+            policies_by_name.setdefault(info["name"], []).append(info)
+    duplicate_names = sorted(n for n, items in policies_by_name.items() if len(items) > 1)
+
+    def agg_by_policy(rows):
+        pkts = {}
+        byts = {}
+        for r in (rows or []):
+            if not isinstance(r, dict):
+                continue
+            name = str(r.get("policy") or "")
+            if not name:
+                continue
+            pkts[name] = pkts.get(name, 0.0) + (_npb_num(r.get("pkt")) or 0.0)
+            byts[name] = byts.get(name, 0.0) + (_npb_num(r.get("byt")) or 0.0)
+        return pkts, byts
+
+    cur_raw = metrics.get("traffic")
+    cur_ok = isinstance(cur_raw, dict) and isinstance(cur_raw.get("rows"), list)
+    cur_rows = cur_raw.get("rows") if cur_ok else []
+    tunnel_tag_ok = bool(cur_raw.get("tunnel_tag")) if cur_ok else False
+    policy_cur, policy_cur_bytes = agg_by_policy(cur_rows)
+
+    tunnel_pkts = {}
+    tunnel_bytes = {}
+    if cur_ok:
+        if tunnel_tag_ok:
+            for r in cur_rows:
+                if not isinstance(r, dict):
+                    continue
+                if str(r.get("policy") or "") not in policies_by_name:
+                    continue
+                name = str(r.get("npb_tunnel") or "")
+                if not name:
+                    continue
+                tunnel_pkts[name] = tunnel_pkts.get(name, 0.0) + (_npb_num(r.get("pkt")) or 0.0)
+                tunnel_bytes[name] = tunnel_bytes.get(name, 0.0) + (_npb_num(r.get("byt")) or 0.0)
+        else:
+            # npb_tunnel 标签不存在：按策略配置的分发点归集
+            for name in policies_by_name:
+                pkt = policy_cur.get(name)
+                if pkt is None:
+                    continue
+                tname = policies_by_name[name][0]["tunnel_name"]
+                if not tname:
+                    continue
+                tunnel_pkts[tname] = tunnel_pkts.get(tname, 0.0) + pkt
+                tunnel_bytes[tname] = tunnel_bytes.get(tname, 0.0) + (policy_cur_bytes.get(name) or 0.0)
+
+    prev_raw = metrics.get("prev")
+    prev_ok = isinstance(prev_raw, list)
+    prev_pkts, prev_bytes = agg_by_policy(prev_raw if prev_ok else [])
+    if lookback_uses_current:
+        lb_ok = cur_ok
+        lb_pkts, lb_bytes = policy_cur, policy_cur_bytes
+    else:
+        lb_raw = metrics.get("lookback")
+        lb_ok = isinstance(lb_raw, list)
+        lb_pkts, lb_bytes = agg_by_policy(lb_raw if lb_ok else [])
+
+    configured_cur = {}
+    configured_cur_bytes = {}
+    unknown_packets = 0.0
+    unknown_bytes = 0.0
+    all_packets = sum(policy_cur.values()) if cur_ok else 0.0
+    if cur_ok:
+        for name, pkt in policy_cur.items():
+            if name in policies_by_name:
+                configured_cur[name] = pkt
+                configured_cur_bytes[name] = policy_cur_bytes.get(name) or 0.0
+            else:
+                unknown_packets += pkt
+                unknown_bytes += policy_cur_bytes.get(name) or 0.0
+    total_packets = sum(configured_cur.values()) if cur_ok else None
+    total_bytes = sum(configured_cur_bytes.values()) if cur_ok else None
+    named_tunnel_packets = sum(tunnel_pkts.values()) if cur_ok else None
+    named_tunnel_bytes = sum(tunnel_bytes.values()) if cur_ok else None
+    unassigned_packets = None
+    unassigned_bytes = None
+    if cur_ok and total_packets is not None:
+        unassigned_packets = max(0.0, total_packets - (named_tunnel_packets or 0.0))
+        unassigned_bytes = max(0.0, (total_bytes or 0.0) - (named_tunnel_bytes or 0.0))
+
+    top_policies = []
+    unknown_traffic = []
+    if cur_ok:
+        for name in sorted(configured_cur.keys(), key=lambda x: (-configured_cur[x], x)):
+            cfgs = policies_by_name.get(name) or []
+            cfg = cfgs[0] if cfgs else None
+            row = {
+                "name": name,
+                "id": cfg["id"] if cfg and len(cfgs) == 1 else None,
+                "packets": configured_cur[name],
+                "bytes": configured_cur_bytes.get(name) or 0.0,
+                "share": (configured_cur[name] / total_packets) if total_packets else None,
+                "configured": bool(cfg),
+                "enabled": cfg["enabled"] if cfg else None,
+                "valid": cfg["valid"] if cfg else None,
+                "distribute": cfg["distribute"] if cfg else None,
+                "tunnel_name": cfg["tunnel_name"] if cfg else "",
+                "duplicate_name": len(cfgs) > 1,
+            }
+            top_policies.append(row)
+        for name in sorted(set(policy_cur.keys()) - set(policies_by_name.keys())):
+            unknown_traffic.append({
+                "name": name,
+                "packets": policy_cur[name],
+                "bytes": policy_cur_bytes.get(name) or 0.0,
+                "share": (policy_cur[name] / all_packets) if all_packets else None,
+            })
+        unknown_traffic.sort(key=lambda x: -x["packets"])
+
+    top_tunnels = []
+    if cur_ok and named_tunnel_packets:
+        for name in sorted(tunnel_pkts.keys(), key=lambda x: (-tunnel_pkts[x], x)):
+            t = tunnel_by_name.get(name)
+            top_tunnels.append({
+                "name": name,
+                "packets": tunnel_pkts[name],
+                "bytes": tunnel_bytes.get(name) or 0.0,
+                "share": (tunnel_pkts[name] / named_tunnel_packets) if named_tunnel_packets else None,
+                "exists": bool(t),
+                "ip": (t or {}).get("IP") or "",
+                "type": (t or {}).get("TYPE"),
+                "type_text": tunnel_type_text((t or {}).get("TYPE")) if t else "",
+            })
+
+    sender_raw = metrics.get("sender")
+    sender_ok = isinstance(sender_raw, list)
+    sender_rows = sender_raw if sender_ok else []
+    sender_packets = None
+    sender_bytes = None
+    sender_active = 0
+    top_agents = []
+    if sender_ok:
+        sender_packets = sum((_npb_num(r.get("tx")) or 0.0)
+                             for r in sender_rows if isinstance(r, dict))
+        sender_bytes = sum((_npb_num(r.get("tx_bytes")) or 0.0)
+                           for r in sender_rows if isinstance(r, dict))
+        for r in sender_rows:
+            if not isinstance(r, dict):
+                continue
+            tx = _npb_num(r.get("tx")) or 0.0
+            tx_bytes = _npb_num(r.get("tx_bytes")) or 0.0
+            if tx > 0 or tx_bytes > 0:
+                sender_active += 1
+                host = _npb_host(r)
+                if not host:
+                    continue
+                v = vtap_by_name.get(host)
+                state, state_text = _npb_agent_state(v)
+                top_agents.append({
+                    "name": host,
+                    "ip": str((v or {}).get("CTRL_IP") or ""),
+                    "state": state,
+                    "state_text": state_text,
+                    "packets": tx,
+                    "bytes": tx_bytes,
+                    "dropped": _npb_num(r.get("tx_dropped")) or 0.0,
+                    "share": (tx_bytes / sender_bytes) if sender_bytes else None,
+                })
+        top_agents.sort(key=lambda x: (-(x["bytes"] or 0), -(x["packets"] or 0), x["name"]))
+
+    no_traffic = []
+    if lb_ok:
+        for info in policy_infos:
+            if not info["enabled"] or not info["distribute"] or not info["name"]:
+                continue
+            if (lb_pkts.get(info["name"], 0.0) or 0.0) <= 0:
+                no_traffic.append({
+                    "id": info["id"],
+                    "name": info["name"],
+                    "valid": info["valid"],
+                    "invalid_description": info["invalid_description"],
+                    "tunnel_name": info["tunnel_name"],
+                    "lookback_packets": lb_pkts.get(info["name"], 0.0) or 0.0,
+                    "lookback_bytes": lb_bytes.get(info["name"], 0.0) or 0.0,
+                    "packets": configured_cur.get(info["name"], 0.0) if cur_ok else None,
+                    "bytes": configured_cur_bytes.get(info["name"], 0.0) if cur_ok else None,
+                })
+        no_traffic.sort(key=lambda x: x["name"] or "")
+
+    dropped_to_zero = []
+    if cur_ok and prev_ok:
+        for info in policy_infos:
+            if not info["enabled"] or not info["distribute"] or not info["name"]:
+                continue
+            cur_p = configured_cur.get(info["name"], 0.0) or 0.0
+            prev_p = prev_pkts.get(info["name"], 0.0) or 0.0
+            if prev_p > 0 and cur_p <= 0:
+                dropped_to_zero.append({
+                    "id": info["id"],
+                    "name": info["name"],
+                    "valid": info["valid"],
+                    "tunnel_name": info["tunnel_name"],
+                    "packets": cur_p,
+                    "bytes": configured_cur_bytes.get(info["name"], 0.0) or 0.0,
+                    "prev_packets": prev_p,
+                    "prev_bytes": prev_bytes.get(info["name"], 0.0) or 0.0,
+                })
+        dropped_to_zero.sort(key=lambda x: -(x["prev_packets"] or 0))
+
+    config_issues = []
+
+    def add_issue(info, typ, label, text):
+        config_issues.append({
+            "id": info["id"], "name": info["name"],
+            "type": typ, "label": label, "text": text,
+        })
+
+    for info in policy_infos:
+        if not info["enabled"]:
+            continue
+        if not info["valid"]:
+            add_issue(info, "invalid", "策略配置无效",
+                      info["invalid_description"] or "策略配置无效")
+        if tunnel_ok and info["distribute"]:
+            if not info["has_tunnel"]:
+                add_issue(info, "tunnel_missing", "未配置分发点",
+                          "策略启用且流量处理为分发，但没有绑定分发点")
+            elif not info["tunnel_exists"]:
+                add_issue(info, "tunnel_missing", "分发点不存在",
+                          "策略引用的分发点 #%s 不存在" % info["tunnel_id"])
+
+    policy_total = len(policy_infos)
+    policy_enabled = sum(1 for x in policy_infos if x["enabled"])
+    policy_valid = sum(1 for x in policy_infos if x["enabled"] and x["valid"])
+    policy_distribute = sum(1 for x in policy_infos if x["enabled"] and x["distribute"])
+    referenced_tids = set()
+    for info in policy_infos:
+        if info["enabled"] and info["has_tunnel"]:
+            referenced_tids.add(str(info["tunnel_id"]))
+    tunnel_total = len(tunnels) if tunnel_ok else None
+    tunnel_referenced = None
+    if tunnel_ok:
+        tunnel_referenced = sum(1 for tid in referenced_tids if tid in tmap)
+
+    notes = []
+    if cur_ok and not tunnel_tag_ok:
+        notes.append("当前 DeepFlow 版本未提供 traffic_policy.npb_tunnel 标签，"
+                     "分发点流量按策略配置的分发点归集。")
+    if not tunnel_ok:
+        notes.append("无法读取分发点列表，分发点数量与配置校验不可用。")
+    if duplicate_names:
+        notes.append("存在同名策略（%s），按策略名统计的流量会合并，"
+                     "请用策略 ID 在「分发链路诊断」中区分。"
+                     % "、".join(duplicate_names[:5]))
+
+    return {
+        "env": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
+        "window": {
+            "start": start, "end": end, "minutes": minutes, "interval": interval,
+            "prev_start": prev_start, "prev_end": prev_end,
+            "lookback_start": lookback_start, "lookback_days": lookback_days,
+        },
+        "summary": {
+            "policy_total": policy_total,
+            "policy_enabled": policy_enabled,
+            "policy_disabled": policy_total - policy_enabled,
+            "policy_valid": policy_valid,
+            "policy_distribute": policy_distribute,
+            "tunnel_total": tunnel_total,
+            "tunnel_referenced": tunnel_referenced,
+            "traffic_packets": total_packets,
+            "traffic_bytes": total_bytes,
+            "unknown_packets": unknown_packets if cur_ok else None,
+            "unknown_bytes": unknown_bytes if cur_ok else None,
+            "prev_packets": sum(prev_pkts.get(n, 0.0) for n in policies_by_name) if prev_ok else None,
+            "prev_bytes": sum(prev_bytes.get(n, 0.0) for n in policies_by_name) if prev_ok else None,
+            "tunnel_traffic_packets": named_tunnel_packets,
+            "unassigned_packets": unassigned_packets,
+            "unassigned_bytes": unassigned_bytes,
+            "sender_packets": sender_packets,
+            "sender_bytes": sender_bytes,
+            "sender_active": sender_active,
+            "tunnel_traffic_source": ("tag" if tunnel_tag_ok else "policy") if cur_ok else "",
+            "duplicate_policy_names": duplicate_names,
+            "issue_counts": {
+                "no_traffic": len(no_traffic),
+                "dropped_to_zero": len(dropped_to_zero),
+                "invalid": sum(1 for x in config_issues if x["type"] == "invalid"),
+                "tunnel_missing": sum(1 for x in config_issues if x["type"] == "tunnel_missing"),
+            },
+        },
+        "top_policies": top_policies[:10],
+        "top_tunnels": top_tunnels[:10],
+        "top_agents": top_agents[:10],
+        "no_traffic": no_traffic,
+        "dropped_to_zero": dropped_to_zero,
+        "config_issues": config_issues,
+        "unknown_traffic": unknown_traffic[:20],
+        "unknown_traffic_total": len(unknown_traffic),
+        "metric_errors": metric_errors,
+        "resource_errors": resource_errors,
+        "notes": notes,
     }
 
 def _env_join(items, limit=3):
@@ -26415,7 +26869,7 @@ class Handler(BaseHTTPRequestHandler):
             }, ensure_ascii=False))
             return
 
-        if path in ("/api/npb-policies", "/api/npb-check"):
+        if path in ("/api/npb-policies", "/api/npb-check", "/api/npb-overview"):
             env = find_env(qs.get("env", [None])[0])
             if not env:
                 self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
@@ -26444,11 +26898,15 @@ class Handler(BaseHTTPRequestHandler):
             if e_ts and e_ts > 1e11:
                 e_ts /= 1000
             try:
-                out = build_npb_check(
-                    env,
-                    policy_name=qs.get("policy", [None])[0],
-                    policy_id=qs.get("policy_id", [None])[0],
-                    minutes=minutes, start_ts=s_ts, end_ts=e_ts)
+                if path == "/api/npb-overview":
+                    out = build_npb_overview(
+                        env, minutes=minutes, start_ts=s_ts, end_ts=e_ts)
+                else:
+                    out = build_npb_check(
+                        env,
+                        policy_name=qs.get("policy", [None])[0],
+                        policy_id=qs.get("policy_id", [None])[0],
+                        minutes=minutes, start_ts=s_ts, end_ts=e_ts)
                 self._send(200, json.dumps(out, ensure_ascii=False))
             except ApiError as e:
                 self._send(502, json.dumps({"error": str(e)}, ensure_ascii=False))

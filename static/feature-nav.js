@@ -9,7 +9,7 @@
     { href: "/operations.html", label: "平台运营分析", group: "运营观测" },
     { href: "/environment.html", label: "平台运行状态", group: "运营观测" },
     { href: "/resource.html", label: "资源资产清单", group: "运营观测" },
-    { href: "/npb-check.html", label: "分发链路诊断", group: "运维工具" },
+    { href: "/npb-check.html", label: "流量分发分析", group: "运维工具" },
     { href: "/inspection.html", label: "系统状态巡检", group: "运维工具" },
     { href: "/changes.html", label: "版本变更比对", group: "运维工具" },
     { href: "/ops-npb.html", label: "分发策略导入导出", group: "运维工具" },

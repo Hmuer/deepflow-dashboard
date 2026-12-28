@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>DeepFlow · 分发链路诊断</title>
+<title>DeepFlow · 流量分发分析</title>
 <script>
 (function () {
   var c = "auto";
@@ -164,9 +164,36 @@
   .npb-res-issue { color: var(--amber); font-family: var(--mono); font-size: 11px; line-height: 1.65; margin: 4px 0; }
   .npb-res-ok { color: var(--green); font-family: var(--mono); font-size: 11px; }
   .npb-muted { color: var(--dim); font-family: var(--mono); font-size: 10.5px; }
+  .npb-tabbar { margin-top: 14px; }
+  .npb-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .npb-kpi { border: 1px solid var(--line); border-left: 3px solid var(--line2); background: var(--panel); padding: 11px 13px; min-width: 0; }
+  .npb-kpi.ok { border-left-color: var(--green); }
+  .npb-kpi.warn { border-left-color: var(--amber); }
+  .npb-kpi.bad { border-left-color: var(--red); }
+  .npb-kpi-label { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .npb-kpi-value { font-family: var(--mono); font-size: 24px; font-weight: 600; color: var(--text); line-height: 1.35; margin: 3px 0 2px; word-break: break-word; }
+  .npb-kpi-value small { font-size: 11px; font-weight: 400; color: var(--dim); margin-left: 3px; }
+  .npb-kpi-sub { font-family: var(--mono); font-size: 10.5px; color: var(--muted); line-height: 1.6; }
+  .npb-kpi-sub .sep { color: var(--line2); margin: 0 4px; }
+  .npb-ov-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+  .npb-ov-grid .npb-card { margin-bottom: 0; min-width: 0; }
+  .npb-ov-table { min-width: 560px; }
+  .npb-chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .npb-chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line2); background: var(--panel2); padding: 2px 7px; font-family: var(--mono); font-size: 10px; color: var(--muted); white-space: nowrap; }
+  .npb-chip.bad { color: var(--red); border-color: var(--red); }
+  .npb-chip.warn { color: var(--amber); border-color: var(--amber); }
+  .npb-chip.ok { color: var(--green); border-color: var(--green); }
+  .npb-chip.info { color: var(--dim); }
+  .npb-note-ok { color: var(--green); font-family: var(--mono); font-size: 11px; line-height: 1.65; }
+  .npb-note-bad { color: var(--red); font-family: var(--mono); font-size: 11px; line-height: 1.65; }
+  .npb-issue-text { color: var(--text); word-break: break-word; }
   .npb-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  @media (max-width: 1100px) {
+    .npb-ov-grid { grid-template-columns: 1fr; }
+  }
   @media (max-width: 900px) {
     .npb-two { grid-template-columns: 1fr; }
+    .npb-ov-grid { grid-template-columns: 1fr; }
     .npb-kv { grid-template-columns: 110px minmax(0, 1fr); }
   }
   @media (max-width: 760px) {
@@ -192,7 +219,7 @@
           <a class="crumb-home" href="/" title="返回工作台">工作台</a>
           <span class="crumb-sep" aria-hidden="true">/</span>
         </nav>
-        <h1 class="feature-title" data-feature-nav>分发链路诊断</h1>
+        <h1 class="feature-title" data-feature-nav>流量分发分析</h1>
       </div>
     </div>
     <div class="npb-ctl">
@@ -233,75 +260,135 @@
     </div>
   </div>
 
-  <div class="npb-search">
-    <label class="npb-search-label" for="npbPolicy">分发策略</label>
-    <select class="npb-policy-input" id="npbPolicy" aria-label="分发策略">
-      <option value="">正在加载分发策略…</option>
-    </select>
-    <button type="button" class="npb-btn primary" id="npbRun">开始自检</button>
-    <span class="npb-policy-meta" id="npbPolicyMeta"></span>
-  </div>
-  <div class="npb-sub" id="npbSub">选择分发策略，自动检查「策略过滤 → 业务流量 → 采集器采集 → 分发发送 → 分发点 → 消费方接收」全链路。</div>
-
-  <div class="npb-empty" id="npbEmpty">
-    <b id="npbEmptyTitle">还没有开始自检</b>
-    <div id="npbEmptyText">请手动选择分发策略，再点击「开始自检」。页面进入时不会自动开始。当前环境没有策略时，可在 DeepFlow「流量分发」页面确认。</div>
-    <div class="err" id="npbEmptyErr"></div>
+  <div class="df-tabbar npb-tabbar">
+    <div class="df-tabs" role="tablist" aria-label="流量分发分析">
+      <button type="button" class="df-tab active" role="tab" id="npbTabOverview" data-npb-tab="overview" aria-selected="true" aria-controls="npbPaneOverview">流量分发总览</button>
+      <button type="button" class="df-tab" role="tab" id="npbTabDiag" data-npb-tab="diag" aria-selected="false" aria-controls="npbPaneDiag" tabindex="-1">分发链路诊断</button>
+    </div>
+    <div class="df-tab-actions">
+      <button type="button" id="npbOvRefresh" class="npb-btn" title="按当前环境和时间范围重新加载总览">刷新</button>
+    </div>
   </div>
 
-  <div id="npbResults" hidden>
-    <div class="npb-summary" id="npbSummary">
-      <div class="npb-summary-head">
-        <b>自检结论</b>
-        <span class="npb-summary-text" id="npbSummaryText"></span>
+  <div class="df-pane" id="npbPaneOverview" data-npb-pane="overview" role="tabpanel" aria-labelledby="npbTabOverview">
+    <div class="npb-empty" id="npbOvEmpty" hidden>
+      <b id="npbOvEmptyTitle">正在加载流量分发总览…</b>
+      <div id="npbOvEmptyText"></div>
+      <div class="err" id="npbOvEmptyErr"></div>
+    </div>
+    <div id="npbOvContent" hidden>
+      <div class="npb-kpis" id="npbOvKpis"></div>
+      <div class="npb-muted" id="npbOvNotes"></div>
+
+      <div class="npb-card" id="npbOvIssuesCard">
+        <h3>策略配置问题 <span class="hint" id="npbOvIssuesHint"></span></h3>
+        <div id="npbOvIssues"></div>
       </div>
-      <div class="npb-summary-meta" id="npbSummaryMeta"></div>
-    </div>
 
-    <div class="npb-card">
-      <h3>分发链路拓扑 <span class="hint">点击节点查看该阶段检查项</span></h3>
-      <div class="npb-topo-wrap"><div id="npbTopo"></div></div>
-      <div class="npb-legend">
-        <span class="ok"><i class="dot"></i>正常</span>
-        <span class="warn"><i class="dot"></i>风险</span>
-        <span class="bad"><i class="dot"></i>异常</span>
-        <span class="unknown"><i class="dot"></i>未知</span>
-        <span class="manual"><i class="dot"></i>需人工</span>
+      <div class="npb-ov-grid">
+        <div class="npb-card" id="npbOvTopPolicyCard">
+          <h3>Top 分发策略 <span class="hint" id="npbOvTopPolicyHint"></span></h3>
+          <div class="npb-table-wrap" id="npbOvTopPolicy"></div>
+          <div class="npb-muted" id="npbOvTopPolicyNote"></div>
+        </div>
+        <div class="npb-card" id="npbOvTopTunnelCard">
+          <h3>Top 分发点 <span class="hint" id="npbOvTopTunnelHint"></span></h3>
+          <div class="npb-table-wrap" id="npbOvTopTunnel"></div>
+          <div class="npb-muted" id="npbOvTopTunnelNote"></div>
+        </div>
+      </div>
+
+      <div class="npb-card" id="npbOvTopAgentCard">
+        <h3>采集器分发流量 / 包量 Top <span class="hint" id="npbOvTopAgentHint"></span></h3>
+        <div class="npb-table-wrap" id="npbOvTopAgent"></div>
+        <div class="npb-muted" id="npbOvTopAgentNote"></div>
+      </div>
+
+      <div class="npb-card" id="npbOvNoTrafficCard">
+        <h3>持续无流量分发数据的策略 <span class="hint" id="npbOvNoTrafficHint"></span></h3>
+        <div class="npb-table-wrap" id="npbOvNoTraffic"></div>
+        <div class="npb-muted" id="npbOvNoTrafficNote"></div>
+      </div>
+
+      <div class="npb-card" id="npbOvDropCard">
+        <h3>流量突然掉 0 的分发策略 <span class="hint" id="npbOvDropHint"></span></h3>
+        <div class="npb-table-wrap" id="npbOvDrop"></div>
+        <div class="npb-muted" id="npbOvDropNote"></div>
       </div>
     </div>
-
-    <div class="npb-card" id="npbIssuesCard">
-      <h3>问题定位 <span class="hint" id="npbIssuesHint">按严重度列出异常 / 风险 / 无法检查项</span></h3>
-      <div class="npb-issues" id="npbIssues"></div>
-    </div>
-
-    <div class="npb-card" id="npbPolicyCard">
-      <h3>策略配置与过滤规则</h3>
-      <div class="npb-two">
-        <div id="npbPolicyInfo"></div>
-        <div id="npbFilterInfo"></div>
-      </div>
-      <div id="npbResourceIssues" style="margin-top:12px"></div>
-    </div>
-
-    <div class="npb-card" id="npbMappingCard" hidden>
-      <h3>采集器定位路径 <span class="hint">工作负载 → POD → 容器节点 → 采集器</span><span class="hint" id="npbMappingCount"></span></h3>
-      <div class="npb-table-wrap" id="npbMapping"></div>
-    </div>
-
-    <div class="npb-card" id="npbAgentsCard">
-      <h3>采集器明细 <span class="hint" id="npbAgentCount"></span></h3>
-      <div class="npb-table-wrap" id="npbAgents"></div>
-    </div>
-
-    <div class="npb-card" id="npbChecksCard">
-      <h3>检查项 <span class="hint" id="npbChecksHint"></span></h3>
-      <div class="npb-table-wrap" id="npbChecks"></div>
-    </div>
-
   </div>
 
-  <div class="npb-foot">DeepFlow · 分发链路诊断 · <span class="js-app-version"></span></div>
+  <div class="df-pane" id="npbPaneDiag" data-npb-pane="diag" role="tabpanel" aria-labelledby="npbTabDiag" hidden>
+    <div class="npb-search">
+      <label class="npb-search-label" for="npbPolicy">分发策略</label>
+      <select class="npb-policy-input" id="npbPolicy" aria-label="分发策略">
+        <option value="">正在加载分发策略…</option>
+      </select>
+      <button type="button" class="npb-btn primary" id="npbRun">开始自检</button>
+      <span class="npb-policy-meta" id="npbPolicyMeta"></span>
+    </div>
+    <div class="npb-sub" id="npbSub">选择分发策略，自动检查「策略过滤 → 业务流量 → 采集器采集 → 分发发送 → 分发点 → 消费方接收」全链路。</div>
+
+    <div class="npb-empty" id="npbEmpty">
+      <b id="npbEmptyTitle">还没有开始自检</b>
+      <div id="npbEmptyText">请手动选择分发策略，再点击「开始自检」。页面进入时不会自动开始。当前环境没有策略时，可在 DeepFlow「流量分发」页面确认。</div>
+      <div class="err" id="npbEmptyErr"></div>
+    </div>
+
+    <div id="npbResults" hidden>
+      <div class="npb-summary" id="npbSummary">
+        <div class="npb-summary-head">
+          <b>自检结论</b>
+          <span class="npb-summary-text" id="npbSummaryText"></span>
+        </div>
+        <div class="npb-summary-meta" id="npbSummaryMeta"></div>
+      </div>
+
+      <div class="npb-card">
+        <h3>分发链路拓扑 <span class="hint">点击节点查看该阶段检查项</span></h3>
+        <div class="npb-topo-wrap"><div id="npbTopo"></div></div>
+        <div class="npb-legend">
+          <span class="ok"><i class="dot"></i>正常</span>
+          <span class="warn"><i class="dot"></i>风险</span>
+          <span class="bad"><i class="dot"></i>异常</span>
+          <span class="unknown"><i class="dot"></i>未知</span>
+          <span class="manual"><i class="dot"></i>需人工</span>
+        </div>
+      </div>
+
+      <div class="npb-card" id="npbIssuesCard">
+        <h3>问题定位 <span class="hint" id="npbIssuesHint">按严重度列出异常 / 风险 / 无法检查项</span></h3>
+        <div class="npb-issues" id="npbIssues"></div>
+      </div>
+
+      <div class="npb-card" id="npbPolicyCard">
+        <h3>策略配置与过滤规则</h3>
+        <div class="npb-two">
+          <div id="npbPolicyInfo"></div>
+          <div id="npbFilterInfo"></div>
+        </div>
+        <div id="npbResourceIssues" style="margin-top:12px"></div>
+      </div>
+
+      <div class="npb-card" id="npbMappingCard" hidden>
+        <h3>采集器定位路径 <span class="hint">工作负载 → POD → 容器节点 → 采集器</span><span class="hint" id="npbMappingCount"></span></h3>
+        <div class="npb-table-wrap" id="npbMapping"></div>
+      </div>
+
+      <div class="npb-card" id="npbAgentsCard">
+        <h3>采集器明细 <span class="hint" id="npbAgentCount"></span></h3>
+        <div class="npb-table-wrap" id="npbAgents"></div>
+      </div>
+
+      <div class="npb-card" id="npbChecksCard">
+        <h3>检查项 <span class="hint" id="npbChecksHint"></span></h3>
+        <div class="npb-table-wrap" id="npbChecks"></div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="npb-foot">DeepFlow · 流量分发分析 · <span class="js-app-version"></span></div>
 </div>
 
 <div class="nav-toast" id="npbToast" hidden role="status" aria-live="polite">
@@ -356,6 +443,7 @@
   const state = {
     envId: "", minutes: 60, custom: null, policy: "", policies: [],
     data: null, loading: false, reqSeq: 0, stageFilter: null,
+    tab: "overview", ovData: null, ovLoading: false, ovReqSeq: 0, ovStale: true,
   };
 
   function syncTimeInputs() {
@@ -394,11 +482,16 @@
       showEmpty("请选择分发策略", "请手动选择分发策略，再点击「开始自检」。页面进入时不会自动开始。");
     }
   }
-  function showLoading(on) {
+  function syncLoading(text) {
+    const busy = state.loading || state.ovLoading;
+    $("npbRun").disabled = busy;
+    $("npbOvRefresh").disabled = busy;
+    $("npbToast").hidden = !busy;
+    if (busy && text) $("npbToastText").textContent = text;
+  }
+  function showLoading(on, text) {
     state.loading = on;
-    $("npbRun").disabled = on;
-    $("npbToast").hidden = !on;
-    if (on) $("npbToastText").textContent = "正在进行分发链路诊断…";
+    syncLoading(text);
   }
 
   function renderPolicyMeta() {
@@ -449,7 +542,7 @@
     state.policy = policyId;
     try { localStorage.setItem("df_npb_policy_id", policyId); } catch (e) {}
     const seq = ++state.reqSeq;
-    showLoading(true);
+    showLoading(true, "正在进行分发链路诊断…");
     $("npbEmptyErr").textContent = "";
     let url = `/api/npb-check?env=${encodeURIComponent(state.envId || "")}&policy_id=${encodeURIComponent(policyId)}&minutes=${state.minutes}`;
     if (state.custom) url += `&start=${Math.floor(state.custom.start / 1000)}&end=${Math.floor(state.custom.end / 1000)}`;
@@ -469,6 +562,355 @@
     } finally {
       if (seq === state.reqSeq) showLoading(false);
     }
+  }
+
+  const NPB_TABS = ["overview", "diag"];
+  const AGENT_STATE_CLASS = {
+    ok: "ok", lost: "bad", disabled: "warn", unreg: "warn",
+    unknown: "unknown", missing: "unknown",
+  };
+
+  function npbTabFromHash() {
+    const h = String((location.hash || "").replace(/^#/, ""));
+    if (h === "diag" || h === "check") return "diag";
+    return "overview";
+  }
+  function setNpbTab(name, opts) {
+    const tab = name === "diag" ? "diag" : "overview";
+    state.tab = tab;
+    document.querySelectorAll(".npb-tabbar .df-tab[data-npb-tab]").forEach((b) => {
+      const on = b.dataset.npbTab === tab;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+      b.tabIndex = on ? 0 : -1;
+    });
+    document.querySelectorAll(".df-pane[data-npb-pane]").forEach((p) => {
+      p.hidden = p.dataset.npbPane !== tab;
+    });
+    $("npbOvRefresh").hidden = tab !== "overview";
+    if (opts && opts.writeHash) {
+      try { history.replaceState(null, "", tab === "overview" ? "#overview" : "#diag"); } catch (e) {}
+    }
+    if (tab === "overview" && state.envId && (!opts || opts.load !== false) &&
+        !state.ovLoading && (state.ovStale || !state.ovData)) {
+      loadOverview();
+    }
+  }
+  function invalidateOverview() {
+    state.ovReqSeq++;
+    state.ovLoading = false;
+    state.ovData = null;
+    state.ovStale = true;
+    syncLoading();
+    if (state.tab === "overview" && state.envId) loadOverview();
+  }
+  async function loadOverview() {
+    if (!state.envId) return;
+    const seq = ++state.ovReqSeq;
+    state.ovLoading = true;
+    state.ovStale = false;
+    $("npbOvContent").hidden = true;
+    $("npbOvEmpty").hidden = true;
+    syncLoading("正在加载流量分发总览…");
+    let url = `/api/npb-overview?env=${encodeURIComponent(state.envId || "")}&minutes=${state.minutes}`;
+    if (state.custom) url += `&start=${Math.floor(state.custom.start / 1000)}&end=${Math.floor(state.custom.end / 1000)}`;
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      const d = await r.json();
+      if (seq !== state.ovReqSeq) return;
+      if (d.error) throw new Error(d.error);
+      state.ovData = d;
+      renderOverview(d);
+      $("npbOvEmpty").hidden = true;
+      $("npbOvContent").hidden = false;
+      state.ovStale = false;
+    } catch (e) {
+      if (seq !== state.ovReqSeq) return;
+      state.ovData = null;
+      state.ovStale = true;
+      $("npbOvContent").hidden = true;
+      $("npbOvEmpty").hidden = false;
+      $("npbOvEmptyTitle").textContent = "总览加载失败";
+      $("npbOvEmptyText").textContent = "无法读取当前环境的流量分发总览数据。";
+      $("npbOvEmptyErr").textContent = "错误：" + (e && e.message ? e.message : e);
+    } finally {
+      if (seq === state.ovReqSeq) {
+        state.ovLoading = false;
+        syncLoading();
+      }
+    }
+  }
+  function diagnosePolicy(id) {
+    if (id == null || id === "") return;
+    const sel = $("npbPolicy");
+    const want = String(id);
+    const exists = Array.prototype.some.call(sel.options, (o) => o.value === want);
+    setNpbTab("diag", { writeHash: true });
+    if (!exists) {
+      showEmpty("策略列表已变化", "总览加载后策略列表可能已变化，请在「分发链路诊断」中重新选择分发策略。");
+      return;
+    }
+    sel.value = want;
+    state.policy = want;
+    state.data = null;
+    renderPolicyMeta();
+    load();
+  }
+
+  function ovTable(headers, rows) {
+    if (!rows.length) return "";
+    const th = headers.map((h) => {
+      if (typeof h === "string") return `<th>${esc(h)}</th>`;
+      return `<th class="${esc(h.cls || "")}">${esc(h.t)}</th>`;
+    }).join("");
+    return `<table class="npb-table npb-ov-table"><thead><tr>${th}</tr></thead><tbody>${rows.map((r) => `<tr>${r}</tr>`).join("")}</tbody></table>`;
+  }
+  function ovKpi(label, valueHtml, subHtml, cls) {
+    return `<div class="npb-kpi ${esc(cls || "")}">` +
+      `<div class="npb-kpi-label">${esc(label)}</div>` +
+      `<div class="npb-kpi-value">${valueHtml}</div>` +
+      `<div class="npb-kpi-sub">${subHtml || ""}</div>` +
+      `</div>`;
+  }
+  function ovDiagBtn(id) {
+    if (id == null || id === "") return `<span class="npb-muted">—</span>`;
+    return `<button type="button" class="npb-btn" data-npb-diagnose="${esc(String(id))}">诊断</button>`;
+  }
+  function ovStateChips(o) {
+    const out = [];
+    if (o.enabled != null) out.push(`<span class="npb-chip ${o.enabled ? "ok" : "info"}">${o.enabled ? "启用" : "禁用"}</span>`);
+    if (o.valid != null) out.push(`<span class="npb-chip ${o.valid ? "ok" : "bad"}">${o.valid ? "有效" : "无效"}</span>`);
+    if (o.distribute != null) out.push(`<span class="npb-chip ${o.distribute ? "ok" : "warn"}">${o.distribute ? "分发" : "丢弃"}</span>`);
+    return out.join(" ");
+  }
+  function ovNoteLines(lines) {
+    return (lines || []).filter(Boolean).map((x) => `<div>· ${esc(x)}</div>`).join("");
+  }
+  function ovLimitedNote(total, limit) {
+    return total > limit ? `仅显示前 ${limit} 个，共 ${fmt(total)} 个。` : "";
+  }
+
+  function renderOverview(d) {
+    const s = d.summary || {};
+    const w = d.window || {};
+    const me = d.metric_errors || {};
+    const re = d.resource_errors || {};
+    const ic = s.issue_counts || {};
+    const errs = [
+      me.traffic ? "策略匹配流量" : "",
+      me.prev ? "上一周期流量" : "",
+      me.lookback ? "回看窗口流量" : "",
+      me.sender ? "采集器分发发送" : "",
+      re.tunnels ? "分发点列表" : "",
+    ].filter(Boolean);
+    const lookbackIsWindow = (w.lookback_start != null && w.start != null && w.lookback_start >= w.start);
+    const lbErr = lookbackIsWindow ? me.traffic : me.lookback;
+
+    const policySub = [
+      "启用 " + fmt(s.policy_enabled),
+      "有效 " + fmt(s.policy_valid),
+      "分发处理 " + fmt(s.policy_distribute),
+      (s.policy_disabled || 0) > 0 ? "禁用 " + fmt(s.policy_disabled) : "",
+    ].filter(Boolean).join('<span class="sep">·</span>');
+    const tunnelSub = s.tunnel_total == null
+      ? "分发点列表读取失败"
+      : "被启用策略引用 " + fmt(s.tunnel_referenced) + '<span class="sep">·</span>未被引用 ' +
+        fmt(Math.max(0, (s.tunnel_total || 0) - (s.tunnel_referenced || 0)));
+    let trafficSub = "";
+    if (me.traffic) {
+      trafficSub = "策略匹配流量查询失败";
+    } else {
+      const parts = [bytes(s.traffic_bytes)];
+      if (s.prev_packets != null) parts.push("上一周期 " + fmt(s.prev_packets) + " 包");
+      if ((s.unknown_packets || 0) > 0) parts.push("未归属名称 " + fmt(s.unknown_packets) + " 包");
+      trafficSub = parts.join('<span class="sep">·</span>');
+    }
+    let senderSub = "";
+    if (me.sender) {
+      senderSub = "采集器分发发送查询失败";
+    } else {
+      senderSub = bytes(s.sender_bytes) + '<span class="sep">·</span>有发送 ' +
+        fmt(s.sender_active) + " 个采集器";
+    }
+    const attParts = [];
+    if (ic.dropped_to_zero) attParts.push("流量掉0 " + fmt(ic.dropped_to_zero));
+    if (ic.no_traffic) attParts.push("持续无流量 " + fmt(ic.no_traffic));
+    if (ic.invalid) attParts.push("无效策略 " + fmt(ic.invalid));
+    if (ic.tunnel_missing) attParts.push("分发点问题 " + fmt(ic.tunnel_missing));
+    if (errs.length) attParts.push("查询失败 " + fmt(errs.length));
+    const attCount = (ic.dropped_to_zero || 0) + (ic.no_traffic || 0) +
+      (ic.invalid || 0) + (ic.tunnel_missing || 0) + errs.length;
+    const attClass = (errs.length || ic.dropped_to_zero || ic.invalid || ic.tunnel_missing)
+      ? "bad" : (ic.no_traffic ? "warn" : "ok");
+    const attSub = attParts.length
+      ? attParts.join('<span class="sep">·</span>') : "未发现需要关注的信号";
+
+    $("npbOvKpis").innerHTML = [
+      ovKpi("分发策略", fmt(s.policy_total), policySub,
+            (s.policy_disabled || 0) > 0 ? "warn" : "ok"),
+      ovKpi("分发点", s.tunnel_total == null ? "—" : fmt(s.tunnel_total), tunnelSub,
+            re.tunnels ? "bad" : "ok"),
+      ovKpi("策略匹配流量", s.traffic_packets == null ? "—" : fmt(s.traffic_packets) + "<small>包</small>",
+            trafficSub, me.traffic ? "bad" : ""),
+      ovKpi("采集器分发发送", s.sender_packets == null ? "—" : fmt(s.sender_packets) + "<small>包</small>",
+            senderSub, me.sender ? "bad" : ""),
+      ovKpi("待关注项", fmt(attCount), attSub, attClass),
+    ].join("");
+
+    $("npbOvNotes").innerHTML = ovNoteLines(d.notes || []);
+
+    const issueRows = (d.config_issues || []).map((x) =>
+      `<td class="name">${esc(x.name || "")}</td>` +
+      `<td>${esc(x.label || "")}</td>` +
+      `<td class="wrap">${esc(x.text || "")}</td>` +
+      `<td>${ovDiagBtn(x.id)}</td>`);
+    let issueHtml = "";
+    if (issueRows.length) {
+      issueHtml = ovTable(["策略", "问题", "说明", "操作"], issueRows);
+    } else if (!re.tunnels) {
+      issueHtml = `<div class="npb-note-ok">未发现启用策略配置无效或分发点缺失。</div>`;
+    }
+    if (re.tunnels) {
+      issueHtml += `<div class="npb-note-bad" style="margin-top:6px">分发点列表读取失败，无法校验策略引用的分发点：${esc(re.tunnels)}</div>`;
+    }
+    $("npbOvIssuesHint").textContent = "仅校验启用策略";
+    $("npbOvIssues").innerHTML = issueHtml;
+
+    const tp = d.top_policies || [];
+    const tpRows = tp.map((x, i) => {
+      const nameBits = [esc(x.name || "")];
+      if (x.tunnel_name) nameBits.push(`<span class="npb-subline">分发点 ${esc(x.tunnel_name)}</span>`);
+      if (x.duplicate_name) nameBits.push(`<span class="npb-subline">同名策略，按名称合并统计</span>`);
+      return `<td>${i + 1}</td>` +
+        `<td class="name">${nameBits.join("")}</td>` +
+        `<td>${ovStateChips({ enabled: x.enabled, valid: x.valid, distribute: x.distribute })}</td>` +
+        `<td class="num">${esc(fmt(x.packets))}</td>` +
+        `<td class="num">${esc(bytes(x.bytes))}</td>` +
+        `<td class="num">${esc(pct(x.share, 1))}</td>` +
+        `<td>${ovDiagBtn(x.id)}</td>`;
+    });
+    $("npbOvTopPolicyHint").textContent = me.traffic
+      ? "策略匹配流量查询失败"
+      : `按匹配包量 Top ${tp.length} / 共 ${fmt(s.policy_total)} 个策略`;
+    $("npbOvTopPolicy").innerHTML = me.traffic
+      ? `<div class="npb-note-bad">策略匹配流量查询失败：${esc(me.traffic)}</div>`
+      : (ovTable(["#", "策略", "状态", { t: "匹配包量", cls: "num" },
+                  { t: "匹配流量", cls: "num" }, { t: "占比", cls: "num" }, "操作"], tpRows) ||
+         `<div class="npb-muted">当前窗口没有已配置策略的匹配流量数据。</div>`);
+    const tpNotes = [];
+    if ((d.unknown_traffic_total || 0) > 0) {
+      const names = (d.unknown_traffic || []).slice(0, 5)
+        .map((x) => `${x.name}（${fmt(x.packets)} 包）`).join("、");
+      tpNotes.push(`另有 ${fmt(d.unknown_traffic_total)} 个流量名称不在当前策略列表，合计 ` +
+        `${fmt(s.unknown_packets)} 包 / ${bytes(s.unknown_bytes)}，未计入本页策略统计` +
+        `${names ? "：" + names : ""}${(d.unknown_traffic_total || 0) > 5 ? " 等" : ""}。`);
+    }
+    if ((s.duplicate_policy_names || []).length) {
+      tpNotes.push("存在同名策略（" + s.duplicate_policy_names.join("、") + "），流量按策略名合并统计。");
+    }
+    $("npbOvTopPolicyNote").innerHTML = ovNoteLines(tpNotes);
+
+    const tt = d.top_tunnels || [];
+    const ttRows = tt.map((x, i) => {
+      const nameBits = [esc(x.name || "")];
+      if (!x.exists) nameBits.push(`<span class="npb-subline">未在分发点列表中找到</span>`);
+      const addr = (x.ip || "--") + (x.type_text ? " · " + x.type_text : "");
+      return `<td>${i + 1}</td>` +
+        `<td class="name">${nameBits.join("")}</td>` +
+        `<td>${esc(addr)}</td>` +
+        `<td class="num">${esc(fmt(x.packets))}</td>` +
+        `<td class="num">${esc(bytes(x.bytes))}</td>` +
+        `<td class="num">${esc(pct(x.share, 1))}</td>`;
+    });
+    $("npbOvTopTunnelHint").textContent = me.traffic
+      ? "策略匹配流量查询失败"
+      : `按匹配包量 Top ${tt.length} / 共 ${s.tunnel_total == null ? "--" : fmt(s.tunnel_total)} 个分发点`;
+    $("npbOvTopTunnel").innerHTML = me.traffic
+      ? `<div class="npb-note-bad">策略匹配流量查询失败：${esc(me.traffic)}</div>`
+      : (ovTable(["#", "分发点", "地址 / 协议", { t: "匹配包量", cls: "num" },
+                  { t: "匹配流量", cls: "num" }, { t: "占比", cls: "num" }], ttRows) ||
+         `<div class="npb-muted">当前窗口没有分发点匹配流量。</div>`);
+    const ttNotes = [];
+    if ((s.unassigned_packets || 0) > 0) {
+      ttNotes.push(`已配置策略中有 ${fmt(s.unassigned_packets)} 包 / ${bytes(s.unassigned_bytes)} ` +
+        "未归集到分发点（策略未绑定分发点或 traffic_policy.npb_tunnel 标签为空）。");
+    }
+    if (s.tunnel_traffic_source === "policy") {
+      ttNotes.push("当前 DeepFlow 版本没有 traffic_policy.npb_tunnel 标签，分发点流量按策略配置的分发点归集。");
+    }
+    if (re.tunnels) ttNotes.push("分发点列表读取失败，分发点地址 / 协议无法展示：" + re.tunnels);
+    $("npbOvTopTunnelNote").innerHTML = ovNoteLines(ttNotes);
+
+    const ta = d.top_agents || [];
+    const taRows = ta.map((x, i) => {
+      const nameBits = [esc(x.name || "")];
+      if (x.ip) nameBits.push(`<span class="npb-subline">${esc(x.ip)}</span>`);
+      return `<td>${i + 1}</td>` +
+        `<td class="name">${nameBits.join("")}</td>` +
+        `<td>${statusChip(AGENT_STATE_CLASS[x.state] || "unknown", x.state_text || x.state || "--")}</td>` +
+        `<td class="num">${esc(fmt(x.packets))}</td>` +
+        `<td class="num">${esc(bytes(x.bytes))}</td>` +
+        `<td class="num">${esc(fmt(x.dropped))}</td>` +
+        `<td class="num">${esc(pct(x.share, 1))}</td>`;
+    });
+    $("npbOvTopAgentHint").textContent = me.sender
+      ? "采集器分发发送查询失败"
+      : `按分发发送流量 Top ${ta.length} / 有发送 ${fmt(s.sender_active)} 个采集器`;
+    $("npbOvTopAgent").innerHTML = me.sender
+      ? `<div class="npb-note-bad">采集器分发发送查询失败：${esc(me.sender)}</div>`
+      : (ovTable(["#", "采集器", "状态", { t: "分发发送包量", cls: "num" },
+                  { t: "分发发送流量", cls: "num" }, { t: "发送失败计数", cls: "num" },
+                  { t: "占比", cls: "num" }], taRows) ||
+         `<div class="npb-muted">当前窗口没有采集器上报分发发送流量。</div>`);
+    const taNotes = [];
+    if (re.vtaps) taNotes.push("采集器列表读取失败，采集器状态 / IP 无法补充：" + re.vtaps);
+    taNotes.push("发送失败计数取 npb_packet_sender.metrics.tx_dropped，是采集器本机发送失败计数，不等同于分发丢包。");
+    $("npbOvTopAgentNote").innerHTML = ovNoteLines(taNotes);
+
+    const ntAll = d.no_traffic || [];
+    const nt = ntAll.slice(0, 100);
+    const lbDays = w.lookback_days || 7;
+    const ntRows = nt.map((x) => {
+      const nameBits = [esc(x.name || "")];
+      if (x.invalid_description) nameBits.push(`<span class="npb-subline">${esc(x.invalid_description)}</span>`);
+      return `<td class="name">${nameBits.join("")}</td>` +
+        `<td><span class="npb-chip ${x.valid ? "ok" : "bad"}">${x.valid ? "有效" : "无效"}</span></td>` +
+        `<td>${esc(x.tunnel_name || "--")}</td>` +
+        `<td class="num">${esc(fmt(x.lookback_packets))}</td>` +
+        `<td>${ovDiagBtn(x.id)}</td>`;
+    });
+    $("npbOvNoTrafficHint").textContent = `启用且分发处理 · 回看 ${lbDays} 天`;
+    $("npbOvNoTraffic").innerHTML = lbErr
+      ? `<div class="npb-note-bad">无法判断：回看窗口指标查询失败，${esc(lbErr)}</div>`
+      : (ovTable(["策略", "状态", "分发点", { t: "回看窗口匹配包量", cls: "num" }, "操作"], ntRows) ||
+         `<div class="npb-note-ok">回看 ${lbDays} 天内未发现持续无流量的分发策略。</div>`);
+    $("npbOvNoTrafficNote").innerHTML = ovNoteLines([
+      ovLimitedNote(ntAll.length, 100),
+      `回看窗口取最近 ${lbDays} 天${lookbackIsWindow ? "（当前检查窗口）" : ""}；仅统计启用且流量处理为分发的策略。`,
+    ]);
+
+    const dzAll = d.dropped_to_zero || [];
+    const dz = dzAll.slice(0, 100);
+    const dzErr = me.traffic || me.prev;
+    const dzRows = dz.map((x) => {
+      const nameBits = [esc(x.name || "")];
+      if (x.tunnel_name) nameBits.push(`<span class="npb-subline">分发点 ${esc(x.tunnel_name)}</span>`);
+      return `<td class="name">${nameBits.join("")}</td>` +
+        `<td>${esc(x.tunnel_name || "--")}</td>` +
+        `<td class="num">${esc(fmt(x.prev_packets))}</td>` +
+        `<td class="num">${esc(fmt(x.packets))}</td>` +
+        `<td class="num">${esc(bytes(x.prev_bytes))}</td>` +
+        `<td class="num">${esc(bytes(x.bytes))}</td>` +
+        `<td>${ovDiagBtn(x.id)}</td>`;
+    });
+    $("npbOvDropHint").textContent = "上一等长窗口有匹配流量、当前窗口为 0";
+    $("npbOvDrop").innerHTML = dzErr
+      ? `<div class="npb-note-bad">无法判断：${esc(dzErr)}</div>`
+      : (ovTable(["策略", "分发点", { t: "上期匹配包量", cls: "num" },
+                  { t: "当前匹配包量", cls: "num" }, { t: "上期匹配流量", cls: "num" },
+                  { t: "当前匹配流量", cls: "num" }, "操作"], dzRows) ||
+         `<div class="npb-note-ok">上一周期到当前窗口未发现流量突然掉 0 的分发策略。</div>`);
+    $("npbOvDropNote").innerHTML = ovNoteLines([ovLimitedNote(dzAll.length, 100)]);
   }
 
   function statusChip(st, text) {
@@ -751,6 +1193,38 @@
   });
 
   $("npbRun").addEventListener("click", load);
+  document.querySelectorAll(".npb-tabbar .df-tab[data-npb-tab]").forEach((b) => {
+    b.addEventListener("click", () => setNpbTab(b.dataset.npbTab, { writeHash: true }));
+  });
+  const npbTablist = document.querySelector(".npb-tabbar .df-tabs");
+  if (npbTablist) {
+    npbTablist.addEventListener("keydown", (e) => {
+      const tabs = [...document.querySelectorAll(".npb-tabbar .df-tab[data-npb-tab]")];
+      const cur = tabs.findIndex((b) => b.dataset.npbTab === state.tab);
+      let next = -1;
+      if (e.key === "ArrowRight") next = (cur + 1) % tabs.length;
+      else if (e.key === "ArrowLeft") next = (cur - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = tabs.length - 1;
+      if (next < 0) return;
+      e.preventDefault();
+      tabs[next].focus();
+      setNpbTab(tabs[next].dataset.npbTab, { writeHash: true });
+    });
+  }
+  window.addEventListener("hashchange", () => {
+    const h = String((location.hash || "").replace(/^#/, ""));
+    if (h && !["overview", "diag", "check"].includes(h)) return;
+    setNpbTab(npbTabFromHash(), { writeHash: false });
+  });
+  $("npbOvRefresh").addEventListener("click", () => {
+    if (state.tab === "overview") loadOverview();
+  });
+  $("npbOvContent").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-npb-diagnose]");
+    if (!b) return;
+    diagnosePolicy(b.getAttribute("data-npb-diagnose"));
+  });
   let topoResizeTimer = null;
   window.addEventListener("resize", () => {
     clearTimeout(topoResizeTimer);
@@ -772,6 +1246,7 @@
     state.custom = null;
     syncTimeInputs();
     closeTimePop();
+    invalidateOverview();
   });
   $("timeTrigger").addEventListener("click", () => {
     const pop = $("timePop");
@@ -793,6 +1268,7 @@
     [...$("rangeBtns").children].forEach((x) => x.classList.remove("active"));
     syncTimeInputs();
     closeTimePop();
+    invalidateOverview();
   });
 
   async function init() {
@@ -811,6 +1287,7 @@
         state.stageFilter = null;
         state.policy = "";
         state.data = null;
+        invalidateOverview();
         try { localStorage.setItem("df_env_id", sel.value); } catch (e) {}
         await loadPolicies();
         if (state.policies.length) showStartPrompt();
@@ -824,15 +1301,21 @@
       }
     } catch (e) {
       showEmpty("环境加载失败", "无法读取已配置的 DeepFlow 环境。", e.message);
+      $("npbOvEmpty").hidden = false;
+      $("npbOvEmptyTitle").textContent = "环境加载失败";
+      $("npbOvEmptyText").textContent = "无法读取已配置的 DeepFlow 环境。";
+      $("npbOvEmptyErr").textContent = "错误：" + e.message;
       return;
     }
     syncTimeInputs();
+    if (state.tab === "overview" && state.envId) loadOverview();
     await loadPolicies();
     if (state.policies.length) showStartPrompt();
   }
 
   if (window.dfMakeSearchSelect) dfMakeSearchSelect($("npbPolicy"), { placeholder: "搜索分发策略…" });
   syncTimeInputs();
+  setNpbTab(npbTabFromHash(), { writeHash: false, load: false });
   init();
 })();
 </script>
