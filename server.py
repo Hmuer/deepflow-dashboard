@@ -16036,8 +16036,18 @@ _OPT_AGENT_RESULT_LIMIT_MAX = 5000
 _OPT_AGENT_PAGE_SIZE_DEFAULT = 100
 _OPT_AGENT_PAGE_SIZE_MAX = 200
 _OPT_JOB_SAVE_AT = {}
-_OPT_CLOUD_CA_PATH = (os.environ.get("DF_CLOUD_CA_PATH") or
+_OPT_CLOUD_CA_ENV_PATH = (os.environ.get("DF_CLOUD_CA_PATH") or "").strip()
+_OPT_CLOUD_CA_PATH = (_OPT_CLOUD_CA_ENV_PATH or
                       "/run/secrets/kubernetes.io/serviceaccount/ca.crt")
+# 本机候选路径（按优先级）；只有与 DeepFlow 控制器处于同一集群 / 主机环境时才可能匹配，
+# 权威来源始终是控制器 Pod 内实际挂载的 /run/secrets/kubernetes.io/serviceaccount/ca.crt。
+_OPT_CLOUD_CA_FALLBACKS = (
+    "/etc/kubernetes/pki/ca.crt",                       # kubeadm 集群 CA（节点上）
+    "/var/lib/rancher/k3s/server/tls/server-ca.crt",    # k3s
+    "/var/lib/rancher/rke2/server/tls/server-ca.crt",   # RKE2
+    "/var/lib/k0s/pki/ca.crt",                          # k0s
+    "/var/snap/microk8s/current/certs/ca.crt",          # MicroK8s
+)
 _OPT_KEY_CA_MAX = 1024 * 1024
 _OPT_KEY_CIPHER_MAX = 20000
 _OPT_COMPONENT_PROBE_LOCK = threading.Lock()
@@ -23712,22 +23722,75 @@ _ck_store_load()
 
 
 # ---- 云平台密钥解密（DeepFlow 控制器使用 MD5(ca.crt) 作为 AES-256-CBC 密钥）
+def _opt_cloud_ca_candidates():
+    """本机 CA 候选路径；显式 DF_CLOUD_CA_PATH 时只检测该路径。"""
+    if _OPT_CLOUD_CA_ENV_PATH:
+        return [_OPT_CLOUD_CA_PATH]
+    out = [_OPT_CLOUD_CA_PATH]
+    for path in _OPT_CLOUD_CA_FALLBACKS:
+        if path not in out:
+            out.append(path)
+    return out
+
+
+def _opt_cloud_ca_probe(paths):
+    rows = []
+    for index, path in enumerate(paths):
+        row = {"index": index, "path": path, "available": False, "size": 0}
+        try:
+            st = os.stat(path)
+            if os.path.isfile(path) and os.access(path, os.R_OK):
+                row["size"] = st.st_size
+                row["available"] = st.st_size > 0
+        except Exception:
+            pass
+        rows.append(row)
+    return rows
+
+
+def _opt_cloud_ca_read(ca_index=None):
+    """读取默认 CA：优先用户选中的候选，否则取第一个可用候选。"""
+    rows = _opt_cloud_ca_probe(_opt_cloud_ca_candidates())
+    chosen = None
+    if ca_index is not None and ca_index != "":
+        try:
+            index = int(ca_index)
+        except (TypeError, ValueError):
+            raise ApiError("CA 候选编号无效；请刷新页面后重试")
+        if index < 0 or index >= len(rows):
+            raise ApiError("CA 候选编号无效；请刷新页面后重试")
+        if not rows[index]["available"]:
+            raise ApiError("本机 CA 候选文件不可用：%s；请上传或粘贴 ca.crt"
+                           % rows[index]["path"])
+        chosen = rows[index]
+    else:
+        chosen = next((row for row in rows if row["available"]), None)
+    if chosen is None:
+        raise ApiError("未检测到可用的本机 CA 文件（已检查：%s）；请在页面粘贴 CA 内容或上传 ca.crt"
+                       % "、".join(row["path"] for row in rows))
+    try:
+        with open(chosen["path"], "rb") as f:
+            return chosen["path"], f.read(_OPT_KEY_CA_MAX + 1)
+    except Exception as e:
+        raise ApiError("无法读取 CA 文件 %s：%s；请在页面粘贴 CA 内容或上传 ca.crt"
+                       % (chosen["path"], e))
+
+
 def _opt_key_info():
-    path = _OPT_CLOUD_CA_PATH
+    paths = _opt_cloud_ca_candidates()
+    rows = _opt_cloud_ca_probe(paths)
+    chosen = next((row for row in rows if row["available"]), None)
     out = {
-        "default_path": path, "available": False, "size": 0,
+        "default_path": chosen["path"] if chosen else paths[0],
+        "default_paths": paths,
+        "available": bool(chosen),
+        "size": chosen["size"] if chosen else 0,
+        "candidates": rows,
         "algorithm": "AES-256-CBC；key=MD5(ca.crt)，IV=key 前 16 字节；PKCS#7 填充",
         "max_ca_bytes": _OPT_KEY_CA_MAX,
         "max_ciphertext_chars": _OPT_KEY_CIPHER_MAX,
         "self_test": _paes_self_test(),
     }
-    try:
-        st = os.stat(path)
-        if os.path.isfile(path):
-            out["available"] = os.access(path, os.R_OK)
-            out["size"] = st.st_size
-    except Exception:
-        pass
     return out
 
 
@@ -23740,6 +23803,7 @@ def _opt_key_decrypt(body):
         raise ApiError("密文过长（Base64 字符数上限 %d）；本工具用于解密云平台凭据，通常不会这么长"
                        % _OPT_KEY_CIPHER_MAX)
     ca_bytes = None
+    ca_path = ""
     source = "default_ca_file"
     ca_b64 = body.get("ca_b64")
     if ca_b64:
@@ -23761,12 +23825,8 @@ def _opt_key_decrypt(body):
         ca_bytes = ca_text.encode("utf-8")
         source = "provided_ca_text"
     if ca_bytes is None:
-        try:
-            with open(_OPT_CLOUD_CA_PATH, "rb") as f:
-                ca_bytes = f.read(_OPT_KEY_CA_MAX + 1)
-        except Exception as e:
-            raise ApiError("无法读取平台默认 CA 文件 %s：%s；请在页面粘贴 CA 内容或上传 ca.crt"
-                           % (_OPT_CLOUD_CA_PATH, e))
+        ca_path, ca_bytes = _opt_cloud_ca_read(body.get("ca_candidate"))
+        source = "default_ca_file"
     if not ca_bytes:
         raise ApiError("CA 证书内容为空")
     if len(ca_bytes) > _OPT_KEY_CA_MAX:
@@ -23781,7 +23841,9 @@ def _opt_key_decrypt(body):
     try:
         plain_bytes = _paes_decrypt_cbc_bytes(ct, key)
     except ValueError:
-        raise ApiError("解密失败：PKCS#7 填充校验失败，通常是 ca.crt 与控制器加密时使用的不一致，或密文不完整")
+        used = ca_path or ("上传的 ca.crt" if source == "uploaded_ca_file" else "粘贴的 CA 文本")
+        raise ApiError("解密失败：PKCS#7 填充校验失败，通常是 ca.crt 与控制器加密时使用的不一致，或密文不完整（本次使用的 CA：%s）"
+                       % used)
     out = {
         "ok": True,
         "plaintext": "",
@@ -23793,6 +23855,7 @@ def _opt_key_decrypt(body):
             "uploaded_ca_file": "上传的 ca.crt",
             "provided_ca_text": "粘贴的 CA 文本",
         }.get(source, source),
+        "ca_path": ca_path,
         "default_path": _OPT_CLOUD_CA_PATH,
         "algorithm": "AES-256-CBC；key=MD5(ca.crt)，IV=key 前 16 字节；PKCS#7 填充",
     }

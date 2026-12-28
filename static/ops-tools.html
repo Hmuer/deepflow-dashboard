@@ -216,7 +216,7 @@
               <input type="radio" name="keyCaMode" value="default" checked>
               <span class="key-source-body">
                 <b>使用平台默认 CA</b>
-                <small>读取工作台本机的默认路径；只有与控制器处于同一集群 / 主机环境时才匹配。</small>
+                <small>读取工作台本机检测到的候选路径；只有与控制器处于同一集群 / 主机环境时才匹配。</small>
               </span>
             </label>
             <label class="key-source" id="keySourceUpload">
@@ -225,6 +225,11 @@
                 <b>上传 / 粘贴 ca.crt</b>
                 <small>从 DeepFlow 控制器取实际文件；上传可避免粘贴导致的换行差异。</small>
               </span>
+            </label>
+          </div>
+          <div id="keyDefaultWrap" style="margin-top:8px" hidden>
+            <label class="ot-field"><span>本机检测到的 CA 候选（只有与控制器处于同一集群 / 主机环境时才匹配；不匹配时请改用上传）</span>
+              <select id="keyCaSelect" class="ot-select"></select>
             </label>
           </div>
           <div id="keyUploadWrap" hidden>
@@ -276,6 +281,7 @@ kubectl -n &lt;命名空间&gt; exec &lt;控制器 Pod&gt; -- cat "$CA" &gt; ca.
             <div class="key-cmd">docker inspect &lt;控制器容器&gt; \
   --format '{{range .Mounts}}{{println .Source "-&gt;" .Destination}}{{end}}'</div>
             <p>把挂载 Source 对应的文件复制出来；systemd 部署请查看启动脚本 / 挂载配置。不要用控制台证书、Agent 证书或节点上其他 CA 代替。</p>
+            <p>工作台与控制器在同一 Kubernetes 集群时，节点上的 <code>/etc/kubernetes/pki/ca.crt</code>（kubeadm）、k3s / RKE2 的 <code>server-ca.crt</code> 等通常与控制器 Pod 内的 <code>serviceaccount/ca.crt</code> 内容相同，页面会自动检测这些本机候选；托管集群、跨集群或工作台不在集群节点上时请仍以控制器 Pod 内文件为准。</p>
             <p>验证：如果解密提示 PKCS#7 填充校验失败，通常是 CA 与控制器不一致。优先用 <code>exec ... cat</code> 取原始文件，不要用编辑器改换行。</p>
           </details>
         </div>

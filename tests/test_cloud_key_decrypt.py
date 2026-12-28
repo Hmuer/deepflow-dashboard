@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -17,6 +18,8 @@ if ROOT not in sys.path:
 # 测试统一指向临时数据目录，避免写入仓库或覆盖真实配置。
 _TEST_DATA_DIR = tempfile.mkdtemp(prefix="df-cloud-key-test-")
 os.environ["DF_DATA_DIR"] = _TEST_DATA_DIR
+# 默认 CA 候选断言不应受运行环境中的覆盖配置影响
+os.environ.pop("DF_CLOUD_CA_PATH", None)
 import server  # noqa: E402
 
 
@@ -110,6 +113,77 @@ class CloudKeyDecryptTests(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_multiple_ca_candidates_pick_first_available_and_allow_select(self):
+        data_dir = tempfile.mkdtemp(prefix="df-ca-cands-")
+        try:
+            missing = os.path.join(data_dir, "missing.crt")
+            good = os.path.join(data_dir, "ca.crt")
+            empty = os.path.join(data_dir, "empty.crt")
+            with open(good, "wb") as fh:
+                fh.write(CA_BYTES)
+            open(empty, "wb").close()
+            with unittest.mock.patch.object(server, "_OPT_CLOUD_CA_ENV_PATH", ""), \
+                 unittest.mock.patch.object(server, "_OPT_CLOUD_CA_PATH", missing), \
+                 unittest.mock.patch.object(server, "_OPT_CLOUD_CA_FALLBACKS", (good, empty)):
+                info = server._opt_key_info()
+                self.assertTrue(info["available"])
+                self.assertEqual(info["default_path"], good)
+                self.assertEqual(info["size"], len(CA_BYTES))
+                self.assertEqual(info["default_paths"], [missing, good, empty])
+                self.assertEqual([c["available"] for c in info["candidates"]],
+                                 [False, True, False])
+                out = server._opt_key_decrypt({"ciphertext": CIPHER_TEXT})
+                self.assertEqual(out["plaintext"], PLAIN_TEXT)
+                self.assertEqual(out["ca_path"], good)
+                out = server._opt_key_decrypt({"ciphertext": CIPHER_TEXT, "ca_candidate": "1"})
+                self.assertEqual(out["ca_path"], good)
+                with self.assertRaises(server.ApiError) as ctx:
+                    server._opt_key_decrypt({"ciphertext": CIPHER_TEXT, "ca_candidate": 0})
+                self.assertIn(missing, str(ctx.exception))
+                with self.assertRaises(server.ApiError) as ctx:
+                    server._opt_key_decrypt({"ciphertext": CIPHER_TEXT, "ca_candidate": 99})
+                self.assertIn("候选编号", str(ctx.exception))
+        finally:
+            shutil.rmtree(data_dir, ignore_errors=True)
+
+    def test_no_candidate_reports_all_checked_paths(self):
+        data_dir = tempfile.mkdtemp(prefix="df-ca-none-")
+        try:
+            first = os.path.join(data_dir, "one.crt")
+            second = os.path.join(data_dir, "two.crt")
+            with unittest.mock.patch.object(server, "_OPT_CLOUD_CA_ENV_PATH", ""), \
+                 unittest.mock.patch.object(server, "_OPT_CLOUD_CA_PATH", first), \
+                 unittest.mock.patch.object(server, "_OPT_CLOUD_CA_FALLBACKS", (second,)):
+                info = server._opt_key_info()
+                self.assertFalse(info["available"])
+                self.assertEqual(info["size"], 0)
+                self.assertEqual(info["default_path"], first)
+                with self.assertRaises(server.ApiError) as ctx:
+                    server._opt_key_decrypt({"ciphertext": CIPHER_TEXT})
+                self.assertIn(first, str(ctx.exception))
+                self.assertIn(second, str(ctx.exception))
+        finally:
+            shutil.rmtree(data_dir, ignore_errors=True)
+
+    def test_explicit_env_path_does_not_use_fallbacks(self):
+        data_dir = tempfile.mkdtemp(prefix="df-ca-env-")
+        try:
+            configured = os.path.join(data_dir, "configured.crt")
+            fallback = os.path.join(data_dir, "fallback.crt")
+            with open(configured, "wb") as fh:
+                fh.write(CA_BYTES)
+            with open(fallback, "wb") as fh:
+                fh.write(CA_BYTES)
+            with unittest.mock.patch.object(server, "_OPT_CLOUD_CA_ENV_PATH", configured), \
+                 unittest.mock.patch.object(server, "_OPT_CLOUD_CA_PATH", configured), \
+                 unittest.mock.patch.object(server, "_OPT_CLOUD_CA_FALLBACKS", (fallback,)):
+                info = server._opt_key_info()
+                self.assertEqual(info["default_paths"], [configured])
+                self.assertEqual(info["default_path"], configured)
+                self.assertEqual(len(info["candidates"]), 1)
+        finally:
+            shutil.rmtree(data_dir, ignore_errors=True)
+
     def test_probe_helpers_round_trip(self):
         key = hashlib.md5(CA_BYTES).hexdigest().encode("ascii")
         cipher = server._probe_aes_encrypt_b64("中文 secret", key)
@@ -133,6 +207,7 @@ class CloudKeyDecryptTests(unittest.TestCase):
             "kubectl get pods -A | grep -i deepflow-server",
             "kube-root-ca.crt", "docker inspect",
             "/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+            "keyCaSelect", "keyDefaultWrap", "ca_candidate",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, html)
@@ -141,10 +216,15 @@ class CloudKeyDecryptTests(unittest.TestCase):
             help_html = fh.read()
         for snippet in (
             "CA 文件从哪里找", "kubectl get pods -A | grep -i deepflow-server",
-            "kube-root-ca.crt",
+            "kube-root-ca.crt", "/etc/kubernetes/pki/ca.crt",
         ):
             with self.subTest(help_snippet=snippet):
                 self.assertIn(snippet, help_html)
+        with open(os.path.join(ROOT, "static", "ops-key.html"), "r", encoding="utf-8") as fh:
+            key_page = fh.read()
+        for snippet in ("keyCaSelect", "keyDefaultWrap", "/etc/kubernetes/pki/ca.crt"):
+            with self.subTest(key_page_snippet=snippet):
+                self.assertIn(snippet, key_page)
 
 
 if __name__ == "__main__":

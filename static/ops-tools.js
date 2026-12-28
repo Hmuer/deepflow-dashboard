@@ -4587,9 +4587,28 @@
       const d = await api("/api/ops-tools/cloud-key");
       state.keyInfo = d;
       const info = $("keyCaInfo");
+      const cands = Array.isArray(d.candidates) ? d.candidates : [];
+      const available = cands.filter((c) => c.available);
+      const sel = $("keyCaSelect");
+      if (sel) {
+        sel.innerHTML = "";
+        cands.forEach((c) => {
+          const opt = document.createElement("option");
+          opt.value = String(c.index);
+          opt.disabled = !c.available;
+          opt.textContent = (c.available ? "" : "不可用 · ") + c.path +
+            (c.available && c.size ? "（" + fmtInt(c.size) + " 字节）" : "");
+          sel.appendChild(opt);
+        });
+        if (available[0]) sel.value = String(available[0].index);
+      }
       info.textContent = d.available
-        ? "平台默认 CA 文件可用：" + d.default_path + "（" + fmtInt(d.size) + " 字节）。如果工作台与 DeepFlow 控制器不在同一集群 / 主机环境，请改用控制器实际使用的 ca.crt。"
-        : "平台默认 CA 文件不可用：" + d.default_path + "。请上传或粘贴 DeepFlow 控制器使用的 ca.crt。";
+        ? "检测到本机 CA 候选：" + d.default_path + "（" + fmtInt(d.size) + " 字节）" +
+          (available.length > 1 ? "，共 " + available.length + " 个可用候选" : "") +
+          "。只有与 DeepFlow 控制器处于同一集群 / 主机环境时才匹配；否则请上传控制器实际使用的 ca.crt。"
+        : "未检测到可用的本机 CA 文件（已检查：" +
+          ((d.default_paths || [d.default_path]).join("、")) +
+          "）。请上传或粘贴 DeepFlow 控制器使用的 ca.crt。";
       info.className = "ot-note " + (d.available ? "key-ca-ok" : "key-ca-warn");
       const defaultRadio = document.querySelector('input[name="keyCaMode"][value="default"]');
       if (defaultRadio) defaultRadio.disabled = !d.available;
@@ -4616,6 +4635,12 @@
   function syncKeyMode() {
     const mode = keyMode();
     $("keyUploadWrap").hidden = mode !== "upload";
+    const dw = $("keyDefaultWrap");
+    if (dw) {
+      const cands = (state.keyInfo && Array.isArray(state.keyInfo.candidates))
+        ? state.keyInfo.candidates : [];
+      dw.hidden = mode !== "default" || !cands.length;
+    }
     document.querySelectorAll(".key-source").forEach((el) => {
       const r = el.querySelector('input[name="keyCaMode"]');
       el.classList.toggle("is-active", !!(r && r.checked));
@@ -4654,6 +4679,9 @@
         setMsg("keyMsg", "请选择 CA 文件或粘贴 CA 内容。", "err");
         return;
       }
+    } else {
+      const sel = $("keyCaSelect");
+      if (sel && sel.value !== "") body.ca_candidate = Number(sel.value);
     }
     btn.disabled = true;
     setMsg("keyMsg", "");
@@ -4662,7 +4690,8 @@
       const r = await postJSON("/api/ops-tools/cloud-key/decrypt", body);
       const label = r.key_source_label || r.key_source || "";
       const bytes = typeof r.byte_length === "number" ? fmtInt(r.byte_length) : "";
-      let meta = "CA 来源：" + label + (bytes ? " · 明文 " + bytes + " 字节" : "");
+      let meta = "CA 来源：" + label + (r.ca_path ? "（" + r.ca_path + "）" : "") +
+        (bytes ? " · 明文 " + bytes + " 字节" : "");
       if (r.utf8 === false) {
         $("keyResult").textContent = r.plaintext_b64 || "";
         $("keyCopyBtn").textContent = "复制 Base64";
