@@ -247,7 +247,7 @@
   .ck-node-disk { min-width: 150px; }
   .ck-sub { font-family: var(--mono); font-size: 9.5px; color: var(--dim); font-weight: 400; line-height: 1.55; }
   .ck-dim { color: var(--dim); }
-  .ck-trend-tools { align-items: flex-end; }
+  .ck-trend-tools { align-items: center; margin: 0; }
   .ck-trend-pick { flex: 0 1 320px; max-width: 100%; }
   .ck-trend-pick select { width: 100%; }
   .ck-chart-wrap { margin-top: 8px; border: 1px solid var(--line); background: var(--panel2); padding: 8px 8px 4px; overflow: hidden; }

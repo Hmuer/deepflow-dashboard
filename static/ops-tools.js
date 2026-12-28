@@ -4008,8 +4008,8 @@
     )).join("") : '<tr><td colspan="6" class="ot-empty">暂无历史快照</td></tr>';
   }
   function ckLineChart(series) {
-    const w = 920, h = 230;
-    const pad = { l: 66, r: 18, t: 16, b: 34 };
+    const w = 920, h = 150;
+    const pad = { l: 66, r: 18, t: 14, b: 28 };
     const vals = series.map((x) => x.v);
     let max = Math.max.apply(null, vals.concat([1]));
     max = max * 1.08;
