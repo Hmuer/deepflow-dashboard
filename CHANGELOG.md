@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.355 (2026-12-28)
+- **容量总览精简**：去掉「ClickHouse 数据总量 / 净增长 / TTL 覆盖」KPI 行、诊断详情 / 风险提示和 TTL 覆盖提示；容量构成条图例统一为「ClickHouse 数据总量 / 其他占用 / 剩余」并给图例加 `title` 解释（其他占用 = 磁盘已用 − ClickHouse 数据总量，含 system 库、非活跃 part、日志或其他应用文件）；右侧 chips 只保留节点、未计入磁盘和净增长。
+- **定时采集设置扩展**：配置页支持「按间隔 / 每天定时 / 每周定时」三种方式，按方式显示间隔、时间（服务器本地时区）和星期多选；保存字段 `schedule_mode / schedule_time / schedule_weekdays`，后端由 0.354 的 `_ck_schedule_due` 判别到期（interval 满间隔、daily 每天指定时间、weekly 指定星期指定时间）。
+- **测试 / 文档**：更新 ClickHouse 静态测试（无 KPI / 诊断元素、新增调度控件与字段）、`tests/test_clickhouse_capacity.py` 增加调度配置与到期用例；帮助手册 / `skills/SKILL.md` 同步。
+
 ## 0.354 (2026-12-28)
 - **系统状态巡检合并为三标签页**：原「巡检总览 / 巡检明细 / 服务器巡检」合并为「巡检结果」同页（总览 KPI 在上、明细清单居中、服务器命令巡检在明细卡片底部按主机展示；逐项 SSH 结果同时展示在对应检查项和服务器区）；「巡检设置」改为页面标签页，内含定时巡检 / 服务器命令巡检 / DeepFlow 集群 kubeconfig / 巡检项执行四个子页签；移除顶部「定时巡检」「巡检设置」按钮及两个弹窗。URL hash 改为 `#result/#history/#settings`，旧 `#overview/#details/#server` 映射到 `#result`；「立即巡检 / 导出报告」仍常驻标签栏右侧。
 - **逐项巡检执行设置**：`environments.json` 新增按环境保存的 `checkSettings`，每个检查项可设为自动 / SSH 命令 / 人工确认；SSH 模式可指定目标节点、检查目录、单行执行命令，命令支持 `{path}` 占位符，命令留空但填写目录时默认检查目录下 24 小时内是否有文件更新（用于 MySQL 备份等按节点 + 目录检查）。新增 `POST /api/env-inspection/checks`，`GET /api/env-inspection` 返回 `check_settings` 与 `check_items`；巡检记录新增 `check_settings / check_results`，SSH 未启用或失败标「无法检查」而不是通过。设置页支持从最近巡检结果回填 server 主机候选。

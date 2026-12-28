@@ -86,14 +86,6 @@
           </div>
         </div>
 
-        <div class="ot-kpis ck-kpis" id="ckKpis"></div>
-
-        <details class="ot-card ck-diag" id="ckDiagDetails">
-          <summary>诊断详情</summary>
-          <div class="ck-insights" id="ckInsights"></div>
-          <div class="ck-warnings" id="ckWarnings"></div>
-        </details>
-
         <div class="ot-card" id="ckNodesCard">
           <div class="ck-result-head">
             <h3>节点容量 <span class="ck-sub" id="ckNodeMeta"></span></h3>
@@ -191,10 +183,32 @@
           <summary>采集与历史设置</summary>
           <div class="ot-grid3" style="margin-top:8px">
             <label class="ot-check"><input type="checkbox" id="ckSchedule"> 启用定时采集</label>
-            <label class="ot-field"><span>采集间隔（分钟，5-1440）</span><input type="number" id="ckInterval" min="5" max="1440" value="60"></label>
+            <label class="ot-field"><span>采集方式</span>
+              <select id="ckScheduleMode" class="ot-select">
+                <option value="interval">按间隔</option>
+                <option value="daily">每天定时</option>
+                <option value="weekly">每周定时</option>
+              </select>
+            </label>
             <label class="ot-field"><span>趋势历史保留（天，1-365）</span><input type="number" id="ckRetention" min="1" max="365" value="30"></label>
           </div>
-          <div class="ot-note">定时采集由平台后台执行，每个环境独立保存最近结果和容量快照；快照从首次采集开始积累，用于计算 24 小时 / 7 天净增长与剩余天数估算。</div>
+          <div class="ot-grid3" style="margin-top:8px">
+            <label class="ot-field" id="ckIntervalWrap"><span>采集间隔（分钟，5-1440）</span><input type="number" id="ckInterval" min="5" max="1440" value="60"></label>
+            <label class="ot-field" id="ckTimeWrap" hidden><span>采集时间（服务器本地时间）</span><input type="time" id="ckTime" class="ot-input" value="02:00"></label>
+            <div class="ot-field ck-weekdays-wrap" id="ckWeekdaysWrap" hidden>
+              <span>星期（可多选）</span>
+              <div class="ck-weekdays" id="ckWeekdays">
+                <label class="ot-check"><input type="checkbox" value="0"> 周一</label>
+                <label class="ot-check"><input type="checkbox" value="1"> 周二</label>
+                <label class="ot-check"><input type="checkbox" value="2"> 周三</label>
+                <label class="ot-check"><input type="checkbox" value="3"> 周四</label>
+                <label class="ot-check"><input type="checkbox" value="4"> 周五</label>
+                <label class="ot-check"><input type="checkbox" value="5"> 周六</label>
+                <label class="ot-check"><input type="checkbox" value="6"> 周日</label>
+              </div>
+            </div>
+          </div>
+          <div class="ot-note">定时采集由平台后台执行，支持按间隔、每天定时或每周指定星期定时（时间按服务器本地时区）；每个环境独立保存最近结果和容量快照；快照从首次采集开始积累，用于计算 24 小时 / 7 天净增长与剩余天数估算。</div>
         </details>
         <div class="ot-row">
           <button type="button" class="ot-btn" id="ckSaveBtn">保存配置</button>

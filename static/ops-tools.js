@@ -3537,11 +3537,6 @@
     const m = state.ckNodeColors || {};
     return m[key] || CK_COLORS[0];
   }
-  function ckKpi(k, v, s, cls) {
-    return '<div class="ot-kpi' + (cls ? " " + cls : "") + '"><div class="k">' + esc(k) +
-      '</div><div class="v">' + esc(v) + '</div><div class="s" title="' + esc(s || "") + '">' +
-      esc(s || "") + "</div></div>";
-  }
   function ckRetentionText(t) {
     const h = (t && t.ttl && t.ttl.delete_hours);
     if (h == null) return "";
@@ -3590,9 +3585,45 @@
     });
     return out;
   }
+  function ckSelectedWeekdays() {
+    const out = [];
+    document.querySelectorAll("#ckWeekdays input[type=checkbox]:checked").forEach((el) => {
+      const v = Number(el.value);
+      if (isFinite(v) && v >= 0 && v <= 6) out.push(v);
+    });
+    out.sort((a, b) => a - b);
+    return out;
+  }
+  function ckWeekdayLabel(days) {
+    const names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+    return (days || []).filter((x) => x >= 0 && x <= 6).map((x) => names[x]).filter(Boolean).join("、");
+  }
+  function ckScheduleSummary(c) {
+    c = c || {};
+    if (c.schedule_enabled === false) return "定时采集：未启用";
+    const mode = c.schedule_mode || "interval";
+    const time = c.schedule_time || "02:00";
+    if (mode === "daily") return "定时采集：每天 " + time;
+    if (mode === "weekly") {
+      const wd = c.schedule_weekdays || [];
+      const label = wd.length === 7 ? "每天" : (ckWeekdayLabel(wd) || "未选择星期");
+      return "定时采集：" + label + " " + time;
+    }
+    return "定时采集：每 " + (c.interval_minutes || 60) + " 分钟";
+  }
+  function syncCkScheduleMode() {
+    const mode = ($("ckScheduleMode") && $("ckScheduleMode").value) || "interval";
+    if ($("ckIntervalWrap")) $("ckIntervalWrap").hidden = mode !== "interval";
+    if ($("ckTimeWrap")) $("ckTimeWrap").hidden = mode === "interval";
+    if ($("ckWeekdaysWrap")) $("ckWeekdaysWrap").hidden = mode !== "weekly";
+  }
   function ckBody() {
     const nodes = ckNodesFromDom();
     if (!nodes.length) throw new Error("请至少填写一个 ClickHouse 节点（IP / 主机名和端口）");
+    const weekdays = ckSelectedWeekdays();
+    if ($("ckScheduleMode").value === "weekly" && !weekdays.length) {
+      throw new Error("每周定时采集至少选择一天");
+    }
     const body = {
       env: state.envId,
       username: ($("ckUser").value || "").trim() || "default",
@@ -3600,6 +3631,9 @@
       insecure: $("ckInsecure").checked,
       include_system: $("ckIncludeSystem").checked,
       schedule_enabled: $("ckSchedule").checked,
+      schedule_mode: $("ckScheduleMode").value,
+      schedule_time: $("ckTime").value || "02:00",
+      schedule_weekdays: weekdays,
       interval_minutes: Number($("ckInterval").value || 60),
       retention_days: Number($("ckRetention").value || 30),
     };
@@ -3619,13 +3653,20 @@
     $("ckInsecure").checked = !!c.insecure;
     $("ckIncludeSystem").checked = !!c.include_system;
     $("ckSchedule").checked = c.schedule_enabled !== false;
+    $("ckScheduleMode").value = c.schedule_mode || "interval";
+    $("ckTime").value = c.schedule_time || "02:00";
+    const weekdays = (c.schedule_weekdays && c.schedule_weekdays.length) ? c.schedule_weekdays : [0];
+    document.querySelectorAll("#ckWeekdays input[type=checkbox]").forEach((el) => {
+      el.checked = weekdays.indexOf(Number(el.value)) >= 0;
+    });
     $("ckInterval").value = c.interval_minutes || 60;
     $("ckRetention").value = c.retention_days || 30;
+    syncCkScheduleMode();
     renderCkNodesConfig(c.nodes || []);
     const meta = (view && view.meta) || {};
     const hints = [];
     if ((c.nodes || []).length) hints.push("已配置 " + c.nodes.length + " 个节点");
-    hints.push(c.schedule_enabled !== false ? "定时采集：每 " + (c.interval_minutes || 60) + " 分钟" : "定时采集：未启用");
+    hints.push(ckScheduleSummary(c));
     if (meta.last_collect_at) hints.push("上次采集 " + fmtTime(meta.last_collect_at));
     $("ckHint").textContent = hints.join(" · ");
   }
@@ -3813,7 +3854,7 @@
     const other = Math.max(0, used - data);
     const free = Math.max(0, total - used);
     return [
-      ["data", data, "ClickHouse 活跃数据 " + fmtBytes(data)],
+      ["data", data, "ClickHouse 数据总量 " + fmtBytes(data)],
       ["other", other, "其他占用 " + fmtBytes(other)],
       ["free", free, "剩余 " + fmtBytes(free)],
     ].filter((x) => x[1] > 0).map((x) => (
@@ -3821,8 +3862,9 @@
       '%" title="' + esc(x[2]) + '"></span>'
     )).join("");
   }
-  function ckCapLegendItem(cls, label, value, total) {
-    return '<span class="ck-cap-key"><i class="ck-cap-dot is-' + cls + '"></i>' + esc(label) +
+  function ckCapLegendItem(cls, label, value, total, title) {
+    return '<span class="ck-cap-key"' + (title ? ' title="' + esc(title) + '"' : '') +
+      '><i class="ck-cap-dot is-' + cls + '"></i>' + esc(label) +
       ' <b>' + esc(fmtBytes(value)) + '</b> ' + esc(total ? ckPct(value * 100 / total) : "—") + '</span>';
   }
   function ckScopeData(summary, fallback) {
@@ -3842,7 +3884,6 @@
     const diskTotal = ckNum(s.disk_total_bytes);
     const diskUsed = ckNum(s.disk_used_bytes);
     const diskFree = ckNum(s.disk_free_bytes);
-    const dataBytes = ckNum(s.total_bytes);
     const scopeData = ckScopeData(s, s.total_bytes);
     const otherUsed = Math.max(0, diskUsed - scopeData);
     const merged = ckNum(s.disk_merged_count);
@@ -3866,7 +3907,6 @@
         heroSub.textContent = text;
       }
     }
-    const warns = latest.warnings || [];
     const chips = [];
     if (s.node_count) {
       const failed = ckNum(s.failed_node_count);
@@ -3876,42 +3916,18 @@
     if (scopeMonitor && excluded) {
       chips.push('<span class="ck-chip is-dim">未计入 ' + esc(String(excluded)) + " 个磁盘</span>");
     }
-    if (merged) chips.push('<span class="ck-chip is-dim">同文件系统去重 ' + esc(String(merged)) + "</span>");
-    if (warns.length) {
-      chips.push('<button type="button" class="ck-chip is-warn" data-ck-diag-open title="查看诊断详情">风险提示 ' +
-        esc(String(warns.length)) + "</button>");
-    } else {
-      chips.push('<span class="ck-chip is-ok">无明显风险</span>');
-    }
-    if ($("ckHeroChips")) $("ckHeroChips").innerHTML = chips.join("");
-    const kpis = [];
-    kpis.push(ckKpi("ClickHouse 数据总量", fmtBytes(dataBytes),
-      (s.table_count || 0) + " 个表 / " + (s.database_count || 0) + " 个库" +
-      (s.system_included ? " · 含 system" : "") + (latest.partial ? " · 部分节点" : "") +
-      (diskUsed ? " · 占已用 " + ckPct(scopeData * 100 / diskUsed) : "")));
     if (g.basis) {
       const d24 = g.delta_24h;
       const d7 = g.delta_7d;
-      let val = "—";
-      if (d24 != null) val = (d24 >= 0 ? "+" : "-") + fmtBytes(Math.abs(d24));
-      else if (d7 != null) val = (d7 >= 0 ? "+" : "-") + fmtBytes(Math.abs(d7));
-      const subs = [];
-      if (d24 != null) subs.push("24h " + (d24 >= 0 ? "+" : "-") + fmtBytes(Math.abs(d24)));
-      if (d7 != null) subs.push("7d " + (d7 >= 0 ? "+" : "-") + fmtBytes(Math.abs(d7)));
-      kpis.push(ckKpi("净增长", val, subs.join(" · ") || "基于完整快照"));
+      let growth = "";
+      if (d24 != null) growth = "24h " + (d24 >= 0 ? "+" : "-") + fmtBytes(Math.abs(d24));
+      else if (d7 != null) growth = "7d " + (d7 >= 0 ? "+" : "-") + fmtBytes(Math.abs(d7));
+      if (growth) chips.push('<span class="ck-chip">净增长 ' + esc(growth) + "</span>");
     } else {
-      const histPts = (view.history && view.history.points) || [];
-      const completeCount = histPts.filter((p) => p && p.complete).length;
-      kpis.push(ckKpi("净增长", "积累中", "完整快照 " + completeCount + " 个 · 需 ≥20h 历史"));
+      chips.push('<span class="ck-chip">净增长 积累中</span>');
     }
-    const ttlIssue = (s.ttl_overdue_count || 0) + (s.ttl_stale_count || 0);
-    let ttlSub = "无 TTL " + (s.no_ttl_table_count || 0) + " 个";
-    if (s.no_ttl_table_count) ttlSub += "（" + fmtBytes(s.no_ttl_bytes) + "）";
-    if (ttlIssue) ttlSub += " · 异常 " + ttlIssue + " 个";
-    if (s.ttl_unknown_table_count) ttlSub += " · 未知 " + s.ttl_unknown_table_count + " 个";
-    kpis.push(ckKpi("TTL 覆盖", (s.ttl_table_count || 0) + " / " + (s.table_count || 0), ttlSub,
-      (s.ttl_overdue_count || 0) ? "ck-kpi-bad" : ((s.ttl_stale_count || 0) ? "ck-kpi-warn" : "")));
-    $("ckKpis").innerHTML = kpis.join("");
+    if (merged) chips.push('<span class="ck-chip is-dim">同文件系统去重 ' + esc(String(merged)) + "</span>");
+    if ($("ckHeroChips")) $("ckHeroChips").innerHTML = chips.join("");
     // 容量构成：ClickHouse 活跃数据 / 其他已用 / 剩余
     const cap = $("ckCap");
     if (cap) {
@@ -3919,9 +3935,11 @@
       if (diskTotal) {
         $("ckCapBar").innerHTML = ckCapSegs(scopeData, diskUsed, diskTotal);
         $("ckCapLegend").innerHTML =
-          ckCapLegendItem("data", "ClickHouse 活跃数据", scopeData, diskTotal) +
-          ckCapLegendItem("other", "其他占用", otherUsed, diskTotal) +
-          ckCapLegendItem("free", "剩余", diskFree, diskTotal);
+          ckCapLegendItem("data", "ClickHouse 数据总量", scopeData, diskTotal,
+            "ClickHouse 活跃 part 合计（system.parts active=1）") +
+          ckCapLegendItem("other", "其他占用", otherUsed, diskTotal,
+            "磁盘已用 - ClickHouse 数据总量；包含 system 库、非活跃 part、日志或其他应用文件") +
+          ckCapLegendItem("free", "剩余", diskFree, diskTotal, "文件系统剩余可用空间");
       }
     }
     // 生成时间 / 触发
@@ -3931,18 +3949,6 @@
     if (latest.config_stale) gen += " · 节点配置已变更，请重新采集";
     if (meta.last_error) gen += " · " + meta.last_error;
     $("ckGenerated").textContent = gen;
-    // insights + warnings
-    const ins = latest.insights || view.insights || [];
-    $("ckInsights").innerHTML = ins.length ? ins.map((x) => (
-      '<div class="ck-insight ck-' + esc(x.level || "info") + '"><i></i><span>' + esc(x.text || "") + "</span></div>"
-    )).join("") : "";
-    $("ckWarnings").innerHTML = warns.length ? (
-      '<div class="ck-warn-head">风险提示</div>' + warns.map((w) => (
-        '<div class="ck-warning"><b>!</b><span>' + esc(w) + "</span></div>"
-      )).join("")
-    ) : "";
-    const diag = $("ckDiagDetails");
-    if (diag) diag.hidden = !(ins.length || warns.length);
   }
 
   // ----- trend -----
@@ -4531,16 +4537,6 @@
     if (!state.ckTab) state.ckTab = ckTabFromHash() || "overview";
     selectCkTab(state.ckTab, { initial: true });
     if ($("ckGoConfig")) $("ckGoConfig").addEventListener("click", () => selectCkTab("config"));
-    if ($("ckHeroChips")) {
-      $("ckHeroChips").addEventListener("click", (e) => {
-        const btn = e.target.closest("[data-ck-diag-open]");
-        if (!btn) return;
-        const diag = $("ckDiagDetails");
-        if (!diag) return;
-        diag.open = true;
-        try { diag.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (err) {}
-      });
-    }
     $("ckAddNodeBtn").addEventListener("click", () => addCkNodeRow(null));
     $("ckNodes").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-ck-remove]");
@@ -4569,6 +4565,9 @@
       $("ckPass").disabled = $("ckClearPass").checked;
       if ($("ckClearPass").checked) $("ckPass").value = "";
     });
+    if ($("ckScheduleMode")) {
+      $("ckScheduleMode").addEventListener("change", syncCkScheduleMode);
+    }
     $("ckSaveBtn").addEventListener("click", saveCk);
     $("ckTestBtn").addEventListener("click", testCk);
     $("ckRunBtn").addEventListener("click", runCk);

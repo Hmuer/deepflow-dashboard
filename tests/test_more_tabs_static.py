@@ -181,18 +181,22 @@ class MoreTabsStaticTests(unittest.TestCase):
         for dom_id in ("ckTabs", "ckTabOverview", "ckTabTables", "ckTabConfig",
                        "ckPaneOverview", "ckPaneTables", "ckPaneConfig",
                        "ckRunBtn", "ckRefreshBtn",
-                       "ckGoConfig", "ckEmpty", "ckResult", "ckKpis", "ckTrendWrap",
+                       "ckGoConfig", "ckEmpty", "ckResult", "ckTrendWrap",
                        "ckNodeTable", "ckTable", "ckPartitionCard", "ckCfgCard",
                        "ckCap", "ckCapBar", "ckCapLegend", "ckNodesCard",
-                       "ckHeroValue", "ckHeroSub", "ckHeroChips", "ckDiagDetails",
-                       "ckInsights", "ckWarnings",
+                       "ckHeroValue", "ckHeroSub", "ckHeroChips",
                        "ckPartModal", "ckPartitionTitle", "ckPartitionBody",
                        "ckPartitionChart", "ckPartitionTable", "ckPartitionByDay",
                        "ckPartitionClose",
                        "ckNodes", "ckAddNodeBtn", "ckSaveBtn", "ckTestBtn", "ckUser",
-                       "ckPass", "ckSchedule", "ckInterval", "ckRetention", "ckTestResult"):
+                       "ckPass", "ckSchedule", "ckScheduleMode", "ckInterval", "ckTime",
+                       "ckWeekdays", "ckWeekdaysWrap", "ckIntervalWrap", "ckTimeWrap",
+                       "ckRetention", "ckTestResult"):
             with self.subTest(dom_id=dom_id):
                 self.assertEqual(page.count('id="%s"' % dom_id), 1, "缺少或重复 ID：" + dom_id)
+        for gone_id in ("ckKpis", "ckDiagDetails", "ckInsights", "ckWarnings"):
+            with self.subTest(gone_id=gone_id):
+                self.assertNotIn('id="%s"' % gone_id, page)
         # 立即采集 / 刷新常驻在标签栏动作区；配置卡在 config pane；空态 / 节点表在 overview pane
         bar = page[page.index('class="df-tabbar'):page.index('id="ckPaneOverview"')]
         self.assertIn('class="df-tab-actions', bar)

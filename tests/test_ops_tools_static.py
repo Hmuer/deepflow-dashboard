@@ -234,7 +234,7 @@ class OpsToolsStaticTests(unittest.TestCase):
         page = read_static("ops-storage.html")
         for snippet in (
             "ClickHouse 容量分析", "ckNodes", "ckAddNodeBtn", "ckSaveBtn",
-            "ckTestBtn", "ckRunBtn", "ckKpis", "ckTrendWrap", "ckTable",
+            "ckTestBtn", "ckRunBtn", "ckHeroValue", "ckTrendWrap", "ckTable",
             "ckPartitionCard", "ckIncludeSystem", "ckSchedule", "ckInterval",
             "ckRetention", 'window.OPS_PAGE_TOOL = "storage"',
             'src="/static/ops-tools.js"', 'href="/static/ops-tools.css"',

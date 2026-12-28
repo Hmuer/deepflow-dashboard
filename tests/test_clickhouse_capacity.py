@@ -719,6 +719,85 @@ class ClickHouseCapacityUnitTests(unittest.TestCase):
         server._ck_scheduler_tick()
         self.assertEqual(server._opt_ck_view(ENV)["meta"]["snapshot_count"], 2)
 
+    def test_schedule_mode_config_and_due_logic(self):
+        cfg = server._ck_config_from_body(ENV, {
+            "nodes": ["10.0.0.1"],
+            "schedule_mode": "daily", "schedule_time": "03:30",
+            "schedule_weekdays": [2, 0, 2],
+        })
+        self.assertEqual(cfg["schedule_mode"], "daily")
+        self.assertEqual(cfg["schedule_time"], "03:30")
+        self.assertEqual(cfg["schedule_weekdays"], [0, 2])
+        pub = server._ck_public_config(cfg)
+        self.assertEqual(pub["schedule_mode"], "daily")
+        self.assertEqual(pub["schedule_time"], "03:30")
+        self.assertEqual(pub["schedule_weekdays"], [0, 2])
+        cfg2 = server._ck_config_from_body(ENV, {"nodes": ["10.0.0.1"], "schedule_time": "3:05"})
+        self.assertEqual(cfg2["schedule_mode"], "interval")
+        self.assertEqual(cfg2["schedule_time"], "03:05")
+        with self.assertRaises(server.ApiError):
+            server._ck_config_from_body(ENV, {"nodes": ["10.0.0.1"], "schedule_mode": "bogus"})
+        with self.assertRaises(server.ApiError):
+            server._ck_config_from_body(ENV, {"nodes": ["10.0.0.1"], "schedule_time": "25:00"})
+        with self.assertRaises(server.ApiError):
+            server._ck_config_from_body(ENV, {
+                "nodes": ["10.0.0.1"], "schedule_mode": "weekly", "schedule_weekdays": []})
+
+        def ts(y, m, d, hh, mm):
+            return time.mktime(time.strptime(
+                "%04d-%02d-%02d %02d:%02d:00" % (y, m, d, hh, mm), "%Y-%m-%d %H:%M:%S"))
+
+        base = ts(2026, 12, 28, 11, 59)
+        day = time.localtime(base).tm_wday
+        daily = {"schedule_mode": "daily", "schedule_time": "12:00"}
+        self.assertFalse(server._ck_schedule_due(daily, 0, base))
+        self.assertTrue(server._ck_schedule_due(daily, 0, ts(2026, 12, 28, 12, 1)))
+        self.assertFalse(server._ck_schedule_due(
+            daily, ts(2026, 12, 28, 12, 0), ts(2026, 12, 28, 12, 1)))
+        weekly = {"schedule_mode": "weekly", "schedule_time": "12:00",
+                  "schedule_weekdays": [day]}
+        self.assertTrue(server._ck_schedule_due(weekly, 0, ts(2026, 12, 28, 12, 1)))
+        weekly2 = dict(weekly, schedule_weekdays=[(day + 1) % 7])
+        self.assertFalse(server._ck_schedule_due(weekly2, 0, ts(2026, 12, 28, 12, 1)))
+        interval = {"schedule_mode": "interval", "interval_minutes": 60}
+        self.assertFalse(server._ck_schedule_due(
+            interval, ts(2026, 12, 28, 11, 0), ts(2026, 12, 28, 11, 30)))
+        self.assertTrue(server._ck_schedule_due(
+            interval, ts(2026, 12, 28, 11, 0), ts(2026, 12, 28, 12, 5)))
+
+    def test_scheduler_daily_and_weekly_modes(self):
+        fake = self.fake(self._standard_dataset())
+        old_store = server.STORE
+        server.STORE = {"envs": [ENV], "active": ENV["id"]}
+        self.addCleanup(lambda: setattr(server, "STORE", old_store))
+        today = time.localtime().tm_wday
+        base_cfg = {
+            "username": "dfcap", "password": "pw", "nodes": [fake.node()],
+            "schedule_enabled": True, "schedule_mode": "daily",
+            "schedule_time": "00:00", "interval_minutes": 60,
+        }
+        server._opt_ck_config_save(ENV, base_cfg)
+        server._ck_scheduler_tick()
+        self.assertEqual(server._opt_ck_view(ENV)["meta"]["snapshot_count"], 1)
+        server._ck_scheduler_tick()
+        self.assertEqual(server._opt_ck_view(ENV)["meta"]["snapshot_count"], 1)
+        with server._CK_LOCK:
+            st = server._ck_store_ensure()
+            st["meta"][ENV["id"]]["last_attempt_at"] = 0
+            st["snapshots"][ENV["id"]][-1]["ts"] -= 120000
+        server._opt_ck_config_save(ENV, dict(
+            base_cfg, schedule_mode="weekly", schedule_weekdays=[today]))
+        server._ck_scheduler_tick()
+        self.assertEqual(server._opt_ck_view(ENV)["meta"]["snapshot_count"], 2)
+        with server._CK_LOCK:
+            st = server._ck_store_ensure()
+            st["meta"][ENV["id"]]["last_attempt_at"] = 0
+            st["snapshots"][ENV["id"]][-1]["ts"] -= 120000
+        server._opt_ck_config_save(ENV, dict(
+            base_cfg, schedule_mode="weekly", schedule_weekdays=[(today + 1) % 7]))
+        server._ck_scheduler_tick()
+        self.assertEqual(server._opt_ck_view(ENV)["meta"]["snapshot_count"], 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

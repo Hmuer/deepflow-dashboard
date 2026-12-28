@@ -201,6 +201,9 @@
   .ck-adv { margin-top: 10px; }
   .ck-adv > summary { cursor: pointer; font-family: var(--mono); font-size: 10.5px; color: var(--accent); }
   .ck-adv .ot-note { margin-top: 6px; }
+  .ck-weekdays-wrap { grid-column: 1 / -1; }
+  .ck-weekdays { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 4px; }
+  .ck-weekdays .ot-check { margin: 0; }
   .ck-empty { border-style: dashed; }
   .ck-tabbar { margin-top: 2px; }
   .ck-run-msg { margin: -6px 0 12px; min-height: 0; overflow-wrap: anywhere; }
@@ -213,9 +216,6 @@
   .ck-result-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .ck-result-head h3 { margin-bottom: 0; }
   .ck-result-tools { margin: 0; }
-  .ck-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .ck-kpi-bad .v, .ck-kpi-bad .k { color: var(--red); }
-  .ck-kpi-warn .v, .ck-kpi-warn .k { color: var(--amber); }
   .ck-hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 20px; align-items: end; margin-top: 2px; }
   .ck-hero-main { min-width: 0; }
   .ck-hero-label { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
@@ -229,16 +229,8 @@
   .ck-chip.is-warn { color: var(--amber); border-color: var(--amber); }
   .ck-chip.is-bad { color: var(--red); border-color: var(--red); }
   .ck-chip.is-dim { color: var(--dim); }
-  button.ck-chip { cursor: pointer; }
-  button.ck-chip:hover { filter: brightness(1.1); }
   .ck-cap { margin: 12px 0 2px; }
   .ck-hero-card .ck-cap-bar { height: 16px; }
-  .ck-diag > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
-  .ck-diag > summary::-webkit-details-marker { display: none; }
-  .ck-diag > summary::before { content: "▸"; color: var(--accent); font-size: 10px; }
-  .ck-diag[open] > summary::before { content: "▾"; }
-  .ck-diag[open] > summary { margin-bottom: 4px; }
-  .ck-diag .ck-insights { margin-top: 4px; }
   .ck-cap-bar { display: flex; height: 14px; border: 1px solid var(--line); background: var(--soft-fill); overflow: hidden; }
   .ck-cap-seg { display: block; height: 100%; min-width: 0; }
   .ck-cap-seg.is-data { background: var(--accent); }
@@ -253,18 +245,6 @@
   .ck-cap-dot.is-other { background: var(--amber); }
   .ck-cap-dot.is-free { background: var(--green); }
   .ck-node-disk { min-width: 150px; }
-  .ck-insights { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
-  .ck-insight, .ck-warning { display: flex; align-items: flex-start; gap: 7px; font-family: var(--mono); font-size: 10.5px; line-height: 1.65; color: var(--muted); }
-  .ck-insight > i { flex: none; width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--accent); }
-  .ck-insight.ck-warn > i { background: var(--amber); }
-  .ck-insight.ck-err > i { background: var(--red); }
-  .ck-insight.ck-ok > i { background: var(--green); }
-  .ck-insight.ck-warn span { color: var(--amber); }
-  .ck-insight.ck-err span { color: var(--red); }
-  .ck-warnings { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 8px; }
-  .ck-warn-head { font-family: var(--mono); font-size: 10px; color: var(--amber); margin-bottom: 4px; letter-spacing: .04em; }
-  .ck-warning b { flex: none; color: var(--amber); font-size: 11px; line-height: 1.5; }
-  .ck-warning span { color: var(--muted); }
   .ck-sub { font-family: var(--mono); font-size: 9.5px; color: var(--dim); font-weight: 400; line-height: 1.55; }
   .ck-dim { color: var(--dim); }
   .ck-trend-tools { align-items: flex-end; }
@@ -333,7 +313,6 @@
   .ck-part-tools { align-items: center; gap: 10px; margin: 10px 0 2px; }
   .ck-part-modal .ck-partition-table-wrap { max-height: min(46vh, 420px); }
   @media (max-width: 1200px) {
-    .ck-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .ck-node-row { grid-template-columns: minmax(90px, 1fr) 88px minmax(150px, 1.4fr) 88px auto; }
   }
   @media (max-width: 900px) {
@@ -342,7 +321,6 @@
     .ck-node-row .ck-node-host { grid-column: 1 / 2; }
   }
   @media (max-width: 760px) {
-    .ck-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .ck-hero { grid-template-columns: 1fr; gap: 8px; }
     .ck-hero-chips { justify-content: flex-start; }
     .ck-hero-value { font-size: 36px; }
