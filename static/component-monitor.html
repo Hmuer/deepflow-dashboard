@@ -210,26 +210,41 @@
 
   <div class="df-pane" id="cmPaneConfig" role="tabpanel" aria-labelledby="cmTabConfig" hidden>
     <div class="cm-card">
-      <h3>访问配置（SSH / kubectl）</h3>
-      <p class="cm-desc">所有组件的默认访问方式。组件级配置可覆盖 SSH 主机 / 用户 / 端口；kubectl 与 kubeconfig 路径使用这里的值。需要执行节点可免密 SSH，kubeconfig 文件在<b>执行节点</b>上存在。SSH 模式直接执行完整 shell 命令；kubectl exec 模式进入组件 Pod 执行；kubectl 模式执行 kubectl 参数。</p>
+      <h3>Kubernetes 配置（与系统状态巡检共用）</h3>
+      <p class="cm-desc">这里的字段就是「系统状态巡检 → 设置 → DeepFlow 集群 kubeconfig」的同一份环境配置，两处修改互相同步。kubectl / kubectl exec 采集先用系统状态巡检的服务器登录配置（SSH 用户 / 端口）登录「执行节点」，再使用这里的 kubectl 与 kubeconfig 查询 DeepFlow 集群。关闭启用开关后，系统状态巡检的 K8S / POD 检查改走 Web API，开源组件监控的 kubectl / kubectl exec 采集也会被禁用；SSH 直连采集不受影响。</p>
       <div class="cm-grid3">
-        <label class="cm-field"><span>SSH 执行主机</span><input type="text" id="cmSshHost" placeholder="DeepFlow 节点 / Kubernetes 节点 IP"></label>
-        <label class="cm-field"><span>SSH 用户</span><input type="text" id="cmSshUser" placeholder="root"></label>
-        <label class="cm-field"><span>SSH 端口</span><input type="number" id="cmSshPort" min="1" max="65535" placeholder="22"></label>
+        <label class="cm-check" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="cmKubeEnabled"> 启用 DeepFlow 集群 kubectl（巡检与组件监控共用）</label>
+        <label class="cm-field"><span>执行节点（复用系统状态巡检的 SSH 用户 / 端口）</span><input type="text" id="cmKubeHost" placeholder="例如 10.1.21.70"></label>
+        <label class="cm-field"><span>kubectl 路径</span><input type="text" id="cmKubectlPath" placeholder="kubectl 或 /usr/local/bin/kubectl"></label>
       </div>
       <div class="cm-grid3" style="margin-top:10px">
-        <label class="cm-field"><span>kubectl 路径</span><input type="text" id="cmKubectl" placeholder="kubectl"></label>
-        <label class="cm-field"><span>kubeconfig 路径（执行节点）</span><input type="text" id="cmKubeconfig" placeholder="/root/.kube/config"></label>
-        <label class="cm-field"><span>Kubernetes context（可选）</span><input type="text" id="cmContext" placeholder="留空使用当前 context"></label>
+        <label class="cm-field"><span>kubeconfig 路径（执行节点上的绝对路径）</span><input type="text" id="cmKubeconfigPath" placeholder="/root/.kube/config"></label>
+        <label class="cm-field"><span>Context（可选；kubeconfig 有多个 context 时填写）</span><input type="text" id="cmKubeContext" placeholder="留空使用当前 context"></label>
+        <label class="cm-field"><span>SSH 用户 / 端口（来自系统状态巡检）</span><input type="text" id="cmKubeSshHint" disabled></label>
+      </div>
+      <div class="cm-row">
+        <button type="button" class="cm-btn primary" id="cmKubeSave">保存 Kubernetes 配置</button>
+        <button type="button" class="cm-btn" id="cmKubeTestBtn">测试 kubeconfig</button>
+        <span class="cm-msg" id="cmKubeMsg" role="status" aria-live="polite"></span>
+      </div>
+      <div class="cm-note">需要执行节点可免密 SSH，kubeconfig 文件在<b>执行节点</b>上存在。SSH 用户 / 端口在系统状态巡检的设置 → 服务器登录中维护；本页只读显示，不单独保存。</div>
+    </div>
+    <div class="cm-card">
+      <h3>SSH 直连与后台采集</h3>
+      <p class="cm-desc">SSH 模式（不进入 Pod）使用这里的 SSH 主机 / 用户 / 端口；组件级配置可覆盖。组件级 SSH 覆盖只对 SSH 模式生效，kubectl / kubectl exec 使用上面的 Kubernetes 配置，不读取这里的 SSH 主机。</p>
+      <div class="cm-grid3">
+        <label class="cm-field"><span>SSH 直连主机</span><input type="text" id="cmSshHost" placeholder="DeepFlow 节点 / Kubernetes 节点 IP"></label>
+        <label class="cm-field"><span>SSH 用户名</span><input type="text" id="cmSshUser" placeholder="root"></label>
+        <label class="cm-field"><span>SSH 端口</span><input type="number" id="cmSshPort" min="1" max="65535" placeholder="22"></label>
       </div>
       <div class="cm-row">
         <label class="cm-check"><input type="checkbox" id="cmAutoEnabled"> 启用后台采集</label>
         <label class="cm-field" style="max-width:160px"><span>采集间隔（秒）</span><input type="number" id="cmInterval" min="30" max="86400" step="30" value="300"></label>
-        <button type="button" class="cm-btn primary" id="cmAccessSave">保存访问配置</button>
+        <button type="button" class="cm-btn primary" id="cmAccessSave">保存 SSH 与后台采集</button>
         <span class="cm-hint" id="cmAccessHint"></span>
       </div>
       <div class="cm-msg" id="cmAccessMsg"></div>
-      <div class="cm-note">后台采集默认关闭。开启后只采集组件配置中勾选了「启用」的组件；连接密码与命令模板保存在本机运行时数据文件中，请限制访问。kubectl / kubectl exec 的 SSH 主机、路径与 kubeconfig 必须是平台运行节点可连接的地址，命令在目标节点上执行。</div>
+      <div class="cm-note">后台采集默认关闭。开启后只采集组件配置中勾选了「启用」的组件；连接密码与命令模板保存在本机运行时数据文件中，请限制访问。SSH 直连需要执行主机可免密 SSH。</div>
     </div>
     <div class="cm-card">
       <h3>组件连接与采集配置</h3>
@@ -260,12 +275,12 @@
       <div class="cm-grid3">
         <label class="cm-field"><span>访问方式</span><select id="cmMode"></select></label>
         <label class="cm-check" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="cmEnabled"> 启用后台采集</label>
-        <label class="cm-field"><span>SSH 主机（留空用访问配置）</span><input type="text" id="cmCompHost" placeholder="留空继承访问配置"></label>
+        <label class="cm-field"><span>SSH 主机（仅 SSH 模式，留空继承）</span><input type="text" id="cmCompHost" placeholder="留空继承 SSH 直连配置"></label>
       </div>
       <div class="cm-grid3" style="margin-top:10px">
-        <label class="cm-field"><span>SSH 用户（留空继承）</span><input type="text" id="cmCompUser" placeholder="留空继承"></label>
-        <label class="cm-field"><span>SSH 端口（留空继承）</span><input type="number" id="cmCompPort" min="1" max="65535" placeholder="留空继承"></label>
-        <label class="cm-field"><span>kubectl / kubeconfig 来源</span><input type="text" value="使用「配置」标签页的访问配置" disabled></label>
+        <label class="cm-field"><span>SSH 用户（仅 SSH 模式，留空继承）</span><input type="text" id="cmCompUser" placeholder="留空继承"></label>
+        <label class="cm-field"><span>SSH 端口（仅 SSH 模式，留空继承）</span><input type="number" id="cmCompPort" min="1" max="65535" placeholder="留空继承"></label>
+        <label class="cm-field"><span>kubectl / kubeconfig 来源</span><input type="text" value="使用「Kubernetes 配置」（与系统状态巡检共用）" disabled></label>
       </div>
 
       <div class="cm-row" style="margin-top:14px"><span class="cm-hint">组件连接参数（用于默认命令中的占位符；不适用于无需连接的组件）</span></div>
@@ -337,6 +352,7 @@
   const state = {
     envId: "", envs: [], data: null, editing: "", config: null,
     reqSeq: 0, outputText: "", loading: false, accessDirty: false,
+    kubeDirty: false,
     configMode: "", configDefault: "", tab: "overview", tabSig: "",
   };
   const POD_TEXT = { ok: "正常", warn: "需关注", bad: "异常", unknown: "无法检查", na: "未发现" };
@@ -601,6 +617,7 @@
     $("cmConfigNotes").innerHTML = "";
     $("cmListHint").textContent = "";
     $("cmAccessHint").textContent = "";
+    setMsg("cmKubeMsg", "");
     $("cmCollectAll").disabled = true;
     state.tabSig = "";
     ensureTabs();
@@ -630,7 +647,7 @@
       esc(x.v) + '</div><div class="s" title="' + esc(x.s) + '">' + esc(x.s) + "</div></div>"
     )).join("");
     $("cmAccessHint").textContent = "管理范围：" + scopeTxt +
-      "。SSH 执行主机 " + ((d.access || {}).ssh_host || "未配置") + "。";
+      "。SSH 直连主机 " + ((d.access || {}).ssh_host || "未配置") + "。";
   }
   function quickFacts(an) {
     const items = [];
@@ -809,11 +826,18 @@
     $("cmSshHost").value = a.ssh_host || "";
     $("cmSshUser").value = a.ssh_user || "";
     $("cmSshPort").value = a.ssh_port || 22;
-    $("cmKubectl").value = a.kubectl || "kubectl";
-    $("cmKubeconfig").value = a.kubeconfig || "/root/.kube/config";
-    $("cmContext").value = a.context || "";
     $("cmAutoEnabled").checked = !!a.auto_enabled;
     $("cmInterval").value = a.interval_seconds || 300;
+  }
+  function renderKube(d) {
+    const k = d.kube || {};
+    const ssh = d.env_ssh || {};
+    $("cmKubeEnabled").checked = !!k.enabled;
+    $("cmKubeHost").value = k.host || "";
+    $("cmKubectlPath").value = k.kubectl || "kubectl";
+    $("cmKubeconfigPath").value = k.kubeconfig || "/root/.kube/config";
+    $("cmKubeContext").value = k.context || "";
+    $("cmKubeSshHint").value = (ssh.user || "root") + "@" + (ssh.port || 22);
   }
   function render() {
     const d = state.data;
@@ -828,6 +852,7 @@
     renderConnTable(d);
     renderNotes(d);
     if (!state.accessDirty) renderAccess(d);
+    if (!state.kubeDirty) renderKube(d);
     if (tabList().indexOf(state.tab) < 0) selectTab("overview", { keepHash: true });
     applyTabVisibility();
   }
@@ -864,18 +889,69 @@
         ssh_host: $("cmSshHost").value,
         ssh_user: $("cmSshUser").value,
         ssh_port: Number($("cmSshPort").value || 22),
-        kubectl: $("cmKubectl").value,
-        kubeconfig: $("cmKubeconfig").value,
-        context: $("cmContext").value,
         auto_enabled: $("cmAutoEnabled").checked,
         interval_seconds: Number($("cmInterval").value || 300),
       });
       state.data = r.view;
       state.accessDirty = false;
       render();
-      setMsg("cmAccessMsg", "访问配置已保存。", "ok");
+      setMsg("cmAccessMsg", "SSH 直连与后台采集配置已保存。", "ok");
     } catch (e) {
       setMsg("cmAccessMsg", e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  async function saveKube() {
+    const btn = $("cmKubeSave");
+    btn.disabled = true;
+    setMsg("cmKubeMsg", "");
+    try {
+      const r = await postJSON("/api/env-inspection/kube", {
+        env: state.envId,
+        kubeEnabled: $("cmKubeEnabled").checked,
+        kubeHost: $("cmKubeHost").value.trim(),
+        kubectlPath: $("cmKubectlPath").value.trim(),
+        kubeconfigPath: $("cmKubeconfigPath").value.trim(),
+        kubeContext: $("cmKubeContext").value.trim(),
+      });
+      state.kubeDirty = false;
+      if (state.data) state.data.kube = r.kube || state.data.kube || {};
+      render();
+      setMsg("cmKubeMsg", "Kubernetes 配置已保存（与系统状态巡检共用）。", "ok");
+    } catch (e) {
+      setMsg("cmKubeMsg", e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  async function testKube() {
+    const btn = $("cmKubeTestBtn");
+    btn.disabled = true;
+    setMsg("cmKubeMsg", "正在通过 SSH 测试 kubectl / kubeconfig…", "warn");
+    try {
+      const r = await postJSON("/api/env-inspection/kube/test", {
+        env: state.envId,
+        kubeEnabled: $("cmKubeEnabled").checked,
+        kubeHost: $("cmKubeHost").value.trim(),
+        kubectlPath: $("cmKubectlPath").value.trim(),
+        kubeconfigPath: $("cmKubeconfigPath").value.trim(),
+        kubeContext: $("cmKubeContext").value.trim(),
+      });
+      const steps = Array.isArray(r.steps) ? r.steps : [];
+      const failed = steps.filter((s) => !s.ok);
+      if (r.ok) {
+        setMsg("cmKubeMsg", "校验通过：kubectl 可用，kubeconfig 可读取，节点与 Pod 列表权限正常。", "ok");
+      } else {
+        const s = failed[0] || {};
+        const detail = String(s.stderr || s.stdout || "").trim()
+          .split(/\r?\n/).filter(Boolean).slice(-2).join(" ");
+        setMsg("cmKubeMsg", "校验失败（" + (s.name || "kubeconfig") + "）" +
+          (s.exit_code != null ? " 退出码 " + s.exit_code + "：" : "：") +
+          (detail || "未知错误").slice(0, 400), "err");
+      }
+    } catch (e) {
+      setMsg("cmKubeMsg", "校验失败：" + e.message, "err");
     } finally {
       btn.disabled = false;
     }
@@ -917,10 +993,10 @@
         ? "Pod 内的 shell 命令（后端通过 kubectl exec ... -- sh -c 执行）"
         : "SSH 主机上的 shell 命令");
     $("cmCommandHint").textContent = mode === "kubectl"
-      ? "这里填写 kubectl 后面的参数；后端会先 SSH 到执行主机再调用 kubectl + kubeconfig。连接参数只用于替代命令模板中的占位符。"
+      ? "这里填写 kubectl 后面的参数；执行节点 / kubectl / kubeconfig / context 来自「Kubernetes 配置」（与系统状态巡检共用），SSH 用户 / 端口也复用系统状态巡检。"
       : (mode === "kubectl_exec"
-        ? "这里填写 Pod 内执行的命令；可留空 Pod 名，后端会从 DeepFlow 当前发现的运行中 Pod 自动选择。"
-        : "这里填写完整 shell 命令；不会自动进入 Pod，请自行写 mysql / redis-cli 等（连接参数可在上方填写）。");
+        ? "这里填写 Pod 内执行的命令；可留空 Pod 名，后端会从 DeepFlow 当前发现的运行中 Pod 自动选择。执行节点与 kubeconfig 来自「Kubernetes 配置」（与系统状态巡检共用）。"
+        : "这里填写完整 shell 命令；不会自动进入 Pod，请自行写 mysql / redis-cli 等。SSH 主机 / 用户 / 端口使用上方 SSH 直连配置或组件级覆盖。");
   }
   function renderConfigConnFields(item) {
     const cfg = item.config || {};
@@ -950,13 +1026,16 @@
     const item = componentByKey(key);
     if (!item) return;
     const cfg = item.config || {};
+    const kube = (state.data && state.data.kube) || {};
     state.editing = key;
     $("cmConfigTitle").textContent = "配置 · " + (item.label || key);
     const pods = (item.pods || []).map((p) => p.name).filter(Boolean);
     $("cmConfigMeta").innerHTML = "Pod 状态：" + esc(POD_TEXT[item.pod_state] || item.pod_state) +
       (item.pod_total ? " · " + fmtInt(item.pod_ok || 0) + "/" + fmtInt(item.pod_total) + " Pod" : "") +
       (pods.length ? "<br>当前发现：" + esc(pods.slice(0, 8).join("、") + (pods.length > 8 ? " 等" : "")) : "") +
-      (item.detail ? "<br>" + esc(item.detail) : "");
+      (item.detail ? "<br>" + esc(item.detail) : "") +
+      "<br>Kubernetes 配置：" + (kube.enabled ? "已启用" : "未启用") +
+      " · 执行节点 " + esc(kube.host || "未配置") + "（与系统状态巡检共用）";
     fillModeOptions(item, cfg.mode || cfg.mode_default);
     state.configMode = $("cmMode").value;
     state.configDefault = ((item.default_commands || {})[state.configMode]) || cfg.command_default || "";
@@ -1115,16 +1194,24 @@
       state.data = null;
       state.editing = "";
       state.accessDirty = false;
+      state.kubeDirty = false;
       setMsg("cmMsg", "");
       setMsg("cmAccessMsg", "");
+      setMsg("cmKubeMsg", "");
       clearComponentView("正在加载当前环境…", "正在加载当前环境的组件数据…");
       load(false);
     });
     $("cmAccessSave").addEventListener("click", saveAccess);
-    ["cmSshHost", "cmSshUser", "cmSshPort", "cmKubectl", "cmKubeconfig",
-     "cmContext", "cmAutoEnabled", "cmInterval"].forEach((id) => {
+    $("cmKubeSave").addEventListener("click", saveKube);
+    $("cmKubeTestBtn").addEventListener("click", testKube);
+    ["cmSshHost", "cmSshUser", "cmSshPort", "cmAutoEnabled", "cmInterval"].forEach((id) => {
       $(id).addEventListener("input", () => { state.accessDirty = true; });
       $(id).addEventListener("change", () => { state.accessDirty = true; });
+    });
+    ["cmKubeEnabled", "cmKubeHost", "cmKubectlPath", "cmKubeconfigPath",
+     "cmKubeContext"].forEach((id) => {
+      $(id).addEventListener("input", () => { state.kubeDirty = true; });
+      $(id).addEventListener("change", () => { state.kubeDirty = true; });
     });
     $("cmRefresh").addEventListener("click", () => {
       setMsg("cmMsg", "");

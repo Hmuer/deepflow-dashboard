@@ -9167,18 +9167,31 @@ def _cm_execute(env, key, dep, cfg, access, source):
     try:
         if not command.strip():
             raise ApiError("未配置状态命令")
+        kube = None
+        if mode in ("kubectl", "kubectl_exec"):
+            # 与系统状态巡检共用同一份 DeepFlow 集群 kubeconfig：执行节点、
+            # kubectl、kubeconfig、context 来自环境设置，SSH 身份复用系统
+            # 状态巡检的服务器登录配置；组件级 SSH 覆盖只影响 SSH 模式。
+            kube = _inspection_kube_config(env)
+            if not kube.get("enabled"):
+                raise ApiError(
+                    "未启用 DeepFlow 集群 kubectl 配置（与系统状态巡检共用）；"
+                    "请在「Kubernetes 配置」中启用")
+            kube_ssh = _inspection_ssh_config(env)
+            host = _cm_txt(kube.get("host"), 253)
+            user = _cm_txt(kube_ssh.get("user"), 64) or "root"
+            port = _cm_as_int(kube_ssh.get("port"), 22, 1, 65535)
+            if not host:
+                raise ApiError(
+                    "未配置 Kubernetes 执行节点（请在「Kubernetes 配置」中填写，"
+                    "与系统状态巡检共用）")
         if not host:
-            raise ApiError("未配置 SSH 执行主机（页面「访问配置」或组件级 SSH 主机）")
+            raise ApiError("未配置 SSH 直连主机（页面「SSH 直连」或组件级 SSH 主机）")
         if not re.match(r"^[A-Za-z0-9._:\-\[\]]{1,253}$", host):
-            raise ApiError("SSH 执行主机格式无效：%s" % host)
+            raise ApiError("执行主机格式无效：%s" % host)
         if not re.match(r"^[A-Za-z0-9._-]{1,64}$", user):
             raise ApiError("SSH 用户名格式无效：%s" % user)
         if mode in ("kubectl", "kubectl_exec"):
-            kube = {
-                "kubectl": access.get("kubectl") or "kubectl",
-                "kubeconfig": access.get("kubeconfig") or "",
-                "context": access.get("context") or "",
-            }
             if mode == "kubectl":
                 try:
                     args = shlex.split(command)
@@ -9189,7 +9202,7 @@ def _cm_execute(env, key, dep, cfg, access, source):
                 if not args:
                     raise ApiError("kubectl 模式需要 kubectl 参数，例如 get nodes -o wide")
                 remote_cmd = _inspection_kube_command(kube, args)
-                result["target"] = "kubectl " + " ".join(args)
+                result["target"] = "kubectl @%s: %s" % (host, " ".join(args))
             else:
                 pod = (cfg or {}).get("pod") or (cfg or {}).get("pod_auto") or ""
                 namespace = (cfg or {}).get("namespace") or ""
@@ -9203,7 +9216,7 @@ def _cm_execute(env, key, dep, cfg, access, source):
                     args += ["-c", container]
                 args += ["--", "sh", "-c", command]
                 remote_cmd = _inspection_kube_command(kube, args)
-                result["target"] = "%s/%s" % (namespace, pod)
+                result["target"] = "%s/%s @ %s" % (namespace, pod, host)
                 if container:
                     result["target"] += "（容器 %s）" % container
         else:
@@ -10760,16 +10773,12 @@ def _cm_env_record(env_id):
 
 def _cm_access_defaults(env):
     ssh = _inspection_ssh_config(env)
-    kube = _inspection_kube_config(env)
     host = _cm_txt(env.get("kubeHost"), 253)
     if not host and ssh.get("extra_hosts"):
         host = ssh["extra_hosts"][0]
     return {
         "ssh_host": host, "ssh_user": ssh.get("user") or "root",
         "ssh_port": ssh.get("port") or 22,
-        "kubectl": kube.get("kubectl") or "kubectl",
-        "kubeconfig": kube.get("kubeconfig") or "/root/.kube/config",
-        "context": kube.get("context") or "",
         "auto_enabled": False, "interval_seconds": _CM_DEFAULT_INTERVAL,
     }
 
@@ -10779,8 +10788,7 @@ def _cm_access_cleaned(env, body, existing=None):
     defaults = _cm_access_defaults(env)
     body = body if isinstance(body, dict) else {}
     out = {}
-    for key, maxlen in (("ssh_host", 253), ("ssh_user", 64),
-                        ("kubectl", 500), ("kubeconfig", 500), ("context", 200)):
+    for key, maxlen in (("ssh_host", 253), ("ssh_user", 64)):
         if key in body:
             out[key] = _cm_txt(body.get(key), maxlen)
         else:
@@ -10803,15 +10811,9 @@ def _cm_access_cleaned(env, body, existing=None):
             existing.get("interval_seconds", defaults["interval_seconds"]),
             defaults["interval_seconds"], _CM_MIN_INTERVAL, _CM_MAX_INTERVAL)
     if out["ssh_host"] and not re.match(r"^[A-Za-z0-9._:\-\[\]]{1,253}$", out["ssh_host"]):
-        raise ApiError("SSH 执行主机格式无效")
+        raise ApiError("SSH 直连主机格式无效")
     if out["ssh_user"] and not re.match(r"^[A-Za-z0-9._-]{1,64}$", out["ssh_user"]):
         raise ApiError("SSH 用户名格式无效")
-    for key, label in (("kubectl", "kubectl 路径"), ("kubeconfig", "kubeconfig 路径"),
-                       ("context", "context")):
-        if "\n" in out[key] or "\r" in out[key]:
-            raise ApiError("%s不能包含换行" % label)
-    if out["kubeconfig"] and not out["kubeconfig"].startswith("/"):
-        raise ApiError("kubeconfig 路径必须是执行节点上的绝对路径")
     return out
 
 
@@ -10820,8 +10822,8 @@ def _cm_access_view(env):
     stored = rec.get("access") if isinstance(rec.get("access"), dict) else {}
     defaults = _cm_access_defaults(env)
     out = dict(defaults)
-    for key in ("ssh_host", "ssh_user", "ssh_port", "kubectl", "kubeconfig",
-                "context", "auto_enabled", "interval_seconds"):
+    for key in ("ssh_host", "ssh_user", "ssh_port", "auto_enabled",
+                "interval_seconds"):
         if key in stored:
             out[key] = stored.get(key)
     if not out.get("ssh_host"):
@@ -11095,6 +11097,8 @@ def _cm_view(env, refresh=False):
         "environment": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
         "generated_at": _opt_now_ms(),
         "access": access,
+        "kube": _inspection_kube_config(env),
+        "env_ssh": _inspection_ssh_config(env),
         "auto": auto,
         "components": components,
         "kpis": kpis,
@@ -11110,7 +11114,8 @@ def _cm_view(env, refresh=False):
             "Pod 状态仍来自 DeepFlow 资源清单（app:deepflow 标签，限定 DeepFlow 管理集群 / 命名空间）；它不依赖下面的命令访问方式。",
             "内部状态来自页面配置的连接参数与命令行结果，平台对 MySQL / Redis / ClickHouse / RabbitMQ / Grafana / Kubernetes 等的默认命令做结构化解析：运行状态、容量与高可用项会分别给出结论；未知或自定义命令仍保留退出码与原始输出。",
             "默认阈值：连接数 ≥75% 提醒 / ≥90% 异常，磁盘使用率 ≥80% 提醒 / ≥90% 异常，复制延迟 ≥60 秒提醒 / ≥300 秒异常，复制队列 ≥100 提醒 / ≥1000 异常；未识别的字段不会当成异常。",
-            "kubectl_exec / kubectl 模式会先从工作台通过免密 SSH 登录执行主机，再调用 kubectl（需要执行主机上有 kubeconfig 或页面配置的 kubeconfig 路径）；SSH 模式直接在执行主机执行完整 shell 命令。",
+            "Kubernetes 配置与环境设置共用（即系统状态巡检的 DeepFlow 集群 kubeconfig）：kubectl / kubectl exec 使用这里的执行节点、kubectl、kubeconfig、context，SSH 用户 / 端口复用系统状态巡检的服务器登录配置；关闭启用开关后系统状态巡检的 K8S / POD 检查走 Web API，组件监控的 kubectl / kubectl exec 采集也不可用。",
+            "SSH 模式直接使用「SSH 直连」配置或组件级 SSH 覆盖，在执行主机执行完整 shell 命令；组件级 SSH 覆盖不影响 kubectl / kubectl exec。",
             "连接密码只保存在运行时 component_monitor.json（0600），接口不回显；命令执行前才替换占位符，结果中的命令会脱敏。后台采集默认关闭，开启后按访问配置的间隔仅采集勾选了「启用」的组件。",
         ],
     }

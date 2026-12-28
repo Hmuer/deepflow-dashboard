@@ -141,7 +141,10 @@ class MoreTabsStaticTests(unittest.TestCase):
         page = self.cm
         for dom_id in ("cmTabbar", "cmTabs", "cmPaneOverview", "cmPaneConfig",
                        "cmPanes", "cmGoConfig", "cmKpis", "cmEnvSel", "cmConnTable",
-                       "cmAccessSave", "cmSshHost", "cmKubectl", "cmKubeconfig",
+                       "cmAccessSave", "cmSshHost",
+                       "cmKubeEnabled", "cmKubeHost", "cmKubectlPath",
+                       "cmKubeconfigPath", "cmKubeContext", "cmKubeSshHint",
+                       "cmKubeSave", "cmKubeTestBtn", "cmKubeMsg",
                        "cmConfigModal", "cmOutputModal", "cmCollectAll", "cmRefresh"):
             with self.subTest(dom_id=dom_id):
                 self.assertEqual(page.count('id="%s"' % dom_id), 1, "缺少或重复 ID：" + dom_id)
@@ -152,7 +155,9 @@ class MoreTabsStaticTests(unittest.TestCase):
         self.assertGreater(page.index('id="cmKpis"'), overview_at)
         self.assertLess(page.index('id="cmKpis"'), config_at)
         self.assertGreater(page.index('id="cmConnTable"'), config_at)
-        for dom_id in ("cmSshHost", "cmKubectl", "cmKubeconfig", "cmAccessSave"):
+        for dom_id in ("cmSshHost", "cmKubeEnabled", "cmKubeHost", "cmKubectlPath",
+                       "cmKubeconfigPath", "cmKubeContext", "cmKubeSave",
+                       "cmKubeTestBtn", "cmAccessSave"):
             with self.subTest(config_field=dom_id):
                 self.assertGreater(page.index('id="%s"' % dom_id), config_at)
         # 常驻动作在标签外（标签栏右侧）
@@ -162,9 +167,16 @@ class MoreTabsStaticTests(unittest.TestCase):
                         "function tabList", "function buildTabs", "function ensureTabs",
                         '"overview"', 'tabKeyForComponent', "data-cm-open",
                         "data-cm-config", "data-cm-collect", "cmTabOverview",
-                        'raw === "status"'):
+                        'raw === "status"', "function renderKube", "function saveKube",
+                        "function testKube", "kubeDirty",
+                        "/api/env-inspection/kube", "/api/env-inspection/kube/test",
+                        "与系统状态巡检共用"):
             with self.subTest(snippet=snippet):
                 self.assertTrue(snippet in page, "组件监控页缺少：" + snippet)
+        # Kubernetes 配置不再在组件监控里维护第二份；字段只来自系统状态巡检
+        for old_id in ("cmKubectl", "cmKubeconfig", "cmContext"):
+            with self.subTest(old_id=old_id):
+                self.assertNotIn('id="%s"' % old_id, page)
 
     # ---------- ClickHouse storage ----------
     def test_clickhouse_tabs_and_actions(self):
@@ -241,7 +253,7 @@ class MoreTabsStaticTests(unittest.TestCase):
         for text in (
             "巡检结果", "巡检明细", "服务器命令巡检", "巡检历史", "巡检设置", "巡检项执行",
             "用户活跃度", "功能使用", "API 调用 Top", "数据输出", "报表推送",
-            "组件标签页", "访问配置", "容量总览", "节点", "库表排行", "分区分布", "采集配置",
+            "组件标签页", "Kubernetes 配置", "SSH 直连", "容量总览", "节点", "库表排行", "分区分布", "采集配置",
             "URL hash", "默认", "0.342 回退", "运营总览页右上角「报表推送」按钮",
         ):
             with self.subTest(where="help", text=text):
@@ -249,7 +261,7 @@ class MoreTabsStaticTests(unittest.TestCase):
         for text in (
             "巡检结果", "巡检明细", "服务器命令巡检", "巡检历史", "巡检设置", "巡检项执行",
             "用户活跃度", "功能使用", "API 调用 Top", "数据输出", "报表推送",
-            "组件标签页", "访问配置", "容量总览", "库表排行", "分区分布", "采集配置",
+            "组件标签页", "Kubernetes 配置", "SSH 直连", "容量总览", "库表排行", "分区分布", "采集配置",
             ".df-tabbar", "df-tabs", "0.342", "验证要点", "平台运营分析已回退单页",
         ):
             with self.subTest(where="skill", text=text):

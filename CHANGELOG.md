@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.357 (2026-12-28)
+- **开源组件监控的 Kubernetes 配置与系统状态巡检共用**：配置页新增「Kubernetes 配置（与系统状态巡检共用）」区域，字段与系统状态巡检的「DeepFlow 集群 kubeconfig」完全一致（启用 DeepFlow 集群 kubectl、执行节点、kubectl 路径、kubeconfig 路径、Context），并提供与巡检相同的「测试 kubeconfig」；保存 / 测试分别复用 `POST /api/env-inspection/kube` 与 `POST /api/env-inspection/kube/test`，直接读写环境配置，两处互相同步。组件监控不再另外保存 `kubectl / kubeconfig / context`，`access` 接口只保留 SSH 直连与后台采集配置。
+- **kubectl / kubectl exec 使用共享 K8s 配置**：采集时执行节点、kubectl、kubeconfig、context 来自环境 `kubeEnabled / kubeHost / kubectlPath / kubeconfigPath / kubeContext`，SSH 用户 / 端口复用系统状态巡检的 `sshUser / sshPort`；组件级 SSH 覆盖只影响 SSH 模式。`kubeEnabled=false` 时 kubectl / kubectl exec 直接报「未启用 DeepFlow 集群 kubectl 配置」，不执行命令；SSH 直连不受影响。`GET /api/component-monitor` 新增 `kube` 与 `env_ssh`，便于页面展示共享配置和当前 SSH 身份。
+- **测试 / 文档**：`tests/test_component_monitor.py` 新增共享 K8s 配置暴露、kubectl / kubectl exec 使用环境 kubeHost + SSH 用户/端口且忽略组件级 SSH 覆盖、kubeEnabled 关闭时拒绝 kubectl 采集、旧 access K8s 字段被丢弃等断言；`tests/test_more_tabs_static.py` 校验 K8s 共用配置字段 / 保存测试按钮 / 接口与 K8s 配置不再有第二份字段；`static/help-content.html`、`skills/SKILL.md` 同步配置入口、共享语义与启用开关行为。
+
 ## 0.356 (2026-12-28)
 - **容量趋势图缩小**：ClickHouse 容量趋势折线图的 SVG 高度从 230 改为 150（桌面约 220px 高），并压缩趋势工具行上下间距，减少首屏占用。
 

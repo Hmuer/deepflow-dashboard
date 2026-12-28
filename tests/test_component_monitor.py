@@ -155,9 +155,73 @@ class ComponentMonitorTests(unittest.TestCase):
 
     def test_access_validation_and_unknown_component(self):
         with self.assertRaises(server.ApiError):
-            server._cm_save_access(ENV, {"kubeconfig": "relative/path"})
+            server._cm_save_access(ENV, {"ssh_host": "bad host"})
         with self.assertRaises(server.ApiError):
             server._cm_save_component(ENV, "not-a-component", {})
+
+    def test_access_drops_legacy_kube_fields_because_kube_is_shared(self):
+        server._cm_save_access(ENV, {
+            "ssh_host": "10.0.0.11",
+            "kubectl": "/usr/local/bin/kubectl",
+            "kubeconfig": "/tmp/old.kubeconfig",
+            "context": "old-context",
+        })
+        access = server._cm_access_view(ENV)
+        self.assertEqual(access["ssh_host"], "10.0.0.11")
+        self.assertNotIn("kubectl", access)
+        self.assertNotIn("kubeconfig", access)
+        self.assertNotIn("context", access)
+
+    def test_view_exposes_shared_kube_config_and_env_ssh(self):
+        view = server._cm_view(ENV)
+        self.assertTrue(view["kube"]["enabled"])
+        self.assertEqual(view["kube"]["host"], "10.0.0.10")
+        self.assertEqual(view["kube"]["kubectl"], "kubectl")
+        self.assertEqual(view["kube"]["kubeconfig"], "/root/.kube/config")
+        self.assertEqual(view["env_ssh"]["user"], "root")
+        self.assertEqual(view["env_ssh"]["port"], 22)
+
+    def test_kubectl_exec_uses_shared_kube_config_and_env_ssh_identity(self):
+        env2 = dict(ENV)
+        env2.update({
+            "kubeHost": "10.0.0.99",
+            "kubeconfigPath": "/tmp/shared.kubeconfig",
+            "kubeContext": "shared-ctx",
+            "sshUser": "ops", "sshPort": 2222,
+        })
+        server._cm_save_component(env2, "mysql", {
+            "mode": "kubectl_exec", "enabled": True,
+            "ssh_host": "10.0.0.20", "ssh_user": "other", "ssh_port": 2200,
+            "namespace": "deepflow", "pod": "mysql-0",
+            "command": "echo ok",
+        })
+        fake = {"ok": True, "exit_code": 0, "stdout": "ok", "stderr": "",
+                "elapsed_ms": 5, "truncated": False}
+        with mock.patch.object(server, "_inspection_ssh_exec", return_value=fake) as ssh:
+            server._cm_collect_env(env2, ["mysql"], source="manual")
+        args = ssh.call_args[0]
+        self.assertEqual(args[0], "10.0.0.99")
+        self.assertEqual(args[1], "ops")
+        self.assertEqual(args[2], 2222)
+        self.assertIn("--kubeconfig", args[3])
+        self.assertIn("/tmp/shared.kubeconfig", args[3])
+        self.assertIn("--context", args[3])
+        self.assertIn("shared-ctx", args[3])
+        self.assertIn("mysql-0", args[3])
+
+    def test_kubectl_modes_require_shared_kube_enabled(self):
+        env2 = dict(ENV)
+        env2["kubeEnabled"] = False
+        server._cm_save_component(env2, "mysql", {
+            "mode": "kubectl_exec", "enabled": True,
+            "namespace": "deepflow", "pod": "mysql-0",
+            "command": "echo ok",
+        })
+        with mock.patch.object(server, "_inspection_ssh_exec") as ssh:
+            results = server._cm_collect_env(env2, ["mysql"], source="manual")
+        self.assertFalse(results["mysql"]["ok"])
+        self.assertIn("未启用 DeepFlow 集群 kubectl", results["mysql"]["error"])
+        self.assertEqual(ssh.call_count, 0)
 
     def test_connection_settings_are_masked_and_password_is_write_only(self):
         server._cm_save_component(ENV, "mysql", {
