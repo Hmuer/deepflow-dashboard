@@ -10066,6 +10066,12 @@ def _build_env_dependency_snapshot(env):
     }
 
 
+def _cm_default_enabled(key):
+    # 新环境默认开启组件采集；KSM 镜像没有 shell，默认命令不可用，
+    # 它由 Kubernetes 的 kubectl 采样独立提供对象指标，避免无意义报错。
+    return key != "kube-state-metrics"
+
+
 def _cm_component_cleaned(key, body, existing=None):
     if key not in _EV_DEP_DEFS and key != "kubernetes":
         raise ApiError("未知组件：%s" % key)
@@ -10086,7 +10092,15 @@ def _cm_component_cleaned(key, body, existing=None):
         "ssh_host": pick("ssh_host", 253),
         "ssh_user": pick("ssh_user", 64),
         "enabled": _cm_bool(
-            body.get("enabled") if "enabled" in body else existing.get("enabled"), False),
+            body.get("enabled") if "enabled" in body else existing.get("enabled"),
+            _cm_default_enabled(key)),
+        "auto_refresh": _cm_bool(
+            body.get("auto_refresh") if "auto_refresh" in body
+            else existing.get("auto_refresh"), True),
+        "refresh_interval": _cm_as_int(
+            body.get("refresh_interval") if "refresh_interval" in body
+            else existing.get("refresh_interval"),
+            _CM_DEFAULT_INTERVAL, _CM_MIN_INTERVAL, _CM_MAX_INTERVAL),
         "updated_at": _opt_now_ms(),
     }
     # 组件连接参数（连接方式与凭据）。密码只写不读；旧配置没有这些字段时
@@ -10284,8 +10298,10 @@ def _cm_collect_env(env, keys=None, source="manual"):
         access = _cm_access_view(env)
         keys = list(keys or [])
         if not keys:
-            keys = [k for k, v in stored.items()
-                    if isinstance(v, dict) and _cm_bool(v.get("enabled"), False)]
+            for key, _dep, cfg in _cm_component_configs(
+                    env, dep_snap, stored, access):
+                if cfg.get("enabled"):
+                    keys.append(key)
         if not keys:
             return {}
         clean_keys = []
@@ -10351,24 +10367,41 @@ def _cm_auto_loop():
                 env_ids = list((_CM_STORE.get("envs") or {}).keys())
             for env_id in env_ids:
                 rec = _cm_env_record(env_id)
-                access = (rec.get("access") or {})
-                if not _cm_bool(access.get("auto_enabled"), False):
-                    continue
-                interval = _cm_as_int(
-                    access.get("interval_seconds"), _CM_DEFAULT_INTERVAL,
-                    _CM_MIN_INTERVAL, _CM_MAX_INTERVAL)
-                last = rec.get("last_auto_at") or 0
-                if last and _opt_now_ms() - last < interval * 1000:
-                    continue
-                stored = rec.get("components") if isinstance(rec.get("components"), dict) else {}
-                if not any(isinstance(v, dict) and _cm_bool(v.get("enabled"), False)
-                           for v in stored.values()):
-                    continue
                 env = find_env(env_id)
                 if not env or str(env.get("id") or "") != str(env_id):
                     continue
+                access = _cm_access_view(env)
+                if not _cm_bool(access.get("auto_enabled"), True):
+                    continue
                 try:
-                    _cm_collect_env(env, None, source="auto")
+                    dep_snap, _ = build_env_dependencies(env)
+                except Exception:
+                    dep_snap = {}
+                stored = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+                with _CM_LOCK:
+                    results = dict(
+                        ((_CM_STORE.get("results") or {}).get(env_id) or {}))
+                now = _opt_now_ms()
+                due = []
+                for key, _dep, cfg in _cm_component_configs(
+                        env, dep_snap, stored, access):
+                    if not cfg.get("enabled") or not cfg.get("auto_refresh"):
+                        continue
+                    interval = _cm_as_int(
+                        cfg.get("refresh_interval") or access.get("interval_seconds"),
+                        access.get("interval_seconds") or _CM_DEFAULT_INTERVAL,
+                        _CM_MIN_INTERVAL, _CM_MAX_INTERVAL)
+                    last = 0
+                    item = results.get(key)
+                    if isinstance(item, dict):
+                        last = _cm_parse_int(item.get("at"), 0) or 0
+                    if last and now - last < interval * 1000:
+                        continue
+                    due.append(key)
+                if not due:
+                    continue
+                try:
+                    _cm_collect_env(env, due, source="auto")
                 except Exception:
                     pass
         except Exception:
@@ -10414,7 +10447,7 @@ _CM_FILE = os.path.join(DATA_DIR, "component_monitor.json")
 _CM_LOCK = threading.RLock()
 _CM_RUN_LOCK = threading.Lock()
 _CM_RUNNING = set()
-_CM_DEFAULT_INTERVAL = 300
+_CM_DEFAULT_INTERVAL = 60
 _CM_MIN_INTERVAL = 30
 _CM_MAX_INTERVAL = 86400
 _CM_OUTPUT_LIMIT = 40000
@@ -11988,7 +12021,7 @@ def _cm_access_defaults(env):
     return {
         "ssh_host": host, "ssh_user": ssh.get("user") or "root",
         "ssh_port": ssh.get("port") or 22,
-        "auto_enabled": False, "interval_seconds": _CM_DEFAULT_INTERVAL,
+        "auto_enabled": True, "interval_seconds": _CM_DEFAULT_INTERVAL,
         "prom_url": "", "prom_user": "", "prom_verify_tls": True,
         "metrics_source": "command",
     }
@@ -12012,7 +12045,8 @@ def _cm_access_cleaned(env, body, existing=None):
     if "auto_enabled" in body:
         out["auto_enabled"] = _cm_bool(body.get("auto_enabled"), False)
     else:
-        out["auto_enabled"] = _cm_bool(existing.get("auto_enabled"), False)
+        out["auto_enabled"] = _cm_bool(
+            existing.get("auto_enabled"), defaults["auto_enabled"])
     if "interval_seconds" in body:
         out["interval_seconds"] = _cm_as_int(
             body.get("interval_seconds"), defaults["interval_seconds"],
@@ -12077,7 +12111,7 @@ def _cm_access_view(env):
         out["ssh_host"] = defaults.get("ssh_host") or ""
     if not out.get("ssh_user"):
         out["ssh_user"] = defaults.get("ssh_user") or "root"
-    out["auto_enabled"] = _cm_bool(out.get("auto_enabled"), False)
+    out["auto_enabled"] = _cm_bool(out.get("auto_enabled"), True)
     out["interval_seconds"] = _cm_as_int(
         out.get("interval_seconds"), _CM_DEFAULT_INTERVAL,
         _CM_MIN_INTERVAL, _CM_MAX_INTERVAL)
@@ -12093,6 +12127,28 @@ def _cm_access_view(env):
     out["saved"] = bool(stored)
     out["defaults"] = defaults
     return out
+
+
+def _cm_ensure_env_record(env):
+    """新环境首次进入/保存时建立组件监控 access 默认值（自动刷新开启、60 秒）。"""
+    env_id = str(env.get("id") or "")
+    if not env_id:
+        return
+    with _CM_LOCK:
+        envs = _CM_STORE.setdefault("envs", {})
+        rec = envs.get(env_id)
+        if isinstance(rec, dict) and isinstance(rec.get("access"), dict) and rec.get("access"):
+            return
+        if not isinstance(rec, dict):
+            rec = {}
+            envs[env_id] = rec
+        rec["access"] = _cm_access_cleaned(
+            env, {}, rec.get("access") if isinstance(rec.get("access"), dict) else {})
+        rec["updated_at"] = _opt_now_ms()
+        try:
+            _cm_store_save_locked()
+        except Exception:
+            pass
 
 
 def _cm_labels():
@@ -12209,11 +12265,36 @@ def _cm_component_effective(env, key, dep, stored, access):
         "ssh_host_override": _cm_txt(stored.get("ssh_host"), 253),
         "ssh_user_override": _cm_txt(stored.get("ssh_user"), 64),
         "ssh_port_override": stored.get("ssh_port"),
-        "enabled": _cm_bool(stored.get("enabled"), False) if stored else False,
+        "enabled": _cm_bool(stored.get("enabled"), _cm_default_enabled(key)),
+        "auto_refresh": _cm_bool(stored.get("auto_refresh"), True),
+        "refresh_interval": _cm_as_int(
+            stored.get("refresh_interval"), _CM_DEFAULT_INTERVAL,
+            _CM_MIN_INTERVAL, _CM_MAX_INTERVAL),
         "configured": bool(stored),
         "updated_at": stored.get("updated_at") or 0,
         "modes": [{"id": m, "label": _CM_MODE_LABELS[m]} for m in _CM_MODES],
     }
+
+
+def _cm_component_configs(env, dep_snap, stored, access):
+    """返回当前环境可采集组件及有效配置（发现组件 + 已保存组件）。"""
+    dep_by_key = {}
+    for c in (dep_snap or {}).get("components") or []:
+        if isinstance(c, dict) and c.get("key"):
+            dep_by_key[c["key"]] = c
+    candidates = ["kubernetes"]
+    for key in list(dep_by_key.keys()) + list((stored or {}).keys()):
+        if key not in candidates:
+            candidates.append(key)
+    out = []
+    for key in candidates:
+        if key not in _EV_DEP_DEFS and key != "kubernetes":
+            continue
+        dep = dep_by_key.get(key) or {}
+        cfg = _cm_component_effective(
+            env, key, dep, (stored or {}).get(key) or {}, access)
+        out.append((key, dep, cfg))
+    return out
 
 
 def _cm_store_component(env, key, item):
@@ -12243,6 +12324,10 @@ def _cm_put_result(env_id, key, result):
 
 
 def _cm_view(env, refresh=False):
+    try:
+        _cm_ensure_env_record(env)
+    except Exception:
+        pass
     dep_snap, _ = build_env_dependencies(env, refresh=refresh)
     rec = _cm_env_record(env.get("id"))
     access = _cm_access_view(env)
@@ -31316,6 +31401,10 @@ class Handler(BaseHTTPRequestHandler):
             STORE["envs"].append(env)
             STORE["active"] = env["id"]
         save_store(STORE)
+        try:
+            _cm_ensure_env_record(env)
+        except Exception:
+            pass
         _TOKEN.pop(eid, None)
         _BIZ_CACHE.pop(eid, None)
         return None

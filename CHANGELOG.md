@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.372 (2026-12-28)
+- **每个开源组件新增自动刷新设置**：组件配置弹窗新增「自动刷新」（`auto_refresh`）与「刷新间隔（秒）」（`refresh_interval`，30–86400，默认 60）；配置表「自动刷新」列显示「自动 60 秒 / 仅手动 / 未启用」。组件级设置保存在 `component_monitor.json`，旧配置缺省按自动开启、60 秒处理。
+- **新环境默认开启自动刷新**：`access.auto_enabled` 默认 `true`、`interval_seconds` 默认 60；新环境第一次保存或首次进入组件监控时自动建立 access 记录（`_cm_ensure_env_record`），并默认给发现的组件启用采集与自动刷新（KSM 因镜像无 shell 默认不直接采集，但其对象数仍由 Kubernetes 自动采样）。后台调度 `_cm_auto_loop` 改为按组件 `refresh_interval` 与最近结果时间判断到期，只采集到期组件；组件禁用采集或关闭自动刷新时跳过。页面顶部显示刷新默认 60 秒；全局「启用后台自动采集（总开关）」和「默认刷新间隔」作为总开关 / 兜底默认值保留。
+- **测试 / 文档**：新增默认自动刷新 / 组件级覆盖 / 新环境 record / KSM 默认行为 / 自动刷新 UI 字段断言；`tests/test_component_monitor.py` 更新默认启用发现的组件后 Redis 也自动采集的预期；更新 `static/component-monitor.html`、`static/help-content.html`、`skills/SKILL.md`。真实 Demo 环境补写组件 `auto_refresh=true, refresh_interval=60` 并验证后台调度按 60 秒到期执行。
+
 ## 0.371 (2026-12-28)
 - **新增设计规范：纯数字列默认支持排序**：`skills/SKILL.md` §4.6 明确表格中纯数字列（计数、包量、流量 / 字节、占比 / 比例、耗时 / 延迟、丢包 / 错误数等，行号 `#` 除外）默认必须支持点击列头排序；包括首次降序 / 再次升序、▲ / ▼ 与 `aria-sort`、键盘 Enter / 空格、排序只重绘不重新请求；TopN 场景必须先排序再截取，后端需给足可排序列候选；多指标 / 占比列需同步当前口径；纯服务端分页表格在接口增加 `sort` / `dir` 后由服务端排序再分页。以流量分发总览的 `.npb-sortable` / `ovSortRows` 实现为参考。
 ## 0.370 (2026-12-28)

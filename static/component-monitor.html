@@ -272,8 +272,8 @@
       <label class="cm-toolbar-inline" title="自动刷新间隔">
         <span>刷新</span>
         <select id="cmRefreshSel" aria-label="自动刷新间隔">
-          <option value="30" selected>30 秒</option>
-          <option value="60">1 分钟</option>
+          <option value="30">30 秒</option>
+          <option value="60" selected>1 分钟</option>
           <option value="300">5 分钟</option>
           <option value="0">关闭</option>
         </select>
@@ -362,8 +362,8 @@
         <label class="cm-field"><span>SSH 端口</span><input type="number" id="cmSshPort" min="1" max="65535" placeholder="22"></label>
       </div>
       <div class="cm-row">
-        <label class="cm-check"><input type="checkbox" id="cmAutoEnabled"> 启用后台采集</label>
-        <label class="cm-field" style="max-width:160px"><span>采集间隔（秒）</span><input type="number" id="cmInterval" min="30" max="86400" step="30" value="300"></label>
+        <label class="cm-check"><input type="checkbox" id="cmAutoEnabled"> 启用后台自动采集（总开关）</label>
+        <label class="cm-field" style="max-width:160px"><span>默认刷新间隔（秒）</span><input type="number" id="cmInterval" min="30" max="86400" step="30" value="60"></label>
         <button type="button" class="cm-btn primary" id="cmAccessSave">保存 SSH 与后台采集</button>
         <span class="cm-hint" id="cmAccessHint"></span>
       </div>
@@ -376,7 +376,7 @@
       <div class="cm-table-wrap cm-config-wrap">
         <table class="cm-table cm-config-table" id="cmConnTable">
           <thead><tr>
-            <th>组件</th><th>访问方式</th><th>连接参数</th><th>采集命令</th><th>后台采集</th><th>操作</th>
+            <th>组件</th><th>访问方式</th><th>连接参数</th><th>采集命令</th><th>自动刷新</th><th>操作</th>
           </tr></thead>
           <tbody></tbody>
         </table>
@@ -398,8 +398,13 @@
       <div class="cm-modal-meta" id="cmConfigMeta"></div>
       <div class="cm-grid3">
         <label class="cm-field"><span>访问方式</span><select id="cmMode"></select></label>
-        <label class="cm-check" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="cmEnabled"> 启用后台采集</label>
+        <label class="cm-check" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="cmEnabled"> 启用采集</label>
         <label class="cm-field"><span>SSH 主机（仅 SSH 模式，留空继承）</span><input type="text" id="cmCompHost" placeholder="留空继承 SSH 直连配置"></label>
+      </div>
+      <div class="cm-row">
+        <label class="cm-check"><input type="checkbox" id="cmCompAutoRefresh" checked> 自动刷新</label>
+        <label class="cm-field" style="max-width:160px"><span>刷新间隔（秒）</span><input type="number" id="cmCompInterval" min="30" max="86400" step="30" value="60"></label>
+        <span class="cm-hint">默认开启、60 秒；关闭后仅手动采集（需同时启用采集）。</span>
       </div>
       <div class="cm-grid3" style="margin-top:10px">
         <label class="cm-field"><span>SSH 用户（仅 SSH 模式，留空继承）</span><input type="text" id="cmCompUser" placeholder="留空继承"></label>
@@ -478,7 +483,7 @@
     reqSeq: 0, outputText: "", loading: false, accessDirty: false,
     kubeDirty: false,
     configMode: "", configDefault: "", tab: "overview", tabSig: "",
-    rangeSec: 3600, refreshSec: 30, pollTimer: null,
+    rangeSec: 3600, refreshSec: 60, pollTimer: null,
     metrics: null, metricsKey: "", metricsRange: 0, metricsEnv: "",
     metricsAt: 0, metricsError: "", metricSeq: 0,
   };
@@ -797,20 +802,20 @@
   function renderKpis(d) {
     const k = d.kpis || {};
     const a = d.auto || {};
-    const autoTxt = a.enabled ? "每 " + fmtDuration(a.interval_seconds) : "未开启";
+    const autoTxt = a.enabled ? "已开启" : "未开启";
     const autoSub = a.enabled
-      ? "上次 " + fmtTime(a.last_auto_at) + (a.next_auto_at ? " · 下次 " + fmtTime(a.next_auto_at) : "")
+      ? "默认 " + fmtDuration(a.interval_seconds) + " · 上次 " + fmtTime(a.last_auto_at)
       : "在配置中开启";
     const scope = (d.management || {});
     const scopeTxt = ((scope.clusters || []).join(" / ") || "未识别") + " / " +
       ((scope.namespaces || []).join(" / ") || "未识别");
     const cards = [
-      { k: "组件", v: k.components || 0, s: "已配置 " + (k.configured || 0) + " · 启用后台 " + (k.enabled || 0) },
+      { k: "组件", v: k.components || 0, s: "已配置 " + (k.configured || 0) + " · 启用采集 " + (k.enabled || 0) },
       { k: "正常", v: k.ok || 0, s: "Pod 正常 " + (k.pod_ok || 0), cls: "ok" },
       { k: "需关注", v: k.warn || 0, s: "含告警项或 Pod 需关注", cls: (k.warn ? "warn" : "") },
       { k: "异常", v: k.bad || 0, s: "Pod 异常 " + (k.pod_bad || 0), cls: (k.bad ? "bad" : "") },
       { k: "未完整监控", v: k.unknown || 0, s: "未采集内部指标 " + (k.unmonitored || 0), cls: "" },
-      { k: "后台采集", v: autoTxt, s: autoSub, cls: "" },
+      { k: "自动刷新", v: autoTxt, s: autoSub, cls: "" },
     ];
     $("cmKpis").innerHTML = cards.map((x) => (
       '<div class="cm-kpi ' + (x.cls || "") + '"><div class="k">' + esc(x.k) +
@@ -1331,6 +1336,9 @@
       const cfg = c.config || {};
       const mode = MODE_SHORT[cfg.mode] || cfg.mode || "—";
       const cmd = cfg.command_is_default ? "默认命令" : "自定义命令";
+      const autoText = !cfg.enabled ? "未启用"
+        : (cfg.auto_refresh === false ? "仅手动"
+          : "自动 " + (cfg.refresh_interval || 60) + " 秒");
       return "<tr" + (c.overall_state === "bad" ? ' class="is-bad"' : "") + ">" +
         '<td class="name">' + esc(c.label || c.key) +
         '<div class="cm-subline">' + statusChip(c.pod_state, "Pod ") + "</div></td>" +
@@ -1341,7 +1349,7 @@
         '<td>' + esc(cmd) +
         (cfg.command_display ? '<div class="cm-subline">' + esc(cfg.command_display.slice(0, 220) +
           (cfg.command_display.length > 220 ? "…" : "")) + "</div>" : "") + "</td>" +
-        "<td>" + (cfg.enabled ? "启用" : "未启用") + "</td>" +
+        "<td>" + esc(autoText) + "</td>" +
         '<td><div class="cm-flex-pair">' +
         '<button type="button" class="cm-btn small" data-cm-config="' + esc(c.key) + '">配置</button>' +
         '<button type="button" class="cm-btn small" data-cm-collect="' + esc(c.key) + '">采集</button>' +
@@ -1363,7 +1371,7 @@
     $("cmSshUser").value = a.ssh_user || "";
     $("cmSshPort").value = a.ssh_port || 22;
     $("cmAutoEnabled").checked = !!a.auto_enabled;
-    $("cmInterval").value = a.interval_seconds || 300;
+    $("cmInterval").value = a.interval_seconds || 60;
     $("cmMetricSource").value = a.metrics_source || "command";
     syncMetricSourceFields();
     $("cmPromUrl").value = a.prom_url || "";
@@ -1460,7 +1468,7 @@
         ssh_user: $("cmSshUser").value,
         ssh_port: Number($("cmSshPort").value || 22),
         auto_enabled: $("cmAutoEnabled").checked,
-        interval_seconds: Number($("cmInterval").value || 300),
+        interval_seconds: Number($("cmInterval").value || 60),
         metrics_source: $("cmMetricSource").value,
         prom_url: $("cmPromUrl").value,
         prom_user: $("cmPromUser").value,
@@ -1656,6 +1664,8 @@
     state.configMode = $("cmMode").value;
     state.configDefault = ((item.default_commands || {})[state.configMode]) || cfg.command_default || "";
     $("cmEnabled").checked = !!cfg.enabled;
+    $("cmCompAutoRefresh").checked = cfg.auto_refresh !== false;
+    $("cmCompInterval").value = cfg.refresh_interval || 60;
     $("cmCompHost").value = cfg.ssh_host_override || "";
     $("cmCompUser").value = cfg.ssh_user_override || "";
     $("cmCompPort").value = cfg.ssh_port_override || "";
@@ -1700,6 +1710,8 @@
         env: state.envId, key: state.editing,
         mode: $("cmMode").value,
         enabled: $("cmEnabled").checked,
+        auto_refresh: $("cmCompAutoRefresh").checked,
+        refresh_interval: Number($("cmCompInterval").value || 60),
         ssh_host: $("cmCompHost").value,
         ssh_user: $("cmCompUser").value,
         ssh_port: $("cmCompPort").value,

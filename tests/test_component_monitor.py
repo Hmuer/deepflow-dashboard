@@ -160,7 +160,10 @@ class ComponentMonitorTests(unittest.TestCase):
             auto_results = server._cm_collect_env(ENV, None, source="auto")
         self.assertIn("mysql", auto_results)
         self.assertNotIn("kubernetes", auto_results)
-        self.assertEqual(ssh.call_count, 1)
+        # 新语义：发现的组件默认启用采集与自动刷新（KSM 除外），
+        # 因此 Redis 也会自动采集；Kubernetes 显式关闭后不采集。
+        self.assertIn("redis", auto_results)
+        self.assertEqual(ssh.call_count, 2)
 
     def test_access_validation_and_unknown_component(self):
         with self.assertRaises(server.ApiError):
@@ -636,6 +639,41 @@ class ComponentMonitorTests(unittest.TestCase):
             server._cm_access_view(ENV).get("metrics_source"), "prometheus")
         with self.assertRaises(server.ApiError):
             server._cm_save_access(ENV, {"metrics_source": "other"})
+
+    def test_default_auto_refresh_settings_and_component_overrides(self):
+        access = server._cm_access_view(ENV)
+        self.assertTrue(access["auto_enabled"])
+        self.assertEqual(access["interval_seconds"], 60)
+        mysql = [c for c in server._cm_view(ENV)["components"]
+                 if c["key"] == "mysql"][0]
+        self.assertTrue(mysql["config"]["enabled"])
+        self.assertTrue(mysql["config"]["auto_refresh"])
+        self.assertEqual(mysql["config"]["refresh_interval"], 60)
+        ksm_cfg = server._cm_component_effective(
+            ENV, "kube-state-metrics", {}, {}, access)
+        # KSM 默认不由组件命令直接采集（镜像无 shell），但仍默认启用自动刷新。
+        self.assertFalse(ksm_cfg["enabled"])
+        self.assertTrue(ksm_cfg["auto_refresh"])
+        self.assertEqual(ksm_cfg["refresh_interval"], 60)
+        server._cm_save_component(ENV, "mysql", {
+            "mode": "kubectl_exec", "enabled": True,
+            "auto_refresh": False, "refresh_interval": 120,
+        })
+        mysql2 = [c for c in server._cm_view(ENV)["components"]
+                  if c["key"] == "mysql"][0]
+        self.assertFalse(mysql2["config"]["auto_refresh"])
+        self.assertEqual(mysql2["config"]["refresh_interval"], 120)
+        server._cm_save_component(ENV, "mysql", {"refresh_interval": 5})
+        mysql3 = [c for c in server._cm_view(ENV)["components"]
+                  if c["key"] == "mysql"][0]
+        self.assertEqual(mysql3["config"]["refresh_interval"], 30)
+
+    def test_new_environment_gets_default_auto_refresh_record(self):
+        server._cm_ensure_env_record(ENV)
+        access = server._cm_access_view(ENV)
+        self.assertTrue(access["auto_enabled"])
+        self.assertEqual(access["interval_seconds"], 60)
+        self.assertEqual(access["metrics_source"], "command")
 
     def test_metrics_view_command_mode_skips_prometheus(self):
         view = {
