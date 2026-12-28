@@ -173,6 +173,13 @@
   .lp-hash summary:hover { color: var(--accent); }
   .lp-hash code { display: block; margin-top: 6px; word-break: break-all; line-height: 1.65; color: var(--dim); }
   .lp-dl-extra { margin-top: 8px; }
+  .lp-dl-online { grid-column: 1 / -1; }
+  .lp-online-cmd { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 12px; padding: 12px 14px; border: 1px solid var(--line); background: var(--input-bg); }
+  .lp-online-cmd code { flex: 1 1 420px; min-width: 0; font-family: var(--mono); font-size: 11px; color: var(--text); line-height: 1.65; overflow-wrap: anywhere; word-break: normal; }
+  .lp-online-copy { flex: none; height: 30px; padding: 0 10px; border: 1px solid var(--line2); background: transparent; color: var(--text); font-family: var(--mono); font-size: 10px; cursor: pointer; }
+  .lp-online-copy:hover { border-color: var(--accent); color: var(--accent); }
+  .lp-online-copy.copied { border-color: var(--green); color: var(--green); }
+  .lp-online-note { margin: 0; color: var(--dim); font-family: var(--mono); font-size: 9.5px; line-height: 1.7; }
 
   /* ---- cta ---- */
   .lp-cta { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 26px; flex-wrap: wrap; margin: 10px 0 70px; padding: 34px 32px; border: 1px solid var(--line2); background: linear-gradient(120deg, var(--panel), var(--panel2)); overflow: hidden; }
@@ -439,6 +446,23 @@
             <div class="lp-dl-extra"><a class="lp-btn wide" id="btnDownloadWinPortable" href="/api/download-package?platform=windows-portable" download>下载 Windows 便携版（EXE） <span id="lpWinPortableSize">—</span></a></div>
             <div class="lp-dl-extra"><a class="lp-btn wide" id="btnDownloadWinZip" href="/api/download-package?platform=windows-zip" download>下载 Windows 便携包（ZIP） <span id="lpWinZipSize">—</span></a></div>
           </div>
+
+          <div class="lp-dl-card lp-dl-online lp-reveal">
+            <div class="lp-dl-os">LINUX · ONLINE INSTALL / UPGRADE</div>
+            <h3>在线安装 / 升级命令</h3>
+            <p>有互联网访问能力、且能访问本系统的 Linux 节点，直接执行下面一条命令即可。脚本自动识别是否已安装：未安装时执行首次安装；已安装时先停服务并备份运行时数据与旧代码，只替换代码后重启。升级保留现有配置、数据、systemd unit、监听地址与端口。</p>
+            <div class="lp-online-cmd">
+              <code id="lpOnlineCmd">curl -fsSL &lt;本系统地址&gt;/install.sh | sudo bash</code>
+              <button type="button" class="lp-online-copy" id="lpOnlineCopy">复制命令</button>
+            </div>
+            <ul>
+              <li>自动识别首次安装 / 在线升级，升级失败自动回滚旧代码</li>
+              <li>升级前备份运行时数据、旧代码与现有 systemd unit</li>
+              <li>不重写 systemd unit / nginx / 防火墙，不覆盖配置与数据</li>
+              <li>仅支持 Linux；Windows 请下载上方安装器 / 便携版</li>
+            </ul>
+            <p class="lp-online-note">命令中的地址取自当前浏览器访问本系统的地址；如节点从其他地址访问本系统，请替换为可达地址。非 root 安装可去掉 sudo；升级备份含明文凭据，请妥善保管并另存异机。</p>
+          </div>
         </div>
       </div>
     </section>
@@ -686,6 +710,47 @@
       }, reduced ? 0 : 190);
     }, 2600);
   })();
+
+  // ---------- online install command ----------
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    var ok = false;
+    try {
+      ta.select();
+      ok = document.execCommand("copy");
+    } catch (e) {}
+    document.body.removeChild(ta);
+    return ok;
+  }
+  var onlineCmdText = "curl -fsSL " + window.location.origin + "/install.sh | sudo bash";
+  var onlineCmdEl = $("lpOnlineCmd");
+  if (onlineCmdEl) onlineCmdEl.textContent = onlineCmdText;
+  var onlineCopyBtn = $("lpOnlineCopy");
+  if (onlineCopyBtn) {
+    onlineCopyBtn.addEventListener("click", function () {
+      function done(ok) {
+        onlineCopyBtn.textContent = ok ? "已复制" : "复制失败";
+        onlineCopyBtn.classList.toggle("copied", !!ok);
+        window.setTimeout(function () {
+          onlineCopyBtn.textContent = "复制命令";
+          onlineCopyBtn.classList.remove("copied");
+        }, 1800);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(onlineCmdText).then(function () { done(true); }, function () {
+          done(fallbackCopy(onlineCmdText));
+        });
+      } else {
+        done(fallbackCopy(onlineCmdText));
+      }
+    });
+  }
 
   // ---------- public info (version + packages) ----------
   function fmtBytes(n) {

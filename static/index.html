@@ -69,7 +69,7 @@
   .home-dl-btn { display: inline-flex; align-items: center; gap: 6px; }
   .home-dl-caret { font-size: 9px; color: var(--dim); }
   .home-dl-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
-  .home-dl-menu { position: fixed; width: 250px; padding: 6px; background: var(--panel); border: 1px solid var(--line2); box-shadow: 0 14px 34px var(--shadow); z-index: 80; }
+  .home-dl-menu { position: fixed; width: 340px; padding: 6px; background: var(--panel); border: 1px solid var(--line2); box-shadow: 0 14px 34px var(--shadow); z-index: 80; }
   .home-dl-menu[hidden] { display: none; }
   .home-dl-head { padding: 5px 8px 7px; margin-bottom: 4px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 10px; color: var(--dim); letter-spacing: .04em; }
   .home-dl-item { display: flex; flex-direction: column; gap: 3px; padding: 8px; color: var(--text); text-decoration: none; border: 1px solid transparent; }
@@ -77,6 +77,12 @@
   .home-dl-name { font-size: 12.5px; }
   .home-dl-meta { font-family: var(--mono); font-size: 10px; color: var(--dim); }
   .home-dl-item:hover .home-dl-meta { color: var(--accent); }
+  .home-dl-online { margin-top: 6px; padding: 8px; border-top: 1px solid var(--line); }
+  .home-dl-online-head { margin-bottom: 5px; font-family: var(--mono); font-size: 10px; color: var(--dim); letter-spacing: .04em; }
+  .home-dl-cmd { display: block; padding: 8px; border: 1px solid var(--line); background: var(--input-bg); font-family: var(--mono); font-size: 10px; line-height: 1.6; color: var(--text); overflow-wrap: anywhere; word-break: normal; user-select: all; }
+  .home-dl-copy { margin-top: 6px; height: 28px; padding: 0 9px; border: 1px solid var(--line2); background: transparent; color: var(--text); font-family: var(--mono); font-size: 10px; cursor: pointer; }
+  .home-dl-copy:hover, .home-dl-copy:focus-visible { border-color: var(--accent); color: var(--accent); outline: none; }
+  .home-dl-copy.copied { border-color: var(--green); color: var(--green); }
   .svc-box { margin: 10px 0 14px; padding: 10px 12px; border: 1px solid var(--line); background: var(--panel2); font-family: var(--mono); font-size: 11.5px; }
   .svc-row { display: flex; gap: 10px; padding: 3px 0; }
   .svc-row .svc-k { width: 78px; flex: none; color: var(--dim); }
@@ -139,6 +145,11 @@
             <span class="home-dl-name">Windows 便携包</span>
             <span class="home-dl-meta">zip · 解压后 start.bat 运行</span>
           </a>
+          <div class="home-dl-online">
+            <div class="home-dl-online-head">Linux 在线安装 / 升级</div>
+            <code class="home-dl-cmd" id="homeOnlineCmd">curl -fsSL &lt;本系统地址&gt;/install.sh | sudo bash</code>
+            <button type="button" class="home-dl-copy" id="homeOnlineCopy">复制命令</button>
+          </div>
         </div>
       </div>
       <a class="home-set-btn home-github" href="https://github.com/Hmuer/deepflow-dashboard" target="_blank" rel="noopener noreferrer" title="GitHub 仓库" aria-label="GitHub 仓库">

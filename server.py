@@ -25645,6 +25645,9 @@ _PUBLIC_PACKAGES = (
 )
 _PACKAGE_META_CACHE = {}
 _PACKAGE_META_LOCK = threading.Lock()
+_ONLINE_INSTALL_FILE = os.path.join(ROOT, "online-install.sh")
+_ONLINE_INSTALL_BASE_TOKEN = "__DF_ONLINE_INSTALL_BASE__"
+_ONLINE_INSTALL_HOST_RE = re.compile(r"^[A-Za-z0-9.\-:\[\]]+$")
 # 需要统计访客活跃的页面（HTML）；其它 static 资源（help-content 等）不单独计为一次页面访问。
 _PAGE_FILES = frozenset((
     "index.html", "landing.html", "dashboard.html",
@@ -25684,6 +25687,26 @@ def _public_package_info(platform, filename, url):
         _PACKAGE_META_CACHE[fp] = (key, digest)
     out["sha256"] = digest
     return out
+
+
+def _online_install_base_url(peer, headers, https):
+    """在线安装脚本内嵌的本系统地址。
+
+    只接受 Host / X-Forwarded-Proto 里可验证的主机名形式；Host 不合法时回退到
+    本机监听地址，避免把任意请求头拼进随后会被 shell 执行的脚本。
+    """
+    host = str((headers or {}).get("Host") or "").strip()
+    if not host or not _ONLINE_INSTALL_HOST_RE.match(host):
+        host = "127.0.0.1:%d" % PORT
+    return ("https" if https else "http") + "://" + host
+
+
+def _online_install_script(base_url):
+    with open(_ONLINE_INSTALL_FILE, "r", encoding="utf-8") as fh:
+        text = fh.read()
+    if _ONLINE_INSTALL_BASE_TOKEN not in text:
+        raise RuntimeError("online-install.sh 缺少地址占位符")
+    return text.replace(_ONLINE_INSTALL_BASE_TOKEN, base_url, 1)
 
 
 def _landing_info():
@@ -25989,7 +26012,7 @@ class Handler(BaseHTTPRequestHandler):
                 path = "/landing.html"
             elif not (path == "/landing.html"
                       or path.startswith("/static/") or path == "/favicon.ico"
-                      or path in ("/api/landing", "/api/download-package", "/api/online")):
+                      or path in ("/api/landing", "/api/download-package", "/api/online", "/install.sh")):
                 if path.startswith("/api/"):
                     self._send(401, json.dumps({"error": "未登录", "login": True}, ensure_ascii=False))
                 else:
@@ -26072,6 +26095,17 @@ class Handler(BaseHTTPRequestHandler):
                 _data = _f.read()
             self._send(200, _data, _ct,
                        extra_headers={"Content-Disposition": "attachment; filename=\"%s\"" % _fn})
+            return
+
+        if path == "/install.sh":
+            try:
+                script = _online_install_script(
+                    _online_install_base_url(self._peer_ip(), self._hdrs(), self._https_request()))
+            except (OSError, RuntimeError) as e:
+                self._send(404, json.dumps({"error": "在线安装脚本不可用: %s" % e}, ensure_ascii=False))
+                return
+            self._send(200, script, "text/x-shellscript; charset=utf-8",
+                       extra_headers={"Content-Disposition": "inline; filename=\"install.sh\""})
             return
 
         if path == "/api/env-overview":

@@ -1,6 +1,6 @@
 # DeepFlow Dashboard — 服务器部署记录（运维参考）
 
-> 更新：2026-12-28（0.352）。**源码以 Git `main` 与 [`skills/SKILL.md`](skills/SKILL.md) 为准**；本文件只记录当前生产机的部署事实与常用操作。安装、升级、回滚、备份与安全口径以 [`install_README.md`](install_README.md) 第 5、7、8 节与 `skills/SKILL.md` 为准，本文与二者冲突时以二者为准并及时修正本文。
+> 更新：2026-12-28（0.360）。**源码以 Git `main` 与 [`skills/SKILL.md`](skills/SKILL.md) 为准**；本文件只记录当前生产机的部署事实与常用操作。安装、升级、回滚、备份与安全口径以 [`install_README.md`](install_README.md) 第 5、7、8 节与 `skills/SKILL.md` 为准，本文与二者冲突时以二者为准并及时修正本文。
 >
 > 历史说明：2026-12-21 部署时曾写“后续修改以服务器上的版本为准（本地工作区只是当时的镜像）”，现已不是流程——现在先改 Git 仓库并提交 / 推送，再按 `install_README.md` 第 7 节部署到服务器；不要只改 `/opt/DeepFlow-dashboard` 造成仓库与线上分叉。
 
@@ -28,6 +28,7 @@
   - 隧道：`ssh -L 18573:127.0.0.1:18573 -p 61209 root@ls-lh.cn`
   - 浏览器：`http://127.0.0.1:18573/`
   - 如需反代，示例见 `install_README.md` 第 5 节（`X-Forwarded-Proto: https` 时 Cookie 自动加 `Secure`；安装包上传需放开 `client_max_body_size`）。
+  - 在线安装 / 升级命令见 `install_README.md` §2.2：`curl -fsSL http://<本系统地址>/install.sh | sudo bash`（非 root 去掉 `sudo`）。当前生产机经 SSH 隧道访问时，页面生成的命令会填 `127.0.0.1:18573`，给其他节点执行前必须替换为节点可达地址（公网域名或内网 IP），否则那些节点无法下载安装包。只有能访问本系统的 Linux 节点才能使用该命令。
 - 安全口径（0.344 起，详见 `install_README.md` §4.1 / §8）：默认登录 `admin`，初始密码见 `install_README.md` §4.1，**首次登录后立即修改**；登录 10 分钟内连续失败达 8 次锁定 5 分钟（第 8 次失败即 429；仅本机反代才信任代理头，优先 `X-Real-IP`）；CSRF 校验（`Origin` / `Sec-Fetch-Site`）；慢请求 / 慢 body 超时 15s、并发上限 64（`DF_MAX_CONNECTIONS`）、JSON 请求体上限 32MB；安全头 `nosniff` / `SAMEORIGIN` / `Referrer-Policy: same-origin`。
 
 ## 常用命令

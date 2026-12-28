@@ -96,6 +96,7 @@ if [ "$APP_DIR" = "$HERE" ]; then
   echo "  = 安装目录与当前包目录相同，跳过文件复制"
 else
   cp -a "$HERE/server.py" "$HERE/report_render.py" "$HERE/VERSION" "$APP_DIR/"
+  if [ -f "$HERE/online-install.sh" ]; then cp -a "$HERE/online-install.sh" "$APP_DIR/"; fi
   cp -a "$HERE/static/." "$APP_DIR/static/"
   if [ -d "$HERE/windows" ]; then cp -a "$HERE/windows" "$APP_DIR/"; fi
   for f in README.md DEPLOY.md CHANGELOG.md install_README.md; do

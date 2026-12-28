@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.360 (2026-12-28)
+- **下载入口提供 Linux 在线安装 / 升级命令**：产品介绍页「部署与下载」新增命令卡，功能首页「下载安装包」菜单末尾显示同样命令并可一键复制（`curl -fsSL <当前访问地址>/install.sh | sudo bash`；非 root 去掉 `sudo`）。新增公开 `GET /install.sh`，返回 `online-install.sh` 引导脚本；脚本从同一实例下载 Linux 包并校验 SHA256，自动判断首次安装（调用包内 `install.sh`）或已有安装（root systemd / 用户 systemd / 后台 PID）并安全升级：停服务 → 备份运行时数据、旧代码、现有 unit 与旧 tar → 只替换代码 → 按原方式重启；不改写 unit / nginx / 防火墙，不覆盖配置和记录；启动失败自动回滚。相同版本默认跳过，`--force` 强制；备份目录可 `DF_BACKUP_DIR` 指定；找不到可管理服务时中止。
+- **服务端 Host 校验与公开范围**：引导脚本内嵌地址只接受可验证的 Host，非法 Host 回退 `127.0.0.1:PORT`；`/install.sh` 公开但不暴露配置 / 凭据，其他 API 登录保护不变。`install.sh` 安装时复制 `online-install.sh`，新版本继续提供最新在线引导脚本。
+- **测试 / 文档**：新增 `tests/test_online_install.py`（静态检查 + 真实后台安装升级集成测试：备份、保留 settings、替换 VERSION、重启新进程）与 `/install.sh` 未登录访问测试；更新 `install_README.md` §2.2 / §3 / §7、`README.md`、`DEPLOY.md`、`static/help-content.html`、`skills/SKILL.md`。在线安装 / 升级仅支持 Linux，Windows 仍下载安装器 / 便携版。
+
 ## 0.359 (2026-12-28)
 - **环境同步规则**：在 `AGENTS.md` 与 `skills/SKILL.md` 记录：后续所有涉及按环境保存的改动（巡检项执行设置、SSH / kubeconfig、开源组件监控、ClickHouse 容量采集、探针任务等）必须同时同步到 `id=demo` 的 DeepFlow Demo 环境；纯页面 / 后端代码改动对所有环境生效。本次仅补文档规则，运行行为不变。
 

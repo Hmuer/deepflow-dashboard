@@ -1,13 +1,13 @@
 # DeepFlow Dashboard · 开发交接 Skill
 
 > 给接手的 Agent / 开发者：**先读完本文件再改代码**。这里记录了项目的结构、约定、UI 风格、数据口径和踩过的坑。
-> 入口：项目根目录 `README.md`；部署包：`dist/deepflow-dashboard.tar.gz`（含 `install.sh` + `install_README.md`）。
+> 入口：项目根目录 `README.md`；部署包：`dist/deepflow-dashboard.tar.gz`（含 `install.sh`、`online-install.sh` + `install_README.md`）。
 
 ---
 
 ## 0. 版本号与发版纪律（每次改动必做）
 
-- 项目根目录 **`VERSION`** 是唯一版本号来源（单行 `0.x` 形式，从对话第 177 轮起用 `0.177`，当前 `0.359`）；首页页脚显示 `v0.359`，`GET /api/version` 返回 `{"version":"0.359"}`。
+- 项目根目录 **`VERSION`** 是唯一版本号来源（单行 `0.x` 形式，从对话第 177 轮起用 `0.177`，当前 `0.360`）；首页页脚显示 `v0.360`，`GET /api/version` 返回 `{"version":"0.360"}`。
 - **每次对项目做任何修改**（代码 / 静态页 / 文档 / skills）后，必须把 `VERSION` 的末尾数字 **+1**（例如 0.177 → 0.178）；本地 `dashboard/VERSION` 和服务器的 `VERSION` 都要改。版本号格式为 `0.<累计修改序号>`（从对话第 177 轮的 0.177 起算）。
 - **每次修改都必须重新打包并上传**，确保首页「下载安装包」下载的是最新版本：
   1. 把改动同步到 `dist/deepflow-dashboard/`（路径结构与 dashboard 相同；**不要**带真实 `settings.json` / `environments.json` / `sessions.json`，由 `*.example` 模板替代）
@@ -28,7 +28,7 @@ DeepFlow 工作台（业务观测 / 运营观测 / 运维工具等 16 项功能�
 
 | 页面 | URL | 文件 | 说明 |
 |---|---|---|---|
-| 产品介绍页 | `/`（未登录）、`/landing.html` | static/landing.html（内联 JS） | 动态展示全部功能分组 + Linux / Windows 安装包下载 + 登录弹窗 + 右上角 GitHub 仓库外链；`?login=1` 自动弹出登录框 |
+| 产品介绍页 | `/`（未登录）、`/landing.html` | static/landing.html（内联 JS） | 动态展示全部功能分组 + Linux / Windows 安装包下载 + Linux 在线安装 / 升级命令 + 登录弹窗 + 右上角 GitHub 仓库外链；`?login=1` 自动弹出登录框 |
 | 功能首页 | `/`（已登录）、`/index.html` | static/index.html（+ home-settings.js / help.js） | 三类分区（业务观测 / 运营观测 / 运维工具）下的十六张功能卡片 + 系统设置 + 帮助手册 |
 | 业务健康看板 | `/dashboard.html` | static/dashboard.html + app.js | 原「业务健康看板」大屏 |
 | 业务全景状态 | `/business-wall.html` | static/business-wall.html（内联 JS） | 当前环境全部业务系统的状态卡片墙（正常 / 需关注 / 风险 / 无数据），点击业务卡片进入服务墙 |
@@ -52,7 +52,7 @@ DeepFlow 工作台（业务观测 / 运营观测 / 运维工具等 16 项功能�
 
 - 首页十六张卡片按类型分为三排（运维工具 10 项，0.328 起）：**业务观测**（业务全景状态、业务健康看板、链路主动拨测）、**运营观测**（平台运营分析、平台运行状态、资源资产清单）、**运维工具**（分发链路诊断、系统状态巡检、版本变更比对、分发策略导入导出、云资源录入、采集器批量升级、采集器安装、ClickHouse 容量分析、云平台密钥解密、开源组件监控）；**卡片不加「已上线」标记**。
 - 所有子页面：左上角 **DeepFlow logo → 返回 `/`**，页面标题左侧有面包屑「工作台 / <当前页>」（`.crumb-home`，0.206 起，替换 0.203 的标题右侧「返回首页」方框链接；0.207 起工作台与标题同字号、无箭头；0.211 起「工作台」颜色与标题一致为 `--text`；0.218 起标题组字号统一由 `--page-title-size` 控制，桌面 22px / ≤760px 19px）；**当前功能标题本身是下拉按钮**（标题右侧 `▾`，0.211 起，`feature-nav.js`），展开按 业务观测（业务全景状态 / 业务健康看板 / 链路主动拨测）、运营观测（平台运营分析 / 平台运行状态 / 资源资产清单）、运维工具（分发链路诊断 / 系统状态巡检 / 版本变更比对 / 分发策略导入导出 / 云资源录入 / 采集器批量升级 / 采集器安装 / ClickHouse 容量分析 / 云平台密钥解密 / 开源组件监控）分组显示，无需返回工作台；右上角有 `系统设置`（仅首页）、`帮助手册`（首页/业务全景状态/资源资产清单/链路主动拨测/分发链路诊断/版本变更比对/系统状态巡检/分发策略导入导出/云资源录入/采集器批量升级/采集器安装/ClickHouse 容量分析/云平台密钥解密/开源组件监控）、`GitHub`（首页，仓库外链）、`退出`（16 个功能页 + 首页，`[data-logout]` 由 logout.js 处理）。
-- **页面有登录保护**：未登录访问 `/` 或 `/index.html` 渲染产品介绍页 `landing.html`（不跳转）；其它受保护页面 302 → `/?login=1`（介绍页自动弹出登录框）；API 401（`/api/online` 例外，见 §3.3）。公开白名单只有 `/landing.html`、`/static/*`、`/favicon.ico`、`/api/login`、`/api/logout`、`/api/online`、`/api/landing`、`/api/download-package`（GET）；`/api/envs`、`/api/version` 等仍需登录。旧入口 `/login.html` 统一 302 → `/?login=1`（已登录 → `/`）；已登录访问 `/landing.html` 会 302 回 `/`。**没有独立登录页**，登录只在产品介绍页弹窗完成。
+- **页面有登录保护**：未登录访问 `/` 或 `/index.html` 渲染产品介绍页 `landing.html`（不跳转）；其它受保护页面 302 → `/?login=1`（介绍页自动弹出登录框）；API 401（`/api/online` 例外，见 §3.3）。公开白名单只有 `/landing.html`、`/static/*`、`/favicon.ico`、`/api/login`、`/api/logout`、`/api/online`、`/api/landing`、`/api/download-package`、`/install.sh`（GET）；`/api/envs`、`/api/version` 等仍需登录。旧入口 `/login.html` 统一 302 → `/?login=1`（已登录 → `/`）；已登录访问 `/landing.html` 会 302 回 `/`。**没有独立登录页**，登录只在产品介绍页弹窗完成。
 - **无环境首次引导（0.310 起）**：`static/env-guide.js` 在首页与全部 18 个已登录功能页加载（`landing.html` / `help-content.html` 不加载）。它用 `GET /api/envs` 成功返回且 `envs.length === 0` 判断空环境；失败/401 不显示，避免把网络或登录错误伪装成空环境。首页由 `env-guide.js` 更新 `.js-env-count`、渲染 `#homeEnvGuide`（在 `.home-head` 与 `.home-cols` 之间，不空时 `hidden`），内容三步：系统设置 → 环境管理 / 填名称、V6/V7、认证方式、地址端口 / 保存并测试；按钮 `[data-env-guide-setup]` 调 `window.DFHomeSettings.openEnvSetup()` 打开设置并聚焦 `#fName`，`[data-env-guide-help]` 触发 `#readmeBtn` / `#homeReadmeBtn`。`home-settings.js` 的 `loadEnvsForModal` 成功、保存成功会派发 `df:envs-changed`（`detail.envs`），`env-guide.js` 同步更新计数和提示；删除最后一个环境后也会重新显示。功能页空环境时渲染 `.env-guide-mask`（`z-index:45`，低于帮助弹窗 50/90 以便「查看帮助手册」可叠加；安装页的安装包弹窗 `#installPkgModal` 提高到 `z-index:48`，空环境下仍可打开上传 / 管理安装包，确认框 `#otModal` 50 在其上；引导层在有 `#installPkgManageBtn` 的页面（ops-install）额外渲染「先管理安装包（无需环境）」按钮 `[data-env-guide-install-pkgs]`，点击触发 `#installPkgManageBtn.click()`，0.344 P1-1），主按钮跳 `/?setup=env`；首页 `home-settings.js` 读该参数并清理 URL、打开「环境管理」、滚动/聚焦名称。样式全部在 `style.css` 末尾 `.env-guide*`，沿用主题变量与窄屏单列；功能页正常有环境时不改原有 DOM/请求逻辑，不能删掉各页 `<script src="/static/env-guide.js">`。
 - **功能页内标签页（0.341 起）**：系统状态巡检 / 开源组件监控 / ClickHouse 容量分析三页使用 `style.css` 新增的共享标签页组件（`.df-tabbar` / `.df-tabs` / `.df-tab` / `.df-pane` / `.df-tab-actions`），把页面内工作模式拆成标签页；标签写入 URL hash（可收藏 / 刷新直达，无 hash 回默认页），只切换页面内显隐，不改后端接口；600px 下标签横向滚动，不造成整页溢出。**平台运营分析在 0.341 曾改为五标签页，因实际操作不如原单页顺手，0.342 已回退为原来的单页布局（环境 / 时间 / KPI / 各分析卡片同页，报表推送仍走弹窗）**；组件与旧页签样式的关系见 §4.3；三页的默认页、hash、常驻动作、配置页与验证要点见 §3.13 / §3.15 / §3.16 与 §6。
 
@@ -92,9 +92,10 @@ inspection_runs/         # 每次巡检完整记录（运行时数据，自动�
 environments.json.example / settings.json.example  # 安装包用的脱敏模板
 windows/                 # Windows 安装脚本（install.ps1 / uninstall.ps1 / tray.ps1 / tray_launcher.pyw / service-control.ps1 / start.bat / *.bat / portable_launcher.py）、NSIS 脚本、Linux 构建脚本 + 原生 build_windows.ps1 + package_windows_zip.py、tests/、deepflow.ico、INSTALL_WINDOWS.md
 install_README.md        # 客户安装 / 升级 / 回滚 / 备份 / 安全说明（运维口径）
+online-install.sh        # Linux 在线安装 / 升级引导脚本（公开 GET /install.sh；自动识别首次安装 / 已有安装，升级前备份并保留 unit）
 README.md DEPLOY.md      # 历史文档（部分已过时；README 顶部有指引，以 install_README + 本 SKILL 为准）
 export-monitoring.md     # 数据输出监控口径（搜索 API/MCP、Exporter、队列、状态语义）
-dist/deepflow-dashboard.tar.gz  # 发布包（含 install.sh / install_README.md / *.example 模板）
+dist/deepflow-dashboard.tar.gz  # 发布包（含 install.sh / online-install.sh / install_README.md / *.example 模板）
 dist/DeepFlowDashboard-Setup.exe            # Windows 安装器（含内置 Python 与 WinSW）
 dist/DeepFlowDashboard-Portable.exe         # Windows 单文件便携版（NSIS 自解压到 %LOCALAPPDATA%\DeepFlowDashboard 后启动）
 dist/deepflow-dashboard-windows.zip         # Windows 便携包
@@ -157,6 +158,13 @@ dist/deepflow-dashboard-windows.zip         # Windows 便携包
 - **Windows**：升级前备份 `C:\ProgramData\DeepFlow Dashboard`；升级 / 卸载默认保留数据；回滚用上一版 Setup / Portable；静默卸载默认保留数据，`/S /REMOVEDATA` 才删除。
 - **非 root（0.346）**：`APP_DIR` 默认 `$HOME/DeepFlow-dashboard`，用户级 unit 在 `~/.config/systemd/user/`，服务命令一律 `systemctl --user`，**不要加 sudo**；后台模式用 `kill "$(cat "$APP_DIR/deepflow-dashboard.pid")"`。升级时 `enable --now` 同样不会重启已运行服务，替换后须 `systemctl --user restart`（后台模式重跑脚本会先停旧 PID 再启动）。卸载删用户级 unit 并 `systemctl --user daemon-reload`。完整差异见 `install_README.md` §7.6。
 
+### 2.3 在线安装 / 升级（0.360）
+
+- **入口与命令**：产品介绍页「部署与下载」、功能首页「下载安装包」菜单提供并复制 `curl -fsSL http://<本系统地址>/install.sh | sudo bash`（非 root 去掉 `sudo`）；页面/脚本地址取自当前访问地址。`GET /install.sh` 公开返回 `online-install.sh` 模板并把当前可验证的 Host（仅本机反代才信任 `X-Forwarded-Proto: https`）替换进 `__DF_ONLINE_INSTALL_BASE__`；`Host` 非法时回退 `127.0.0.1:PORT`，避免脚本注入。安装包与 SHA256 仍来自公开的 `/api/download-package?platform=linux` 与 `/api/landing`。
+- **首次安装**：未检测到已有安装时直接执行包内 `install.sh`（沿用 root / 非 root 规则、`APP_DIR` / `PORT` / `HOST` / `PYTHON_BIN` / `SERVICE_NAME` 默认值）。`install.sh` 复制代码时同时复制 `online-install.sh`，新版本的 `GET /install.sh` 才能继续提供最新引导脚本。
+- **自动升级**：通过 `SERVICE_NAME` 对应的 root systemd unit / 用户 systemd unit，或 `APP_DIR/deepflow-dashboard.pid` 后台进程识别已有安装；不匹配时错误中止，不盲改文件。步骤：停服务 → 备份（运行时数据、旧代码、现有 unit、旧 Linux tar）→ 只替换代码 → 原方式重启；**不重写 unit / nginx / 防火墙，不覆盖配置/记录**。systemd 模式严格保留现有 `Environment=`（含 `HOST` / `PORT` / `DF_DATA_DIR`）；后台模式从旧进程 `/proc/<pid>/environ` 读取 `HOST` / `PORT` 并用原 Python 启动；启动失败自动用 `code.tar.gz` 回滚并重启旧服务（自动备份不能替代异机备份）。相同版本默认跳过，`--force` / `DF_FORCE=1` 强制覆盖；备份默认 `/var/backups/deepflow-dashboard/upgrade-*`（root）或 `$HOME/.local/share/deepflow-dashboard/backups/upgrade-*`（非 root），`DF_BACKUP_DIR` 可指定。脚本对服务目录 `stat -c '%u'` 校验归属，拒绝跨用户升级。
+- **测试/运维**：`bash -n online-install.sh`；接口冒烟 `curl -fsSL http://127.0.0.1:18573/install.sh | head`（未登录应有脚本）；`GET /install.sh` 不得要求登录。升级真实环境前必须先把运行时数据与旧包另存异机；自动备份仍放在本机。**不要**把在线升级改成无条件重跑 `install.sh`（会按默认 `HOST=127.0.0.1` 重写 unit、丢失自定义 `Environment=`，且不会重启已运行服务）。
+
 ---
 
 ## 3. 后端约定（server.py）
@@ -168,7 +176,7 @@ dist/deepflow-dashboard-windows.zip         # Windows 便携包
 - `_json_body()`：`Content-Length` 非法 / 负数 → 400「Content-Length 无效」；`> _JSON_BODY_MAX`（32MB）→ 413「请求体过大（上限 32 MB）」并 `close_connection`；读超时 → 408；读到的字节数不足 → 400「请求体不完整」；空 body 返回 `{}`；JSON 解析失败返回 `{}`（保持旧行为）。异常用 `_BodyError(code, msg)` 抛出，`do_POST` 捕获后 `_send(code, {"ok": False, "error": msg})`。
 - 路由就是 `do_GET` / `do_POST` / `do_DELETE` 里的一串 `if path == "...":`；**路径判断都在函数体内**，PATCH 时注意 `do_GET` 和 `do_POST` 有相同段落，锚点要带上下文（踩过坑：`assert s.count(marker)==1` 失败）。
 - `ApiError` → 一般 `self._send(400/502, json.dumps({"error": str(e)}, ensure_ascii=False))`；前端判断 `d.error`。
-- **鉴权守卫（0.344 起先鉴权后读 body）**：`do_GET` 开头（`qs = parse_qs` 之后）检查登录；`do_POST` 开头顺序为 **CSRF 校验 → `/api/login` 登录限速预检 → 原始流上传（`_opt_pkg_upload` 内先鉴权再读 body）→ 除 `/api/login`、`/api/logout` 外先 401 鉴权（不读 body）→ 再 `_json_body()`**；`/api/login`、`/api/logout` 自己处理；`do_DELETE` 先 CSRF 再鉴权。新增 API 自动被保护；新增公开路径要改守卫白名单（当前 `/landing.html`、`/static/*`、`/favicon.ico`、`/api/landing`、`/api/download-package`，以及未登录访问 `/`、`/index.html` 时改写为 `/landing.html`；`/login.html` 仅做兼容重定向）。`_landing_info()` 返回版本与四个安装包（Linux / Windows 安装器 / 便携 exe / 便携 zip）的 size / mtime / SHA256（按 mtime+size 缓存），**不暴露环境、配置或任何凭据**；`/api/download-package` 公开是因为产品介绍页需要未登录下载（安装包只含 `*.example` 脱敏模板）。
+- **鉴权守卫（0.344 起先鉴权后读 body）**：`do_GET` 开头（`qs = parse_qs` 之后）检查登录；`do_POST` 开头顺序为 **CSRF 校验 → `/api/login` 登录限速预检 → 原始流上传（`_opt_pkg_upload` 内先鉴权再读 body）→ 除 `/api/login`、`/api/logout` 外先 401 鉴权（不读 body）→ 再 `_json_body()`**；`/api/login`、`/api/logout` 自己处理；`do_DELETE` 先 CSRF 再鉴权。新增 API 自动被保护；新增公开路径要改守卫白名单（当前 `/landing.html`、`/static/*`、`/favicon.ico`、`/api/landing`、`/api/download-package`、`/install.sh`，以及未登录访问 `/`、`/index.html` 时改写为 `/landing.html`；`/login.html` 仅做兼容重定向）。`_landing_info()` 返回版本与四个安装包（Linux / Windows 安装器 / 便携 exe / 便携 zip）的 size / mtime / SHA256（按 mtime+size 缓存），**不暴露环境、配置或任何凭据**；`/api/download-package` 公开是因为产品介绍页需要未登录下载（安装包只含 `*.example` 脱敏模板）；`/install.sh` 公开只返回引导脚本，不含凭据。
 - **CSRF**：`_csrf_reason(peer, headers)` 在 `do_POST` / `do_DELETE` 最开始调用（含 `/api/login` 与安装包上传）：`Sec-Fetch-Site` 为 `cross-site` / `same-site` → 拒绝（`same-origin` 放行）；`Origin` 为空则放行（CLI / curl / 服务端调用）；`Origin` 为 `null` / 非法、`Host` 缺失或不一致（含端口）→ 拒绝；返回理由后统一 `403`「跨站请求被拒绝」。`SameSite=Lax` 仍是基础防护；浏览器前端不要改成跨站调用，第三方集成请走后端服务端调用。
 - `_auth_user()` 读 Cookie `df_session` → `_auth_session_user(tok)`。
 - `env_request(env, path, body=None)`：对 DeepFlow 发请求，自动带 token/处理登录重试（`_TOKEN` 缓存 30 分钟），返回解析后的 JSON。
@@ -531,11 +539,11 @@ dist/deepflow-dashboard-windows.zip         # Windows 便携包
 - 自动刷新默认 **开启 + 300 秒**（`REFRESH_DEFAULT_SEC`），存 `localStorage.df_refresh`；旧版本无 `ver:2` 的 60 秒配置会自动迁移到 300 秒（保存后写 `ver:2`）。弹窗仍允许 5–3600 秒。
 - 自动刷新在 `document.hidden`（后台标签页）时暂停；`visibilitychange` 回到前台后，如果距上次 `load()` 超过 `refreshSec` 则立即补刷。`state.lastLoadAt` 在 `load()` 的 finally 中更新，前台仍按间隔自动刷新。
 - 公共 `data-logout` 属性触发 logout.js；`#readmeBtn`（dashboard）、`#homeReadmeBtn`（首页）由 help.js 绑定。
-- 首页下载入口（0.193 起，0.198 补 zip，0.304 补单文件便携 exe）：单个「下载安装包」按钮显示版本号（`.js-app-version`），点击或悬停展开 `#homeDownloadMenu`（Linux → `?platform=linux`，Windows 安装器 → `?platform=windows`，Windows 便携版 exe → `?platform=windows-portable`，Windows 便携包 zip → `?platform=windows-zip`）；未登录的 `landing.html` 也提供这四个下载入口（Windows 卡片：安装器主按钮 + 便携 exe + 便携 zip）。脚本 `static/home-download.js`，菜单 `position:fixed` 并按视口夹取左右边界；点击外部 / Esc 关闭。
+- 首页下载入口（0.193 起，0.198 补 zip，0.304 补单文件便携 exe，0.360 补在线安装 / 升级命令）：单个「下载安装包」按钮显示版本号（`.js-app-version`），点击或悬停展开 `#homeDownloadMenu`（Linux → `?platform=linux`，Windows 安装器 → `?platform=windows`，Windows 便携版 exe → `?platform=windows-portable`，Windows 便携包 zip → `?platform=windows-zip`；菜单末尾 `#homeOnlineCmd` + `#homeOnlineCopy` 显示并复制 Linux 在线安装 / 升级命令）；未登录的 `landing.html` 也提供这四个下载入口（Windows 卡片：安装器主按钮 + 便携 exe + 便携 zip）与在线安装 / 升级命令卡。脚本 `static/home-download.js`，菜单 `position:fixed` 并按视口夹取左右边界（340px 宽）；点击外部 / Esc 关闭，复制命令不关闭菜单。
 - 页脚版本号（0.202 起全部页面）：`index.html` / `landing.html` / `dashboard.html` / `business-wall.html` / `service-wall.html` / `operations.html` / `environment.html` / `inspection.html` / `resource.html` / `probe.html` / `npb-check.html` 底部都有版本号；登录后的页面用 `version.js` 读取 `/api/version` 填 `.js-app-version`，介绍页用 `/api/landing` 填 `.js-lp-version`。新增页面请同样在页脚放 `.js-app-version` 并引入 `version.js`；若页面脚本会整块覆盖页脚节点，要把数据源文字放进子节点，别覆盖版本号节点。
 - 在线人数显示（0.209；0.212 改访客口径）：`index.html` 紧凑工具栏 `.home-toolbar` 右侧的 `#homeOnline`（`.home-online` 方块 + 绿色圆点）内 `<b class="js-online-count">` 初始为「—」，由 `presence.js` 拉 `/api/online` 更新 `visitors`；所有页面（index / landing / dashboard / business-wall / service-wall / operations / environment / resource / probe）都引入 `presence.js` 作为心跳，新增页面也要引入，否则长驻页面超过 5 分钟会被判离线。首页动态 title 同时显示访客数 + 登录会话数；`landing.html` 只统计不显示人数。
 - 功能切换下拉（0.211）：dashboard / business-wall / operations / environment / resource / probe / npb-check 的 `<h1 class="feature-title" data-feature-nav>` 由 `feature-nav.js` 改造成「按钮 + `#featureMenu`」；功能清单在脚本顶部 `FEATURES`（0.294 起顺序按首页分类：业务全景状态 / 业务健康看板 / 链路主动拨测 / 平台运营分析 / 平台运行状态 / 资源资产清单 / 分发链路诊断 / 系统状态巡检 / 版本变更比对），新增功能页时加入该数组、给标题加 `class="feature-title" data-feature-nav` 并引入脚本。菜单项用 `<a href>` 跳转，当前页 `active`/`aria-current`，支持 Esc / 点击外部关闭；`FEATURES` 每项带 `group`，菜单用 `.feature-menu-group` 渲染 业务观测 / 运营观测 / 运维工具 分组标题与分隔线，顺序与首页一致；`.crumb-home` 颜色在 0.211 改为 `--text`，悬停仍 `--accent`；新增页面也要保留面包屑和标题下拉。**例外：服务墙是业务全景状态的上下文下钻页（需要 biz 参数），不加入 `FEATURES`，标题不加 `data-feature-nav`、不引入 `feature-nav.js`；面包屑必须是「工作台 / 业务全景状态 / 服务墙」并提供返回业务全景状态的链接。**
-- 产品介绍页（0.197）：`static/landing.html` 单文件（内联 CSS/JS，主题脚本与 `style.css` 变量复用），包含 hero 动效、25 项功能分组筛选卡片、工作流程、安装包下载（版本 / 大小 / 更新时间 / SHA256，来自 `/api/landing`）和登录弹窗（POST `/api/login` 后跳回 `/`；`?login=1` 自动弹出、关闭时清理 query）；尊重 `prefers-reduced-motion`；窄屏单列。功能清单改 `landing.html` 里的 `FEATURES` 数组即可，数量会自动更新。没有独立登录页（原 `/login.html` 仅 302 到 `/?login=1`）。
+- 产品介绍页（0.197；0.360 起增加在线安装 / 升级命令卡）：`static/landing.html` 单文件（内联 CSS/JS，主题脚本与 `style.css` 变量复用），包含 hero 动效、25 项功能分组筛选卡片、工作流程、安装包下载（版本 / 大小 / 更新时间 / SHA256，来自 `/api/landing`）、Linux 在线安装 / 升级命令（`#lpOnlineCmd` / `#lpOnlineCopy`，命令按 `window.location.origin` 生成并支持复制）和登录弹窗（POST `/api/login` 后跳回 `/`；`?login=1` 自动弹出、关闭时清理 query）；尊重 `prefers-reduced-motion`；窄屏单列。功能清单改 `landing.html` 里的 `FEATURES` 数组即可，数量会自动更新。没有独立登录页（原 `/login.html` 仅 302 到 `/?login=1`）。
 - 文案术语：首页系统设置 tab 叫 **邮件推送**（不是告警推送）；运营右上角按钮叫 **报表推送**（不是系统设置）；「报表推送」里按钮是「测试发送」；「邮件推送」里是「测试 SMTP」。
 
 ### 4.4 大列表下拉搜索规范（0.256 起）

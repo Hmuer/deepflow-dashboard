@@ -234,6 +234,15 @@ class HTTPHardeningTests(unittest.TestCase):
         self.assertEqual(low.get("x-frame-options"), "SAMEORIGIN")
         self.assertEqual(low.get("referrer-policy"), "same-origin")
 
+    def test_online_install_script_is_public_but_apis_still_require_login(self):
+        code, hdrs, raw = self._req("GET", "/install.sh")
+        self.assertEqual(code, 200)
+        self.assertEqual(hdrs.get("Content-Type"), "text/x-shellscript; charset=utf-8")
+        self.assertIn(b"DEFAULT_BASE_URL=http://127.0.0.1:", raw)
+        self.assertNotIn(b"DEFAULT_BASE_URL=__DF_ONLINE_INSTALL_BASE__", raw)
+        code, _, _ = self._req("GET", "/api/envs")
+        self.assertEqual(code, 401)
+
     def test_login_cookie_secure_only_behind_https_proxy(self):
         code, hdrs, _ = self._login(xff="203.0.113.11")
         self.assertEqual(code, 200)

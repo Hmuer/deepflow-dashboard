@@ -113,6 +113,23 @@ stat -c '%a %n' "$HOME/DeepFlow-dashboard" "$HOME/DeepFlow-dashboard/settings.js
 
 升级 / 备份 / 回滚 / 卸载的非 root 差异见 §7.6。
 
+### 2.2 在线安装 / 升级（Linux，节点可访问本系统）
+
+产品介绍页「部署与下载」和功能首页「下载安装包」菜单会提供并复制一条命令（默认地址取自当前浏览器访问本系统的地址）：
+
+```bash
+curl -fsSL http://<本系统地址>/install.sh | sudo bash
+```
+
+- 节点需要能访问该地址（有互联网或内网可达均可）；如命令中的地址不是目标节点可达地址，请替换为可达地址。普通用户免 sudo 时用 `curl -fsSL http://<本系统地址>/install.sh | bash`，**不要加 sudo**。
+- `GET /install.sh` 是公开的引导脚本接口；安装包与 SHA256 来自同一实例的 `/api/download-package` 与 `/api/landing`。脚本会校验 SHA256（系统缺少 sha256sum / shasum / openssl 时跳过并提示）。
+- **首次执行**（未检测到已有安装）调用安装包内的 `install.sh`，遵循 §2 / §2.1 的 root / 非 root 规则与安全默认值。
+- **已安装**（能识别到 systemd system / user 服务或后台 PID）时执行自动升级：先停服务 → 备份运行时数据、旧代码与现有 systemd unit → 只替换代码 → 按原方式重启。**不会改写 systemd unit / nginx / 防火墙，不会覆盖 `settings.json`、`environments.json`、`sessions.json` 与运行时记录**。启动失败会自动回滚旧代码并尝试恢复旧服务。
+- 相同版本默认跳过；加 `--force`（或 `DF_FORCE=1`）可强制同版本覆盖。可用 `--app-dir`、`--service-name` 指定安装目录 / 服务名；完整参数见 `curl -fsSL http://<本系统地址>/install.sh | bash -s -- --help`。
+- 自动备份默认位于 root 的 `/var/backups/deepflow-dashboard/upgrade-<版本>-<时间>/` 或非 root 的 `$HOME/.local/share/deepflow-dashboard/backups/...`，包含 `runtime-data.tar.gz`、`code.tar.gz`、现有 unit 与旧 Linux tar（存在时）；`DF_BACKUP_DIR` 可指定目录。备份含明文凭据与客户数据，请妥善保管并另存异机。
+- 升级只适用于能自动识别的安装；找不到可管理的 systemd 服务或后台 PID 时会报错中止，不会盲改文件。手动升级仍按 §7.2。
+- 仅支持 Linux；Windows 请下载安装器 / 便携版。
+
 ## 3. 包内容
 
 | 文件 | 说明 |
@@ -122,7 +139,8 @@ stat -c '%a %n' "$HOME/DeepFlow-dashboard" "$HOME/DeepFlow-dashboard/settings.js
 | `static/` | 前端：landing（未登录产品介绍页）、index（功能首页）、dashboard（业务健康看板）、business-wall（业务全景状态）、service-wall（服务墙）、operations（运营数据总览）、environment（运行环境总览）、inspection（系统状态巡检）、resource（资源资产清单）、probe（链路主动拨测）、npb-check（分发链路诊断）、changes（版本变更比对）、ops-tools 六个独立运维工具页、component-monitor（开源组件监控）、login、style.css、app.js、home-settings.js、help.js、help-content.html、logout.js、logo、loading.gif 等 |
 | `environments.json.example` | DeepFlow 环境配置模板（复制为 `environments.json` 使用） |
 | `settings.json.example` | 平台配置模板：异常阈值、资源过滤、登录 auth、邮件推送 alert_push、报表推送 report_mail、巡检配置 inspection |
-| `install.sh` | 一键安装脚本 |
+| `install.sh` | 本地安装包的一键安装脚本（root / 非 root；不用于在线升级） |
+| `online-install.sh` | 在线安装 / 升级引导脚本（由公开的 `GET /install.sh` 提供） |
 | `install_README.md` | 本文件 |
 | `skills/SKILL.md`、`AGENTS.md` | 开发交接与协作说明（运维也可参考其中的安全、接口与踩坑记录） |
 | `README.md` / `DEPLOY.md` | 历史正文与当前部署记录（部分历史内容已过时，以本文件与 `skills/SKILL.md` 为准） |
@@ -268,6 +286,8 @@ kill "$(cat "$HOME/DeepFlow-dashboard/deepflow-dashboard.pid")"
 
 ### 7.1 升级前备份（必做）
 
+> 使用 §2.2 的在线升级命令时，脚本会自动备份运行时数据、旧代码与现有 systemd unit（不会备份 nginx 配置，因为升级不会修改它），并打印备份路径；手动升级仍需按下表自行备份。
+
 至少备份以下运行时数据与配置（含凭据，备份文件请 `chmod 600` 并妥善保存；建议再复制一份到异机 / 加密存储）：
 
 `settings.json`、`environments.json`、`sessions.json`（可选，备份可保留登录态）、`ops_tools.json`、`probe.json`、`inspections.json`、`upgrade_compare.json`、`clickhouse_capacity.json`、`component_monitor.json`、`agent_packages/`、`install_records/`、`inspection_runs/`、`agent_install_known_hosts`、`dist/deepflow-dashboard.tar.gz`（旧版 Linux 包，回滚用），以及自定义的 systemd unit 与 nginx 反代配置。旧数据 `changes.json` / `change_runs/` 如仍在使用也一并备份。
@@ -306,6 +326,8 @@ ls -la "$BK"
 Windows 部署请在升级前备份数据目录 `C:\ProgramData\DeepFlow Dashboard`（含 `settings.json` / `environments.json` / `sessions.json` / 安装记录 / 巡检记录等）与旧版安装器 / 便携包。
 
 ### 7.2 升级步骤
+
+> 可访问本系统的 Linux 节点优先使用 §2.2 的在线升级命令：自动备份、只替换代码、保留 unit，并在启动失败时自动回滚。以下为手动升级步骤。
 
 1. **备份**（见 7.1），并保留旧版安装包 / 旧代码（回滚用）。
 2. **停服务**：`sudo systemctl stop deepflow-dashboard`（停服务后再替换 `server.py`；运行中直接覆盖文件可能导致新旧代码 / 静态资源不一致）。
