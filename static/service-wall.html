@@ -617,6 +617,11 @@
   function renderError(msg, keepData) {
     const text = "加载失败：" + msg + (keepData ? "（保留上次数据）" : "");
     $("bwSub").textContent = text;
+    const dfLink = $("swDfLink");
+    if (dfLink) {
+      dfLink.hidden = true;
+      dfLink.removeAttribute("href");
+    }
     if (!keepData) {
       $("bwKpis").innerHTML = "";
       $("bwFilter").innerHTML = "";

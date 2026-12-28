@@ -159,6 +159,7 @@ class DeepFlowLinkStaticTests(unittest.TestCase):
         self.assertIn('id="swDfLink"', self.swall)
         self.assertIn('.df-jump {', self.css)
         self.assertIn("DFDeepFlowLink.url", self.app)
+        self.assertIn("dfLink.hidden = true;", self.swall)
 
     def test_links_are_opened_in_new_tab_without_nesting_issue_click(self):
         self.assertIn('target="_blank" rel="noopener noreferrer"', self.helper + self.bwall + self.swall + self.app)
