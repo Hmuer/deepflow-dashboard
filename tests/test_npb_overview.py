@@ -192,6 +192,47 @@ class NpbOverviewBackendTests(unittest.TestCase):
                 server.build_npb_overview(ENV, minutes=60)
         self.assertIn("读取 DeepFlow 流量分发策略失败", str(cm.exception))
 
+    def test_sortable_top_union_keeps_high_byte_policy(self):
+        # 60 条策略：按包量 1 排第 60，但流量最高；按流量排序时必须仍在候选里
+        policies = [
+            {"ID": i, "NAME": "p%d" % i, "STATE": 1, "VALID": 1,
+             "DISTRIBUTE": 1, "NPB_TUNNEL_ID": 1}
+            for i in range(1, 61)
+        ]
+        rows = [
+            {"policy_id": i, "policy": "p%d" % i, "npb_tunnel": "t1",
+             "pkt": i, "byt": 1000000 if i == 1 else i}
+            for i in range(1, 61)
+        ]
+
+        def fake_data_id(env, path):
+            if "npb-policies" in path:
+                return policies
+            if "npb-tunnels" in path:
+                return [{"ID": 1, "NAME": "t1", "IP": "10.0.0.1", "TYPE": 0}]
+            if "vtaps" in path:
+                return []
+            raise AssertionError(path)
+
+        def fake_top_id(env, db, table, metrics, group, where, start, end, interval,
+                        top="20000", data_source=None):
+            if group == "`tag.host`":
+                return []
+            if isinstance(group, str):
+                group = [group]
+            if "npb_tunnel" in group:
+                return rows
+            return []
+
+        with mock.patch.object(server, "_npb_data", side_effect=fake_data_id), \
+                mock.patch.object(server, "_npb_top", side_effect=fake_top_id):
+            d = server.build_npb_overview(
+                ENV, minutes=60, start_ts=START, end_ts=END)
+
+        ids = [x["id"] for x in d["top_policies"]]
+        self.assertIn(1, ids)
+        self.assertGreater(len(ids), 50)
+
 
 def read(rel):
     with open(os.path.join(ROOT, rel), "r", encoding="utf-8") as fh:
@@ -235,6 +276,7 @@ class NpbOverviewStaticTests(unittest.TestCase):
             "data-ov-agent-sort", "npbOvAgentSort", "ovAgentSort",
             "npb-problem-grid", "data-npb-topn", "npbTopNGroup", "ovTopN",
             "npb-prob-list",
+            "npb-sortable", "data-ov-sort-table", "ovSortRows", "ovToggleSort",
             "策略匹配包量", "分发发送包量",
             "/api/npb-overview", "/api/npb-check",
             "data-npb-diagnose",

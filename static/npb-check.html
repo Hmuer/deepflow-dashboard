@@ -138,6 +138,9 @@
   .npb-table { width: 100%; min-width: 860px; border-collapse: collapse; font-family: var(--mono); font-size: 11.5px; }
   .npb-table th { text-align: left; font-weight: 500; color: var(--dim); font-size: 10.5px; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
   .npb-table th.num { text-align: right; }
+  .npb-table th.npb-sortable { cursor: pointer; user-select: none; }
+  .npb-table th.npb-sortable:hover, .npb-table th.npb-sortable.is-sorted { color: var(--accent); }
+  .npb-table th.npb-sortable:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
   .npb-table td { padding: 6px 8px; border-bottom: 1px dashed var(--line); color: var(--muted); vertical-align: top; line-height: 1.55; }
   .npb-table td.name { color: var(--text); }
   .npb-table td.num { text-align: right; color: var(--accent); white-space: nowrap; }
@@ -483,6 +486,11 @@
     data: null, loading: false, reqSeq: 0, stageFilter: null,
     tab: "overview", ovData: null, ovLoading: false, ovReqSeq: 0, ovStale: true,
     ovAgentSort: "matched", ovTopN: 10,
+    ovSort: {
+      policy: { key: "packets", dir: "desc" },
+      tunnel: { key: "packets", dir: "desc" },
+      agent: { key: "matched_bytes", dir: "desc" },
+    },
   };
 
   function syncTimeInputs() {
@@ -696,10 +704,19 @@
     load();
   }
 
-  function ovTable(headers, rows, extraCls) {
+  function ovTable(headers, rows, extraCls, sortCfg) {
     if (!rows.length) return "";
     const th = headers.map((h) => {
       if (typeof h === "string") return `<th>${esc(h)}</th>`;
+      if (h.sort && sortCfg) {
+        const active = sortCfg.key === h.sort;
+        const arrow = active ? (sortCfg.dir === "asc" ? " ▲" : " ▼") : "";
+        const cls = (h.cls ? h.cls + " " : "") + "npb-sortable" + (active ? " is-sorted" : "");
+        return `<th class="${esc(cls)}" data-ov-sort-table="${esc(sortCfg.table)}" ` +
+          `data-ov-sort-key="${esc(h.sort)}" tabindex="0" ` +
+          `aria-sort="${active ? (sortCfg.dir === "asc" ? "ascending" : "descending") : "none"}" ` +
+          `title="点击排序">${esc(h.t)}${arrow}</th>`;
+      }
       return `<th class="${esc(h.cls || "")}">${esc(h.t)}</th>`;
     }).join("");
     return `<table class="npb-table npb-ov-table ${esc(extraCls || "")}"><thead><tr>${th}</tr></thead><tbody>${rows.map((r) => `<tr>${r}</tr>`).join("")}</tbody></table>`;
@@ -736,6 +753,44 @@
     document.querySelectorAll("[data-npb-topn]").forEach((b) => {
       b.classList.toggle("active", Number(b.getAttribute("data-npb-topn")) === state.ovTopN);
     });
+  }
+  const OV_SORT_LABELS = {
+    policy: { packets: "匹配包量", bytes: "匹配流量", share: "占比" },
+    tunnel: { packets: "匹配包量", bytes: "匹配流量", share: "占比" },
+    agent: {
+      matched_packets: "策略匹配包量", matched_bytes: "策略匹配流量",
+      sender_packets: "分发发送包量", sender_bytes: "分发发送流量",
+      dropped: "发送失败计数", share: "占比",
+    },
+  };
+  function ovSortVal(row, table, key, effectiveSort) {
+    if (table === "agent" && key === "share") {
+      key = effectiveSort === "sender" ? "sender_share" : "matched_share";
+    }
+    return Number(row[key] || 0);
+  }
+  function ovSortRows(rows, table, sortCfg, effectiveSort) {
+    const dir = sortCfg.dir === "asc" ? 1 : -1;
+    return rows.slice().sort((a, b) => {
+      const av = ovSortVal(a, table, sortCfg.key, effectiveSort);
+      const bv = ovSortVal(b, table, sortCfg.key, effectiveSort);
+      if (av !== bv) return (av - bv) * dir;
+      return String(a.name || "").localeCompare(String(b.name || ""));
+    });
+  }
+  function ovToggleSort(table, key) {
+    const st = state.ovSort[table];
+    if (!st || !key) return;
+    if (st.key === key) st.dir = st.dir === "desc" ? "asc" : "desc";
+    else {
+      st.key = key;
+      st.dir = "desc";
+    }
+    if (table === "agent") {
+      if (key.indexOf("matched_") === 0) state.ovAgentSort = "matched";
+      else if (key.indexOf("sender_") === 0) state.ovAgentSort = "sender";
+    }
+    if (state.ovData) renderOverview(state.ovData);
   }
 
   function renderOverview(d) {
@@ -836,7 +891,8 @@
     $("npbOvIssuesHint").textContent = "仅校验启用策略" + (configIssues.length ? " · " + configIssues.length + " 项" : "");
     $("npbOvIssues").innerHTML = issueHtml;
 
-    const tp = (d.top_policies || []).slice(0, state.ovTopN);
+    const tpSort = state.ovSort.policy;
+    const tp = ovSortRows(d.top_policies || [], "policy", tpSort, "").slice(0, state.ovTopN);
     const tpRows = tp.map((x, i) => {
       const nameBits = [ovPolicyName(x)];
       if (x.tunnel_name) nameBits.push(`<span class="npb-subline">分发点 ${esc(x.tunnel_name)}</span>`);
@@ -852,11 +908,14 @@
     });
     $("npbOvTopPolicyHint").textContent = me.traffic
       ? "策略匹配流量查询失败"
-      : `按匹配包量 Top ${tp.length} / 共 ${fmt(s.policy_total)} 个策略`;
+      : `按${OV_SORT_LABELS.policy[tpSort.key] || "匹配包量"} Top ${tp.length} / 共 ${fmt(s.policy_total)} 个策略`;
     $("npbOvTopPolicy").innerHTML = me.traffic
       ? `<div class="npb-note-bad">策略匹配流量查询失败：${esc(me.traffic)}</div>`
-      : (ovTable(["#", "策略", "状态", { t: "匹配包量", cls: "num" },
-                  { t: "匹配流量", cls: "num" }, { t: "占比", cls: "num" }, "操作"], tpRows) ||
+      : (ovTable(["#", "策略", "状态",
+                  { t: "匹配包量", cls: "num", sort: "packets" },
+                  { t: "匹配流量", cls: "num", sort: "bytes" },
+                  { t: "占比", cls: "num", sort: "share" }, "操作"], tpRows, "",
+                 { table: "policy", key: tpSort.key, dir: tpSort.dir }) ||
          `<div class="npb-muted">当前窗口没有已配置策略的匹配流量数据。</div>`);
     const tpNotes = [];
     if ((d.unknown_traffic_total || 0) > 0) {
@@ -872,7 +931,8 @@
     }
     $("npbOvTopPolicyNote").innerHTML = ovNoteLines(tpNotes);
 
-    const tt = (d.top_tunnels || []).slice(0, state.ovTopN);
+    const ttSort = state.ovSort.tunnel;
+    const tt = ovSortRows(d.top_tunnels || [], "tunnel", ttSort, "").slice(0, state.ovTopN);
     const ttRows = tt.map((x, i) => {
       const nameBits = [esc(x.name || "")];
       if (!x.exists) nameBits.push(`<span class="npb-subline">未在分发点列表中找到</span>`);
@@ -886,11 +946,14 @@
     });
     $("npbOvTopTunnelHint").textContent = me.traffic
       ? "策略匹配流量查询失败"
-      : `按匹配包量 Top ${tt.length} / 共 ${s.tunnel_total == null ? "--" : fmt(s.tunnel_total)} 个分发点`;
+      : `按${OV_SORT_LABELS.tunnel[ttSort.key] || "匹配包量"} Top ${tt.length} / 共 ${s.tunnel_total == null ? "--" : fmt(s.tunnel_total)} 个分发点`;
     $("npbOvTopTunnel").innerHTML = me.traffic
       ? `<div class="npb-note-bad">策略匹配流量查询失败：${esc(me.traffic)}</div>`
-      : (ovTable(["#", "分发点", "地址 / 协议", { t: "匹配包量", cls: "num" },
-                  { t: "匹配流量", cls: "num" }, { t: "占比", cls: "num" }], ttRows) ||
+      : (ovTable(["#", "分发点", "地址 / 协议",
+                  { t: "匹配包量", cls: "num", sort: "packets" },
+                  { t: "匹配流量", cls: "num", sort: "bytes" },
+                  { t: "占比", cls: "num", sort: "share" }], ttRows, "",
+                 { table: "tunnel", key: ttSort.key, dir: ttSort.dir }) ||
          `<div class="npb-muted">当前窗口没有分发点匹配流量。</div>`);
     const ttNotes = [];
     if ((s.unassigned_packets || 0) > 0) {
@@ -906,12 +969,9 @@
     const sortWanted = state.ovAgentSort === "sender" ? "sender" : "matched";
     const effectiveSort = (sortWanted === "matched" && me.agent) ? "sender"
       : ((sortWanted === "sender" && me.sender) ? "matched" : sortWanted);
-    const ta = (d.top_agents || []).slice().sort((a, b) => {
-      const kb = effectiveSort + "_bytes", kp = effectiveSort + "_packets";
-      return ((b[kb] || 0) - (a[kb] || 0)) ||
-        ((b[kp] || 0) - (a[kp] || 0)) ||
-        String(a.name || "").localeCompare(String(b.name || ""));
-    }).slice(0, state.ovTopN);
+    const taSort = state.ovSort.agent;
+    const ta = ovSortRows(d.top_agents || [], "agent", taSort, effectiveSort)
+      .slice(0, state.ovTopN);
     document.querySelectorAll("[data-ov-agent-sort]").forEach((b) => {
       const k = b.getAttribute("data-ov-agent-sort");
       b.classList.toggle("active", k === effectiveSort);
@@ -930,7 +990,7 @@
         `<td class="num">${esc(fmt(x.dropped))}</td>` +
         `<td class="num">${esc(pct(effectiveSort === "sender" ? x.sender_share : x.matched_share, 1))}</td>`;
     });
-    const metricLabel = effectiveSort === "sender" ? "分发发送流量" : "策略匹配流量";
+    const metricLabel = OV_SORT_LABELS.agent[taSort.key] || "策略匹配流量";
     const agentTotal = s.agent_total == null ? (d.top_agents || []).length : s.agent_total;
     $("npbOvTopAgentHint").textContent = (me.agent && me.sender)
       ? "策略匹配与分发发送查询失败"
@@ -939,17 +999,21 @@
     $("npbOvTopAgent").innerHTML = (me.agent && me.sender)
       ? `<div class="npb-note-bad">策略匹配与分发发送指标查询失败</div>`
       : (ovTable(["#", "采集器", "状态",
-                  { t: "策略匹配包量", cls: "num" }, { t: "策略匹配流量", cls: "num" },
-                  { t: "分发发送包量", cls: "num" }, { t: "分发发送流量", cls: "num" },
-                  { t: "发送失败计数", cls: "num" }, { t: "占比", cls: "num" }], taRows,
-                 "npb-ov-agent-table") ||
+                  { t: "策略匹配包量", cls: "num", sort: "matched_packets" },
+                  { t: "策略匹配流量", cls: "num", sort: "matched_bytes" },
+                  { t: "分发发送包量", cls: "num", sort: "sender_packets" },
+                  { t: "分发发送流量", cls: "num", sort: "sender_bytes" },
+                  { t: "发送失败计数", cls: "num", sort: "dropped" },
+                  { t: "占比", cls: "num", sort: "share" }], taRows,
+                 "npb-ov-agent-table",
+                 { table: "agent", key: taSort.key, dir: taSort.dir }) ||
          `<div class="npb-muted">当前窗口没有采集器分发数据。</div>`);
     const taNotes = [];
     if (me.agent) taNotes.push("采集器策略匹配流量查询失败：" + me.agent);
     if (me.sender) taNotes.push("采集器分发发送查询失败：" + me.sender);
     if (re.vtaps) taNotes.push("采集器列表读取失败，采集器状态 / IP 无法补充：" + re.vtaps);
     taNotes.push("策略匹配流量取 traffic_policy 按 agent 聚合（仅当前策略列表中的策略）；" +
-      "分发发送量取 npb_packet_sender.tx / tx_bytes；占比按当前排序指标计算。");
+      "分发发送量取 npb_packet_sender.tx / tx_bytes；占比按当前指标（策略匹配 / 分发发送）的流量计算；点击列头可排序。");
     taNotes.push("发送失败计数取 npb_packet_sender.metrics.tx_dropped，是采集器本机发送失败计数，不等同于分发丢包。");
     $("npbOvTopAgentNote").innerHTML = ovNoteLines(taNotes);
 
@@ -1308,6 +1372,12 @@
     if (state.tab === "overview") loadOverview();
   });
   $("npbOvContent").addEventListener("click", (e) => {
+    const sortTh = e.target.closest("[data-ov-sort-table]");
+    if (sortTh) {
+      ovToggleSort(sortTh.getAttribute("data-ov-sort-table"),
+                   sortTh.getAttribute("data-ov-sort-key"));
+      return;
+    }
     const topnBtn = e.target.closest("[data-npb-topn]");
     if (topnBtn) {
       const n = Number(topnBtn.getAttribute("data-npb-topn"));
@@ -1323,12 +1393,24 @@
     if (sortBtn) {
       if (sortBtn.disabled) return;
       state.ovAgentSort = sortBtn.getAttribute("data-ov-agent-sort") === "sender" ? "sender" : "matched";
+      state.ovSort.agent = {
+        key: state.ovAgentSort === "sender" ? "sender_bytes" : "matched_bytes",
+        dir: "desc",
+      };
       if (state.ovData) renderOverview(state.ovData);
       return;
     }
     const b = e.target.closest("[data-npb-diagnose]");
     if (!b) return;
     diagnosePolicy(b.getAttribute("data-npb-diagnose"));
+  });
+  $("npbOvContent").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const sortTh = e.target.closest("[data-ov-sort-table]");
+    if (!sortTh) return;
+    e.preventDefault();
+    ovToggleSort(sortTh.getAttribute("data-ov-sort-table"),
+                 sortTh.getAttribute("data-ov-sort-key"));
   });
   let topoResizeTimer = null;
   window.addEventListener("resize", () => {

@@ -7797,26 +7797,33 @@ def build_npb_overview(env, minutes=60, start_ts=None, end_ts=None):
         }
 
     all_agent_rows = [agent_row(n) for n in agent_names]
-    top_by_matched = sorted(
-        [x for x in all_agent_rows
-         if (x["matched_bytes"] or 0) > 0 or (x["matched_packets"] or 0) > 0],
-        key=lambda x: (-(x["matched_bytes"] or 0), -(x["matched_packets"] or 0), x["name"]))
-    top_by_sender = sorted(
-        [x for x in all_agent_rows
-         if (x["sender_bytes"] or 0) > 0 or (x["sender_packets"] or 0) > 0],
-        key=lambda x: (-(x["sender_bytes"] or 0), -(x["sender_packets"] or 0), x["name"]))
-    top_agents = []
-    seen_agents = set()
-    for row in top_by_matched[:50] + top_by_sender[:50]:
-        if row["name"] in seen_agents:
-            continue
-        seen_agents.add(row["name"])
-        top_agents.append(row)
-    agent_total = len([
+
+    def union_top(rows, keys, ident):
+        """按多个可排序列各取 Top 50 再并集，保证页面按列排序时数据完整。"""
+        seen = set()
+        out = []
+        for key in keys:
+            ordered = sorted(rows, key=lambda x: (-(x.get(key) or 0),
+                                                  str(x.get("name") or "")))
+            for row in ordered[:50]:
+                mark = ident(row)
+                if mark in seen:
+                    continue
+                seen.add(mark)
+                out.append(row)
+        return out
+
+    active_agents = [
         x for x in all_agent_rows
         if (x["matched_packets"] or 0) > 0 or (x["matched_bytes"] or 0) > 0
         or (x["sender_packets"] or 0) > 0 or (x["sender_bytes"] or 0) > 0
-    ])
+        or (x["dropped"] or 0) > 0
+    ]
+    top_agents = union_top(
+        active_agents,
+        ["matched_packets", "matched_bytes", "sender_packets", "sender_bytes", "dropped"],
+        lambda x: x["name"])
+    agent_total = len(active_agents)
 
     no_traffic = []
     if lb_ok:
@@ -7954,8 +7961,13 @@ def build_npb_overview(env, minutes=60, start_ts=None, end_ts=None):
                 "tunnel_missing": sum(1 for x in config_issues if x["type"] == "tunnel_missing"),
             },
         },
-        "top_policies": top_policies[:50],
-        "top_tunnels": top_tunnels[:50],
+        "top_policies": union_top(
+            top_policies, ["packets", "bytes"],
+            lambda x: ("id:" + str(x.get("id")))
+            if x.get("id") not in (None, "") else ("name:" + str(x.get("name") or ""))),
+        "top_tunnels": union_top(
+            top_tunnels, ["packets", "bytes"],
+            lambda x: str(x.get("name") or "")),
         "top_agents": top_agents,
         "no_traffic": no_traffic,
         "dropped_to_zero": dropped_to_zero,

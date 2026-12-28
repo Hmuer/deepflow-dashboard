@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.370 (2026-12-28)
+- **总览 TOP 表数字列支持排序**：Top 分发策略、Top 分发点、采集器分发 Top 的包量 / 流量 / 占比 / 发送失败计数列可点击列头排序，再次点击切换升序 / 降序；列头显示 ▲ / ▼ 与 `aria-sort`，支持键盘 Enter / 空格；排序只重绘不重新请求。采集器 Top 的「策略匹配 / 分发发送」切换会同时把排序切换到对应流量列；占比按当前指标（策略匹配 / 分发发送）的流量计算。
+- **后端返回可排序的全量候选**：Top 分发策略 / Top 分发点返回按包量、按流量各 Top 50 的并集；采集器 Top 返回按策略匹配包量 / 流量、分发发送包量 / 流量、发送失败计数各 Top 50 的并集，保证按任意列排序后 Top 5 / 10 / 20 / 50 都有完整候选。
+- **测试 / 文档**：`tests/test_npb_overview.py` 增加排序表头 / 排序状态静态断言；更新 `static/help-content.html`、`skills/SKILL.md`。
 ## 0.369 (2026-12-28)
 - **开源组件监控默认改为纯命令采集**：`access.metrics_source` 新增 `command`（默认）/ `prometheus`（可选）；命令模式下页面完全不读取、不请求 Prometheus，Kubernetes / KSM / 组件 Pod 资源由 `kubectl` 与 kubelet `/api/v1/nodes/<node>/proxy/stats/summary` 采样，写入 `component_metrics.json` 历史；Prometheus 模式保留原有官方模板面板。配置页新增「指标来源」下拉（`#cmMetricSource`），选择命令采集时隐藏 Prometheus 地址 / 凭据 / 测试区域（`#cmPromFields`），选择 Prometheus 时才显示。
 - **命令指标采集器**：`_cm_collect_kube_metrics` 在启用 Kubernetes / KSM 采集时运行：`kubectl get nodes` 紧凑 JSONPath 取节点容量；逐节点取 kubelet summary 的节点 CPU / 内存 / 磁盘 / 网络与 Pod CPU / 内存 / 网络；`_cm_kube_pod_phases` 增加容器重启数；`kubectl get deploy / sts / ds / pvc` 汇总 KSM 对象数；组件 Pod 资源按 Pod 列表映射回 MySQL / Redis / ClickHouse / RabbitMQ / Grafana / Kubernetes。历史新增节点 / Pod 资源面板、KSM 工作负载对象面板和组件「容器资源（kubectl / kubelet summary）」面板；KSM 内部状态在命令模式下按最近 15 分钟采集历史判定。任一命令失败只跳过该项，不影响原有状态采集。
