@@ -111,7 +111,7 @@ class ComponentMetricsStaticTests(unittest.TestCase):
             "_cm_metrics_record(env_id, key, result)",
             "_cm_metrics_save_locked", "_chmod_private(_CM_METRICS_FILE)",
             "_CM_METRICS_FILE, _CK_FILE, _OPT_INSTALL_KNOWN_HOSTS",
-            "Kubernetes / Views / Global", "Kube-State-Metrics Overview",
+            "Kubernetes / Views / Global", "_CM_EXCLUDED_COMPONENTS",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, self.server)

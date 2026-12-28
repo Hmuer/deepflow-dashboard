@@ -1148,7 +1148,7 @@
     </div>
     <div class="cm-card">
       <h3>指标来源（默认命令采集；Prometheus 可选）</h3>
-      <p class="cm-desc">默认命令采集，不访问 Prometheus；选择 Prometheus 后，Kubernetes / KSM / 容器资源改用 Prometheus，并可按 exporter 显示官方模板。</p>
+      <p class="cm-desc">默认命令采集，不访问 Prometheus；选择 Prometheus 后，Kubernetes / 容器资源改用 Prometheus，并可按 exporter 显示官方模板。</p>
       <div class="cm-grid3">
         <label class="cm-field"><span>指标来源</span>
           <select id="cmMetricSource">
@@ -1179,10 +1179,10 @@
         <button type="button" class="cm-btn primary" id="cmPromSave">保存指标来源</button>
       </div>
       <div class="cm-msg" id="cmPromMsg" role="status" aria-live="polite"></div>
-      <div class="cm-note">命令采集模式需要启用 Kubernetes（kubectl）并开启后台采集（默认 60 秒），由 kubelet summary 与 kubectl get 采样节点 / Pod 资源和 KSM 对象数；不访问 Prometheus。Prometheus 字段只在切换到 Prometheus 模式时显示和使用；未配置或不可达不影响命令采集。密码 / Token 只保存在本机运行时数据文件中，接口不回显。</div>
+      <div class="cm-note">命令采集模式需要启用 Kubernetes（kubectl）并开启后台采集（默认 60 秒），由 kubelet summary 与 kubectl get 采样节点 / Pod 资源；不访问 Prometheus。Prometheus 字段只在切换到 Prometheus 模式时显示和使用；未配置或不可达不影响命令采集。密码 / Token 只保存在本机运行时数据文件中，接口不回显。</div>
       <details class="cm-notes-panel">
         <summary>Grafana 官方模板</summary>
-        <div class="cm-note">选择 Prometheus 且检测到对应 exporter 指标时自动显示：Kubernetes / Views / Global（15757）、Kube-State-Metrics Overview（25091）、MySQL Overview（7362）、Redis Dashboard（763）、RabbitMQ-Overview（10991）。未安装 exporter 时不会伪造 0。</div>
+        <div class="cm-note">选择 Prometheus 且检测到对应 exporter 指标时自动显示：Kubernetes / Views / Global（15757）、MySQL Overview（7362）、Redis Dashboard（763）、RabbitMQ-Overview（10991）。未安装 exporter 时不会伪造 0。Grafana 与 Kube State Metrics 已不再纳入监控。</div>
       </details>
     </div>
     <div class="cm-card">
@@ -2471,7 +2471,7 @@
     const src = $("cmMetricSource").value || "command";
     $("cmPromFields").hidden = src !== "prometheus";
     $("cmMetricSourceHint").textContent = src === "prometheus"
-      ? "Prometheus 模式：Kubernetes / KSM / 容器资源使用 Prometheus；需填写下方地址。"
+      ? "Prometheus 模式：Kubernetes / 容器资源使用 Prometheus；需填写下方地址。"
       : "命令采集：kubelet summary + kubectl get + 组件命令历史；不访问 Prometheus。";
   }
   function renderKube(d) {

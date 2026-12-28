@@ -492,20 +492,21 @@ class ComponentMonitorTests(unittest.TestCase):
         self.assertIn("alerts", view["overview"])
 
     def test_external_component_without_pod_can_still_be_healthy(self):
-        server._cm_save_component(ENV, "grafana", {"mode": "ssh"})
+        # Grafana 已不再纳入组件监控；用仍纳管的 etcd 验证集群外实例的健康判定。
+        server._cm_save_component(ENV, "etcd", {"mode": "ssh"})
         with server._CM_LOCK:
             server._CM_STORE.setdefault("results", {}).setdefault("demo", {})[
-                "grafana"] = {
+                "etcd"] = {
                 "ok": True, "exit_code": 0,
-                "stdout": '{"database":"ok","version":"10.2.0"}',
+                "stdout": "https://127.0.0.1:2379 is healthy: successfully committed proposal",
                 "stderr": "", "elapsed_ms": 3, "target": "10.0.0.20",
                 "at": 1,
             }
-        grafana = [c for c in server._cm_view(ENV)["components"]
-                   if c["key"] == "grafana"][0]
-        self.assertEqual(grafana["pod_state"], "na")
-        self.assertEqual(grafana["analysis"]["status"], "ok")
-        self.assertEqual(grafana["overall_state"], "ok")
+        etcd = [c for c in server._cm_view(ENV)["components"]
+                if c["key"] == "etcd"][0]
+        self.assertEqual(etcd["pod_state"], "na")
+        self.assertEqual(etcd["analysis"]["status"], "ok")
+        self.assertEqual(etcd["overall_state"], "ok")
 
     def test_compact_kubernetes_output_is_analyzed_and_recorded(self):
         stdout = (
@@ -710,6 +711,19 @@ class ComponentMonitorTests(unittest.TestCase):
         with self.assertRaises(server.ApiError):
             server._cm_save_access(ENV, {"metrics_source": "other"})
 
+    def test_grafana_and_kube_state_metrics_are_not_monitored(self):
+        server._cm_save_component(ENV, "grafana", {"mode": "ssh"})
+        server._cm_save_component(ENV, "kube-state-metrics", {"mode": "kubectl_exec"})
+        view = server._cm_view(ENV)
+        keys = [c["key"] for c in view["components"]]
+        self.assertNotIn("grafana", keys)
+        self.assertNotIn("kube-state-metrics", keys)
+        # 显式采集请求也会被过滤，不再执行已退出监控的组件命令。
+        with mock.patch.object(server, "_inspection_ssh_exec") as ssh:
+            self.assertEqual(
+                server._cm_collect_env(ENV, ["grafana", "kube-state-metrics"]), {})
+            ssh.assert_not_called()
+
     def test_default_auto_refresh_settings_and_component_overrides(self):
         access = server._cm_access_view(ENV)
         self.assertTrue(access["auto_enabled"])
@@ -859,7 +873,8 @@ class ComponentMonitorTests(unittest.TestCase):
                                   side_effect=capture):
             server._cm_collect_kube_metrics(ENV, dep)
         self.assertIn("kubernetes", captured)
-        self.assertIn("kube-state-metrics", captured)
+        # KSM 已退出监控，kubectl 对象采样和 Pod 资源映射都不再写入 KSM。
+        self.assertNotIn("kube-state-metrics", captured)
         self.assertIn("mysql", captured)
         k8s = captured["kubernetes"]
         self.assertAlmostEqual(k8s["node_cpu_use_pct"], 12.5, places=3)
@@ -869,11 +884,6 @@ class ComponentMonitorTests(unittest.TestCase):
         self.assertEqual(k8s["pods_total"], 2.0)
         self.assertEqual(captured["mysql"]["pod_cpu_cores"], 0.2)
         self.assertEqual(captured["mysql"]["pod_restarts"], 2.0)
-        ksm = captured["kube-state-metrics"]
-        self.assertEqual(ksm["kube_pod_info"], 2.0)
-        self.assertEqual(ksm["deployments_available"], 2.0)
-        self.assertEqual(ksm["pvc_unbound"], 1.0)
-
     def test_history_rows_include_command_resource_row(self):
         base = int(time.time() * 1000)
         hist = {

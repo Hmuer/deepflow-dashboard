@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.375 (2026-12-29)
+- **Grafana / Kube State Metrics 退出监控范围**：新增 `_CM_EXCLUDED_COMPONENTS = ("grafana", "kube-state-metrics")`。`_cm_view` 不再生成这两个组件，`_cm_component_configs` / `_cm_collect_env` 过滤显式采集请求，`_cm_collect_kube_metrics` 不再映射 KSM Pod 或采集 Deployment / StatefulSet / DaemonSet / PVC 对象数；页面不再出现它们的标签、卡片、配置行与自动采集队列。旧分析器、Prometheus 行构造和 `_CM_KEY_METRICS` 保留仅供兼容历史数据与单测。`_cm_view` / 指标面板说明同步去掉 KSM 与 Grafana 采样、模板与官方模板中的 KSM 项。
+- **Demo 环境采集修复**：登录 Demo 虚拟机（内部 `10.1.21.69`）排查，确认 Redis 返回 `NOAUTH Authentication required.`、ClickHouse `default` 用户认证失败、Grafana 健康检查不可达；为 Demo 补配 Redis / ClickHouse 连接密码并重新采集，两者恢复 `analysis=ok`、当前指标恢复，ClickHouse 在第二次采样后补齐 QPS 速率；运行时清理 Grafana / KSM 的旧结果与历史序列（不提交、不改变其他环境配置）。Demo 升级到 0.375。
+- **测试 / 文档**：新增 `test_grafana_and_kube_state_metrics_are_not_monitored`（显式保存/采集也被过滤）、更新外部组件健康判定测试改用 etcd、更新 KSM 指标采样测试为不采集；全量 325 项测试通过。帮助手册与 `skills/SKILL.md` 同步监控范围与 Demo 修复说明。
+
 ## 0.374 (2026-12-28)
 - **总览重排为「当前指标驾驶舱」**：去掉大块健康 Hero 与单行组件列表，顶部改为紧凑状态条（整体状态、正常 / 需关注 / 异常 / 未完整计数与比例条、指标来源 / 自动刷新 / 当前指标数），下方以 4 列自适应卡片（1500 / 1440 / 1366px 为 4 列，1280px 为 3 列，≤760px 单列）展示 7 个开源组件，每个组件直接显示 4 项关键当前指标与迷你趋势，1500px 宽屏首屏即可看完所有组件；异常 / 关注卡片加左侧状态色条，异常项仍单独置顶。指标来源是 `component_metrics.json` 历史快照的「最后值 + 最近 24 点」，不是额外执行命令。
 - **每组件 4 项当前指标**：Kubernetes（节点 CPU / 内存 / 磁盘 / Ready）、MySQL（QPS / 连接 / 慢查询 / 数据盘）、Redis（内存 / 连接 / 命令每秒 / 键数量）、ClickHouse（QPS / 活跃查询 / 内存 / 磁盘）、RabbitMQ（消息 / 队列 / 连接 / 内存）、Grafana（HTTP 请求 / 并发 / 活跃用户 / 仪表盘）、Kube State Metrics（Pod 对象 / Deployment / DaemonSet / PVC）。`_CM_KEY_METRICS` + `_cm_key_metrics_for` 在 `GET /api/component-monitor` 中给每个组件加 `key_metrics` / `key_metrics_updated_at`；`_cm_metrics_view` 调 `_cm_view(include_key_metrics=False)` 避免重复计算。组件页顶部同步渲染同一组指标（`.cm-detail-kms`），KSM 无直接命令结果时显示 `最近指标` + `kubectl 采样`，不再误显示「尚未采集」或卡片「未启用采集」。`fmtNum` 新增 `int`（千分位）与 `rate` 格式。

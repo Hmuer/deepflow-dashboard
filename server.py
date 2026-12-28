@@ -10307,8 +10307,10 @@ def _cm_collect_env(env, keys=None, source="manual"):
         clean_keys = []
         for k in keys:
             k = _cm_txt(k, 80)
-            if k and k not in clean_keys:
+            if k and k not in _CM_EXCLUDED_COMPONENTS and k not in clean_keys:
                 clean_keys.append(k)
+        if not clean_keys:
+            return {}
         for k in clean_keys:
             if k not in _EV_DEP_DEFS and k != "kubernetes":
                 raise ApiError("未知组件：%s" % k)
@@ -10450,6 +10452,10 @@ _CM_RUNNING = set()
 _CM_DEFAULT_INTERVAL = 60
 _CM_MIN_INTERVAL = 30
 _CM_MAX_INTERVAL = 86400
+# 开源组件监控不再纳入 Grafana / Kube State Metrics；后端保留其分析与
+# Prometheus 行构造能力以兼容旧数据，但发现、视图、自动采集和 kubectl
+# 对象采样都跳过这两个 key。
+_CM_EXCLUDED_COMPONENTS = ("grafana", "kube-state-metrics")
 _CM_OUTPUT_LIMIT = 40000
 _CM_TIMEOUT = 45
 _CM_MODES = ("kubectl_exec", "kubectl", "ssh")
@@ -12290,6 +12296,8 @@ def _cm_component_configs(env, dep_snap, stored, access):
     for key in candidates:
         if key not in _EV_DEP_DEFS and key != "kubernetes":
             continue
+        if key in _CM_EXCLUDED_COMPONENTS:
+            continue
         dep = dep_by_key.get(key) or {}
         cfg = _cm_component_effective(
             env, key, dep, (stored or {}).get(key) or {}, access)
@@ -12340,6 +12348,8 @@ def _cm_view(env, refresh=False, include_key_metrics=True):
     k8s_dep = dep_snap.get("kubernetes") or {}
     keys = ["kubernetes"]
     for key in _EV_DEP_DEFS:
+        if key in _CM_EXCLUDED_COMPONENTS:
+            continue
         if key in dep_by_key or key in stored_comps:
             keys.append(key)
     components = []
@@ -12529,12 +12539,12 @@ def _cm_view(env, refresh=False, include_key_metrics=True):
         "dependency_errors": dep_snap.get("errors") or [],
         "notes": [
             "Pod 状态仍来自 DeepFlow 资源清单（app:deepflow 标签，限定 DeepFlow 管理集群 / 命名空间）；它不依赖下面的命令访问方式。",
-            "内部状态来自页面配置的连接参数与命令行结果，平台对 MySQL / Redis / ClickHouse / RabbitMQ / Grafana / Kubernetes 等的默认命令做结构化解析：运行状态、容量与高可用项会分别给出结论；未知或自定义命令仍保留退出码与原始输出。",
+            "内部状态来自页面配置的连接参数与命令行结果，平台对 MySQL / Redis / ClickHouse / RabbitMQ / Kubernetes 等的默认命令做结构化解析：运行状态、容量与高可用项会分别给出结论；未知或自定义命令仍保留退出码与原始输出。Grafana 与 Kube State Metrics 不再纳入监控。",
             "默认阈值：连接数 ≥75% 提醒 / ≥90% 异常，磁盘使用率 ≥80% 提醒 / ≥90% 异常，复制延迟 ≥60 秒提醒 / ≥300 秒异常，复制队列 ≥100 提醒 / ≥1000 异常；未识别的字段不会当成异常。",
             "Kubernetes 配置与环境设置共用（即系统状态巡检的 DeepFlow 集群 kubeconfig）：kubectl / kubectl exec 使用这里的执行节点、kubectl、kubeconfig、context，SSH 用户 / 端口复用系统状态巡检的服务器登录配置；关闭启用开关后系统状态巡检的 K8S / POD 检查走 Web API，组件监控的 kubectl / kubectl exec 采集也不可用。",
             "SSH 模式直接使用「SSH 直连」配置或组件级 SSH 覆盖，在执行主机执行完整 shell 命令；组件级 SSH 覆盖不影响 kubectl / kubectl exec。",
             "连接密码只保存在运行时 component_monitor.json（0600），接口不回显；命令执行前才替换占位符，结果中的命令会脱敏。后台自动采集默认开启（默认 60 秒），只采集「启用采集」且开启「自动刷新」的组件。",
-            "Grafana 风格面板：指标来源默认是「命令采集」，不访问 Prometheus——Kubernetes / KSM / 组件 Pod 资源由 kubectl 与 kubelet summary 采样，MySQL / Redis / ClickHouse / RabbitMQ / Grafana 按组件命令采集历史绘制；在配置里切换为「Prometheus」后，Kubernetes / KSM / 容器资源改走 Prometheus，并可按 exporter 显示 Grafana 官方模板（Kubernetes / Views / Global 15757、Kube-State-Metrics Overview 25091、MySQL Overview 7362、Redis Dashboard 763、RabbitMQ-Overview 10991）。",
+            "Grafana 风格面板：指标来源默认是「命令采集」，不访问 Prometheus——Kubernetes / 组件 Pod 资源由 kubectl 与 kubelet summary 采样，MySQL / Redis / ClickHouse / RabbitMQ 按组件命令采集历史绘制；在配置里切换为「Prometheus」后，Kubernetes / 容器资源改走 Prometheus，并可按 exporter 显示 Grafana 官方模板（Kubernetes / Views / Global 15757、MySQL Overview 7362、Redis Dashboard 763、RabbitMQ-Overview 10991）。",
         ],
     }
 
@@ -14321,7 +14331,7 @@ def _cm_collect_kube_metrics(env, dep_snap=None):
     """纯命令指标采样：kubelet /stats/summary + kubectl get 对象。
 
     只在 `metrics_source=command` 时执行；不访问 Prometheus。结果写入组件
-    指标历史（component_metrics.json），供 Kubernetes / KSM / 组件容器资源
+    指标历史（component_metrics.json），供 Kubernetes / 组件容器资源
     面板使用。任何一步失败都只是跳过该项，不影响原有状态采集。
     """
     access = _cm_access_view(env)
@@ -14333,7 +14343,7 @@ def _cm_collect_kube_metrics(env, dep_snap=None):
     env_id = str(env.get("id") or "")
     components = {}
     for c in (dep_snap or {}).get("components") or []:
-        if isinstance(c, dict) and c.get("key"):
+        if isinstance(c, dict) and c.get("key") and c["key"] not in _CM_EXCLUDED_COMPONENTS:
             components[c["key"]] = c
     # 1) 节点列表 + 容量
     node_res = _cm_kube_exec(
@@ -14709,11 +14719,11 @@ def _cm_metrics_view(env, range_seconds=3600, keys=None, refresh=False):
             if source == "command":
                 notes.append(
                     "当前为命令采集模式，尚无指标历史。请启用后台采集并至少"
-                    "采集两次；Kubernetes / KSM 需要先启用 Kubernetes（kubectl）"
+                    "采集两次；Kubernetes 需要先启用 Kubernetes（kubectl）"
                     "采集，组件 Pod 指标由 kubelet summary 采样。")
             elif not cfg.get("url"):
                 notes.append(
-                    "未配置 Prometheus 指标源，容器、Kubernetes、KSM 时间序列"
+                    "未配置 Prometheus 指标源，容器、Kubernetes 时间序列"
                     "不可用；到「配置」填写 Prometheus 地址，或启用后台采集"
                     "积累命令指标历史。")
             elif not tested.get("reachable"):
