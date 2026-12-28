@@ -177,6 +177,23 @@
   .npb-kpi-sub .sep { color: var(--line2); margin: 0 4px; }
   .npb-ov-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
   .npb-ov-grid .npb-card { margin-bottom: 0; min-width: 0; }
+  .npb-problem-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+  .npb-problem-grid .npb-card { margin-bottom: 0; min-width: 0; display: flex; flex-direction: column; }
+  .npb-prob-list { display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow-y: auto; }
+  .npb-prob-item { border: 1px solid var(--line); background: var(--panel2); padding: 8px 9px; min-width: 0; }
+  .npb-prob-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .npb-prob-name { font-family: var(--mono); font-size: 11.5px; color: var(--text); line-height: 1.5; word-break: break-word; min-width: 0; }
+  .npb-prob-actions { flex: none; }
+  .npb-prob-actions .npb-btn { height: 24px; padding: 0 7px; font-size: 10px; }
+  .npb-prob-meta { font-family: var(--mono); font-size: 10px; color: var(--muted); line-height: 1.65; margin-top: 4px; word-break: break-word; }
+  .npb-prob-meta b { color: var(--text); font-weight: 500; }
+  .npb-prob-meta .npb-chip { vertical-align: 1px; }
+  .npb-ov-topbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; }
+  .npb-topn { display: inline-flex; border: 1px solid var(--line2); }
+  .npb-topn button { background: transparent; border: 0; border-right: 1px solid var(--line2); color: var(--muted); font-family: var(--mono); font-size: 11px; height: 26px; padding: 0 10px; cursor: pointer; }
+  .npb-topn button:last-child { border-right: 0; }
+  .npb-topn button:hover { color: var(--text); }
+  .npb-topn button.active { color: var(--accent); background: var(--panel2); font-weight: 600; }
   .npb-ov-table { min-width: 560px; }
   .npb-ov-agent-table { min-width: 860px; }
   .npb-ov-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
@@ -194,6 +211,7 @@
   .npb-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   @media (max-width: 1100px) {
     .npb-ov-grid { grid-template-columns: 1fr; }
+    .npb-problem-grid { grid-template-columns: 1fr; }
   }
   @media (max-width: 900px) {
     .npb-two { grid-template-columns: 1fr; }
@@ -284,9 +302,31 @@
       <div class="npb-kpis" id="npbOvKpis"></div>
       <div class="npb-muted" id="npbOvNotes"></div>
 
-      <div class="npb-card" id="npbOvIssuesCard">
-        <h3>策略配置问题 <span class="hint" id="npbOvIssuesHint"></span></h3>
-        <div id="npbOvIssues"></div>
+      <div class="npb-problem-grid">
+        <div class="npb-card" id="npbOvIssuesCard">
+          <h3>策略配置问题 <span class="hint" id="npbOvIssuesHint"></span></h3>
+          <div id="npbOvIssues"></div>
+        </div>
+        <div class="npb-card" id="npbOvNoTrafficCard">
+          <h3>持续无流量分发数据的策略 <span class="hint" id="npbOvNoTrafficHint"></span></h3>
+          <div id="npbOvNoTraffic"></div>
+          <div class="npb-muted" id="npbOvNoTrafficNote"></div>
+        </div>
+        <div class="npb-card" id="npbOvDropCard">
+          <h3>流量突然掉 0 的分发策略 <span class="hint" id="npbOvDropHint"></span></h3>
+          <div id="npbOvDrop"></div>
+          <div class="npb-muted" id="npbOvDropNote"></div>
+        </div>
+      </div>
+
+      <div class="npb-ov-topbar">
+        <span class="npb-search-label">TOP 数量</span>
+        <div class="npb-topn" id="npbTopNGroup" role="group" aria-label="TOP 数量">
+          <button type="button" data-npb-topn="5">5</button>
+          <button type="button" data-npb-topn="10" class="active">10</button>
+          <button type="button" data-npb-topn="20">20</button>
+          <button type="button" data-npb-topn="50">50</button>
+        </div>
       </div>
 
       <div class="npb-ov-grid">
@@ -313,17 +353,6 @@
         <div class="npb-muted" id="npbOvTopAgentNote"></div>
       </div>
 
-      <div class="npb-card" id="npbOvNoTrafficCard">
-        <h3>持续无流量分发数据的策略 <span class="hint" id="npbOvNoTrafficHint"></span></h3>
-        <div class="npb-table-wrap" id="npbOvNoTraffic"></div>
-        <div class="npb-muted" id="npbOvNoTrafficNote"></div>
-      </div>
-
-      <div class="npb-card" id="npbOvDropCard">
-        <h3>流量突然掉 0 的分发策略 <span class="hint" id="npbOvDropHint"></span></h3>
-        <div class="npb-table-wrap" id="npbOvDrop"></div>
-        <div class="npb-muted" id="npbOvDropNote"></div>
-      </div>
     </div>
   </div>
 
@@ -453,7 +482,7 @@
     envId: "", minutes: 60, custom: null, policy: "", policies: [],
     data: null, loading: false, reqSeq: 0, stageFilter: null,
     tab: "overview", ovData: null, ovLoading: false, ovReqSeq: 0, ovStale: true,
-    ovAgentSort: "matched",
+    ovAgentSort: "matched", ovTopN: 10,
   };
 
   function syncTimeInputs() {
@@ -703,6 +732,11 @@
   function ovLimitedNote(total, limit) {
     return total > limit ? `仅显示前 ${limit} 个，共 ${fmt(total)} 个。` : "";
   }
+  function syncTopNButtons() {
+    document.querySelectorAll("[data-npb-topn]").forEach((b) => {
+      b.classList.toggle("active", Number(b.getAttribute("data-npb-topn")) === state.ovTopN);
+    });
+  }
 
   function renderOverview(d) {
     const s = d.summary || {};
@@ -782,24 +816,27 @@
 
     $("npbOvNotes").innerHTML = ovNoteLines(d.notes || []);
 
-    const issueRows = (d.config_issues || []).map((x) =>
-      `<td class="name">${ovPolicyName(x)}</td>` +
-      `<td>${esc(x.label || "")}</td>` +
-      `<td class="wrap">${esc(x.text || "")}</td>` +
-      `<td>${ovDiagBtn(x.id)}</td>`);
+    const configIssues = d.config_issues || [];
     let issueHtml = "";
-    if (issueRows.length) {
-      issueHtml = ovTable(["策略", "问题", "说明", "操作"], issueRows);
+    if (configIssues.length) {
+      issueHtml = `<div class="npb-prob-list">` + configIssues.map((x) => {
+        const cls = x.type === "invalid" ? "bad" : "warn";
+        return `<div class="npb-prob-item">` +
+          `<div class="npb-prob-head"><div class="npb-prob-name">${ovPolicyName(x)}</div>` +
+          `<div class="npb-prob-actions">${ovDiagBtn(x.id)}</div></div>` +
+          `<div class="npb-prob-meta"><span class="npb-chip ${cls}">${esc(x.label || "")}</span> ${esc(x.text || "")}</div>` +
+          `</div>`;
+      }).join("") + `</div>`;
     } else if (!re.tunnels) {
       issueHtml = `<div class="npb-note-ok">未发现启用策略配置无效或分发点缺失。</div>`;
     }
     if (re.tunnels) {
       issueHtml += `<div class="npb-note-bad" style="margin-top:6px">分发点列表读取失败，无法校验策略引用的分发点：${esc(re.tunnels)}</div>`;
     }
-    $("npbOvIssuesHint").textContent = "仅校验启用策略";
+    $("npbOvIssuesHint").textContent = "仅校验启用策略" + (configIssues.length ? " · " + configIssues.length + " 项" : "");
     $("npbOvIssues").innerHTML = issueHtml;
 
-    const tp = d.top_policies || [];
+    const tp = (d.top_policies || []).slice(0, state.ovTopN);
     const tpRows = tp.map((x, i) => {
       const nameBits = [ovPolicyName(x)];
       if (x.tunnel_name) nameBits.push(`<span class="npb-subline">分发点 ${esc(x.tunnel_name)}</span>`);
@@ -835,7 +872,7 @@
     }
     $("npbOvTopPolicyNote").innerHTML = ovNoteLines(tpNotes);
 
-    const tt = d.top_tunnels || [];
+    const tt = (d.top_tunnels || []).slice(0, state.ovTopN);
     const ttRows = tt.map((x, i) => {
       const nameBits = [esc(x.name || "")];
       if (!x.exists) nameBits.push(`<span class="npb-subline">未在分发点列表中找到</span>`);
@@ -874,7 +911,7 @@
       return ((b[kb] || 0) - (a[kb] || 0)) ||
         ((b[kp] || 0) - (a[kp] || 0)) ||
         String(a.name || "").localeCompare(String(b.name || ""));
-    }).slice(0, 10);
+    }).slice(0, state.ovTopN);
     document.querySelectorAll("[data-ov-agent-sort]").forEach((b) => {
       const k = b.getAttribute("data-ov-agent-sort");
       b.classList.toggle("active", k === effectiveSort);
@@ -919,20 +956,22 @@
     const ntAll = d.no_traffic || [];
     const nt = ntAll.slice(0, 100);
     const lbDays = w.lookback_days || 7;
-    const ntRows = nt.map((x) => {
-      const nameBits = [ovPolicyName(x)];
-      if (x.scope) nameBits.push(`<span class="npb-subline">采集点 ${esc(x.scope)}</span>`);
-      if (x.invalid_description) nameBits.push(`<span class="npb-subline">${esc(x.invalid_description)}</span>`);
-      return `<td class="name">${nameBits.join("")}</td>` +
-        `<td><span class="npb-chip ${x.valid ? "ok" : "bad"}">${x.valid ? "有效" : "无效"}</span></td>` +
-        `<td>${esc(x.tunnel_name || "--")}</td>` +
-        `<td class="num">${esc(fmt(x.lookback_packets))}</td>` +
-        `<td>${ovDiagBtn(x.id)}</td>`;
+    const ntItems = nt.map((x) => {
+      const bits = [];
+      if (x.scope) bits.push("采集点 " + esc(x.scope));
+      if (x.tunnel_name) bits.push("分发点 " + esc(x.tunnel_name));
+      bits.push(`回看 ${lbDays} 天匹配 <b>${esc(fmt(x.lookback_packets))}</b> 包`);
+      const validChip = `<span class="npb-chip ${x.valid ? "ok" : "bad"}">${x.valid ? "有效" : "无效"}</span>`;
+      return `<div class="npb-prob-item">` +
+        `<div class="npb-prob-head"><div class="npb-prob-name">${ovPolicyName(x)} ${validChip}</div>` +
+        `<div class="npb-prob-actions">${ovDiagBtn(x.id)}</div></div>` +
+        `<div class="npb-prob-meta">${bits.join(" · ")}${x.invalid_description ? " · " + esc(x.invalid_description) : ""}</div>` +
+        `</div>`;
     });
     $("npbOvNoTrafficHint").textContent = `启用且分发处理 · 回看 ${lbDays} 天`;
     $("npbOvNoTraffic").innerHTML = lbErr
       ? `<div class="npb-note-bad">无法判断：回看窗口指标查询失败，${esc(lbErr)}</div>`
-      : (ovTable(["策略", "状态", "分发点", { t: "回看窗口匹配包量", cls: "num" }, "操作"], ntRows) ||
+      : (ntItems.length ? `<div class="npb-prob-list">${ntItems.join("")}</div>` :
          `<div class="npb-note-ok">回看 ${lbDays} 天内未发现持续无流量的分发策略。</div>`);
     $("npbOvNoTrafficNote").innerHTML = ovNoteLines([
       ovLimitedNote(ntAll.length, 100),
@@ -942,24 +981,21 @@
     const dzAll = d.dropped_to_zero || [];
     const dz = dzAll.slice(0, 100);
     const dzErr = me.traffic || me.prev;
-    const dzRows = dz.map((x) => {
-      const nameBits = [ovPolicyName(x)];
-      if (x.tunnel_name) nameBits.push(`<span class="npb-subline">分发点 ${esc(x.tunnel_name)}</span>`);
-      if (x.scope) nameBits.push(`<span class="npb-subline">采集点 ${esc(x.scope)}</span>`);
-      return `<td class="name">${nameBits.join("")}</td>` +
-        `<td>${esc(x.tunnel_name || "--")}</td>` +
-        `<td class="num">${esc(fmt(x.prev_packets))}</td>` +
-        `<td class="num">${esc(fmt(x.packets))}</td>` +
-        `<td class="num">${esc(bytes(x.prev_bytes))}</td>` +
-        `<td class="num">${esc(bytes(x.bytes))}</td>` +
-        `<td>${ovDiagBtn(x.id)}</td>`;
+    const dzItems = dz.map((x) => {
+      const bits = [];
+      if (x.tunnel_name) bits.push("分发点 " + esc(x.tunnel_name));
+      if (x.scope) bits.push("采集点 " + esc(x.scope));
+      bits.push(`上期 ${esc(fmt(x.prev_packets))} 包 / ${esc(bytes(x.prev_bytes))} → 当前 ${esc(fmt(x.packets))} 包 / ${esc(bytes(x.bytes))}`);
+      return `<div class="npb-prob-item">` +
+        `<div class="npb-prob-head"><div class="npb-prob-name">${ovPolicyName(x)}</div>` +
+        `<div class="npb-prob-actions">${ovDiagBtn(x.id)}</div></div>` +
+        `<div class="npb-prob-meta">${bits.join(" · ")}</div>` +
+        `</div>`;
     });
     $("npbOvDropHint").textContent = "上一等长窗口有匹配流量、当前窗口为 0";
     $("npbOvDrop").innerHTML = dzErr
       ? `<div class="npb-note-bad">无法判断：${esc(dzErr)}</div>`
-      : (ovTable(["策略", "分发点", { t: "上期匹配包量", cls: "num" },
-                  { t: "当前匹配包量", cls: "num" }, { t: "上期匹配流量", cls: "num" },
-                  { t: "当前匹配流量", cls: "num" }, "操作"], dzRows) ||
+      : (dzItems.length ? `<div class="npb-prob-list">${dzItems.join("")}</div>` :
          `<div class="npb-note-ok">上一周期到当前窗口未发现流量突然掉 0 的分发策略。</div>`);
     $("npbOvDropNote").innerHTML = ovNoteLines([ovLimitedNote(dzAll.length, 100)]);
   }
@@ -1272,6 +1308,17 @@
     if (state.tab === "overview") loadOverview();
   });
   $("npbOvContent").addEventListener("click", (e) => {
+    const topnBtn = e.target.closest("[data-npb-topn]");
+    if (topnBtn) {
+      const n = Number(topnBtn.getAttribute("data-npb-topn"));
+      if ([5, 10, 20, 50].includes(n)) {
+        state.ovTopN = n;
+        try { localStorage.setItem("df_npb_topn", String(n)); } catch (err) {}
+        syncTopNButtons();
+        if (state.ovData) renderOverview(state.ovData);
+      }
+      return;
+    }
     const sortBtn = e.target.closest("[data-ov-agent-sort]");
     if (sortBtn) {
       if (sortBtn.disabled) return;
@@ -1373,6 +1420,11 @@
 
   if (window.dfMakeSearchSelect) dfMakeSearchSelect($("npbPolicy"), { placeholder: "搜索分发策略…" });
   syncTimeInputs();
+  try {
+    const tn = Number(localStorage.getItem("df_npb_topn") || 10);
+    if ([5, 10, 20, 50].includes(tn)) state.ovTopN = tn;
+  } catch (e) {}
+  syncTopNButtons();
   setNpbTab(npbTabFromHash(), { writeHash: false, load: false });
   init();
 })();

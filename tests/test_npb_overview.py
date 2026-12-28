@@ -233,6 +233,8 @@ class NpbOverviewStaticTests(unittest.TestCase):
             "持续无流量分发数据的策略", "流量突然掉 0 的分发策略",
             "采集器分发流量 / 包量 Top",
             "data-ov-agent-sort", "npbOvAgentSort", "ovAgentSort",
+            "npb-problem-grid", "data-npb-topn", "npbTopNGroup", "ovTopN",
+            "npb-prob-list",
             "策略匹配包量", "分发发送包量",
             "/api/npb-overview", "/api/npb-check",
             "data-npb-diagnose",

@@ -7807,7 +7807,7 @@ def build_npb_overview(env, minutes=60, start_ts=None, end_ts=None):
         key=lambda x: (-(x["sender_bytes"] or 0), -(x["sender_packets"] or 0), x["name"]))
     top_agents = []
     seen_agents = set()
-    for row in top_by_matched[:10] + top_by_sender[:10]:
+    for row in top_by_matched[:50] + top_by_sender[:50]:
         if row["name"] in seen_agents:
             continue
         seen_agents.add(row["name"])
@@ -7954,8 +7954,8 @@ def build_npb_overview(env, minutes=60, start_ts=None, end_ts=None):
                 "tunnel_missing": sum(1 for x in config_issues if x["type"] == "tunnel_missing"),
             },
         },
-        "top_policies": top_policies[:10],
-        "top_tunnels": top_tunnels[:10],
+        "top_policies": top_policies[:50],
+        "top_tunnels": top_tunnels[:50],
         "top_agents": top_agents,
         "no_traffic": no_traffic,
         "dropped_to_zero": dropped_to_zero,

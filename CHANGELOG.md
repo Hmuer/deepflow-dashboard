@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.368 (2026-12-28)
+- **总览布局调整**：策略配置问题 / 持续无流量分发数据的策略 / 流量突然掉 0 的分发策略三张卡片放到同一排（`.npb-problem-grid`，桌面 3 列、≤1100 单列），卡片内改为紧凑列表（`.npb-prob-list`），不再用宽表格塞进窄列。
+- **所有 TOP 默认 Top 10，可切换 Top 5 / 10 / 20 / 50**：Top 分发策略、Top 分发点和采集器分发 Top 共用顶部「TOP 数量」按钮（`[data-npb-topn]`，默认 10，选择存 `localStorage.df_npb_topn`），切换只重绘不重新请求；后端 Top 分发策略 / Top 分发点各最多返回 50 条，采集器 Top 返回策略匹配与分发发送各 Top 50 的并集。
+- **测试 / 文档**：`tests/test_npb_overview.py` 增加布局与 TOP 数量控件静态断言；更新 `static/help-content.html`、`skills/SKILL.md`。
 ## 0.367 (2026-12-28)
 - **流量分发总览改为按分发策略 ID 聚合**：`flow_metrics.traffic_policy` 优先按 `policy_id` 匹配当前策略列表（同名不同 ID 的策略不再合并；旧版本没有 `policy_id` 标签时回退策略名）；列表外的策略 ID / 名称只在 `unknown_traffic` 单独提示，不计入策略统计。分发点流量仍按 `npb_tunnel` 归集，旧版本回退策略配置的 `NPB_TUNNEL_ID`。Top 分发策略行新增策略 ID 与采集点资源范围摘要（容器服务 / 工作负载 / POD / IP 网段范围 / VPC / 云服务器）。`skills/SKILL.md` 补充 NPB 分发策略口径：分发策略不是按业务维度，策略可指定容器服务、工作负载、POD、IP / 网段、子网、IP 范围、云服务器等资源作为采集点，采集器匹配相关流量后发给策略指定的流量消费方（分发点）。
 - **采集器 Top 同时展示两套指标并支持切换排序**：新增 `traffic_policy` 按 `agent` 聚合的策略匹配流量（只统计当前策略列表中的策略），与 `deepflow_agent_npb_packet_sender` 的 `metrics.tx / tx_bytes` 分发发送量并列展示；页面按「策略匹配流量 / 分发发送流量」切换排序，占比按当前排序指标计算；KPI「采集器分发流量」同时显示匹配与发送量。总览接口 `summary` 新增 `matched_agent_packets / matched_agent_bytes / matched_agent_active / agent_total / policy_group_source`，`top_agents[]` 新增 `matched_packets / matched_bytes / matched_share` 并与发送侧字段并列；查询失败仍单独返回 `metric_errors.agent`，不把失败当 0。
