@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.369 (2026-12-28)
+- **开源组件监控默认改为纯命令采集**：`access.metrics_source` 新增 `command`（默认）/ `prometheus`（可选）；命令模式下页面完全不读取、不请求 Prometheus，Kubernetes / KSM / 组件 Pod 资源由 `kubectl` 与 kubelet `/api/v1/nodes/<node>/proxy/stats/summary` 采样，写入 `component_metrics.json` 历史；Prometheus 模式保留原有官方模板面板。配置页新增「指标来源」下拉（`#cmMetricSource`），选择命令采集时隐藏 Prometheus 地址 / 凭据 / 测试区域（`#cmPromFields`），选择 Prometheus 时才显示。
+- **命令指标采集器**：`_cm_collect_kube_metrics` 在启用 Kubernetes / KSM 采集时运行：`kubectl get nodes` 紧凑 JSONPath 取节点容量；逐节点取 kubelet summary 的节点 CPU / 内存 / 磁盘 / 网络与 Pod CPU / 内存 / 网络；`_cm_kube_pod_phases` 增加容器重启数；`kubectl get deploy / sts / ds / pvc` 汇总 KSM 对象数；组件 Pod 资源按 Pod 列表映射回 MySQL / Redis / ClickHouse / RabbitMQ / Grafana / Kubernetes。历史新增节点 / Pod 资源面板、KSM 工作负载对象面板和组件「容器资源（kubectl / kubelet summary）」面板；KSM 内部状态在命令模式下按最近 15 分钟采集历史判定。任一命令失败只跳过该项，不影响原有状态采集。
+- **测试 / 文档**：`tests/test_component_monitor.py` 新增 `metrics_source` 默认值与校验、命令模式跳过 Prometheus、命令采集器映射（节点 CPU / 内存 / 磁盘 / Pod CPU / 重启 / KSM 对象）、组件资源历史行断言；`tests/test_component_metrics_static.py` 增加命令采集来源 / 配置切换 / 新采集函数检查。Playwright 验证 Kubernetes 命令模式 16 个面板、KSM 8 个面板、MySQL 13 个面板、配置来源切换、0 console error；demo 环境已设为命令模式并采集成功。更新 `static/component-monitor.html`、`static/help-content.html`、`skills/SKILL.md`。
+
 ## 0.368 (2026-12-28)
 - **总览布局调整**：策略配置问题 / 持续无流量分发数据的策略 / 流量突然掉 0 的分发策略三张卡片放到同一排（`.npb-problem-grid`，桌面 3 列、≤1100 单列），卡片内改为紧凑列表（`.npb-prob-list`），不再用宽表格塞进窄列。
 - **所有 TOP 默认 Top 10，可切换 Top 5 / 10 / 20 / 50**：Top 分发策略、Top 分发点和采集器分发 Top 共用顶部「TOP 数量」按钮（`[data-npb-topn]`，默认 10，选择存 `localStorage.df_npb_topn`），切换只重绘不重新请求；后端 Top 分发策略 / Top 分发点各最多返回 50 条，采集器 Top 返回策略匹配与分发发送各 Top 50 的并集。

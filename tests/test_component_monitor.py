@@ -628,6 +628,159 @@ class ComponentMonitorTests(unittest.TestCase):
         with self.assertRaises(server.ApiError):
             server._cm_save_access(ENV, {"prom_url": "ftp://prom"})
 
+    def test_metrics_source_defaults_to_command_and_validates(self):
+        self.assertEqual(
+            server._cm_access_view(ENV).get("metrics_source"), "command")
+        server._cm_save_access(ENV, {"metrics_source": "prometheus"})
+        self.assertEqual(
+            server._cm_access_view(ENV).get("metrics_source"), "prometheus")
+        with self.assertRaises(server.ApiError):
+            server._cm_save_access(ENV, {"metrics_source": "other"})
+
+    def test_metrics_view_command_mode_skips_prometheus(self):
+        view = {
+            "environment": {"id": "demo", "name": "Demo"},
+            "access": {"metrics_source": "command"},
+            "components": [{
+                "key": "mysql", "label": "MySQL", "pods": [], "config": {},
+            }],
+        }
+        with mock.patch.object(server, "_cm_view", return_value=view), \
+                mock.patch.object(server, "_cm_prom_rows",
+                                  side_effect=AssertionError("prometheus rows called")), \
+                mock.patch.object(server, "_cm_prom_config",
+                                  side_effect=AssertionError("prometheus config called")):
+            out = server._cm_metrics_view(ENV, 3600, ["mysql"])
+        self.assertEqual(out["metrics_source"], "command")
+        self.assertEqual(out["prometheus"]["source"], "command")
+        self.assertFalse(out["prometheus"]["configured"])
+        self.assertIn("mysql", out["components"])
+
+    def test_metrics_view_prometheus_mode_uses_prometheus(self):
+        view = {
+            "environment": {"id": "demo", "name": "Demo"},
+            "access": {"metrics_source": "prometheus"},
+            "components": [{
+                "key": "mysql", "label": "MySQL", "pods": [], "config": {},
+            }],
+        }
+        cfg = {"env_id": "demo", "url": "http://prom", "user": "",
+               "password": "", "token": "", "verify_tls": True}
+        fake_rows = [{"title": "Prometheus 面板", "panels": [
+            {"id": "p", "source": "prometheus", "title": "CPU", "series": []}]}]
+        tested = {"configured": True, "reachable": True, "url": "http://prom",
+                  "version": "2.41.0", "error": ""}
+        with mock.patch.object(server, "_cm_view", return_value=view), \
+                mock.patch.object(server, "_cm_prom_config", return_value=cfg), \
+                mock.patch.object(server, "_cm_prom_rows",
+                                  return_value=(fake_rows, [], tested)), \
+                mock.patch.object(server, "_cm_prom_metric_present",
+                                  return_value=False):
+            out = server._cm_metrics_view(ENV, 3600, ["mysql"])
+        self.assertEqual(out["metrics_source"], "prometheus")
+        self.assertTrue(out["prometheus"]["configured"])
+        self.assertTrue(out["prometheus"]["reachable"])
+        self.assertEqual(out["components"]["mysql"]["rows"][0]["title"],
+                         "Prometheus 面板")
+
+    def test_command_metrics_collector_builds_history_mapping(self):
+        node_line = (
+            "node-a|True|8|32Gi|110|v1.30.0|False|False|False|"
+            "7800m|30Gi|110\n"
+        )
+        summary = {
+            "node": {
+                "nodeName": "node-a",
+                "cpu": {"usageNanoCores": 1000000000},
+                "memory": {"usageBytes": 4 * 1024 ** 3,
+                           "workingSetBytes": 3 * 1024 ** 3},
+                "fs": {"usedBytes": 10, "capacityBytes": 100},
+                "network": {"rxBytes": 1000, "txBytes": 2000},
+            },
+            "pods": [
+                {"podRef": {"namespace": "deepflow", "name": "mysql-0"},
+                 "cpu": {"usageNanoCores": 200000000},
+                 "memory": {"workingSetBytes": 1234},
+                 "network": {"rxBytes": 5000, "txBytes": 6000}},
+                {"podRef": {"namespace": "deepflow", "name": "ksm-0"},
+                 "cpu": {"usageNanoCores": 100000000},
+                 "memory": {"workingSetBytes": 2000},
+                 "network": {"rxBytes": 7000, "txBytes": 8000}},
+            ],
+        }
+        phases = {
+            ("deepflow", "mysql-0"): {"phase": "Running", "restarts": 2},
+            ("deepflow", "ksm-0"): {"phase": "Running", "restarts": 1},
+        }
+
+        def fake_exec(env, args, timeout=15, max_stdout=0):
+            if len(args) > 1 and args[1] == "nodes":
+                return {"ok": True, "stdout": node_line, "truncated": False}
+            if len(args) > 1 and args[1] == "deploy":
+                return {"ok": True, "stdout": "2|2|0\n", "truncated": False}
+            if len(args) > 1 and args[1] == "sts":
+                return {"ok": True, "stdout": "1|1\n", "truncated": False}
+            if len(args) > 1 and args[1] == "ds":
+                return {"ok": True, "stdout": "2|1\n", "truncated": False}
+            if len(args) > 1 and args[1] == "pvc":
+                return {"ok": True, "stdout": "Bound\nPending\n",
+                        "truncated": False}
+            return {"ok": True, "stdout": "", "truncated": False}
+
+        dep = {"components": [
+            {"key": "mysql", "pods": [
+                {"name": "mysql-0", "namespace": "deepflow"}]},
+            {"key": "kube-state-metrics", "pods": [
+                {"name": "ksm-0", "namespace": "deepflow"}]},
+        ]}
+        captured = {}
+
+        def capture(env_id, mapping, now=None):
+            captured.update(mapping)
+
+        with mock.patch.object(
+                server, "_cm_access_view",
+                return_value={"metrics_source": "command"}), \
+                mock.patch.object(server, "_cm_kube_exec",
+                                  side_effect=fake_exec), \
+                mock.patch.object(server, "_cm_kube_node_summary",
+                                  return_value=summary), \
+                mock.patch.object(server, "_cm_kube_pod_phases",
+                                  return_value=phases), \
+                mock.patch.object(server, "_cm_metrics_append_many",
+                                  side_effect=capture):
+            server._cm_collect_kube_metrics(ENV, dep)
+        self.assertIn("kubernetes", captured)
+        self.assertIn("kube-state-metrics", captured)
+        self.assertIn("mysql", captured)
+        k8s = captured["kubernetes"]
+        self.assertAlmostEqual(k8s["node_cpu_use_pct"], 12.5, places=3)
+        self.assertAlmostEqual(k8s["node_memory_use_pct"], 12.5, places=3)
+        self.assertAlmostEqual(k8s["node_disk_use_pct"], 10.0, places=3)
+        self.assertAlmostEqual(k8s["pods_cpu_cores"], 0.3, places=6)
+        self.assertEqual(k8s["pods_total"], 2.0)
+        self.assertEqual(captured["mysql"]["pod_cpu_cores"], 0.2)
+        self.assertEqual(captured["mysql"]["pod_restarts"], 2.0)
+        ksm = captured["kube-state-metrics"]
+        self.assertEqual(ksm["kube_pod_info"], 2.0)
+        self.assertEqual(ksm["deployments_available"], 2.0)
+        self.assertEqual(ksm["pvc_unbound"], 1.0)
+
+    def test_history_rows_include_command_resource_row(self):
+        base = int(time.time() * 1000)
+        hist = {
+            "pod_cpu_cores": [[base - 60000, 0.1], [base, 0.2]],
+            "pod_memory_bytes": [[base - 60000, 100], [base, 200]],
+            "pod_network_rx_bytes": [[base - 60000, 1000], [base, 2000]],
+            "pod_network_tx_bytes": [[base - 60000, 2000], [base, 3000]],
+            "pod_restarts": [[base - 60000, 0], [base, 1]],
+            "pod_count": [[base - 60000, 1], [base, 1]],
+        }
+        with mock.patch.object(server, "_cm_metrics_for", return_value=hist):
+            rows = server._cm_history_rows("demo", "mysql", 3600)
+        titles = [r["title"] for r in rows]
+        self.assertIn("容器资源（kubectl / kubelet summary）", titles)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

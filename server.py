@@ -9696,8 +9696,9 @@ def _cm_kube_pod_phases(env):
     """通过共享 kubeconfig 读取当前集群 Pod 的 phase，用于纠正 DeepFlow
     资源清单里已完成 / 已删除 Pod 仍按“非运行”计入异常的问题。
 
-    返回 {(namespace, name): phase}；未启用 kube、无权限或执行失败时返回 {}。
-    结果按环境 + 执行节点 + kubeconfig + context 缓存 45 秒。
+    返回 {(namespace, name): {"phase", "created_ms", "restarts"}}；未启用 kube、
+    无权限或执行失败时返回 {}。结果按环境 + 执行节点 + kubeconfig + context
+    缓存 45 秒。restarts 同时供纯命令指标采样使用（容器重启次数）。
     """
     kube = _inspection_kube_config(env)
     if not kube.get("enabled") or not kube.get("host"):
@@ -9714,7 +9715,9 @@ def _cm_kube_pod_phases(env):
         "get", "pods", "-A", "-o",
         ('jsonpath={range .items[*]}'
          '{.metadata.namespace}{"/"}{.metadata.name}{"|"}'
-         '{.status.phase}{"|"}{.metadata.creationTimestamp}{"\\n"}{end}'),
+         '{.status.phase}{"|"}{.metadata.creationTimestamp}{"|"}'
+         '{range .status.containerStatuses[*]}{.restartCount}{","}{end}'
+         '{"\\n"}{end}'),
         "--request-timeout=15s",
     ]
     out = {}
@@ -9748,6 +9751,16 @@ def _cm_kube_pod_phases(env):
                     except Exception:
                         created = 0
                 out[(ns, name)] = {"phase": phase, "created_ms": created}
+                restarts = 0
+                if len(parts) > 3:
+                    for item in parts[3].split(","):
+                        item = item.strip()
+                        if item:
+                            try:
+                                restarts += int(item)
+                            except Exception:
+                                pass
+                out[(ns, name)]["restarts"] = restarts
     except Exception:
         out = {}
     with _CM_POD_PHASE_LOCK:
@@ -10307,6 +10320,11 @@ def _cm_collect_env(env, keys=None, source="manual"):
         for key, result in results.items():
             _cm_metrics_record(env_id, key, result)
         _cm_prom_cache_clear(env_id)
+        if any(k in ("kubernetes", "kube-state-metrics") for k in clean_keys):
+            try:
+                _cm_collect_kube_metrics(env, dep_snap)
+            except Exception:
+                pass
         return results
     finally:
         with _CM_RUN_LOCK:
@@ -11960,6 +11978,7 @@ def _cm_access_defaults(env):
         "ssh_port": ssh.get("port") or 22,
         "auto_enabled": False, "interval_seconds": _CM_DEFAULT_INTERVAL,
         "prom_url": "", "prom_user": "", "prom_verify_tls": True,
+        "metrics_source": "command",
     }
 
 
@@ -11994,6 +12013,12 @@ def _cm_access_cleaned(env, body, existing=None):
         raise ApiError("SSH 直连主机格式无效")
     if out["ssh_user"] and not re.match(r"^[A-Za-z0-9._-]{1,64}$", out["ssh_user"]):
         raise ApiError("SSH 用户名格式无效")
+    out["metrics_source"] = _cm_txt(
+        body.get("metrics_source") if "metrics_source" in body
+        else existing.get("metrics_source", defaults.get("metrics_source")),
+        20) or "command"
+    if out["metrics_source"] not in ("command", "prometheus"):
+        raise ApiError("指标来源只能是 command 或 prometheus")
     # Grafana / Prometheus 指标源（可选）：只接受 http(s) URL；账号口令只写不读，
     # 写入 access 记录，接口视图只返回 *_set。
     out["prom_url"] = _cm_txt(
@@ -12033,7 +12058,7 @@ def _cm_access_view(env):
     out = dict(defaults)
     for key in ("ssh_host", "ssh_user", "ssh_port", "auto_enabled",
                 "interval_seconds", "prom_url", "prom_user",
-                "prom_verify_tls"):
+                "prom_verify_tls", "metrics_source"):
         if key in stored:
             out[key] = stored.get(key)
     if not out.get("ssh_host"):
@@ -12049,6 +12074,8 @@ def _cm_access_view(env):
     out["prom_verify_tls"] = _cm_bool(out.get("prom_verify_tls"), True)
     out["prom_password_set"] = bool(stored.get("prom_password"))
     out["prom_token_set"] = bool(stored.get("prom_token"))
+    if out.get("metrics_source") not in ("command", "prometheus"):
+        out["metrics_source"] = "command"
     out.pop("prom_password", None)
     out.pop("prom_token", None)
     out["saved"] = bool(stored)
@@ -12244,22 +12271,31 @@ def _cm_view(env, refresh=False):
         analysis = _cm_analyze(key, result, cfg)
         if key == "kube-state-metrics" and not result:
             # KSM 镜像没有 shell，kubectl exec 无法进入容器执行默认命令；
-            # 如果 Prometheus 已经在采集 KSM，则把它视为已监控，避免总览一直
-            # 显示“未完整监控”。命令方式仍然可用（用户在镜像有 shell 时可填）。
+            # Prometheus 模式由 Prometheus 判断；命令模式由 kubectl 对象采样
+            # 历史判断，避免总览一直显示“未完整监控”。
             try:
-                prom_cfg = _cm_prom_config(env)
-                if (prom_cfg.get("url") and _cm_prom_metric_present(
+                if access.get("metrics_source") == "prometheus":
+                    prom_cfg = _cm_prom_config(env)
+                    ok = bool(prom_cfg.get("url") and _cm_prom_metric_present(
                         str(env.get("id") or ""), prom_cfg,
-                        "kube_pod_info|kube_node_info")):
+                        "kube_pod_info|kube_node_info"))
+                    source_name = "Prometheus"
+                    hint = ("KSM Pod 镜像没有 shell；由 Prometheus 采集 "
+                            "kube_pod_info / kube_node_info 等指标")
+                else:
+                    ok = _cm_metrics_recent(
+                        str(env.get("id") or ""), "kube-state-metrics",
+                        "kube_pod_info")
+                    source_name = "kubectl"
+                    hint = ("KSM Pod 镜像没有 shell；由 kubectl get 采集 Pod / "
+                            "Deployment / StatefulSet / DaemonSet / PVC 对象数")
+                if ok:
                     analysis = {
                         "status": "ok",
-                        "summary": "Kube State Metrics 由 Prometheus 采集",
+                        "summary": "Kube State Metrics 由 %s 采集" % source_name,
                         "groups": [{"label": "运行状态", "items": [
                             _cm_metric(
-                                "指标来源", "Prometheus",
-                                "ok",
-                                "KSM Pod 镜像没有 shell；由 Prometheus 采集 "
-                                "kube_pod_info / kube_node_info 等指标"),
+                                "指标来源", source_name, "ok", hint),
                         ]}],
                         "alerts": [],
                     }
@@ -12395,7 +12431,7 @@ def _cm_view(env, refresh=False):
             "Kubernetes 配置与环境设置共用（即系统状态巡检的 DeepFlow 集群 kubeconfig）：kubectl / kubectl exec 使用这里的执行节点、kubectl、kubeconfig、context，SSH 用户 / 端口复用系统状态巡检的服务器登录配置；关闭启用开关后系统状态巡检的 K8S / POD 检查走 Web API，组件监控的 kubectl / kubectl exec 采集也不可用。",
             "SSH 模式直接使用「SSH 直连」配置或组件级 SSH 覆盖，在执行主机执行完整 shell 命令；组件级 SSH 覆盖不影响 kubectl / kubectl exec。",
             "连接密码只保存在运行时 component_monitor.json（0600），接口不回显；命令执行前才替换占位符，结果中的命令会脱敏。后台采集默认关闭，开启后按访问配置的间隔仅采集勾选了「启用」的组件。",
-            "Grafana 风格面板：Kubernetes / KSM / 容器资源来自「配置」里的 Prometheus 指标源；MySQL / Redis / ClickHouse / RabbitMQ / Grafana 的命令指标按后台采集（或手动采集）历史绘制。参考 Grafana 官方模板：Kubernetes / Views / Global（15757）、Kube-State-Metrics Overview（25091）、MySQL Overview（7362）、Redis Dashboard（763）、RabbitMQ-Overview（10991）；装有对应 exporter 时自动显示官方面板，未安装则只显示容器资源与命令历史。",
+            "Grafana 风格面板：指标来源默认是「命令采集」，不访问 Prometheus——Kubernetes / KSM / 组件 Pod 资源由 kubectl 与 kubelet summary 采样，MySQL / Redis / ClickHouse / RabbitMQ / Grafana 按组件命令采集历史绘制；在配置里切换为「Prometheus」后，Kubernetes / KSM / 容器资源改走 Prometheus，并可按 exporter 显示 Grafana 官方模板（Kubernetes / Views / Global 15757、Kube-State-Metrics Overview 25091、MySQL Overview 7362、Redis Dashboard 763、RabbitMQ-Overview 10991）。",
         ],
     }
 
@@ -12480,6 +12516,33 @@ def _cm_metrics_save_locked():
     _chmod_private(_CM_METRICS_FILE)
 
 
+def _cm_metrics_append_locked(env_id, key, snap, now):
+    if not snap:
+        return
+    envs = _CM_METRICS.setdefault("envs", {})
+    env = envs.setdefault(str(env_id or ""), {})
+    series = env.setdefault("series", {})
+    comp = series.setdefault(str(key or ""), {})
+    for metric, value in snap.items():
+        try:
+            value = float(value)
+        except Exception:
+            continue
+        if value != value or value in (float("inf"), float("-inf")):
+            continue
+        arr = comp.setdefault(str(metric), [])
+        if arr and now <= arr[-1][0]:
+            if now == arr[-1][0]:
+                arr[-1] = [now, value]
+            else:
+                continue
+        else:
+            arr.append([now, value])
+        if len(arr) > _CM_METRICS_MAX_POINTS:
+            del arr[:len(arr) - _CM_METRICS_MAX_POINTS]
+    env["updated_at"] = now
+
+
 def _cm_metrics_record(env_id, key, result):
     if not isinstance(result, dict) or not result.get("ok"):
         return
@@ -12491,28 +12554,20 @@ def _cm_metrics_record(env_id, key, result):
         return
     now = _opt_now_ms()
     with _CM_METRICS_LOCK:
-        envs = _CM_METRICS.setdefault("envs", {})
-        env = envs.setdefault(str(env_id or ""), {})
-        series = env.setdefault("series", {})
-        comp = series.setdefault(str(key or ""), {})
-        for metric, value in snap.items():
-            try:
-                value = float(value)
-            except Exception:
-                continue
-            if value != value or value in (float("inf"), float("-inf")):
-                continue
-            arr = comp.setdefault(str(metric), [])
-            if arr and now <= arr[-1][0]:
-                if now == arr[-1][0]:
-                    arr[-1] = [now, value]
-                else:
-                    continue
-            else:
-                arr.append([now, value])
-            if len(arr) > _CM_METRICS_MAX_POINTS:
-                del arr[:len(arr) - _CM_METRICS_MAX_POINTS]
-        env["updated_at"] = now
+        _cm_metrics_append_locked(env_id, key, snap, now)
+        try:
+            _cm_metrics_save_locked()
+        except Exception:
+            pass
+
+
+def _cm_metrics_append_many(env_id, mapping, now=None):
+    """批量追加多个组件的指标（纯命令模式采集 kubelet summary / kubectl 对象）。"""
+    now = now if now is not None else _opt_now_ms()
+    mapping = mapping if isinstance(mapping, dict) else {}
+    with _CM_METRICS_LOCK:
+        for key, snap in mapping.items():
+            _cm_metrics_append_locked(env_id, key, snap, now)
         try:
             _cm_metrics_save_locked()
         except Exception:
@@ -12524,6 +12579,17 @@ def _cm_metrics_for(env_id, key):
         comp = (((_CM_METRICS.get("envs") or {}).get(str(env_id or "")) or {})
                 .get("series") or {}).get(str(key or "")) or {}
         return json.loads(json.dumps(comp))
+
+
+def _cm_metrics_recent(env_id, key, metric, max_age_ms=15 * 60 * 1000):
+    comp = _cm_metrics_for(env_id, key)
+    arr = comp.get(metric) if isinstance(comp, dict) else None
+    if not arr:
+        return False
+    try:
+        return float(arr[-1][0]) >= _opt_now_ms() - max_age_ms
+    except Exception:
+        return False
 
 
 def _cm_points_rate(points):
@@ -13124,6 +13190,42 @@ _CM_HISTORY_PANELS = {
                 {"name": "控制面", "metric": "control_plane_nodes"},
             ]},
         ]},
+        {"title": "节点与 Pod 资源（kubelet summary）", "panels": [
+            {"title": "节点 CPU 使用率", "unit": "percent", "span": 6, "series": [
+                {"name": "CPU 使用率", "metric": "node_cpu_use_pct"},
+            ]},
+            {"title": "节点内存使用率", "unit": "percent", "span": 6, "series": [
+                {"name": "内存使用率", "metric": "node_memory_use_pct"},
+            ]},
+            {"title": "节点磁盘使用率", "unit": "percent", "span": 6, "series": [
+                {"name": "磁盘使用率", "metric": "node_disk_use_pct"},
+            ]},
+            {"title": "节点 CPU 使用", "unit": "cores", "span": 6, "series": [
+                {"name": "CPU", "metric": "node_cpu_usage_cores"},
+            ]},
+            {"title": "节点内存使用", "unit": "bytes", "span": 6, "series": [
+                {"name": "内存", "metric": "node_memory_usage_bytes"},
+            ]},
+            {"title": "节点网络", "unit": "Bps", "span": 6, "series": [
+                {"name": "接收", "metric": "node_network_rx_bytes", "rate": True},
+                {"name": "发送", "metric": "node_network_tx_bytes", "rate": True},
+            ]},
+            {"title": "Pod CPU 使用", "unit": "cores", "span": 6, "series": [
+                {"name": "CPU", "metric": "pods_cpu_cores"},
+            ]},
+            {"title": "Pod 内存使用", "unit": "bytes", "span": 6, "series": [
+                {"name": "内存", "metric": "pods_memory_bytes"},
+            ]},
+            {"title": "Pod 网络", "unit": "Bps", "span": 6, "series": [
+                {"name": "接收", "metric": "pods_network_rx_bytes", "rate": True},
+                {"name": "发送", "metric": "pods_network_tx_bytes", "rate": True},
+            ]},
+            {"title": "Pod 状态", "unit": "short", "span": 6, "series": [
+                {"name": "Running", "metric": "pods_running"},
+                {"name": "Pending", "metric": "pods_pending"},
+                {"name": "Failed", "metric": "pods_failed"},
+            ]},
+        ]},
     ],
     "kube-state-metrics": [
         {"title": "对象数量（命令采集）", "panels": [
@@ -13133,6 +13235,56 @@ _CM_HISTORY_PANELS = {
             {"title": "Node 对象数", "unit": "short", "span": 6, "series": [
                 {"name": "kube_node_info", "metric": "kube_node_info"},
             ]},
+        ]},
+        {"title": "工作负载对象（kubectl 采样）", "panels": [
+            {"title": "Pod 状态", "unit": "short", "span": 6, "series": [
+                {"name": "Running", "metric": "pods_running"},
+                {"name": "Pending", "metric": "pods_pending"},
+                {"name": "Failed", "metric": "pods_failed"},
+            ]},
+            {"title": "Deployment 副本", "unit": "short", "span": 6, "series": [
+                {"name": "期望", "metric": "deployments_desired"},
+                {"name": "可用", "metric": "deployments_available"},
+                {"name": "不可用", "metric": "deployments_unavailable"},
+            ]},
+            {"title": "StatefulSet 副本", "unit": "short", "span": 6, "series": [
+                {"name": "期望", "metric": "statefulsets_desired"},
+                {"name": "Ready", "metric": "statefulsets_ready"},
+            ]},
+            {"title": "DaemonSet", "unit": "short", "span": 6, "series": [
+                {"name": "期望", "metric": "daemonsets_desired"},
+                {"name": "Ready", "metric": "daemonsets_ready"},
+            ]},
+            {"title": "PVC", "unit": "short", "span": 6, "series": [
+                {"name": "Bound", "metric": "pvc_bound"},
+                {"name": "非 Bound", "metric": "pvc_unbound"},
+            ]},
+            {"title": "节点", "unit": "short", "span": 6, "series": [
+                {"name": "节点总数", "metric": "kube_node_info"},
+                {"name": "Ready", "metric": "nodes_ready"},
+            ]},
+        ]},
+    ],
+}
+
+_CM_COMMON_RESOURCE_HISTORY_ROW = {
+    "title": "容器资源（kubectl / kubelet summary）",
+    "panels": [
+        {"title": "Pod CPU 使用", "unit": "cores", "span": 6, "series": [
+            {"name": "CPU", "metric": "pod_cpu_cores"},
+        ]},
+        {"title": "Pod 内存使用", "unit": "bytes", "span": 6, "series": [
+            {"name": "内存", "metric": "pod_memory_bytes"},
+        ]},
+        {"title": "Pod 网络", "unit": "Bps", "span": 6, "series": [
+            {"name": "接收", "metric": "pod_network_rx_bytes", "rate": True},
+            {"name": "发送", "metric": "pod_network_tx_bytes", "rate": True},
+        ]},
+        {"title": "容器重启", "unit": "short", "span": 6, "series": [
+            {"name": "重启总数", "metric": "pod_restarts"},
+        ]},
+        {"title": "Pod 数量", "unit": "short", "span": 6, "series": [
+            {"name": "Pod", "metric": "pod_count"},
         ]},
     ],
 }
@@ -13804,6 +13956,8 @@ def _cm_prom_rows_grafana(env_id, cfg, start_s, end_s, step, refresh=False):
 
 def _cm_history_rows(env_id, key, range_seconds):
     spec = _CM_HISTORY_PANELS.get(key) or []
+    if key not in ("kubernetes", "kube-state-metrics"):
+        spec = list(spec) + [_CM_COMMON_RESOURCE_HISTORY_ROW]
     now = _opt_now_ms()
     cutoff = now - max(60, range_seconds) * 1000
     hist = _cm_metrics_for(env_id, key)
@@ -13835,6 +13989,329 @@ def _cm_history_rows(env_id, key, range_seconds):
             rows.append({"title": row.get("title") or "采集历史",
                          "panels": panels})
     return rows
+
+
+def _cm_kube_exec(env, args, timeout=15, max_stdout=4 * 1024 * 1024):
+    """在共享 kubeconfig 执行节点上执行 kubectl 参数，返回 SSH 结果字典。"""
+    kube = _inspection_kube_config(env)
+    if not kube.get("enabled") or not kube.get("host"):
+        return {"ok": False, "error": "未启用 DeepFlow 集群 kubectl 配置", "stdout": ""}
+    ssh = _inspection_ssh_config(env)
+    try:
+        return _inspection_ssh_exec(
+            kube.get("host"), ssh.get("user") or "root",
+            _cm_as_int(ssh.get("port"), 22, 1, 65535),
+            _inspection_kube_command(kube, args),
+            timeout=timeout, max_stdout=max_stdout)
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:300], "stdout": ""}
+
+
+def _cm_net_rx_tx(obj):
+    if not isinstance(obj, dict):
+        return 0.0, 0.0
+    ifaces = obj.get("interfaces")
+    if isinstance(ifaces, list) and ifaces:
+        rx = 0.0
+        tx = 0.0
+        for it in ifaces:
+            if not isinstance(it, dict):
+                continue
+            rx += _cm_parse_float(it.get("rxBytes")) or 0.0
+            tx += _cm_parse_float(it.get("txBytes")) or 0.0
+        return rx, tx
+    return (_cm_parse_float(obj.get("rxBytes")) or 0.0,
+            _cm_parse_float(obj.get("txBytes")) or 0.0)
+
+
+def _cm_parse_node_summary(text):
+    try:
+        data = json.loads(str(text or ""))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("node"), dict):
+        return None
+    return data
+
+
+def _cm_kube_node_summary(env, node):
+    args = [
+        "get", "--raw",
+        "/api/v1/nodes/%s/proxy/stats/summary" % urllib.parse.quote(str(node), safe=""),
+        "--request-timeout=15s",
+    ]
+    res = _cm_kube_exec(env, args, timeout=15, max_stdout=8 * 1024 * 1024)
+    if not res.get("ok") or res.get("truncated"):
+        return None
+    return _cm_parse_node_summary(res.get("stdout") or "")
+
+
+def _cm_kube_jsonpath(env, args):
+    res = _cm_kube_exec(env, args, timeout=15, max_stdout=1 * 1024 * 1024)
+    if not res.get("ok") or res.get("truncated"):
+        return ""
+    return str(res.get("stdout") or "")
+
+
+def _cm_collect_kube_metrics(env, dep_snap=None):
+    """纯命令指标采样：kubelet /stats/summary + kubectl get 对象。
+
+    只在 `metrics_source=command` 时执行；不访问 Prometheus。结果写入组件
+    指标历史（component_metrics.json），供 Kubernetes / KSM / 组件容器资源
+    面板使用。任何一步失败都只是跳过该项，不影响原有状态采集。
+    """
+    access = _cm_access_view(env)
+    if access.get("metrics_source") != "command":
+        return
+    kube = _inspection_kube_config(env)
+    if not kube.get("enabled") or not kube.get("host"):
+        return
+    env_id = str(env.get("id") or "")
+    components = {}
+    for c in (dep_snap or {}).get("components") or []:
+        if isinstance(c, dict) and c.get("key"):
+            components[c["key"]] = c
+    # 1) 节点列表 + 容量
+    node_res = _cm_kube_exec(
+        env, shlex.split(_CM_KUBECTL_NODES_CMD),
+        timeout=15, max_stdout=1 * 1024 * 1024)
+    caps = {}
+    if node_res.get("ok") and not node_res.get("truncated"):
+        for n in _cm_parse_k8s_compact_nodes(node_res.get("stdout") or ""):
+            meta = n.get("metadata") if isinstance(n.get("metadata"), dict) else {}
+            status = n.get("status") if isinstance(n.get("status"), dict) else {}
+            name = str(meta.get("name") or "")
+            if not name:
+                continue
+            conds = {}
+            for c in status.get("conditions") or []:
+                if isinstance(c, dict) and c.get("type"):
+                    conds[str(c.get("type"))] = str(c.get("status"))
+            cap = status.get("capacity") if isinstance(status.get("capacity"), dict) else {}
+            cpu = _cm_parse_k8s_cpu(cap.get("cpu"))
+            mem = _cm_parse_k8s_mem(cap.get("memory"))
+            caps[name] = {
+                "ready": conds.get("Ready") == "True",
+                "cpu_cores": (cpu / 1000.0) if cpu is not None else 0.0,
+                "memory_bytes": mem if mem is not None else 0.0,
+            }
+    node_names = list(caps.keys())
+    # 2) kubelet summary（节点 + Pod 当前 CPU / 内存 / 网络 / 磁盘）
+    summaries = {}
+    if node_names:
+        with ThreadPoolExecutor(max_workers=min(6, len(node_names))) as ex:
+            for name, data in ex.map(
+                    lambda n: (n, _cm_kube_node_summary(env, n)), node_names):
+                if data:
+                    summaries[name] = data
+
+    # 3) Pod phase / 重启（reuse 依赖快照使用的缓存命令）
+    phases = _cm_kube_pod_phases(env) or {}
+    pod_by_comp = {}
+    for key, comp in components.items():
+        for p in comp.get("pods") or []:
+            if not isinstance(p, dict):
+                continue
+            ns, name = p.get("namespace"), p.get("name")
+            if ns and name:
+                pod_by_comp[(ns, name)] = key
+
+    # 4) KSM 对象数（只做 get，不需要 Pod 内 shell）
+    ksm_snap = {}
+    if "kube-state-metrics" in components:
+        ksm_cmds = {
+            "deploy": ["get", "deploy", "-A", "-o",
+                       'jsonpath={range .items[*]}{.status.replicas}{"|"}'
+                       '{.status.availableReplicas}{"|"}'
+                       '{.status.unavailableReplicas}{"\\n"}{end}'],
+            "sts": ["get", "sts", "-A", "-o",
+                    'jsonpath={range .items[*]}{.status.replicas}{"|"}'
+                    '{.status.readyReplicas}{"\\n"}{end}'],
+            "ds": ["get", "ds", "-A", "-o",
+                   'jsonpath={range .items[*]}{.status.desiredNumberScheduled}{"|"}'
+                   '{.status.numberReady}{"\\n"}{end}'],
+            "pvc": ["get", "pvc", "-A", "-o",
+                    'jsonpath={range .items[*]}{.status.phase}{"\\n"}{end}'],
+        }
+        outs = {}
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = {k: ex.submit(_cm_kube_jsonpath, env, v)
+                    for k, v in ksm_cmds.items()}
+            for k, f in futs.items():
+                try:
+                    outs[k] = f.result()
+                except Exception:
+                    outs[k] = ""
+        desired = available = unavailable = 0
+        for line in (outs.get("deploy") or "").splitlines():
+            bits = line.split("|")
+            if not bits or not any(x.strip() for x in bits):
+                continue
+            desired += _cm_parse_int(bits[0], 0) or 0
+            available += _cm_parse_int(bits[1] if len(bits) > 1 else "", 0) or 0
+            unavailable += _cm_parse_int(bits[2] if len(bits) > 2 else "", 0) or 0
+        if outs.get("deploy"):
+            ksm_snap.update({"deployments_desired": desired,
+                             "deployments_available": available,
+                             "deployments_unavailable": unavailable})
+        sts_desired = sts_ready = 0
+        for line in (outs.get("sts") or "").splitlines():
+            bits = line.split("|")
+            if not bits or not any(x.strip() for x in bits):
+                continue
+            sts_desired += _cm_parse_int(bits[0], 0) or 0
+            sts_ready += _cm_parse_int(bits[1] if len(bits) > 1 else "", 0) or 0
+        if outs.get("sts"):
+            ksm_snap.update({"statefulsets_desired": sts_desired,
+                             "statefulsets_ready": sts_ready})
+        ds_desired = ds_ready = 0
+        for line in (outs.get("ds") or "").splitlines():
+            bits = line.split("|")
+            if not bits or not any(x.strip() for x in bits):
+                continue
+            ds_desired += _cm_parse_int(bits[0], 0) or 0
+            ds_ready += _cm_parse_int(bits[1] if len(bits) > 1 else "", 0) or 0
+        if outs.get("ds"):
+            ksm_snap.update({"daemonsets_desired": ds_desired,
+                             "daemonsets_ready": ds_ready})
+        pvc_bound = pvc_unbound = 0
+        for line in (outs.get("pvc") or "").splitlines():
+            phase = line.strip().lower()
+            if not phase:
+                continue
+            if phase == "bound":
+                pvc_bound += 1
+            else:
+                pvc_unbound += 1
+        if outs.get("pvc"):
+            ksm_snap.update({"pvc_bound": pvc_bound,
+                             "pvc_unbound": pvc_unbound})
+
+    # 5) 节点指标
+    k8s_snap = {}
+    node_cpu_use = node_mem_use = node_mem_ws = 0.0
+    node_disk_used = node_disk_cap = 0.0
+    node_net_rx = node_net_tx = 0.0
+    used_cpu_cap = used_mem_cap = 0.0
+    summarized = 0
+    pod_cpu_total = pod_mem_total = 0.0
+    pod_net_rx_total = pod_net_tx_total = 0.0
+    comp_snaps = {}
+    for name, data in summaries.items():
+        summarized += 1
+        node = data.get("node") or {}
+        cpu = node.get("cpu") or {}
+        mem = node.get("memory") or {}
+        fs = node.get("fs") or {}
+        net = node.get("network") or {}
+        cpu_use = (_cm_parse_float(cpu.get("usageNanoCores")) or 0.0) / 1e9
+        node_cpu_use += cpu_use
+        node_mem_use += _cm_parse_float(mem.get("usageBytes")) or 0.0
+        node_mem_ws += _cm_parse_float(mem.get("workingSetBytes")) or 0.0
+        node_disk_used += _cm_parse_float(fs.get("usedBytes")) or 0.0
+        node_disk_cap += _cm_parse_float(fs.get("capacityBytes")) or 0.0
+        rx, tx = _cm_net_rx_tx(net)
+        node_net_rx += rx
+        node_net_tx += tx
+        cap = caps.get(name) or {}
+        used_cpu_cap += _cm_parse_float(cap.get("cpu_cores")) or 0.0
+        used_mem_cap += _cm_parse_float(cap.get("memory_bytes")) or 0.0
+        for p in data.get("pods") or []:
+            if not isinstance(p, dict):
+                continue
+            ref = p.get("podRef") if isinstance(p.get("podRef"), dict) else {}
+            ns = str(ref.get("namespace") or "")
+            pname = str(ref.get("name") or "")
+            pcpu = (_cm_parse_float((p.get("cpu") or {}).get("usageNanoCores"))
+                    or 0.0) / 1e9
+            pmem = (_cm_parse_float((p.get("memory") or {}).get("workingSetBytes"))
+                    or _cm_parse_float((p.get("memory") or {}).get("usageBytes"))
+                    or 0.0)
+            prx, ptx = _cm_net_rx_tx(p.get("network") or {})
+            pod_cpu_total += pcpu
+            pod_mem_total += pmem
+            pod_net_rx_total += prx
+            pod_net_tx_total += ptx
+            comp_key = pod_by_comp.get((ns, pname))
+            if comp_key and comp_key not in ("kubernetes", "kube-state-metrics"):
+                item = comp_snaps.setdefault(comp_key, {})
+                item["pod_cpu_cores"] = item.get("pod_cpu_cores", 0.0) + pcpu
+                item["pod_memory_bytes"] = item.get("pod_memory_bytes", 0.0) + pmem
+                item["pod_network_rx_bytes"] = item.get("pod_network_rx_bytes", 0.0) + prx
+                item["pod_network_tx_bytes"] = item.get("pod_network_tx_bytes", 0.0) + ptx
+    if caps:
+        k8s_snap["nodes_total"] = float(len(caps))
+        k8s_snap["nodes_ready"] = float(sum(1 for c in caps.values() if c.get("ready")))
+        k8s_snap["node_cpu_capacity_cores"] = float(
+            sum((_cm_parse_float(c.get("cpu_cores")) or 0.0) for c in caps.values()))
+        k8s_snap["node_memory_capacity_bytes"] = float(
+            sum((_cm_parse_float(c.get("memory_bytes")) or 0.0) for c in caps.values()))
+    if summarized:
+        k8s_snap["node_cpu_usage_cores"] = node_cpu_use
+        k8s_snap["node_memory_usage_bytes"] = node_mem_use
+        k8s_snap["node_memory_working_set_bytes"] = node_mem_ws
+        k8s_snap["node_disk_used_bytes"] = node_disk_used
+        k8s_snap["node_disk_capacity_bytes"] = node_disk_cap
+        k8s_snap["node_network_rx_bytes"] = node_net_rx
+        k8s_snap["node_network_tx_bytes"] = node_net_tx
+        k8s_snap["pods_cpu_cores"] = pod_cpu_total
+        k8s_snap["pods_memory_bytes"] = pod_mem_total
+        k8s_snap["pods_network_rx_bytes"] = pod_net_rx_total
+        k8s_snap["pods_network_tx_bytes"] = pod_net_tx_total
+        if used_cpu_cap > 0:
+            k8s_snap["node_cpu_use_pct"] = node_cpu_use / used_cpu_cap * 100.0
+        if used_mem_cap > 0:
+            k8s_snap["node_memory_use_pct"] = node_mem_use / used_mem_cap * 100.0
+        if node_disk_cap > 0:
+            k8s_snap["node_disk_use_pct"] = node_disk_used / node_disk_cap * 100.0
+    if phases:
+        counts = Counter(str(info.get("phase") or "") for info in phases.values())
+        k8s_snap["pods_total"] = float(len(phases))
+        for phase_name, phase in (("pods_running", "Running"),
+                                  ("pods_pending", "Pending"),
+                                  ("pods_failed", "Failed"),
+                                  ("pods_succeeded", "Succeeded")):
+            k8s_snap[phase_name] = float(counts.get(phase, 0))
+        k8s_snap["pods_restarts"] = float(sum(
+            (_cm_parse_int(info.get("restarts"), 0) or 0)
+            for info in phases.values()))
+        # 组件 Pod 数 / 重启数
+        key_pods = {}
+        for (ns, name), info in phases.items():
+            comp_key = pod_by_comp.get((ns, name))
+            if not comp_key or comp_key in ("kubernetes", "kube-state-metrics"):
+                continue
+            key_pods.setdefault(comp_key, []).append(info)
+        for comp_key, infos in key_pods.items():
+            snap = comp_snaps.setdefault(comp_key, {})
+            snap["pod_count"] = float(len(infos))
+            snap["pod_restarts"] = float(sum(
+                (_cm_parse_int(x.get("restarts"), 0) or 0) for x in infos))
+
+    # 6) KSM 汇总
+    if "kube-state-metrics" in components:
+        if phases:
+            counts = Counter(str(info.get("phase") or "") for info in phases.values())
+            ksm_snap["kube_pod_info"] = float(len(phases))
+            ksm_snap["pods_running"] = float(counts.get("Running", 0))
+            ksm_snap["pods_pending"] = float(counts.get("Pending", 0))
+            ksm_snap["pods_failed"] = float(counts.get("Failed", 0))
+            ksm_snap["pods_succeeded"] = float(counts.get("Succeeded", 0))
+        if caps:
+            ksm_snap["kube_node_info"] = float(len(caps))
+            ksm_snap["nodes_ready"] = float(
+                sum(1 for c in caps.values() if c.get("ready")))
+
+    mapping = {}
+    if k8s_snap:
+        mapping["kubernetes"] = k8s_snap
+    if ksm_snap:
+        mapping["kube-state-metrics"] = ksm_snap
+    for comp_key, snap in comp_snaps.items():
+        if snap:
+            mapping[comp_key] = snap
+    if mapping:
+        _cm_metrics_append_many(env_id, mapping)
 
 
 def _cm_prom_rows(env, key, comp, start_s, end_s, step, refresh=False):
@@ -13918,10 +14395,19 @@ def _cm_metrics_view(env, range_seconds=3600, keys=None, refresh=False):
     end_s = int(now_ms / 1000)
     start_s = end_s - range_seconds
     step = max(15, int(range_seconds // 240))
-    cfg = _cm_prom_config(env)
+    source = str((view.get("access") or {}).get("metrics_source") or "command")
+    if source not in ("command", "prometheus"):
+        source = "command"
+    # 命令模式完全不读取 / 请求 Prometheus；Prometheus 只在明确选择时使用。
+    cfg = _cm_prom_config(env) if source == "prometheus" else {
+        "env_id": str(env.get("id") or ""), "url": "", "user": "",
+        "password": "", "token": "", "verify_tls": True,
+    }
+    use_prom = bool(source == "prometheus" and cfg.get("url"))
     prom = {
-        "configured": bool(cfg.get("url")), "reachable": False,
-        "url": cfg.get("url") or "", "version": "", "error": "",
+        "source": source, "configured": bool(cfg.get("url")) if use_prom else False,
+        "reachable": False, "url": cfg.get("url") or "", "version": "",
+        "error": "",
     }
     components = {}
     all_errors = []
@@ -13929,31 +14415,39 @@ def _cm_metrics_view(env, range_seconds=3600, keys=None, refresh=False):
         comp = comps.get(key)
         if not comp:
             continue
-        rows = _cm_history_rows(str(env.get("id") or ""), key, range_seconds)
+        history_rows = _cm_history_rows(
+            str(env.get("id") or ""), key, range_seconds)
+        rows = list(history_rows)
         notes = []
-        prom_rows, prom_errs, tested = _cm_prom_rows(
-            env, key, comp, start_s, end_s, step, refresh=refresh)
-        if tested.get("configured"):
-            prom = dict(tested)
-        elif not prom.get("configured"):
-            prom = {"configured": False, "reachable": False,
-                    "url": "", "version": "", "error": ""}
-        # 历史行放在 Prometheus 面板之后（命令历史是补充，不应抢在资源趋势前）
-        rows = prom_rows + rows
-        all_errors.extend(prom_errs)
-        tpl = _CM_EXPORTER_TEMPLATES.get(key)
-        if tpl and cfg.get("url") and tested.get("reachable"):
-            present = _cm_prom_metric_present(
-                str(env.get("id") or ""), cfg, tpl.get("regex"),
-                refresh=refresh)
-            if not present:
-                notes.append(
-                    "未检测到 %s 指标；Grafana 官方 %s 面板已隐藏。部署 %s "
-                    "并让 Prometheus 采集后会自动显示。" % (
-                        tpl.get("exporter"), tpl.get("name"),
-                        tpl.get("exporter")))
+        tested = {}
+        if use_prom:
+            prom_rows, prom_errs, tested = _cm_prom_rows(
+                env, key, comp, start_s, end_s, step, refresh=refresh)
+            if tested.get("configured"):
+                prom = dict(tested)
+                prom["source"] = source
+                prom["configured"] = True
+            # Prometheus 面板在前，命令历史在后（历史是补充）
+            rows = list(prom_rows) + rows
+            all_errors.extend(prom_errs)
+            tpl = _CM_EXPORTER_TEMPLATES.get(key)
+            if tpl and cfg.get("url") and tested.get("reachable"):
+                present = _cm_prom_metric_present(
+                    str(env.get("id") or ""), cfg, tpl.get("regex"),
+                    refresh=refresh)
+                if not present:
+                    notes.append(
+                        "未检测到 %s 指标；Grafana 官方 %s 面板已隐藏。部署 %s "
+                        "并让 Prometheus 采集后会自动显示。" % (
+                            tpl.get("exporter"), tpl.get("name"),
+                            tpl.get("exporter")))
         if not rows:
-            if not cfg.get("url"):
+            if source == "command":
+                notes.append(
+                    "当前为命令采集模式，尚无指标历史。请启用后台采集并至少"
+                    "采集两次；Kubernetes / KSM 需要先启用 Kubernetes（kubectl）"
+                    "采集，组件 Pod 指标由 kubelet summary 采样。")
+            elif not cfg.get("url"):
                 notes.append(
                     "未配置 Prometheus 指标源，容器、Kubernetes、KSM 时间序列"
                     "不可用；到「配置」填写 Prometheus 地址，或启用后台采集"
@@ -13961,16 +14455,15 @@ def _cm_metrics_view(env, range_seconds=3600, keys=None, refresh=False):
             elif not tested.get("reachable"):
                 notes.append(
                     "Prometheus 不可达：%s" % (tested.get("error") or "请检查地址"))
-        elif key in ("mysql", "redis", "clickhouse", "rabbitmq", "grafana"):
+        elif (use_prom and key in
+              ("mysql", "redis", "clickhouse", "rabbitmq", "grafana")):
             if not any(p.get("source") == "prometheus"
                        for r in rows for p in r.get("panels", [])):
                 notes.append("暂无 Prometheus 容器指标；资源面板可能缺少 Pod 识别。")
-        if key in _CM_HISTORY_PANELS:
-            hist = _cm_metrics_for(str(env.get("id") or ""), key)
-            if not hist and not rows:
-                notes.append(
-                    "尚无命令采集历史：在组件配置中勾选「启用」并开启后台采集"
-                    "（或在组件标签页点「立即采集」），至少两次采集后显示趋势。")
+        if source == "prometheus" and not history_rows:
+            notes.append(
+                "尚无命令采集历史：启用后台采集并至少采集两次后，会同时显示"
+                "命令指标趋势。")
         components[key] = {
             "key": key,
             "label": comp.get("label") or key,
@@ -13983,6 +14476,7 @@ def _cm_metrics_view(env, range_seconds=3600, keys=None, refresh=False):
         "range": {"seconds": range_seconds,
                   "from": now_ms - range_seconds * 1000,
                   "to": now_ms, "step": step},
+        "metrics_source": source,
         "prometheus": prom,
         "components": components,
         "errors": all_errors[:20],

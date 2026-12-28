@@ -31,7 +31,11 @@ class ComponentMetricsStaticTests(unittest.TestCase):
             "function panelHtml", "function gaugeHtml", "function statHtml",
             "/api/component-monitor/metrics",
             "/api/component-monitor/prometheus/test",
-            "Grafana 官方模板", "Prometheus 指标源",
+            "Grafana 官方模板", 'id="cmMetricSource"',
+            "指标来源（默认命令采集；Prometheus 可选）",
+            "metrics_source", "syncMetricSourceFields",
+            "命令采集（默认，不依赖 Prometheus）",
+            'id="cmPromFields"',
             "Kubernetes / Views / Global",
             "Redis Dashboard（763）", "RabbitMQ-Overview（10991）",
             "MySQL Overview（7362）",
@@ -66,6 +70,8 @@ class ComponentMetricsStaticTests(unittest.TestCase):
             "def _cm_prom_rows_ksm", "def _cm_prom_rows_resource",
             "def _cm_prom_rows_mysql", "def _cm_prom_rows_redis",
             "def _cm_prom_rows_rabbitmq", "def _cm_prom_rows_grafana",
+            "def _cm_collect_kube_metrics", "def _cm_kube_node_summary",
+            "def _cm_kube_exec", "/proxy/stats/summary", "metrics_source",
             'path == "/api/component-monitor/metrics"',
             'path == "/api/component-monitor/prometheus/test"',
             "_cm_metrics_record(env_id, key, result)",
@@ -76,6 +82,13 @@ class ComponentMetricsStaticTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, self.server)
         self.assertIn("component_metrics.json", self.gitignore)
+
+    def test_command_mode_defaults_and_ui_switch(self):
+        self.assertIn('"metrics_source": "command"', self.server)
+        self.assertIn("metrics_source", self.server)
+        self.assertIn("cmPromFields", self.page)
+        self.assertIn("syncMetricSourceFields", self.page)
+        self.assertIn("命令采集模式", self.server)
 
     def test_prometheus_secret_is_write_only_in_access_api(self):
         for snippet in (
