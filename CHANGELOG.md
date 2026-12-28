@@ -1,5 +1,8 @@
 # 更新记录
 
+## 0.352 (2026-12-28)
+- **ClickHouse 容量总览重新设计**：以一个大号「监控数据磁盘使用率」+ 三段容量构成条作为视觉中心；下方只保留「ClickHouse 数据总量 / 净增长 / TTL 覆盖」3 个指标；节点状态、未计入磁盘、风险数量用 chips 呈现，insights / 风险提示默认折叠到「诊断详情」，点击风险 chips 可展开。节点容量表与趋势、库表、分区弹窗口径不变。文档 / 静态回归断言同步。
+
 ## 0.351 (2026-12-28)
 - **云平台密钥解密支持多个本机 CA 候选**：此前默认只读 `/run/secrets/kubernetes.io/serviceaccount/ca.crt`，systemd 部署或工作台不在控制器 Pod 内时该路径通常不存在，只能手工上传。现按顺序探测本机候选：`/run/secrets/kubernetes.io/serviceaccount/ca.crt`（控制器权威路径）、`/etc/kubernetes/pki/ca.crt`（kubeadm 节点集群 CA）、k3s / RKE2 的 `server-ca.crt`、k0s 与 MicroK8s 的集群 CA；GET `/api/ops-tools/cloud-key` 返回 `candidates`（路径 / 是否可用 / 大小）与 `default_paths`，默认模式页面列出候选（不可用置灰）并可选择，POST 新增 `ca_candidate`（仅接受 GET 返回的候选索引），响应新增 `ca_path`，PKCS#7 填充失败会显示本次使用的 CA 路径。候选只有在工作台与控制器处于同一集群 / 主机环境时才匹配，跨集群 / 托管集群仍以上传或粘贴控制器实际使用的 `ca.crt` 为准；显式设置 `DF_CLOUD_CA_PATH` 后只检测该路径，不再探测其他候选。
 - **测试 / 文档**：`tests/test_cloud_key_decrypt.py` 新增多候选选择、无可用候选、显式路径禁用回退、`ca_path` 回显与页面静态断言（共 13 项）；`static/help-content.html`、`static/ops-key.html`、`static/ops-tools.html` 与 `skills/SKILL.md` 同步候选顺序、匹配前提与选择方式；Playwright 验证默认候选选择、解密成功与切换上传模式后候选控件隐藏。

@@ -154,6 +154,8 @@ class MoreTabsStaticTests(unittest.TestCase):
                        "ckGoConfig", "ckEmpty", "ckResult", "ckKpis", "ckTrendWrap",
                        "ckNodeTable", "ckTable", "ckPartitionCard", "ckCfgCard",
                        "ckCap", "ckCapBar", "ckCapLegend", "ckNodesCard",
+                       "ckHeroValue", "ckHeroSub", "ckHeroChips", "ckDiagDetails",
+                       "ckInsights", "ckWarnings",
                        "ckPartModal", "ckPartitionTitle", "ckPartitionBody",
                        "ckPartitionChart", "ckPartitionTable", "ckPartitionByDay",
                        "ckPartitionClose",

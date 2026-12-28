@@ -67,23 +67,32 @@
         </div>
       </div>
       <div id="ckResult" hidden>
-        <div class="ot-card">
+        <div class="ot-card ck-hero-card">
           <div class="ck-result-head">
             <h3>容量总览</h3>
             <span class="ot-hint ck-generated" id="ckGenerated"></span>
           </div>
-          <div class="ot-kpis ck-kpis" id="ckKpis"></div>
-          <div class="ck-cap" id="ckCap">
-            <div class="ck-cap-head">
-              <span class="ck-cap-title">容量构成</span>
-              <span class="ck-cap-note" id="ckCapNote"></span>
+          <div class="ck-hero">
+            <div class="ck-hero-main">
+              <div class="ck-hero-label">监控数据磁盘使用率</div>
+              <div class="ck-hero-value" id="ckHeroValue">—</div>
+              <div class="ck-hero-sub" id="ckHeroSub"></div>
             </div>
+            <div class="ck-hero-chips" id="ckHeroChips"></div>
+          </div>
+          <div class="ck-cap" id="ckCap">
             <div class="ck-cap-bar" id="ckCapBar"></div>
             <div class="ck-cap-legend" id="ckCapLegend"></div>
           </div>
+        </div>
+
+        <div class="ot-kpis ck-kpis" id="ckKpis"></div>
+
+        <details class="ot-card ck-diag" id="ckDiagDetails">
+          <summary>诊断详情</summary>
           <div class="ck-insights" id="ckInsights"></div>
           <div class="ck-warnings" id="ckWarnings"></div>
-        </div>
+        </details>
 
         <div class="ot-card" id="ckNodesCard">
           <div class="ck-result-head">
@@ -97,7 +106,7 @@
                 <tbody></tbody>
               </table>
             </div>
-            <div class="ot-note">磁盘容量来自各节点 <code>system.disks</code>，只统计实际存放监控数据（非 system 表 active part）的磁盘；未存放监控数据的磁盘（例如仅存 system 库的 <code>default</code>）不计入，同一文件系统上的多个 ClickHouse 磁盘挂载点也只计一次。磁盘已用包含该文件系统上的全部文件，因此可能明显大于 ClickHouse 活跃数据（system 库、非活跃 part、日志或其他应用文件）。</div>
+            <div class="ot-note">只统计存放监控数据的磁盘；同一文件系统只计一次。</div>
           </div>
         </div>
 

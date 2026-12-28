@@ -3848,25 +3848,47 @@
     const merged = ckNum(s.disk_merged_count);
     const excluded = ckNum(s.disk_excluded_count);
     const scopeMonitor = s.disk_scope === "monitor";
-    const diskCls = (s.disk_use_pct || 0) >= 90 ? "ck-kpi-bad" : ((s.disk_use_pct || 0) >= 80 ? "ck-kpi-warn" : "");
+    const diskPct = s.disk_use_pct;
+    const heroCls = diskTotal ? ((diskPct || 0) >= 90 ? "is-bad" : ((diskPct || 0) >= 80 ? "is-warn" : "")) : "";
+    const heroValue = $("ckHeroValue");
+    if (heroValue) {
+      heroValue.textContent = diskTotal ? ckPct(diskPct) : "—";
+      heroValue.className = "ck-hero-value" + (heroCls ? " " + heroCls : "");
+    }
+    const heroSub = $("ckHeroSub");
+    if (heroSub) {
+      if (!diskTotal) {
+        heroSub.textContent = "未读取到 system.disks";
+      } else {
+        let text = "已用 " + fmtBytes(diskUsed) + " / " + fmtBytes(diskTotal) + " · 剩余 " + fmtBytes(diskFree);
+        if (g.days_left != null) text += " · 预计 " + g.days_left + " 天用满";
+        else if (g.avg_daily != null && g.avg_daily <= 0) text += " · 净增长不为正";
+        heroSub.textContent = text;
+      }
+    }
+    const warns = latest.warnings || [];
+    const chips = [];
+    if (s.node_count) {
+      const failed = ckNum(s.failed_node_count);
+      chips.push('<span class="ck-chip ' + (failed ? "is-bad" : "is-ok") + '">节点 ' +
+        esc((s.ok_node_count || 0) + "/" + s.node_count) + "</span>");
+    }
+    if (scopeMonitor && excluded) {
+      chips.push('<span class="ck-chip is-dim">未计入 ' + esc(String(excluded)) + " 个磁盘</span>");
+    }
+    if (merged) chips.push('<span class="ck-chip is-dim">同文件系统去重 ' + esc(String(merged)) + "</span>");
+    if (warns.length) {
+      chips.push('<button type="button" class="ck-chip is-warn" data-ck-diag-open title="查看诊断详情">风险提示 ' +
+        esc(String(warns.length)) + "</button>");
+    } else {
+      chips.push('<span class="ck-chip is-ok">无明显风险</span>');
+    }
+    if ($("ckHeroChips")) $("ckHeroChips").innerHTML = chips.join("");
     const kpis = [];
-    kpis.push(ckKpi("监控数据磁盘总量", diskTotal ? fmtBytes(diskTotal) : "—",
-      diskTotal ? ("使用率 " + ckPct(s.disk_use_pct) + " · 剩余 " + fmtBytes(diskFree) +
-        (excluded ? " · 未计入 " + excluded + " 个磁盘" : "") +
-        (merged ? " · 同文件系统去重 " + merged + " 个挂载点" : "")) : "未读取到 system.disks",
-      diskCls));
     kpis.push(ckKpi("ClickHouse 数据总量", fmtBytes(dataBytes),
-      "有效节点 " + (s.ok_node_count || 0) + "/" + (s.node_count || 0) +
-      " · " + (s.table_count || 0) + " 个表 / " + (s.database_count || 0) + " 个库" +
+      (s.table_count || 0) + " 个表 / " + (s.database_count || 0) + " 个库" +
       (s.system_included ? " · 含 system" : "") + (latest.partial ? " · 部分节点" : "") +
-      (diskUsed ? " · 占磁盘已用 " + ckPct(scopeData * 100 / diskUsed) : "")));
-    kpis.push(ckKpi("磁盘已用", diskTotal ? fmtBytes(diskUsed) : "—",
-      diskTotal ? ("数据 " + fmtBytes(scopeData) + " · 其他 " + fmtBytes(otherUsed)) : "—", diskCls));
-    let remainSub = diskTotal ? ("占磁盘总量 " + ckPct(s.disk_use_pct) + " 已用") : "";
-    if (g.days_left != null) remainSub += " · 预计 " + g.days_left + " 天用满";
-    else if (g.avg_daily != null && g.avg_daily <= 0) remainSub += " · 净增长不为正";
-    else if (!g.basis) remainSub += " · 趋势积累中";
-    kpis.push(ckKpi("剩余可用", diskTotal ? fmtBytes(diskFree) : "—", remainSub || "—"));
+      (diskUsed ? " · 占已用 " + ckPct(scopeData * 100 / diskUsed) : "")));
     if (g.basis) {
       const d24 = g.delta_24h;
       const d7 = g.delta_7d;
@@ -3874,17 +3896,19 @@
       if (d24 != null) val = (d24 >= 0 ? "+" : "-") + fmtBytes(Math.abs(d24));
       else if (d7 != null) val = (d7 >= 0 ? "+" : "-") + fmtBytes(Math.abs(d7));
       const subs = [];
-      if (d24 != null) subs.push("近 24h");
-      if (d7 != null) subs.push("近 7 天 " + (d7 >= 0 ? "+" : "-") + fmtBytes(Math.abs(d7)));
-      if (g.days_left != null) subs.push("预计 " + g.days_left + " 天用满");
-      else if (g.avg_daily != null && g.avg_daily <= 0) subs.push("净增长不为正");
+      if (d24 != null) subs.push("24h " + (d24 >= 0 ? "+" : "-") + fmtBytes(Math.abs(d24)));
+      if (d7 != null) subs.push("7d " + (d7 >= 0 ? "+" : "-") + fmtBytes(Math.abs(d7)));
       kpis.push(ckKpi("净增长", val, subs.join(" · ") || "基于完整快照"));
     } else {
-      kpis.push(ckKpi("净增长", "积累中", latest.history_note || "需至少 2 次完整采集"));
+      const histPts = (view.history && view.history.points) || [];
+      const completeCount = histPts.filter((p) => p && p.complete).length;
+      kpis.push(ckKpi("净增长", "积累中", "完整快照 " + completeCount + " 个 · 需 ≥20h 历史"));
     }
-    const ttlSub = "无 TTL " + fmtBytes(s.no_ttl_bytes) +
-      ((s.ttl_overdue_count || 0) + (s.ttl_stale_count || 0) ? " · 异常 " + ((s.ttl_overdue_count || 0) + (s.ttl_stale_count || 0)) : "") +
-      (s.ttl_unknown_table_count ? " · 未知 " + s.ttl_unknown_table_count : "");
+    const ttlIssue = (s.ttl_overdue_count || 0) + (s.ttl_stale_count || 0);
+    let ttlSub = "无 TTL " + (s.no_ttl_table_count || 0) + " 个";
+    if (s.no_ttl_table_count) ttlSub += "（" + fmtBytes(s.no_ttl_bytes) + "）";
+    if (ttlIssue) ttlSub += " · 异常 " + ttlIssue + " 个";
+    if (s.ttl_unknown_table_count) ttlSub += " · 未知 " + s.ttl_unknown_table_count + " 个";
     kpis.push(ckKpi("TTL 覆盖", (s.ttl_table_count || 0) + " / " + (s.table_count || 0), ttlSub,
       (s.ttl_overdue_count || 0) ? "ck-kpi-bad" : ((s.ttl_stale_count || 0) ? "ck-kpi-warn" : "")));
     $("ckKpis").innerHTML = kpis.join("");
@@ -3898,10 +3922,6 @@
           ckCapLegendItem("data", "ClickHouse 活跃数据", scopeData, diskTotal) +
           ckCapLegendItem("other", "其他占用", otherUsed, diskTotal) +
           ckCapLegendItem("free", "剩余", diskFree, diskTotal);
-        $("ckCapNote").textContent = "使用率 " + ckPct(s.disk_use_pct) +
-          (scopeMonitor ? " · 仅统计监控数据磁盘" : "") +
-          (excluded ? "（未计入 " + excluded + " 个）" : "") +
-          (merged ? " · 同文件系统去重 " + merged + " 个" : "");
       }
     }
     // 生成时间 / 触发
@@ -3916,12 +3936,13 @@
     $("ckInsights").innerHTML = ins.length ? ins.map((x) => (
       '<div class="ck-insight ck-' + esc(x.level || "info") + '"><i></i><span>' + esc(x.text || "") + "</span></div>"
     )).join("") : "";
-    const warns = latest.warnings || [];
     $("ckWarnings").innerHTML = warns.length ? (
       '<div class="ck-warn-head">风险提示</div>' + warns.map((w) => (
         '<div class="ck-warning"><b>!</b><span>' + esc(w) + "</span></div>"
       )).join("")
     ) : "";
+    const diag = $("ckDiagDetails");
+    if (diag) diag.hidden = !(ins.length || warns.length);
   }
 
   // ----- trend -----
@@ -4037,13 +4058,11 @@
     const total = summary.total_bytes || 0;
     const merged = ckNum(summary.disk_merged_count);
     const excluded = ckNum(summary.disk_excluded_count);
-    const scopeMonitor = summary.disk_scope === "monitor";
     const systemIncluded = !!summary.system_included;
-    $("ckNodeMeta").textContent = "共 " + nodes.length + " 个节点，成功 " + (latest.ok_node_count || 0) + " 个" +
-      (latest.partial ? " · 部分节点失败" : "") +
-      (scopeMonitor ? " · 仅统计监控数据磁盘" : "") +
-      (excluded ? "（未计入 " + excluded + " 个）" : "") +
-      (merged ? " · 同文件系统去重 " + merged + " 个挂载点" : "");
+    $("ckNodeMeta").textContent = "节点 " + (latest.ok_node_count || 0) + "/" + nodes.length +
+      (latest.partial ? " · 部分失败" : "") +
+      (excluded ? " · 未计入 " + excluded + " 个磁盘" : "") +
+      (merged ? " · 同文件系统去重 " + merged : "");
     const body = $("ckNodeTable").querySelector("tbody");
     if (!nodes.length) {
       body.innerHTML = '<tr><td colspan="7" class="ot-empty">没有节点数据</td></tr>';
@@ -4512,6 +4531,16 @@
     if (!state.ckTab) state.ckTab = ckTabFromHash() || "overview";
     selectCkTab(state.ckTab, { initial: true });
     if ($("ckGoConfig")) $("ckGoConfig").addEventListener("click", () => selectCkTab("config"));
+    if ($("ckHeroChips")) {
+      $("ckHeroChips").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-ck-diag-open]");
+        if (!btn) return;
+        const diag = $("ckDiagDetails");
+        if (!diag) return;
+        diag.open = true;
+        try { diag.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (err) {}
+      });
+    }
     $("ckAddNodeBtn").addEventListener("click", () => addCkNodeRow(null));
     $("ckNodes").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-ck-remove]");
