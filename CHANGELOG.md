@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.349 (2026-12-28)
+- **修复旧版 OpenSSH 下巡检 / kubectl 测试失败**：本机 ssh 客户端低于 7.6 时不支持 `StrictHostKeyChecking=accept-new`，会直接以退出码 255 报 `unsupported option "accept-new"`，导致「测试 kubeconfig」和服务器命令巡检全部失败。`_inspection_ssh_hostkey_option` 现按 `ssh -V` 结果选择：新客户端继续用 `accept-new`；旧客户端对已记录主机继续严格校验（`yes`），仅对首次连接的主机按 TOFU 用 `no` 接受，兼顾可用性与主机密钥变更检测。`_inspection_ssh_exec`、kubectl 测试与开源组件监控共用该路径。
+- **测试 / 文档**：新增 `tests/test_ssh_inspection_compat.py` 覆盖新旧客户端与已记录 / 未知主机四种组合；`static/help-content.html`、`skills/SKILL.md` 同步兼容说明。采集器安装页仍要求 OpenSSH 7.6+（未改变该门槛）。
+
 ## 0.348 (2026-12-28)
 - **容量磁盘范围改为「监控数据所在磁盘」**：此前若 `/var/lib/clickhouse/` 与 `/var/lib/clickhouse_storage/` 位于不同挂载点，会把两块盘相加；现在按 `system.parts` 各 disk 上的非 system active part 数据量识别实际存放监控数据的磁盘，只统计这些磁盘的容量，只存 system 库 / 测试数据 / 未使用的磁盘不计入（无数据或旧数据结构时回退全部本地磁盘）。同一文件系统上的多个 disk 仍按文件系统去重。新增 `disk_scope / disk_selected_count / disk_excluded_count / disk_data_bytes / disk_active_bytes`，节点表、容量构成、insights 显示纳入 / 未计入的磁盘数量；KPI 改为「监控数据磁盘总量」，容量构成与「其他占用」按容量范围内的数据计算。
 - 根因示例：demo 的 default 只存 system 库，监控数据全部在 path_0；两个 disk 恰好共用 /dev/vda1，因此本机容量仍为每节点约 196.7 GB。挂载点分离的环境将只取 path_0 所在挂载点，不再把只存 system 的 default 分区算入。

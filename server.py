@@ -507,9 +507,59 @@ def _inspection_put_run(run):
         _inspection_index_save(data)
 
 
+def _inspection_ssh_known_hosts_files():
+    home = os.path.expanduser("~")
+    return [
+        os.path.join(home, ".ssh", "known_hosts"),
+        os.path.join(home, ".ssh", "known_hosts2"),
+        "/etc/ssh/ssh_known_hosts",
+        "/etc/ssh/ssh_known_hosts2",
+    ]
+
+
+def _inspection_ssh_host_is_known(host, port):
+    try:
+        port = int(port)
+    except Exception:
+        port = 22
+    lookup = host if port == 22 else "[%s]:%d" % (host, port)
+    for path in _inspection_ssh_known_hosts_files():
+        if not os.path.isfile(path):
+            continue
+        try:
+            p = subprocess.run(
+                ["ssh-keygen", "-F", lookup, "-f", path],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                universal_newlines=True, encoding="utf-8", errors="replace",
+                timeout=5)
+            if p.returncode == 0 and (p.stdout or "").strip():
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _inspection_ssh_hostkey_option(host, port):
+    """按本机 OpenSSH 能力选择主机密钥校验方式。
+
+    accept-new 从 OpenSSH 7.6 开始支持；旧版客户端遇到它会直接以退出码 255
+    拒绝执行。旧版上对已记录主机继续严格校验，仅对首次连接的主机按 TOFU
+    自动接受（与 accept-new 的语义基本一致）。
+    """
+    version = _opt_ssh_version()
+    if version is None or version >= (7, 6):
+        return "accept-new"
+    if _inspection_ssh_host_is_known(host, port):
+        return "yes"
+    return "no"
+
+
 def _inspection_ssh_exec(host, user, port, command, timeout=15, max_stdout=4000):
+    # accept-new 是 OpenSSH 7.6 才支持的选项；旧版客户端会直接报
+    # "unsupported option \"accept-new\""，导致巡检 / kubectl 测试全部失败。
+    hostkey_opt = _inspection_ssh_hostkey_option(host, port)
     cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
-           "-o", "StrictHostKeyChecking=accept-new", "-o", "LogLevel=ERROR",
+           "-o", "StrictHostKeyChecking=%s" % hostkey_opt, "-o", "LogLevel=ERROR",
            "-p", str(port), "%s@%s" % (user, host), command]
     t0 = time.time()
     try:
