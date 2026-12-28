@@ -4249,7 +4249,7 @@
         (ckDateShort(t.data_min) + " → " + ckDateShort(t.data_max)) : "—";
       const partLine = (t.partition_count || 0) + " 个分区" + (t.partition_key ? " · " + t.partition_key : "");
       return '<tr data-ck-table="' + esc(t.key) + '">' +
-        '<td class="name"><div class="ck-tbl-name">' + esc(t.database) + ".<b>" + esc(t.table) + "</b></div>" +
+        '<td class="name" title="' + esc(t.key) + '"><div class="ck-tbl-name">' + esc(t.database) + ".<b>" + esc(t.table) + "</b></div>" +
           '<div class="ck-sub">' + esc(t.engine || "—") +
             (t.is_system ? ' <span class="ot-pill">system</span>' : "") +
             (t.replicated ? ' <span class="ot-pill">Replicated</span>' : "") +

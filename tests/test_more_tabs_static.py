@@ -193,6 +193,13 @@ class MoreTabsStaticTests(unittest.TestCase):
             with self.subTest(shared_js=snippet):
                 self.assertIn(snippet, self.ck_js)
 
+    def test_clickhouse_table_name_column_has_width_cap(self):
+        # 表明细第一列限制宽度，长表名省略并提供完整 title，避免把其他列挤到最右。
+        self.assertIn(".ck-table th:nth-child(1), .ck-table td:nth-child(1) { width: 340px; max-width: 340px; }", self.ck_css)
+        self.assertIn(".ck-table th:last-child, .ck-table td:last-child { width: 64px; min-width: 64px; }", self.ck_css)
+        self.assertIn(".ck-tbl-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }", self.ck_css)
+        self.assertIn("<td class=\"name\" title=\"' + esc(t.key)", self.ck_js)
+
     # ---------- docs ----------
     def test_docs_describe_new_tabs(self):
         for text in (

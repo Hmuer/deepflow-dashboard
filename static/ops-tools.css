@@ -274,7 +274,10 @@
   .ck-table-wrap { max-height: 620px; }
   .ck-table { min-width: 1340px; }
   .ck-table td { vertical-align: top; }
-  .ck-tbl-name { white-space: nowrap; }
+  .ck-table th:nth-child(1), .ck-table td:nth-child(1) { width: 340px; max-width: 340px; }
+  .ck-table th:last-child, .ck-table td:last-child { width: 64px; min-width: 64px; }
+  .ck-table td:last-child .ot-btn { white-space: nowrap; }
+  .ck-tbl-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ck-size { color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .ck-share { display: flex; align-items: center; gap: 6px; min-width: 110px; margin-top: 3px; }
   .ck-share-track { flex: 1; height: 4px; background: var(--soft-fill); overflow: hidden; }

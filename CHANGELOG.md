@@ -1,5 +1,8 @@
 # 更新记录
 
+## 0.350 (2026-12-28)
+- **ClickHouse 表明细第一列限宽**：`#ckTable` 的「数据库 / 表」列设置 340px 上限，长表名使用省略号并在单元格 `title` 中保留完整名称；避免第一列占满表格把大小 / 行数 / 分区 / TTL 等列挤到右侧。操作列设置 64px 最小宽度并禁止「分区」按钮换行。静态回归断言同步。
+
 ## 0.349 (2026-12-28)
 - **修复旧版 OpenSSH 下巡检 / kubectl 测试失败**：本机 ssh 客户端低于 7.6 时不支持 `StrictHostKeyChecking=accept-new`，会直接以退出码 255 报 `unsupported option "accept-new"`，导致「测试 kubeconfig」和服务器命令巡检全部失败。`_inspection_ssh_hostkey_option` 现按 `ssh -V` 结果选择：新客户端继续用 `accept-new`；旧客户端对已记录主机继续严格校验（`yes`），仅对首次连接的主机按 TOFU 用 `no` 接受，兼顾可用性与主机密钥变更检测。`_inspection_ssh_exec`、kubectl 测试与开源组件监控共用该路径。
 - **测试 / 文档**：新增 `tests/test_ssh_inspection_compat.py` 覆盖新旧客户端与已记录 / 未知主机四种组合；`static/help-content.html`、`skills/SKILL.md` 同步兼容说明。采集器安装页仍要求 OpenSSH 7.6+（未改变该门槛）。
