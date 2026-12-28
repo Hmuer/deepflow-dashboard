@@ -50,16 +50,20 @@
   .bw-count { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
   .bw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; align-content: start; }
   .bw-tile { display: flex; flex-direction: column; gap: 9px; border: 1px solid var(--line); border-left: 3px solid var(--line2); background: var(--panel); padding: 14px 14px 12px; color: inherit; text-decoration: none; position: relative; min-height: 218px; transition: border-color .15s, transform .15s, box-shadow .15s; }
-  a.bw-tile:hover { border-color: var(--accent); border-left-color: var(--accent); transform: translateY(-2px); box-shadow: 0 14px 34px var(--shadow); }
-  a.bw-tile:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .bw-tile.has-hit:hover { border-color: var(--accent); border-left-color: var(--accent); transform: translateY(-2px); box-shadow: 0 14px 34px var(--shadow); }
+  .bw-tile-hit { position: absolute; inset: 0; z-index: 1; }
+  .bw-tile-hit:focus-visible { outline: 1px solid var(--accent); outline-offset: -3px; }
   .bw-tile.is-normal { border-left-color: var(--green); }
   .bw-tile.is-warning { border-left-color: var(--amber); }
   .bw-tile.is-risk { border-left-color: var(--red); }
   .bw-tile.is-nodata { border-left-color: var(--line2); }
   .bw-tile.kind-unassigned { background: var(--panel2); border-style: dashed; border-left-style: solid; }
   .bw-tile-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .bw-tile-head-right { display: flex; align-items: center; gap: 5px; flex: none; }
   .bw-tile-name { font-size: 14px; font-weight: 600; color: var(--text); letter-spacing: .02em; line-height: 1.35; word-break: break-word; }
   .bw-badge { flex: none; font-family: var(--mono); font-size: 10px; padding: 2px 7px; border: 1px solid currentColor; letter-spacing: .04em; white-space: nowrap; }
+  .bw-df { position: relative; z-index: 2; flex: none; display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line2); padding: 1px 5px; font-family: var(--mono); font-size: 10px; color: var(--accent); text-decoration: none; line-height: 1.5; white-space: nowrap; }
+  .bw-df:hover { border-color: var(--accent); background: var(--accent-soft); }
   .bw-badge.normal { color: var(--green); }
   .bw-badge.warning { color: var(--amber); }
   .bw-badge.risk { color: var(--red); }
@@ -85,7 +89,7 @@
   .bw-issue-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bw-issue-empty { font-family: var(--mono); font-size: 10.5px; color: var(--dim); min-height: 16px; }
   .bw-tile-cta { margin-top: auto; padding-top: 2px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
-  a.bw-tile:hover .bw-tile-cta { color: var(--accent); }
+  .bw-tile.has-hit:hover .bw-tile-cta { color: var(--accent); }
   .bw-meta-issues { display: none; }
   .bw-empty { grid-column: 1 / -1; border: 1px dashed var(--line2); padding: 30px 16px; text-align: center; font-family: var(--mono); font-size: 12px; color: var(--dim); }
   .bw-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -98,6 +102,9 @@
   body[data-bw-density="compact"] .bw-tile-meta { font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   body[data-bw-density="compact"] .bw-k .k { font-size: 8.5px; }
   body[data-bw-density="compact"] .bw-k .v { font-size: 12px; }
+  body[data-bw-density="compact"] .bw-df-label,
+  body[data-bw-density="dense"] .bw-df-label { display: none; }
+  body[data-bw-density="compact"] .bw-df { padding: 0 4px; font-size: 9px; }
   body[data-bw-density="compact"] .bw-spark,
   body[data-bw-density="compact"] .bw-spark svg { height: 22px; }
   body[data-bw-density="compact"] .bw-spark-empty { height: 22px; font-size: 9px; }
@@ -257,6 +264,7 @@
   </div>
 </div>
 
+<script src="/static/deepflow-link.js"></script>
 <script>
 (() => {
   "use strict";
@@ -484,6 +492,8 @@
   function renderGrid() {
     const d = state.data;
     if (!d) { $("bwGrid").innerHTML = '<div class="bw-empty">正在加载…</div>'; $("bwCount").textContent = ""; return; }
+    const base = (d.environment || {}).base || "";
+    const win = d.window || null;
     const all = d.businesses || [];
     const list = sortTiles(all);
     $("bwCount").textContent = "显示 " + fmt(list.length) + " / " + fmt(all.length) + " 个业务";
@@ -497,17 +507,24 @@
       const hp = t.health || {};
       const has = !!t.has_data;
       const kindCls = t.kind === "unassigned" ? " kind-unassigned" : "";
-      const cls = "bw-tile is-" + st + kindCls;
-      const href = t.id
-        ? ' href="/service-wall.html?env=' + encodeURIComponent(state.envId || "") +
-          "&biz=" + encodeURIComponent(t.id) + '"'
+      const mainHref = t.id
+        ? "/service-wall.html?env=" + encodeURIComponent(state.envId || "") +
+          "&biz=" + encodeURIComponent(t.id)
         : "";
-      const tag = t.id ? "a" : "div";
+      const cls = "bw-tile is-" + st + kindCls + (mainHref ? " has-hit" : "");
+      const dfUrl = (t.deepflow && window.DFDeepFlowLink)
+        ? window.DFDeepFlowLink.url(t.deepflow, base, win) : "";
+      const dfHtml = dfUrl
+        ? '<a class="bw-df" href="' + esc(dfUrl) + '" target="_blank" rel="noopener noreferrer" title="' +
+          esc("在 DeepFlow " + (t.deepflow.label || "控制台") + "中查看该业务") +
+          '"><span class="bw-df-label">DeepFlow</span><span aria-hidden="true">↗</span></a>'
+        : "";
       const first = (t.issues_preview || [])[0];
       let tipText = "状态按窗口内异常事件判定（critical=风险、warning=需关注）；健康分与业务健康看板同口径。";
       if (first) tipText += "首条异常：" + (first.title || "") +
         (first.detail ? "（" + first.detail + "）" : "") + "。";
       tipText += t.id ? "点击查看该业务的服务墙" : "未获取到业务系统 ID，无法下钻";
+      if (dfUrl) tipText += "；右上角 DeepFlow 可跳转到 DeepFlow 进一步分析";
       const tip = ' title="' + esc(tipText) + '"';
       const name = esc(t.name || "-") + (t.kind === "unassigned" ? '<span class="bw-tag">未归属</span>' : "");
       const metaBase = fmt(t.services) + " 个服务 · " +
@@ -536,17 +553,22 @@
       } else {
         issueHtml = '<div class="bw-issue-empty">窗口内未发现异常</div>';
       }
-      return `<${tag} class="${cls}"${href}${tip} data-name="${esc(t.name || "")}">
+      return `<div class="${cls}"${tip} data-name="${esc(t.name || "")}">
+        ${mainHref ? '<a class="bw-tile-hit" href="' + esc(mainHref) +
+          '" aria-label="' + esc("查看 " + (t.name || "该业务") + " 的服务墙") + '"></a>' : ""}
         <div class="bw-tile-head">
           <div class="bw-tile-name">${name}</div>
-          <span class="bw-badge ${st}">${STATUS_LABEL[st] || st}</span>
+          <div class="bw-tile-head-right">
+            <span class="bw-badge ${st}">${STATUS_LABEL[st] || st}</span>
+            ${dfHtml}
+          </div>
         </div>
         <div class="bw-tile-meta">${meta}</div>
         <div class="bw-kpi-row">${kpis}</div>
         <div class="bw-spark">${has ? sparkline(t.spark) : '<div class="bw-spark-empty">暂无请求走势</div>'}</div>
         ${issueHtml}
         <div class="bw-tile-cta">${t.id ? "查看服务墙 →" : ""}</div>
-      </${tag}>`;
+      </div>`;
     }).join("");
   }
 

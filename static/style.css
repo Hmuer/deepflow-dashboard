@@ -1314,3 +1314,9 @@ body.env-guide-open { overflow: hidden; }
   .df-tab { padding: 7px 10px; font-size: 11px; flex: none; }
   .df-tab-actions { padding-bottom: 4px; margin-left: 0; }
 }
+
+/* ---------------- DeepFlow 下钻入口 ---------------- */
+.df-jump { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; font-family: var(--mono); font-size: 10px; line-height: 1.4; color: var(--accent); text-decoration: none; white-space: nowrap; vertical-align: 1px; }
+.df-jump:hover { text-decoration: underline; }
+.issue .df-jump { margin-left: 2px; }
+.svc .df-jump { flex: none; }

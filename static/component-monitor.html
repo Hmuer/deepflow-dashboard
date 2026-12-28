@@ -146,6 +146,69 @@
   .cm-comp-error { margin-top: 10px; border: 1px solid var(--line); background: rgba(255,100,112,.06); padding: 8px 10px; font-family: var(--mono); font-size: 10.5px; color: var(--red); line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
   .cm-config-notes { margin-top: 8px; }
 
+  /* Grafana 风格指标面板：12 列栅格 + 图表 / 统计 / 仪表条 */
+  .cm-toolbar-inline { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
+  .cm-toolbar-inline select { height: 27px; background: var(--panel); color: var(--text); border: 1px solid var(--line2); font-family: var(--mono); font-size: 10.5px; padding: 0 5px; }
+  .cm-toolbar-inline select:focus { outline: none; border-color: var(--accent); }
+  .cm-metrics-wrap { margin-top: 13px; }
+  .cm-metrics-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .cm-metrics-head h3 { margin: 0; }
+  .cm-metrics-meta { font-family: var(--mono); font-size: 9.5px; color: var(--dim); line-height: 1.6; }
+  .cm-dash { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px; }
+  .cm-dash .cm-row-title { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin: 2px 0 -2px; font-family: var(--mono); font-size: 10px; letter-spacing: .05em; color: var(--muted); }
+  .cm-dash .cm-row-title::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  .cm-panel { grid-column: span 6; border: 1px solid var(--line); background: var(--panel2); min-width: 0; display: flex; flex-direction: column; }
+  .cm-panel.span-1 { grid-column: span 1; }
+  .cm-panel.span-2 { grid-column: span 2; }
+  .cm-panel.span-3 { grid-column: span 3; }
+  .cm-panel.span-4 { grid-column: span 4; }
+  .cm-panel.span-5 { grid-column: span 5; }
+  .cm-panel.span-6 { grid-column: span 6; }
+  .cm-panel.span-7 { grid-column: span 7; }
+  .cm-panel.span-8 { grid-column: span 8; }
+  .cm-panel.span-9 { grid-column: span 9; }
+  .cm-panel.span-10 { grid-column: span 10; }
+  .cm-panel.span-11 { grid-column: span 11; }
+  .cm-panel.span-12 { grid-column: span 12; }
+  .cm-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px 5px; min-width: 0; }
+  .cm-panel-title { font-family: var(--mono); font-size: 11px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .cm-panel-src { flex: none; font-family: var(--mono); font-size: 8.5px; color: var(--dim); border: 1px solid var(--line2); padding: 1px 4px; letter-spacing: .03em; }
+  .cm-panel-body { position: relative; padding: 0 8px 8px; min-width: 0; flex: 1; }
+  .cm-chart { display: block; width: 100%; height: auto; overflow: visible; }
+  .cm-chart-grid { stroke: var(--line); stroke-width: 1; }
+  .cm-chart-axis { fill: var(--dim); font-family: var(--mono); font-size: 8.5px; }
+  .cm-chart-line { fill: none; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+  .cm-chart-area { opacity: .09; }
+  .cm-chart-dot { stroke: var(--panel2); stroke-width: 1; }
+  .cm-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 3px; }
+  .cm-legend-item { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-family: var(--mono); font-size: 9.2px; color: var(--muted); line-height: 1.45; }
+  .cm-legend-item i { display: block; width: 8px; height: 2px; background: currentColor; flex: none; }
+  .cm-legend-item b { font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; }
+  .cm-stat { display: flex; flex-direction: column; justify-content: center; min-height: 66px; padding: 2px 2px 4px; }
+  .cm-stat-value { font-family: var(--display); font-size: 27px; font-weight: 600; color: var(--text); letter-spacing: .01em; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .cm-stat-sub { margin-top: 3px; font-family: var(--mono); font-size: 9.2px; color: var(--dim); line-height: 1.5; }
+  .cm-stat.ok .cm-stat-value { color: var(--green); }
+  .cm-stat.warn .cm-stat-value { color: var(--amber); }
+  .cm-stat.bad .cm-stat-value { color: var(--red); }
+  .cm-gauge { margin-top: 4px; }
+  .cm-gauge-track { height: 10px; background: var(--panel); border: 1px solid var(--line); position: relative; overflow: hidden; }
+  .cm-gauge-track > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
+  .cm-gauge-track.warn > i { background: var(--amber); }
+  .cm-gauge-track.bad > i { background: var(--red); }
+  .cm-gauge-meta { display: flex; justify-content: space-between; gap: 8px; margin-top: 5px; font-family: var(--mono); font-size: 9px; color: var(--dim); }
+  .cm-panel-empty { padding: 18px 2px; font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.6; }
+  .cm-panel-legend { margin-top: 2px; }
+  .cm-chart-tip { position: absolute; z-index: 3; pointer-events: none; display: none; max-width: 230px; border: 1px solid var(--line2); background: var(--panel); box-shadow: var(--shadow-sm, 0 4px 16px rgba(0,0,0,.3)); padding: 6px 8px; font-family: var(--mono); font-size: 9.5px; color: var(--muted); line-height: 1.55; }
+  .cm-chart-tip b { display: block; color: var(--text); font-weight: 500; margin-bottom: 2px; }
+  .cm-chart-tip .tip-row { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .cm-chart-tip .tip-row i { display: block; width: 7px; height: 2px; background: currentColor; flex: none; }
+  .cm-dash-notes { margin-top: 8px; font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.65; }
+  .cm-dash-notes ul { margin: 0; padding-left: 17px; }
+  .cm-dash-notes li { margin: 2px 0; }
+  .cm-analysis { margin-top: 15px; border-top: 1px solid var(--line); padding-top: 11px; }
+  .cm-analysis-title { margin: 0 0 4px; font-family: var(--mono); font-size: 10.5px; font-weight: 500; color: var(--muted); letter-spacing: .04em; display: flex; align-items: center; gap: 6px; }
+  .cm-analysis-title::before { content: ""; width: 5px; height: 5px; background: var(--accent); flex: none; }
+
   @media (max-width: 1100px) {
     .cm-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .cm-grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -156,6 +219,14 @@
     .cm-ctl { width: 100%; }
     .cm-kpis, .cm-grid2, .cm-grid3, .cm-ov-cards { grid-template-columns: 1fr; }
     .cm-head { align-items: flex-start; }
+    .cm-dash { grid-template-columns: 1fr; }
+    .cm-panel, .cm-panel.span-1, .cm-panel.span-2, .cm-panel.span-3,
+    .cm-panel.span-4, .cm-panel.span-5, .cm-panel.span-6,
+    .cm-panel.span-7, .cm-panel.span-8, .cm-panel.span-9,
+    .cm-panel.span-10, .cm-panel.span-11, .cm-panel.span-12 {
+      grid-column: 1 / -1;
+    }
+    .cm-toolbar-inline { font-size: 9.5px; }
   }
 </style>
 </head>
@@ -182,13 +253,31 @@
     </div>
   </div>
 
-  <div class="cm-sub">监控 DeepFlow 使用的开源组件：总览看全部组件是否正常，每个组件有自己的标签页看运行状态、容量与高可用。Pod 状态来自 DeepFlow 资源清单；内部指标来自「配置」中为每个组件设置的连接参数与采集命令。</div>
+  <div class="cm-sub">监控 DeepFlow 使用的开源组件：总览看状态，每个组件标签页以 Grafana 风格面板展示 Kubernetes / KSM / 容器资源与组件命令指标的时间序列，支持时间范围和自动刷新。Kubernetes / KSM / 容器指标来自 Prometheus，MySQL / Redis / ClickHouse / RabbitMQ / Grafana 的命令指标来自后台采集；未配置 Prometheus 时仍显示命令采集历史。</div>
 
   <div class="cm-msg" id="cmMsg" role="alert"></div>
 
   <div class="df-tabbar cm-tabbar" id="cmTabbar">
     <div class="df-tabs" id="cmTabs" role="tablist" aria-label="开源组件监控视图"></div>
     <div class="df-tab-actions">
+      <label class="cm-toolbar-inline" title="指标面板时间范围">
+        <span>范围</span>
+        <select id="cmRangeSel" aria-label="指标时间范围">
+          <option value="900">最近 15 分钟</option>
+          <option value="3600" selected>最近 1 小时</option>
+          <option value="21600">最近 6 小时</option>
+          <option value="86400">最近 24 小时</option>
+        </select>
+      </label>
+      <label class="cm-toolbar-inline" title="自动刷新间隔">
+        <span>刷新</span>
+        <select id="cmRefreshSel" aria-label="自动刷新间隔">
+          <option value="30" selected>30 秒</option>
+          <option value="60">1 分钟</option>
+          <option value="300">5 分钟</option>
+          <option value="0">关闭</option>
+        </select>
+      </label>
       <button type="button" class="cm-btn primary" id="cmCollectAll" title="采集所有启用后台采集的组件">采集全部（已启用）</button>
       <button type="button" class="cm-btn" id="cmRefresh" title="刷新 Pod 状态与已保存结果">刷新</button>
     </div>
@@ -228,6 +317,28 @@
         <span class="cm-msg" id="cmKubeMsg" role="status" aria-live="polite"></span>
       </div>
       <div class="cm-note">需要执行节点可免密 SSH，kubeconfig 文件在<b>执行节点</b>上存在。SSH 用户 / 端口在系统状态巡检的设置 → 服务器登录中维护；本页只读显示，不单独保存。</div>
+    </div>
+    <div class="cm-card">
+      <h3>Prometheus 指标源（Grafana 风格面板）</h3>
+      <p class="cm-desc">Kubernetes、Kube State Metrics 与各组件容器资源的时间序列来自 Prometheus；MySQL / Redis / ClickHouse / RabbitMQ / Grafana 的命令指标历史来自后台采集。参考 Grafana 官方模板：Kubernetes / Views / Global（15757）、Kube-State-Metrics Overview（25091）、MySQL Overview（7362）、Redis Dashboard（763）、RabbitMQ-Overview（10991）。装了对应 exporter 并接入 Prometheus 后，对应官方面板会自动出现。</p>
+      <div class="cm-grid3">
+        <label class="cm-field"><span>Prometheus 地址</span><input type="text" id="cmPromUrl" placeholder="http://127.0.0.1:9090"></label>
+        <label class="cm-field"><span>用户名（可选）</span><input type="text" id="cmPromUser" placeholder="Basic Auth 用户名"></label>
+        <label class="cm-field"><span>密码（只写不读）</span><input type="password" id="cmPromPassword" placeholder="" autocomplete="off"></label>
+      </div>
+      <div class="cm-grid3" style="margin-top:10px">
+        <label class="cm-field"><span>Bearer Token（可选，优先于 Basic Auth）</span><input type="password" id="cmPromToken" placeholder="" autocomplete="off"></label>
+        <label class="cm-check" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="cmPromVerify" checked> 校验 TLS 证书</label>
+        <span class="cm-hint" id="cmPromCredHint"></span>
+      </div>
+      <div class="cm-row">
+        <button type="button" class="cm-btn primary" id="cmPromSave">保存指标源</button>
+        <button type="button" class="cm-btn" id="cmPromTest">测试连接</button>
+        <label class="cm-check"><input type="checkbox" id="cmPromClearPassword"> 清除已保存密码</label>
+        <label class="cm-check"><input type="checkbox" id="cmPromClearToken"> 清除已保存 Token</label>
+      </div>
+      <div class="cm-msg" id="cmPromMsg" role="status" aria-live="polite"></div>
+      <div class="cm-note">未配置或 Prometheus 不可达时，页面仍显示命令采集历史；此时 Kubernetes / KSM 的官方模板面板不会出现。Prometheus 地址填服务可访问的地址（例如 NodePort 或反代后的 http://host:9090）；带自签证书时可取消 TLS 校验。密码 / Token 只保存在本机运行时数据文件中，接口不回显。</div>
     </div>
     <div class="cm-card">
       <h3>SSH 直连与后台采集</h3>
@@ -354,6 +465,9 @@
     reqSeq: 0, outputText: "", loading: false, accessDirty: false,
     kubeDirty: false,
     configMode: "", configDefault: "", tab: "overview", tabSig: "",
+    rangeSec: 3600, refreshSec: 30, pollTimer: null,
+    metrics: null, metricsKey: "", metricsRange: 0, metricsEnv: "",
+    metricsAt: 0, metricsError: "", metricSeq: 0,
   };
   const POD_TEXT = { ok: "正常", warn: "需关注", bad: "异常", unknown: "无法检查", na: "未发现" };
   const STATUS_TEXT = {
@@ -398,6 +512,39 @@
     if (n < 60) return Math.round(n) + " 秒";
     if (n < 3600) return Math.round(n / 60) + " 分钟";
     return (n / 3600).toFixed(1) + " 小时";
+  }
+  function fmtBytes(v) {
+    let n = Number(v);
+    if (!isFinite(n)) return "—";
+    const neg = n < 0;
+    n = Math.abs(n);
+    let i = 0;
+    while (n >= 1024 && i < 4) { n /= 1024; i++; }
+    const s = i === 0 ? String(Math.round(n)) : n.toFixed(n >= 100 ? 0 : 1);
+    return (neg ? "-" : "") + s + " " + ["B", "KB", "MB", "GB", "TB"][i];
+  }
+  function fmtNum(v, unit) {
+    const n = Number(v);
+    if (!isFinite(n)) return "—";
+    if (unit === "percentunit") return (n * 100).toFixed(1) + "%";
+    if (unit === "percent") return n.toFixed(1) + "%";
+    if (unit === "bytes") return fmtBytes(n);
+    if (unit === "Bps") return fmtBytes(n) + "/s";
+    if (unit === "seconds") return fmtDuration(n);
+    if (unit === "cores") return (Math.abs(n) >= 100 ? n.toFixed(1) : n.toFixed(2)) + " 核";
+    const a = Math.abs(n);
+    if (a >= 1e9) return (n / 1e9).toFixed(2) + "G";
+    if (a >= 1e6) return (n / 1e6).toFixed(2) + "M";
+    if (a >= 1e3) return (n / 1e3).toFixed(1) + "K";
+    if (a > 0 && a < 0.01) return n.toFixed(4);
+    if (a > 0 && a < 10 && n !== Math.floor(n)) return n.toFixed(2);
+    return Math.round(n).toString();
+  }
+  function fmtClock(ms) {
+    const d = new Date(Number(ms));
+    const p = (x) => String(x).padStart(2, "0");
+    if (!isFinite(d.getTime())) return "";
+    return p(d.getHours()) + ":" + p(d.getMinutes());
   }
   function loading(on, text) {
     $("cmToast").hidden = !on;
@@ -566,6 +713,10 @@
     applyTabVisibility();
     if (!opts.keepHash) setHash(name);
     if (name === "config" && state.data && !state.accessDirty) renderAccess(state.data);
+    if (String(name).indexOf("c-") === 0) {
+      paintMetrics();
+      loadMetrics();
+    }
   }
   function syncTabFromHash() {
     const raw = rawHash();
@@ -605,6 +756,13 @@
   // 清空当前环境的旧组件展示（KPI / 总览卡片 / 组件标签页 / 配置列表），
   // 用于切环境与加载失败态。
   function clearComponentView(reason, emptyText) {
+    state.metrics = null;
+    state.metricsKey = "";
+    state.metricsEnv = "";
+    state.metricsRange = 0;
+    state.metricsAt = 0;
+    state.metricsError = "";
+    state.metricsErrorKey = "";
     $("cmKpis").innerHTML = '<div class="cm-kpi"><div class="k">当前环境</div><div class="v">—</div><div class="s">' +
       esc(reason || "加载中…") + "</div></div>";
     $("cmOverviewAlerts").innerHTML = "";
@@ -738,7 +896,11 @@
       metaBits.push("最近采集 " + fmtTime(result.at));
       metaBits.push("退出码 " + (result.exit_code == null ? "—" : result.exit_code));
       metaBits.push("耗时 " + (result.elapsed_ms || 0) + " ms");
-      if (result.target) metaBits.push("目标 " + result.target);
+      if (result.target) {
+        const target = String(result.target);
+        metaBits.push("目标 " + target.slice(0, 140) +
+          (target.length > 140 ? "…" : ""));
+      }
       if (result.source) metaBits.push(result.source === "auto" ? "后台采集" : "手动采集");
     } else {
       metaBits.push("尚未采集");
@@ -753,6 +915,12 @@
     if (result && result.error && !result.ok) {
       body += '<div class="cm-comp-error">' + esc(result.error) + "</div>";
     }
+    const metrics = '<div class="cm-metrics-wrap" id="cmMetrics-' + esc(c.key) +
+      '" data-cm-metrics="' + esc(c.key) + '">' +
+      '<div class="cm-metrics-head"><h3>指标面板</h3>' +
+      '<span class="cm-metrics-meta">正在加载 Grafana 风格时间序列…</span></div>' +
+      '<div class="cm-dash"><div class="cm-panel-empty" style="grid-column:1/-1">' +
+      "正在加载指标面板…</div></div></div>";
     return '<section class="df-pane" id="' + esc(paneDomId(tabKeyForComponent(c.key))) +
       '" data-cm-pane="' + esc(tabKeyForComponent(c.key)) +
       '" role="tabpanel" aria-labelledby="' + esc(tabDomId(tabKeyForComponent(c.key))) + '" hidden>' +
@@ -763,12 +931,364 @@
       "</div>" + actions + "</div>" +
       '<p class="cm-desc" style="margin-top:10px">' + esc(summary || "尚未采集") + "</p>" +
       '<div class="cm-comp-meta">' + esc(metaBits.join(" · ")) + "</div>" +
-      body +
+      metrics +
+      '<div class="cm-analysis"><div class="cm-analysis-title">采集状态与容量</div>' +
+      body + "</div>" +
       "</div></section>";
   }
   function renderComponentPanes(d) {
     const comps = d.components || [];
     $("cmPanes").innerHTML = comps.map(componentPaneHtml).join("");
+  }
+  const CHART_COLORS = ["#7cc4ff", "#6fe39a", "#ffb45c", "#ff6470",
+    "#b58cff", "#52d6e0", "#f78fb3", "#e6c84f", "#8bd3ff", "#a5d6a7"];
+  function chartColor(i) {
+    return CHART_COLORS[i % CHART_COLORS.length];
+  }
+  function activeComponentKey() {
+    return String(state.tab || "").indexOf("c-") === 0
+      ? String(state.tab).slice(2) : "";
+  }
+  function metricsRangeLabel() {
+    const n = Number(state.rangeSec) || 3600;
+    if (n < 3600) return Math.round(n / 60) + " 分钟";
+    if (n < 86400) return Math.round(n / 3600) + " 小时";
+    return Math.round(n / 86400) + " 天";
+  }
+  function lastPoint(points) {
+    return (points && points.length) ? points[points.length - 1] : null;
+  }
+  function nearestPoint(points, ts) {
+    let best = null;
+    let dist = Infinity;
+    (points || []).forEach((p) => {
+      const d = Math.abs(Number(p[0]) - ts);
+      if (d < dist) { dist = d; best = p; }
+    });
+    return best;
+  }
+  function chartTime(ts, spanMs) {
+    const d = new Date(Number(ts));
+    if (!isFinite(d.getTime())) return "";
+    const p = (x) => String(x).padStart(2, "0");
+    const hm = p(d.getHours()) + ":" + p(d.getMinutes());
+    if (spanMs > 12 * 3600 * 1000) {
+      return (d.getMonth() + 1) + "-" + p(d.getDate()) + " " + hm;
+    }
+    return hm;
+  }
+  function chartGeometry(panel) {
+    const series = (panel && panel.series) || [];
+    const W = 560;
+    const H = 165;
+    const pad = { l: 54, r: 10, t: 10, b: 22 };
+    let xMin = Infinity;
+    let xMax = -Infinity;
+    let yMin = Infinity;
+    let yMax = -Infinity;
+    series.forEach((s) => {
+      (s.points || []).forEach((p) => {
+        const t = Number(p[0]);
+        const v = Number(p[1]);
+        if (!isFinite(t) || !isFinite(v)) return;
+        if (t < xMin) xMin = t;
+        if (t > xMax) xMax = t;
+        if (v < yMin) yMin = v;
+        if (v > yMax) yMax = v;
+      });
+    });
+    if (!isFinite(xMin) || !isFinite(yMin)) return null;
+    if (xMax <= xMin) xMax = xMin + 1;
+    if (yMax === yMin) {
+      const base = Math.abs(yMax) || 1;
+      yMin = Math.min(0, yMin);
+      yMax = yMin + base;
+    }
+    if (yMin >= 0) yMin = 0;
+    const ySpan = yMax - yMin;
+    yMax += ySpan * 0.06;
+    if (yMin < 0) yMin -= ySpan * 0.06;
+    if (panel.unit === "percentunit" && yMax > 1) yMax = Math.max(1, yMax);
+    const plotW = W - pad.l - pad.r;
+    const plotH = H - pad.t - pad.b;
+    return {
+      W, H, pad, xMin, xMax, yMin, yMax, plotW, plotH,
+      x: (t) => pad.l + (Number(t) - xMin) / (xMax - xMin) * plotW,
+      y: (v) => pad.t + (1 - (Number(v) - yMin) / (yMax - yMin)) * plotH,
+    };
+  }
+  function chartSvg(panel) {
+    const g = chartGeometry(panel);
+    if (!g) return '<div class="cm-panel-empty">暂无数据</div>';
+    const series = panel.series || [];
+    const spanMs = g.xMax - g.xMin;
+    let grid = "";
+    let ylabels = "";
+    const yTicks = 4;
+    for (let i = 0; i <= yTicks; i++) {
+      const yy = g.pad.t + g.plotH * i / yTicks;
+      const v = g.yMax - (g.yMax - g.yMin) * i / yTicks;
+      grid += '<line class="cm-chart-grid" x1="' + g.pad.l + '" y1="' + yy.toFixed(1) +
+        '" x2="' + (g.W - g.pad.r) + '" y2="' + yy.toFixed(1) + '"/>';
+      ylabels += '<text class="cm-chart-axis" x="' + (g.pad.l - 6) +
+        '" y="' + (yy + 3).toFixed(1) + '" text-anchor="end">' +
+        esc(fmtNum(v, panel.unit)) + "</text>";
+    }
+    const xTicks = 4;
+    let xlabels = "";
+    for (let i = 0; i <= xTicks; i++) {
+      const ts = g.xMin + spanMs * i / xTicks;
+      const xx = g.x(i);
+      xlabels += '<text class="cm-chart-axis" x="' + xx.toFixed(1) + '" y="' +
+        (g.H - 7) + '" text-anchor="' + (i === 0 ? "start" : (i === xTicks ? "end" : "middle")) +
+        '">' + esc(chartTime(ts, spanMs)) + "</text>";
+    }
+    const base = g.pad.t + g.plotH;
+    let body = "";
+    series.forEach((s, i) => {
+      const color = chartColor(i);
+      const pts = (s.points || []).filter((p) => isFinite(Number(p[0])) && isFinite(Number(p[1])));
+      if (!pts.length) return;
+      let d = "";
+      pts.forEach((p, idx) => {
+        d += (idx ? "L" : "M") + g.x(p[0]).toFixed(1) + "," + g.y(p[1]).toFixed(1) + " ";
+      });
+      if (series.length === 1) {
+        const area = "M" + g.x(pts[0][0]).toFixed(1) + "," + base.toFixed(1) + " " +
+          d.replace(/^M/, "L") + "L" + g.x(pts[pts.length - 1][0]).toFixed(1) + "," +
+          base.toFixed(1) + " Z";
+        body += '<path class="cm-chart-area" d="' + area + '" style="fill:' + color + '"/>';
+      }
+      body += '<path class="cm-chart-line" d="' + d + '" style="stroke:' + color + '"/>';
+      const lp = pts[pts.length - 1];
+      body += '<circle class="cm-chart-dot" cx="' + g.x(lp[0]).toFixed(1) + '" cy="' +
+        g.y(lp[1]).toFixed(1) + '" r="2.8" style="fill:' + color + '"><title>' +
+        esc(s.name + " · " + fmtNum(lp[1], panel.unit)) + "</title></circle>";
+    });
+    return '<svg class="cm-chart" viewBox="0 0 560 165" role="img" aria-label="' +
+      esc(panel.title || "指标趋势") + '" data-chart="' + esc(panel.id) + '">' +
+      grid + ylabels + xlabels + body + "</svg>";
+  }
+  function legendHtml(panel) {
+    const series = panel.series || [];
+    if (!series.length) return "";
+    return '<div class="cm-legend">' + series.map((s, i) => {
+      const lp = lastPoint(s.points);
+      return '<span class="cm-legend-item" style="color:' + chartColor(i) + '"><i></i>' +
+        '<span style="color:var(--muted)">' + esc(s.name || "") + "</span><b>" +
+        esc(lp ? fmtNum(lp[1], panel.unit) : "—") + "</b></span>";
+    }).join("") + "</div>";
+  }
+  function statHtml(panel) {
+    const s = (panel.series || [])[0] || {};
+    const pts = s.points || [];
+    const lp = lastPoint(pts);
+    const vals = pts.map((p) => Number(p[1])).filter((v) => isFinite(v));
+    if (!lp) return '<div class="cm-panel-empty">暂无数据</div>';
+    const v = Number(lp[1]);
+    let cls = "";
+    if (panel.unit === "percentunit" || panel.unit === "percent") {
+      const pct = panel.unit === "percentunit" ? v * 100 : v;
+      if (pct >= 90) cls = " bad";
+      else if (pct >= 80) cls = " warn";
+    }
+    let sub = "当前值";
+    if (vals.length > 1) {
+      sub = "区间 " + fmtNum(Math.min.apply(null, vals), panel.unit) +
+        " – " + fmtNum(Math.max.apply(null, vals), panel.unit);
+    }
+    return '<div class="cm-stat' + cls + '">' +
+      '<div class="cm-stat-value">' + esc(fmtNum(v, panel.unit)) + "</div>" +
+      '<div class="cm-stat-sub">' + esc(sub) + "</div></div>";
+  }
+  function gaugeHtml(panel) {
+    const s = (panel.series || [])[0] || {};
+    const lp = lastPoint(s.points);
+    if (!lp) return '<div class="cm-panel-empty">暂无数据</div>';
+    const v = Number(lp[1]);
+    let pct = null;
+    if (panel.unit === "percentunit") pct = v * 100;
+    else if (panel.unit === "percent") pct = v;
+    let cls = "";
+    if (pct != null) {
+      if (pct >= 90) cls = " bad";
+      else if (pct >= 80) cls = " warn";
+    }
+    let html = '<div class="cm-stat' + cls + '"><div class="cm-stat-value">' +
+      esc(fmtNum(v, panel.unit)) + "</div>";
+    if (pct != null) {
+      const width = Math.max(0, Math.min(100, pct));
+      html += '<div class="cm-gauge"><div class="cm-gauge-track' + cls +
+        '"><i style="width:' + width.toFixed(1) + '%"></i></div>' +
+        '<div class="cm-gauge-meta"><span>0%</span><span>100%</span></div></div>';
+    } else {
+      html += '<div class="cm-gauge-meta"><span>' + esc(s.name || panel.title) + "</span></div>";
+    }
+    return html + "</div>";
+  }
+  function panelHtml(panel) {
+    const type = panel.type || "timeseries";
+    let body = "";
+    if (type === "stat") body = statHtml(panel);
+    else if (type === "gauge") body = gaugeHtml(panel);
+    else body = chartSvg(panel) + legendHtml(panel);
+    const source = panel.source === "history" ? "采集历史" : "Prometheus";
+    return '<div class="cm-panel span-' + esc(panel.span || 6) + '" title="' +
+      esc(panel.description || panel.title || "") + '">' +
+      '<div class="cm-panel-head"><span class="cm-panel-title">' +
+      esc(panel.title || "") + '</span><span class="cm-panel-src">' +
+      esc(source) + "</span></div>" +
+      '<div class="cm-panel-body">' + body + "</div></div>";
+  }
+  function bindChart(svg, panel) {
+    const g = chartGeometry(panel);
+    if (!g) return;
+    const body = svg.closest(".cm-panel-body");
+    if (!body) return;
+    let tip = body.querySelector(".cm-chart-tip");
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.className = "cm-chart-tip";
+      body.appendChild(tip);
+    }
+    svg.addEventListener("mousemove", (e) => {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const vx = (e.clientX - rect.left) / rect.width * g.W;
+      if (vx < g.pad.l || vx > g.W - g.pad.r) {
+        tip.style.display = "none";
+        return;
+      }
+      const ts = g.xMin + (vx - g.pad.l) / g.plotW * (g.xMax - g.xMin);
+      const rows = (panel.series || []).map((s, i) => {
+        const p = nearestPoint(s.points, ts);
+        return p ? { name: s.name || "", value: Number(p[1]), color: chartColor(i) } : null;
+      }).filter(Boolean);
+      if (!rows.length) {
+        tip.style.display = "none";
+        return;
+      }
+      const shown = rows.slice(0, 8);
+      const timeText = new Date(ts);
+      const pad2 = (x) => String(x).padStart(2, "0");
+      tip.innerHTML = "<b>" + esc(timeText.getHours() + ":" +
+        pad2(timeText.getMinutes()) + ":" + pad2(timeText.getSeconds())) + "</b>" +
+        shown.map((r) => '<div class="tip-row" style="color:' + r.color + '"><i></i>' +
+          '<span style="color:var(--muted)">' + esc(r.name) + "</span>" +
+          '<b style="color:var(--text)">' + esc(fmtNum(r.value, panel.unit)) + "</b></div>"
+        ).join("");
+      tip.style.display = "block";
+      const br = body.getBoundingClientRect();
+      let left = e.clientX - br.left + 12;
+      let top = e.clientY - br.top + 8;
+      const tw = tip.offsetWidth || 180;
+      const th = tip.offsetHeight || 80;
+      if (left + tw > body.clientWidth) left = Math.max(0, e.clientX - br.left - tw - 10);
+      if (top + th > body.clientHeight) top = Math.max(0, e.clientY - br.top - th - 8);
+      tip.style.left = left + "px";
+      tip.style.top = top + "px";
+    });
+    svg.addEventListener("mouseleave", () => {
+      tip.style.display = "none";
+    });
+  }
+  function paintMetrics() {
+    const key = activeComponentKey();
+    if (!key) return;
+    const wrap = document.querySelector('[data-cm-metrics="' + key + '"]');
+    if (!wrap) return;
+    const current = state.metrics;
+    const matches = current && state.metricsKey === key &&
+      state.metricsEnv === state.envId && state.metricsRange === state.rangeSec;
+    if (!matches) {
+      wrap.innerHTML = '<div class="cm-metrics-head"><h3>指标面板</h3>' +
+        '<span class="cm-metrics-meta">正在加载…</span></div>' +
+        '<div class="cm-dash"><div class="cm-panel-empty" style="grid-column:1/-1">' +
+        "正在加载 Grafana 风格时间序列…</div></div>";
+      return;
+    }
+    const comp = (current.components || {})[key] || {};
+    const prom = current.prometheus || {};
+    const meta = [];
+    if (prom.configured) {
+      if (prom.reachable) {
+        meta.push("Prometheus " + (prom.version ? "v" + prom.version : "") + " 已连接");
+      } else {
+        meta.push("Prometheus 不可达");
+      }
+    } else {
+      meta.push("未配置 Prometheus");
+    }
+    meta.push("最近 " + metricsRangeLabel());
+    meta.push("更新 " + fmtTime(current.generated_at));
+    if (state.metricsError && state.metricsErrorKey === key) {
+      meta.push("刷新失败");
+    }
+    const chartMap = {};
+    let dash = "";
+    const rows = comp.rows || [];
+    rows.forEach((row) => {
+      dash += '<div class="cm-row-title">' + esc(row.title || "") + "</div>";
+      (row.panels || []).forEach((panel) => {
+        if (!panel || !panel.id) return;
+        chartMap[panel.id] = panel;
+        dash += panelHtml(panel);
+      });
+    });
+    if (!dash) {
+      dash = '<div class="cm-panel-empty" style="grid-column:1/-1">' +
+        esc((comp.notes && comp.notes[0]) ||
+          "暂无可显示的指标。配置 Prometheus 或启用后台采集后再查看。") + "</div>";
+    }
+    const notes = (comp.notes || []).slice();
+    if (state.metricsError && state.metricsErrorKey === key) {
+      notes.unshift("指标刷新失败：" + state.metricsError);
+    }
+    if (prom.error && prom.configured && !prom.reachable) {
+      notes.unshift("Prometheus 不可达：" + prom.error);
+    }
+    wrap.innerHTML = '<div class="cm-metrics-head"><h3>指标面板</h3>' +
+      '<span class="cm-metrics-meta">' + esc(meta.join(" · ")) + "</span></div>" +
+      '<div class="cm-dash">' + dash + "</div>" +
+      (notes.length ? '<div class="cm-dash-notes"><ul>' +
+        notes.map((n) => "<li>" + esc(n) + "</li>").join("") + "</ul></div>" : "");
+    wrap.querySelectorAll("svg.cm-chart[data-chart]").forEach((svg) => {
+      const panel = chartMap[svg.getAttribute("data-chart")];
+      if (panel) bindChart(svg, panel);
+    });
+  }
+  async function loadMetrics(opts) {
+    opts = opts || {};
+    const key = activeComponentKey();
+    if (!key || !state.envId) return;
+    const range = state.rangeSec;
+    const same = state.metrics && state.metricsKey === key &&
+      state.metricsEnv === state.envId && state.metricsRange === range;
+    if (!opts.force && same && Date.now() - state.metricsAt < 8000) {
+      paintMetrics();
+      return;
+    }
+    const seq = ++state.metricSeq;
+    state.metricsError = "";
+    state.metricsErrorKey = "";
+    paintMetrics();
+    try {
+      const d = await api("/api/component-monitor/metrics?env=" + enc(state.envId) +
+        "&range=" + enc(String(range)) + "&key=" + enc(key) +
+        (opts.force ? "&refresh=1" : ""));
+      if (seq !== state.metricSeq) return;
+      state.metrics = d;
+      state.metricsKey = key;
+      state.metricsRange = range;
+      state.metricsEnv = state.envId;
+      state.metricsAt = Date.now();
+      if (activeComponentKey() === key && state.rangeSec === range) paintMetrics();
+    } catch (e) {
+      if (seq !== state.metricSeq) return;
+      state.metricsError = String((e && e.message) || e || "加载失败");
+      state.metricsErrorKey = key;
+      if (activeComponentKey() === key) paintMetrics();
+    }
   }
   function connSummary(c) {
     const cfg = c.config || {};
@@ -828,6 +1348,23 @@
     $("cmSshPort").value = a.ssh_port || 22;
     $("cmAutoEnabled").checked = !!a.auto_enabled;
     $("cmInterval").value = a.interval_seconds || 300;
+    $("cmPromUrl").value = a.prom_url || "";
+    $("cmPromUser").value = a.prom_user || "";
+    $("cmPromPassword").value = "";
+    $("cmPromToken").value = "";
+    $("cmPromPassword").placeholder = a.prom_password_set
+      ? "已保存（不回显）" : "未设置";
+    $("cmPromToken").placeholder = a.prom_token_set
+      ? "已保存（不回显）" : "未设置";
+    $("cmPromVerify").checked = a.prom_verify_tls !== false;
+    $("cmPromClearPassword").checked = false;
+    $("cmPromClearToken").checked = false;
+    $("cmPromCredHint").textContent = (a.prom_password_set || a.prom_token_set)
+      ? "已保存凭据：" + [
+        a.prom_password_set ? "密码" : "",
+        a.prom_token_set ? "Token" : "",
+      ].filter(Boolean).join(" / ") + "（不回显）"
+      : "未保存凭据";
   }
   function renderKube(d) {
     const k = d.kube || {};
@@ -855,6 +1392,7 @@
     if (!state.kubeDirty) renderKube(d);
     if (tabList().indexOf(state.tab) < 0) selectTab("overview", { keepHash: true });
     applyTabVisibility();
+    paintMetrics();
   }
   async function load(force) {
     const seq = ++state.reqSeq;
@@ -871,6 +1409,7 @@
       state.data = d;
       setMsg("cmMsg", "");
       render();
+      if (activeComponentKey()) loadMetrics({ force: !!force });
     } catch (e) {
       if (seq !== state.reqSeq) return;
       state.data = null;
@@ -880,9 +1419,15 @@
     }
   }
   async function saveAccess() {
-    const btn = $("cmAccessSave");
+    return saveAccessWith({});
+  }
+  async function saveAccessWith(opts) {
+    opts = opts || {};
+    const btn = opts.button || $("cmAccessSave");
+    const msgId = opts.msg || "cmAccessMsg";
+    const okText = opts.okText || "SSH 直连与后台采集配置已保存。";
     btn.disabled = true;
-    setMsg("cmAccessMsg", "");
+    setMsg(msgId, "");
     try {
       const r = await postJSON("/api/component-monitor/access", {
         env: state.envId,
@@ -891,13 +1436,56 @@
         ssh_port: Number($("cmSshPort").value || 22),
         auto_enabled: $("cmAutoEnabled").checked,
         interval_seconds: Number($("cmInterval").value || 300),
+        prom_url: $("cmPromUrl").value,
+        prom_user: $("cmPromUser").value,
+        prom_password: $("cmPromPassword").value,
+        prom_token: $("cmPromToken").value,
+        prom_verify_tls: $("cmPromVerify").checked,
+        clear_prom_password: $("cmPromClearPassword").checked,
+        clear_prom_token: $("cmPromClearToken").checked,
       });
       state.data = r.view;
       state.accessDirty = false;
+      state.metrics = null;
+      state.metricsKey = "";
+      state.metricsAt = 0;
       render();
-      setMsg("cmAccessMsg", "SSH 直连与后台采集配置已保存。", "ok");
+      setMsg(msgId, okText, "ok");
+      if (activeComponentKey()) loadMetrics({ force: true });
     } catch (e) {
-      setMsg("cmAccessMsg", e.message, "err");
+      setMsg(msgId, e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  function saveProm() {
+    return saveAccessWith({
+      button: $("cmPromSave"),
+      msg: "cmPromMsg",
+      okText: "Prometheus 指标源已保存。",
+    });
+  }
+  async function testProm() {
+    const btn = $("cmPromTest");
+    btn.disabled = true;
+    setMsg("cmPromMsg", "正在测试 Prometheus 连接…", "");
+    try {
+      const r = await postJSON("/api/component-monitor/prometheus/test", {
+        env: state.envId,
+        prom_url: $("cmPromUrl").value,
+        prom_user: $("cmPromUser").value,
+        prom_password: $("cmPromPassword").value,
+        prom_token: $("cmPromToken").value,
+        prom_verify_tls: $("cmPromVerify").checked,
+      });
+      if (r.ok) {
+        setMsg("cmPromMsg", "连接成功" +
+          (r.version ? " · Prometheus " + r.version : "") + "。", "ok");
+      } else {
+        setMsg("cmPromMsg", "连接失败：" + (r.error || "未知错误"), "err");
+      }
+    } catch (e) {
+      setMsg("cmPromMsg", "连接失败：" + e.message, "err");
     } finally {
       btn.disabled = false;
     }
@@ -967,6 +1555,8 @@
       const r = await postJSON("/api/component-monitor/collect", body);
       state.data = r.view;
       render();
+      state.metricsAt = 0;
+      if (activeComponentKey()) loadMetrics({ force: true });
       setMsg("cmMsg", "采集完成。", "ok");
     } catch (e) {
       setMsg("cmMsg", e.message, "err");
@@ -1108,6 +1698,8 @@
       const r = await postJSON("/api/component-monitor/save", body);
       state.data = r.view;
       render();
+      state.metricsAt = 0;
+      if (activeComponentKey()) loadMetrics({ force: true });
       if (andCollect) {
         if (r.result && r.result.ok) {
           setMsg("cmMsg", "采集完成。", "ok");
@@ -1161,8 +1753,36 @@
     if (state.envId) sel.value = state.envId;
   }
 
+  function schedulePoll() {
+    if (state.pollTimer) {
+      clearTimeout(state.pollTimer);
+      state.pollTimer = null;
+    }
+    if (!state.refreshSec) return;
+    state.pollTimer = setTimeout(() => {
+      if (!document.hidden &&
+          $("cmConfigModal").hidden &&
+          $("cmOutputModal").hidden) {
+        load(false);
+      }
+      schedulePoll();
+    }, Math.max(1000, state.refreshSec * 1000));
+  }
+
   async function init() {
     initTabs();
+    try {
+      const sr = localStorage.getItem("cm_range");
+      if (sr && ["900", "3600", "21600", "86400"].indexOf(sr) >= 0) {
+        state.rangeSec = Number(sr);
+      }
+      const sf = localStorage.getItem("cm_refresh");
+      if (sf && ["0", "30", "60", "300"].indexOf(sf) >= 0) {
+        state.refreshSec = Number(sf);
+      }
+    } catch (e) {}
+    $("cmRangeSel").value = String(state.rangeSec);
+    $("cmRefreshSel").value = String(state.refreshSec);
     const initialTab = tabFromHash();
     if (initialTab === "overview" || initialTab === "config") {
       state.tab = initialTab;
@@ -1198,13 +1818,37 @@
       setMsg("cmMsg", "");
       setMsg("cmAccessMsg", "");
       setMsg("cmKubeMsg", "");
+      setMsg("cmPromMsg", "");
+      state.metrics = null;
+      state.metricsKey = "";
+      state.metricsAt = 0;
+      state.metricSeq++;
       clearComponentView("正在加载当前环境…", "正在加载当前环境的组件数据…");
       load(false);
     });
-    $("cmAccessSave").addEventListener("click", saveAccess);
+    $("cmAccessSave").addEventListener("click", () => saveAccess());
+    $("cmPromSave").addEventListener("click", saveProm);
+    $("cmPromTest").addEventListener("click", testProm);
+    $("cmRangeSel").addEventListener("change", () => {
+      state.rangeSec = Number($("cmRangeSel").value) || 3600;
+      try { localStorage.setItem("cm_range", String(state.rangeSec)); } catch (e) {}
+      state.metrics = null;
+      state.metricsKey = "";
+      state.metricsAt = 0;
+      state.metricSeq++;
+      paintMetrics();
+      if (activeComponentKey()) loadMetrics({ force: true });
+    });
+    $("cmRefreshSel").addEventListener("change", () => {
+      state.refreshSec = Number($("cmRefreshSel").value) || 0;
+      try { localStorage.setItem("cm_refresh", String(state.refreshSec)); } catch (e) {}
+      schedulePoll();
+    });
     $("cmKubeSave").addEventListener("click", saveKube);
     $("cmKubeTestBtn").addEventListener("click", testKube);
-    ["cmSshHost", "cmSshUser", "cmSshPort", "cmAutoEnabled", "cmInterval"].forEach((id) => {
+    ["cmSshHost", "cmSshUser", "cmSshPort", "cmAutoEnabled", "cmInterval",
+     "cmPromUrl", "cmPromUser", "cmPromPassword", "cmPromToken",
+     "cmPromVerify", "cmPromClearPassword", "cmPromClearToken"].forEach((id) => {
       $(id).addEventListener("input", () => { state.accessDirty = true; });
       $(id).addEventListener("change", () => { state.accessDirty = true; });
     });
@@ -1279,10 +1923,7 @@
       else if (!$("cmOutputModal").hidden) closeOutput();
     });
     load(false);
-    setInterval(() => {
-      if (document.hidden || $("cmConfigModal").hidden === false || $("cmOutputModal").hidden === false) return;
-      load(false);
-    }, 30000);
+    schedulePoll();
   }
 
   init();

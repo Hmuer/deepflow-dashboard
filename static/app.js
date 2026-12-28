@@ -541,6 +541,28 @@
     return `<div class="d contrib"><span class="contrib-head">${label}</span>${chips}</div>`;
   }
 
+  // DeepFlow 下钻：业务 / 服务 / 实例的链接由后端按环境版本生成，前端只补当前
+  // DeepFlow 地址和当前时间窗口（与页面看到的窗口一致）。
+  function deepflowUrl(d, link) {
+    if (!link || !window.DFDeepFlowLink) return "";
+    const base = (d && d.environment && d.environment.base) || "";
+    const win = d && d.window ? d.window : null;
+    return window.DFDeepFlowLink.url(link, base, win);
+  }
+
+  function deepflowJumpHtml(d, link, subject) {
+    const u = deepflowUrl(d, link);
+    if (!u) return "";
+    const label = (link && link.label) || "控制台";
+    return `<a class="df-jump" href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(
+      "在 DeepFlow " + label + "中查看" + subject)}">DeepFlow ↗</a>`;
+  }
+
+  function issueDeepflowSubject(i) {
+    const dim = issueDim(i);
+    return dim === "instance" ? "该实例" : dim === "service" ? "该服务" : "该业务";
+  }
+
   function renderServiceSelect(d) {
     const sel = $("svcSelect");
     const opts = d.service_options || [];
@@ -576,7 +598,7 @@
       <div class="issue ${i.severity}"${navAttr}>
         <div class="icon"></div>
         <div>
-          <div class="t"><span class="dim-tag dim-${dim}" title="事件检测维度">${ISSUE_DIM_LABEL[dim] || "全局维度"}</span>${issueTag(i, d)}${i.title}</div>
+          <div class="t"><span class="dim-tag dim-${dim}" title="事件检测维度">${ISSUE_DIM_LABEL[dim] || "全局维度"}</span>${issueTag(i, d)}${i.title}${deepflowJumpHtml(d, i.deepflow, issueDeepflowSubject(i))}</div>
           <div class="d">${i.detail}</div>
           ${issueContributors(i)}
         </div>
@@ -604,8 +626,10 @@
       const color = bad ? pal().error : warn ? pal().retrans : pal().request;
       const members = bizMode && s.members
         ? `<span style="color:var(--dim);font-size:10px;margin-left:6px">${s.members} 个服务</span>` : "";
+      const dfJump = deepflowJumpHtml(d, s.deepflow,
+        bizMode ? "该业务" : instMode ? "该实例" : "该服务");
       return `<tr>
-        <td><div class="svc"><span class="dot ${cls}"></span><span class="name">${esc(s.name || "-")}</span>${members}</div></td>
+        <td><div class="svc"><span class="dot ${cls}"></span><span class="name">${esc(s.name || "-")}</span>${members}${dfJump}</div></td>
         <td class="num">${fmt(s.requests)}</td>
         <td class="num"><div class="errbar"><div class="bar"><i style="width:${Math.min(100, s.error_ratio)}%;background:${color}"></i></div><span style="color:${(s.error_ratio || 0) > 0 ? pal().error : "inherit"}">${fmtPct(s.error_ratio)}</span></div></td>
         <td class="num">${fmtMs(s.rrt)}</td>
@@ -620,6 +644,29 @@
   }
 
   // ---------------------------------------------------- HTTP 请求资源（接口）
+  function updateDeepFlowButton(d) {
+    const btn = $("dfAnalyzeBtn");
+    if (!btn) return;
+    let link = null;
+    let subject = "";
+    if (state.service && d.service_deepflow) {
+      link = d.service_deepflow;
+      subject = "当前服务";
+    } else if (state.biz && d.business && d.business.deepflow) {
+      link = d.business.deepflow;
+      subject = "当前业务";
+    }
+    const u = deepflowUrl(d, link);
+    if (u) {
+      btn.dataset.url = u;
+      btn.title = "在 DeepFlow " + (link.label || "控制台") + "中进一步分析" + subject;
+      btn.hidden = false;
+    } else {
+      delete btn.dataset.url;
+      btn.hidden = true;
+    }
+  }
+
   function httpDonut(host, items, selectedKey, onPick) {
     host.innerHTML = "";
     if (!items.length) { host.innerHTML = '<div class="empty">暂无数据</div>'; return; }
@@ -1089,6 +1136,8 @@
   async function load() {
     if (state.loading) { state.queued = true; return; }   // 加载期间切换筛选：排队一次，别把请求丢掉
     state.loading = true;
+    const dfBtn = $("dfAnalyzeBtn");
+    if (dfBtn) dfBtn.hidden = true;
     const loadSeq = ++state.loadSeq;
     state.resToken.http++;
     state.resToken.mysql++;
@@ -1136,6 +1185,7 @@
       renderIssues(d);
       renderCharts(d);
       renderServices(d);
+      updateDeepFlowButton(d);
       renderProtocols(d);
       renderServiceSelect(d);
       // 折叠的卡片不渲染结果（保持空/旧内容被隐藏）；展开时再单独查询。
@@ -1732,7 +1782,13 @@
     }
   });
   // 点击异常事件标签：业务标签 → 只看该业务；服务标签 → 只看该服务
+  const dfAnalyzeBtn = $("dfAnalyzeBtn");
+  if (dfAnalyzeBtn) dfAnalyzeBtn.addEventListener("click", () => {
+    const u = dfAnalyzeBtn.dataset.url;
+    if (u) window.open(u, "_blank", "noopener");
+  });
   $("issueList").addEventListener("click", (e) => {
+    if (e.target.closest(".df-jump")) return;
     const tag = e.target.closest(".biz-tag[data-biz], .biz-tag[data-svc], .contrib-tag[data-svc], .issue[data-biz], .issue[data-svc]");
     if (!tag) return;
     if (tag.hasAttribute("data-svc")) {

@@ -1,0 +1,99 @@
+"""Static guards for the Grafana-style component monitoring dashboards."""
+
+import os
+import unittest
+
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def read(rel):
+    with open(os.path.join(ROOT, rel), "r", encoding="utf-8") as fh:
+        return fh.read()
+
+
+class ComponentMetricsStaticTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.page = read("static/component-monitor.html")
+        cls.server = read("server.py")
+        cls.gitignore = read(".gitignore")
+        cls.skill = read("skills/SKILL.md")
+
+    def test_page_has_grafana_style_panel_ui(self):
+        for snippet in (
+            'id="cmRangeSel"', 'id="cmRefreshSel"',
+            'id="cmPromUrl"', 'id="cmPromUser"', 'id="cmPromPassword"',
+            'id="cmPromToken"', 'id="cmPromVerify"', 'id="cmPromSave"',
+            'id="cmPromTest"', 'id="cmPromMsg"', "data-cm-metrics",
+            "function paintMetrics", "function loadMetrics",
+            "function chartSvg", "function bindChart", "function chartGeometry",
+            "function panelHtml", "function gaugeHtml", "function statHtml",
+            "/api/component-monitor/metrics",
+            "/api/component-monitor/prometheus/test",
+            "Grafana 官方模板", "Prometheus 指标源",
+            "Kubernetes / Views / Global",
+            "Redis Dashboard（763）", "RabbitMQ-Overview（10991）",
+            "MySQL Overview（7362）",
+            "clear_prom_password", "clear_prom_token",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, self.page)
+        # 组件标签页同时包含指标面板与采集状态，指标面板在前
+        self.assertIn("指标面板", self.page)
+        self.assertIn("采集状态与容量", self.page)
+        self.assertLess(self.page.index("data-cm-metrics"), self.page.index("采集状态与容量"))
+
+    def test_page_has_responsive_panel_grid(self):
+        for snippet in (
+            ".cm-dash {", "grid-template-columns: repeat(12",
+            ".cm-panel.span-2", ".cm-panel.span-3", ".cm-panel.span-6",
+            ".cm-panel.span-12", ".cm-chart-tip", ".cm-legend",
+            "@media (max-width: 760px)",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, self.page)
+        # 600px 下单列，不保留 12 列固定宽度
+        self.assertIn("grid-column: 1 / -1", self.page)
+
+    def test_server_has_metrics_history_and_prometheus_endpoints(self):
+        for snippet in (
+            "_CM_METRICS_FILE", "component_metrics.json",
+            "def _cm_metrics_record", "def _cm_metrics_for",
+            "def _cm_history_rows", "def _cm_metrics_view",
+            "def _cm_prom_request", "def _cm_prom_request_range",
+            "def _cm_prom_panel", "def _cm_prom_rows_k8s",
+            "def _cm_prom_rows_ksm", "def _cm_prom_rows_resource",
+            "def _cm_prom_rows_mysql", "def _cm_prom_rows_redis",
+            "def _cm_prom_rows_rabbitmq", "def _cm_prom_rows_grafana",
+            'path == "/api/component-monitor/metrics"',
+            'path == "/api/component-monitor/prometheus/test"',
+            "_cm_metrics_record(env_id, key, result)",
+            "_cm_metrics_save_locked", "_chmod_private(_CM_METRICS_FILE)",
+            "_CM_METRICS_FILE, _CK_FILE, _OPT_INSTALL_KNOWN_HOSTS",
+            "Kubernetes / Views / Global", "Kube-State-Metrics Overview",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, self.server)
+        self.assertIn("component_metrics.json", self.gitignore)
+
+    def test_prometheus_secret_is_write_only_in_access_api(self):
+        for snippet in (
+            "prom_password_set", "prom_token_set",
+            "prom_url", "prom_verify_tls",
+            '"clear_" + sname',
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, self.server)
+        # 视图只返回 *_set，不直接返回密码 / Token 字段
+        self.assertIn('out.pop("prom_password", None)', self.server)
+        self.assertIn('out.pop("prom_token", None)', self.server)
+
+    def test_docs_cover_metrics_history_file(self):
+        self.assertIn("component_metrics.json", self.skill)
+        self.assertIn("component_metrics.json", read("install_README.md"))
+        self.assertIn("component_metrics.json", read("online-install.sh"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

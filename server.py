@@ -1959,6 +1959,129 @@ def _v6_app_where(env, sp):
     return " AND ".join(parts)
 
 
+# ---------------------------------------------------------------- DeepFlow 下钻
+# 业务健康看板 / 业务全景状态 / 服务墙里的「DeepFlow 分析」入口。
+# 前端只负责拼当前 DeepFlow 地址和当前时间窗口，下钻路径与固定参数由后端按
+# 环境版本生成：
+#   v6：/universal-map/service-map?lcuuid=<业务 LCUUID>
+#   v7：/universal-map/service-map?id=<业务 LCUUID>
+#   服务 / 实例：/traces/span-list（调用链追踪）+ condition + 当前时间窗口
+def _df_is_v6(env):
+    v = str((env or {}).get("version") or "v7").lower().lstrip("v")
+    return v.startswith("6")
+
+
+def _df_link(path, params):
+    return {"path": path, "params": params}
+
+
+def _df_map_link(env, biz_lcuuid):
+    """业务级别入口：DeepFlow 业务观测。
+    v6 用「服务监控」页（会按 URL timestamp 同步当前窗口）；v7 没有该路由，
+    用「全景拓扑」页并传业务 LCUUID。"""
+    if not biz_lcuuid or biz_lcuuid == "__unassigned__":
+        return None
+    if _df_is_v6(env):
+        link = _df_link("/universal-map/service-list", {"lcuuid": biz_lcuuid})
+        link["label"] = "服务监控"
+    else:
+        link = _df_link("/universal-map/service-map", {"id": biz_lcuuid})
+        link["label"] = "全景拓扑"
+    return link
+
+
+def _df_trace_link(conds):
+    """服务 / 实例级别入口：DeepFlow 应用观测 → 调用链追踪。
+    condition 使用 DeepFlow 搜索条件的 JSON 结构；`auto_service` /
+    `auto_instance` 等资源标签必须传资源 ID，不能传显示名。"""
+    if not conds:
+        return None
+    link = _df_link("/traces/span-list", {
+        "db": "flow_log",
+        "table": "l7_flow_log",
+        "statisticsType": "app_link_trace",
+        "forceSearch": "true",
+        "condition": json.dumps({"condition": conds}, ensure_ascii=False,
+                                separators=(",", ":")),
+    })
+    link["label"] = "调用链追踪"
+    return link
+
+
+def _df_tag_cond(key, op, vals):
+    if isinstance(vals, (list, tuple)):
+        vals = list(vals)
+    else:
+        vals = [vals]
+    return {"type": "tag", "key": str(key), "op": str(op or "="), "val": vals}
+
+
+def _v6_df_service_conditions(sp):
+    """把 v6.6.9 业务服务的 SEARCH_PARAMS 条件转成 DeepFlow 调用链搜索条件。
+    口径与 `_v6_app_where` 保持一致：有 s 用 s、否则用 dual、只有 c 忽略；
+    IP 条件同样忽略整个服务；只按 pod_cluster 过滤的服务不生成链接。"""
+    if not isinstance(sp, dict):
+        return None
+
+    def _has(direction):
+        return any((blk.get("condition") or []) for blk in (sp.get(direction) or []))
+
+    if _has("s"):
+        dirs = ("s",)
+    elif _has("dual"):
+        dirs = ("dual",)
+    else:
+        return None
+    conds = []
+    keys = set()
+    for direction in dirs:
+        for blk in (sp.get(direction) or []):
+            for cond in (blk.get("condition") or []):
+                key = str(cond.get("key") or "")
+                if not key:
+                    continue
+                if "ip" in key.lower():
+                    return None
+                keys.add(key)
+                vals = cond.get("val")
+                if not isinstance(vals, list):
+                    vals = [vals]
+                if not vals:
+                    continue
+                conds.append(_df_tag_cond(key, cond.get("op") or "=", vals))
+    if not conds or keys == {"pod_cluster"}:
+        return None
+    return conds
+
+
+def _df_service_ids_conditions(ids):
+    """auto_service 条件：多个 ID 用同一个条件的 val 数组（DeepFlow UI 会显示成
+    多个资源标签并按 OR 过滤），避免一个服务名在多行/多个资源 ID 时只跳到其中一行。"""
+    clean = []
+    for sid in ids or []:
+        if sid is None or sid == "":
+            continue
+        try:
+            sid = int(sid)
+        except (TypeError, ValueError):
+            continue
+        if sid not in clean:
+            clean.append(sid)
+    if not clean:
+        return None
+    return [_df_tag_cond("auto_service", "=", clean)]
+
+
+def _df_instance_conditions(base_conds, instance_id):
+    if not base_conds or instance_id in (None, ""):
+        return None
+    try:
+        instance_id = int(instance_id)
+    except (TypeError, ValueError):
+        return None
+    return list(base_conds) + [_df_tag_cond("auto_instance", "=", [instance_id])]
+
+
 def _v6_prefetch_value_names(env, svcs):
     """并发预热 v6 服务条件里「数值资源 ID → 显示名」的 ShowTagValues 缓存。
     不预热的话 _v6_app_where 逐条串行解析，服务端刚重启时首次加载要十几秒。"""
@@ -2494,10 +2617,15 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
     svc_rows = [r for r in svc_rows if not _excluded_name(r.get("auto_service"))]
     sparks = {}
     svc_series = {}
+    service_ids_by_name = {}
+    biz_link_by_name = {}
     for row in svc_series_rows:
         name = row.get("auto_service")
         if not name or _excluded_name(name):
             continue
+        sid = row.get("auto_service_id")
+        if sid not in (None, ""):
+            service_ids_by_name.setdefault(name, set()).add(sid)
         hist = sorted(row.get("HISTORY") or [], key=lambda x: x.get("toi", 0))
         sparks[name] = [h.get("s_req", 0) for h in hist
                         if h.get("toi") != drop_toi and h.get("s_req") is not None]
@@ -2522,9 +2650,10 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
 
     # 服务名 → 业务系统名（v7 的 biz-services；6.6 没有该接口则退回按服务分组）
     biz_map = {}
+    _biz_systems = []
     if not biz:
         try:
-            _, bsvcs = f_bizdata.result()
+            _biz_systems, bsvcs = f_bizdata.result()
             if _BIZ_V6.get(env["id"]):
                 bsvcs = []
             for s in bsvcs:
@@ -2534,13 +2663,28 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                         biz_map[n] = sysname
         except Exception:
             biz_map = {}
+    if biz:
+        _bl = _df_map_link(env, biz)
+        if _bl and biz_name:
+            biz_link_by_name[biz_name] = _bl
+    else:
+        for _sy in (_biz_systems or []):
+            _bl = _df_map_link(env, _sy.get("LCUUID"))
+            if _bl and _sy.get("NAME"):
+                biz_link_by_name[_sy.get("NAME")] = _bl
 
     def svc_item(r):
-        return {"name": r.get("auto_service"), "requests": r.get("requests", 0) or 0,
+        name = r.get("auto_service")
+        item = {"name": name, "requests": r.get("requests", 0) or 0,
                 "error_ratio": r.get("error_ratio", 0) or 0, "rrt": r.get("rrt", 0) or 0,
                 "timeouts": r.get("timeouts", 0) or 0,
-                "business": biz_map.get(r.get("auto_service")),
-                "spark": sparks.get(r.get("auto_service"), [])[-30:]}
+                "business": biz_map.get(name),
+                "spark": sparks.get(name, [])[-30:]}
+        link = _df_trace_link(
+            _df_service_ids_conditions(service_ids_by_name.get(name)))
+        if link:
+            item["deepflow"] = link
+        return item
 
     service_items = [svc_item(r) for r in svc_rows]
 
@@ -2585,9 +2729,14 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                 rrtv = sum(rrmap.get(t, 0) * v for t, v in rq) / tot
             else:
                 errv = rrtv = 0.0
-            service_items.append({"name": nm, "requests": tot, "error_ratio": errv,
-                                  "rrt": rrtv, "timeouts": sum(v for _, v in to),
-                                  "business": biz_name, "spark": [v for _, v in rq[-30:]]})
+            item = {"name": nm, "requests": tot, "error_ratio": errv,
+                    "rrt": rrtv, "timeouts": sum(v for _, v in to),
+                    "business": biz_name, "spark": [v for _, v in rq[-30:]]}
+            link = _df_trace_link(
+                _v6_df_service_conditions(sv.get("SEARCH_PARAMS") or {}))
+            if link:
+                item["deepflow"] = link
+            service_items.append(item)
             svc_series[nm] = {"req": rq, "err": er, "p95": p9, "tout": to, "retr": []}
             sparks[nm] = [v for _, v in rq[-30:]]
 
@@ -2666,9 +2815,13 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                     rrtv = sum(rrmap.get(t, 0) * v for t, v in rq) / tot
                 else:
                     errv = rrtv = 0.0
-                _rows.append({"name": _nm, "requests": tot, "error_ratio": errv,
-                              "rrt": rrtv, "timeouts": sum(v for _, v in to),
-                              "members": _cnt, "spark": [v for _, v in rq[-30:]]})
+                _row = {"name": _nm, "requests": tot, "error_ratio": errv,
+                        "rrt": rrtv, "timeouts": sum(v for _, v in to),
+                        "members": _cnt, "spark": [v for _, v in rq[-30:]]}
+                _bl = biz_link_by_name.get(_nm)
+                if _bl:
+                    _row["deepflow"] = _bl
+                _rows.append(_row)
                 _series[_nm] = {"req": rq, "err": er, "p95": p9, "tout": to, "retr": []}
             if _rows:
                 _rows.sort(key=lambda x: -x["requests"])
@@ -2707,18 +2860,32 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                 off = len(spark) - len(tail)
                 for i, v in enumerate(tail):
                     spark[off + i] += v or 0
-            table_rows.append({"name": acc["name"], "requests": acc["requests"],
-                               "error_ratio": acc["_err_w"] / w, "rrt": acc["_rrt_w"] / w,
-                               "timeouts": acc["timeouts"], "members": len(acc["_members"]),
-                               "spark": spark})
+            _row = {"name": acc["name"], "requests": acc["requests"],
+                    "error_ratio": acc["_err_w"] / w, "rrt": acc["_rrt_w"] / w,
+                    "timeouts": acc["timeouts"], "members": len(acc["_members"]),
+                    "spark": spark}
+            _bl = biz_link_by_name.get(acc["name"])
+            if _bl:
+                _row["deepflow"] = _bl
+            table_rows.append(_row)
         table_rows.sort(key=lambda x: -x["requests"])
     elif not v6_biz_series:
         group_mode = "service"
         table_rows = service_items[:12]
 
+    _inst = []
+    service_deepflow = None
     if service:
         _inst = []
         inst_series = {}
+        _inst_base = None
+        if v6_svcs:
+            _sv = next((x for x in v6_svcs if x.get("NAME") == service), None)
+            if _sv is not None:
+                _inst_base = _v6_df_service_conditions(_sv.get("SEARCH_PARAMS") or {})
+        if not _inst_base:
+            _inst_base = _df_service_ids_conditions(service_ids_by_name.get(service))
+        service_deepflow = _df_trace_link(_inst_base)
         try:
             for _r in (f_inst_series.result() or []):
                 _nm = _r.get("auto_instance")
@@ -2737,9 +2904,14 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                 _em = dict(_er); _rm = dict(_rr)
                 _errv = sum(_em.get(t, 0) * v for t, v in _rq) / _tot
                 _rrtv = sum(_rm.get(t, 0) * v for t, v in _rq) / _tot
-                _inst.append({"name": _nm, "requests": _tot, "error_ratio": _errv,
-                              "rrt": _rrtv, "timeouts": sum(v for _, v in _to),
-                              "spark": [v for _, v in _rq[-30:]]})
+                _item = {"name": _nm, "requests": _tot, "error_ratio": _errv,
+                         "rrt": _rrtv, "timeouts": sum(v for _, v in _to),
+                         "spark": [v for _, v in _rq[-30:]]}
+                _link = _df_trace_link(_df_instance_conditions(
+                    _inst_base, _r.get("auto_instance_id")))
+                if _link:
+                    _item["deepflow"] = _link
+                _inst.append(_item)
                 inst_series[_nm] = {"req": _rq, "err": _er, "p95": _p9,
                                     "tout": _to, "retr": []}
         except Exception:
@@ -3091,6 +3263,24 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
     issues.sort(key=lambda i: (0 if i.get("ongoing") else 1,
                                order.get(i["severity"], 9), -i.get("end", 0)))
 
+    # 给异常事件附上对应业务 / 服务 / 实例的 DeepFlow 下钻入口；
+    # 维度决定优先顺序，避免聚合事件上的服务标签把业务级事件带到某个服务。
+    _svc_links = {it.get("name"): it.get("deepflow")
+                  for it in service_items if it.get("deepflow")}
+    _inst_links = {it.get("name"): it.get("deepflow")
+                   for it in _inst if it.get("deepflow")}
+    for _it in issues:
+        _dim = _it.get("dimension")
+        _lk = None
+        if _dim == "instance" and _it.get("instance"):
+            _lk = _inst_links.get(_it.get("instance"))
+        if not _lk and _dim in ("service", "instance") and _it.get("service"):
+            _lk = _svc_links.get(_it.get("service"))
+        if not _lk and _it.get("business"):
+            _lk = biz_link_by_name.get(_it.get("business"))
+        if _lk:
+            _it["deepflow"] = _lk
+
     penalty = {"critical": 22, "warning": 10, "info": 3}
     # 同一个指标可能反复波动：计分只取该指标最严重的一起，避免重复扣分
     counted = {}
@@ -3121,13 +3311,20 @@ def build_report(env, minutes=60, interval=60, biz=None, start_ts=None, end_ts=N
                 "rrt": it.get("rrt") or 0,
                 "timeouts": it.get("timeouts") or 0,
                 "spark": (it.get("spark") or [])[-30:],
+                "deepflow": it.get("deepflow"),
             })
+    _biz_out = {"id": biz, "name": biz_name} if biz else None
+    if _biz_out:
+        _biz_dflink = _df_map_link(env, biz)
+        if _biz_dflink:
+            _biz_out["deepflow"] = _biz_dflink
     return {
         "generated_at": int(time.time() * 1000),
         "timing": timing,
         "environment": {"id": env["id"], "name": env.get("name", env["id"]),
                         "base": base_url(env)},
-        "business": {"id": biz, "name": biz_name} if biz else None,
+        "business": _biz_out,
+        "service_deepflow": service_deepflow,
         "range_minutes": minutes,
         "window": {"start": start * 1000, "end": end * 1000},
         "compare": compare,
@@ -3278,8 +3475,12 @@ def _wall_from_overview(env, ov):
         if not nm or nm in seen:
             continue
         r = row_by_name.get(nm)
-        tiles.append(_wall_tile(nm, s.get("id"), "business", r,
-                                by_biz.get(nm) or [], s.get("services") or 0))
+        tile = _wall_tile(nm, s.get("id"), "business", r,
+                          by_biz.get(nm) or [], s.get("services") or 0)
+        _dfl = _df_map_link(env, s.get("id"))
+        if _dfl:
+            tile["deepflow"] = _dfl
+        tiles.append(tile)
         seen.add(nm)
     for r in rows:
         nm = r.get("name") or ""
@@ -3345,6 +3546,7 @@ def _service_wall_tile(name, row, issues):
                 "issues": 0, "issues_ongoing": 0, "critical": 0, "warning": 0,
             },
             "issues_preview": [],
+            "deepflow": (row or {}).get("deepflow"),
         }
     health = _wall_health(issues)
     return {
@@ -3357,6 +3559,7 @@ def _service_wall_tile(name, row, issues):
         "spark": (row or {}).get("spark") or [],
         "health": health,
         "issues_preview": _wall_issue_preview(issues),
+        "deepflow": (row or {}).get("deepflow"),
     }
 
 
@@ -3369,7 +3572,7 @@ def _merge_service_wall_rows(rows):
             continue
         a = acc.setdefault(nm, {
             "name": nm, "requests": 0.0, "timeouts": 0.0,
-            "_err_w": 0.0, "_rrt_w": 0.0, "_sparks": [],
+            "_err_w": 0.0, "_rrt_w": 0.0, "_sparks": [], "deepflow": None,
         })
         w = float(r.get("requests") or 0)
         a["requests"] += w
@@ -3379,6 +3582,8 @@ def _merge_service_wall_rows(rows):
         spark = r.get("spark") or []
         if spark:
             a["_sparks"].append(spark)
+        if not a.get("deepflow") and r.get("deepflow"):
+            a["deepflow"] = r["deepflow"]
     out = []
     for nm, a in acc.items():
         n = max((len(s) for s in a["_sparks"]), default=0)
@@ -3396,6 +3601,7 @@ def _merge_service_wall_rows(rows):
             "rrt": a["_rrt_w"] / w if a["requests"] else 0,
             "timeouts": a["timeouts"],
             "spark": spark,
+            "deepflow": a.get("deepflow"),
         })
     return out
 
@@ -9275,6 +9481,131 @@ def _ev_dep_api(env, path):
     return j
 
 
+_CM_POD_PHASE_CACHE = {}
+_CM_POD_PHASE_LOCK = threading.Lock()
+_CM_POD_PHASE_TTL = 45.0
+
+
+def _cm_kube_pod_phases(env):
+    """通过共享 kubeconfig 读取当前集群 Pod 的 phase，用于纠正 DeepFlow
+    资源清单里已完成 / 已删除 Pod 仍按“非运行”计入异常的问题。
+
+    返回 {(namespace, name): phase}；未启用 kube、无权限或执行失败时返回 {}。
+    结果按环境 + 执行节点 + kubeconfig + context 缓存 45 秒。
+    """
+    kube = _inspection_kube_config(env)
+    if not kube.get("enabled") or not kube.get("host"):
+        return {}
+    ssh = _inspection_ssh_config(env)
+    key = (str(env.get("id") or ""), kube.get("host"), kube.get("kubeconfig"),
+           kube.get("context"))
+    now = time.time()
+    with _CM_POD_PHASE_LOCK:
+        item = _CM_POD_PHASE_CACHE.get(key)
+        if item and item[0] > now:
+            return dict(item[1])
+    args = [
+        "get", "pods", "-A", "-o",
+        ('jsonpath={range .items[*]}'
+         '{.metadata.namespace}{"/"}{.metadata.name}{"|"}'
+         '{.status.phase}{"|"}{.metadata.creationTimestamp}{"\\n"}{end}'),
+        "--request-timeout=15s",
+    ]
+    out = {}
+    try:
+        res = _inspection_ssh_exec(
+            kube.get("host"), ssh.get("user") or "root",
+            _cm_as_int(ssh.get("port"), 22, 1, 65535),
+            _inspection_kube_command(kube, args), timeout=6,
+            max_stdout=2 * 1024 * 1024)
+        if res.get("ok") and not res.get("truncated"):
+            for line in str(res.get("stdout") or "").splitlines():
+                parts = line.strip().split("|")
+                if len(parts) < 2:
+                    continue
+                full = parts[0].strip()
+                phase = parts[1].strip()
+                if "/" not in full or not phase:
+                    continue
+                ns, name = full.split("/", 1)
+                created = 0
+                if len(parts) > 2 and parts[2].strip():
+                    try:
+                        ts = parts[2].strip()
+                        if ts.endswith("Z"):
+                            ts = ts[:-1]
+                        if "." in ts:
+                            ts = ts.split(".", 1)[0]
+                        dt = datetime.datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S")
+                        created = int((
+                            dt - datetime.datetime(1970, 1, 1)).total_seconds() * 1000)
+                    except Exception:
+                        created = 0
+                out[(ns, name)] = {"phase": phase, "created_ms": created}
+    except Exception:
+        out = {}
+    with _CM_POD_PHASE_LOCK:
+        if len(_CM_POD_PHASE_CACHE) > 64:
+            _CM_POD_PHASE_CACHE.clear()
+        _CM_POD_PHASE_CACHE[key] = (now + _CM_POD_PHASE_TTL, dict(out))
+    return out
+
+
+def _cm_reconcile_pods_with_kube(env, pod_meta, clusters_used):
+    """用 kubectl 当前 Pod phase 修正 DeepFlow Pod 清单：完成 / 已删除的 Pod
+    不再计为异常；Failed 计为异常，Pending / Unknown 计为未知，Running 计为运行。
+    只在 kubectl 返回的 Pod 与 DeepFlow 清单有重叠时生效，避免 kubeconfig 指向
+    其他集群时误删。
+    """
+    if not pod_meta or not clusters_used:
+        return
+    phases = _cm_kube_pod_phases(env)
+    if not phases:
+        return
+    by_cluster = Counter()
+    for p in pod_meta:
+        if p.get("cluster") in clusters_used:
+            if (p.get("namespace"), p.get("name")) in phases:
+                by_cluster[p.get("cluster")] += 1
+    if not by_cluster:
+        return
+    target_cluster = by_cluster.most_common(1)[0][0]
+    kept = []
+    now_ms = int(time.time() * 1000)
+    for p in pod_meta:
+        if p.get("cluster") != target_cluster:
+            kept.append(p)
+            continue
+        info = phases.get((p.get("namespace"), p.get("name"))) or {}
+        phase = str(info.get("phase") or "").strip()
+        if not phase:
+            # 当前 kubectl 列表中不存在：DeepFlow 清单里的已删除 / 过期记录。
+            continue
+        low = phase.lower()
+        if low == "succeeded":
+            continue
+        if low == "failed":
+            created = info.get("created_ms") or 0
+            if created and now_ms - created > 24 * 3600 * 1000:
+                # 长期保留的 Failed Pod（例如已被驱逐的旧 ReplicaSet Pod）不作为
+                # 当前异常；最近 24 小时失败仍计入异常。
+                continue
+        if low == "failed":
+            p["state"] = 0
+            p["state_label"] = "异常"
+        elif low == "running":
+            p["state"] = 1
+            p["state_label"] = "运行"
+        elif low in ("pending",):
+            p["state"] = 2
+            p["state_label"] = "等待中"
+        else:
+            p["state"] = 2
+            p["state_label"] = "未知"
+        kept.append(p)
+    pod_meta[:] = kept
+
+
 def _build_env_dependency_snapshot(env):
     errors = []
     paths = (
@@ -9321,6 +9652,10 @@ def _build_env_dependency_snapshot(env):
             method = "app=deepflow 的依赖组件（未发现 deepflow-server，取数量最多的命名空间）"
     clusters_used = sorted(set(pair[0] for pair in management if pair[0]))
     namespaces_used = sorted(set(pair[1] for pair in management if pair[1]))
+    try:
+        _cm_reconcile_pods_with_kube(env, pod_meta, clusters_used)
+    except Exception:
+        pass
     cluster_ids = set()
     for p in raw_pods:
         if _res_txt(p, "POD_CLUSTER_NAME") in clusters_used:
@@ -9583,6 +9918,7 @@ def _cm_save_access(env, body):
         rec["access"] = clean
         rec["updated_at"] = _opt_now_ms()
         _cm_store_save_locked()
+    _cm_prom_cache_clear(env_id)
     return clean
 
 
@@ -9598,6 +9934,7 @@ def _cm_save_component(env, key, body):
         results = _CM_STORE.setdefault("results", {}).setdefault(env_id, {})
         results.pop(key, None)
         _cm_store_save_locked()
+    _cm_prom_cache_clear(env_id)
     return clean
 
 
@@ -9761,6 +10098,9 @@ def _cm_collect_env(env, keys=None, source="manual"):
                 er2 = envs.setdefault(env_id, {})
                 er2["last_auto_at"] = _opt_now_ms()
             _cm_store_save_locked()
+        for key, result in results.items():
+            _cm_metrics_record(env_id, key, result)
+        _cm_prom_cache_clear(env_id)
         return results
     finally:
         with _CM_RUN_LOCK:
@@ -9912,6 +10252,7 @@ _CM_MYSQL_CMD = (
     "SELECT 'version', VERSION(); "
     "SELECT 'host', @@hostname; "
     "SELECT 'max_connections', @@max_connections; "
+    "SELECT 'innodb_buffer_pool_size', @@innodb_buffer_pool_size; "
     "SELECT 'read_only', @@read_only; "
     "SELECT 'data_size_bytes', COALESCE(SUM(data_length+index_length),0) "
     "FROM information_schema.tables WHERE table_schema NOT IN "
@@ -9924,8 +10265,12 @@ _CM_MYSQL_CMD = (
     "FROM information_schema.tables WHERE table_schema NOT IN "
     "('mysql','information_schema','performance_schema','sys') "
     "GROUP BY table_schema) AS schema_sizes; "
-    "SHOW GLOBAL STATUS LIKE 'Uptime'; "
-    "SHOW GLOBAL STATUS LIKE 'Threads_connected'\"; "
+    "SHOW GLOBAL STATUS WHERE Variable_name IN ("
+    "'Uptime','Threads_connected','Threads_running','Questions','Slow_queries',"
+    "'Bytes_received','Bytes_sent','Aborted_connects','Aborted_clients',"
+    "'Innodb_buffer_pool_pages_total','Innodb_buffer_pool_pages_free',"
+    "'Innodb_buffer_pool_pages_data','Innodb_buffer_pool_read_requests',"
+    "'Innodb_buffer_pool_reads')\"; "
     "cm_rc=$?; "
     "echo '@@CM_SECTION:replica'; "
     "(mysql --host={host} --port={port} --user={user} "
@@ -9959,7 +10304,29 @@ _CM_CLICKHOUSE_QUERY = (
     "UNION ALL SELECT 'top_tables', arrayStringConcat(groupArray(concat(database, '.', "
     "table, ':', toString(bytes))), '|') FROM (SELECT database, table, "
     "sum(bytes_on_disk) AS bytes FROM system.parts WHERE active "
-    "GROUP BY database, table ORDER BY bytes DESC LIMIT 10)"
+    "GROUP BY database, table ORDER BY bytes DESC LIMIT 10) "
+    "UNION ALL SELECT 'memory_tracking', toString((SELECT value FROM system.metrics "
+    "WHERE metric = 'MemoryTracking')) "
+    "UNION ALL SELECT 'tcp_connections', toString((SELECT value FROM system.metrics "
+    "WHERE metric = 'TCPConnection')) "
+    "UNION ALL SELECT 'query_threads', toString((SELECT value FROM system.metrics "
+    "WHERE metric = 'QueryThread')) "
+    "UNION ALL SELECT 'metrics_queries', toString((SELECT value FROM system.metrics "
+    "WHERE metric = 'Query')) "
+    "UNION ALL SELECT 'select_queries', toString((SELECT value FROM system.events "
+    "WHERE event = 'SelectQuery')) "
+    "UNION ALL SELECT 'insert_queries', toString((SELECT value FROM system.events "
+    "WHERE event = 'InsertQuery')) "
+    "UNION ALL SELECT 'failed_queries', toString((SELECT value FROM system.events "
+    "WHERE event = 'FailedQuery')) "
+    "UNION ALL SELECT 'read_bytes', toString((SELECT value FROM system.events "
+    "WHERE event = 'ReadCompressedBytes')) "
+    "UNION ALL SELECT 'write_bytes', toString((SELECT value FROM system.events "
+    "WHERE event = 'WriteCompressedBytes')) "
+    "UNION ALL SELECT 'merge_threads', toString((SELECT value FROM system.metrics "
+    "WHERE metric = 'Merge')) "
+    "UNION ALL SELECT 'async_memory_resident', toString((SELECT value FROM "
+    "system.asynchronous_metrics WHERE metric = 'MemoryResident'))"
 )
 _CM_CLICKHOUSE_CMD = (
     "clickhouse-client --host {host} --port {port} --user {user} {clickhouse_auth} "
@@ -9970,10 +10337,26 @@ _CM_RABBITMQ_CMD = (
     "echo \"ping_exit $cm_rc\"; "
     "echo '@@CM_SECTION:version'; rabbitmqctl version 2>&1 || true; "
     "echo '@@CM_SECTION:alarms'; rabbitmq-diagnostics -q alarms 2>&1 || true; "
-    "echo '@@CM_SECTION:queues'; rabbitmqctl list_queues name messages "
-    "messages_ready messages_unacknowledged consumers 2>&1 || true; "
+    "echo '@@CM_SECTION:queues'; "
+    "(rabbitmqctl list_queues name messages messages_ready "
+    "messages_unacknowledged consumers --formatter=json 2>&1 || "
+    "rabbitmqctl list_queues name messages messages_ready "
+    "messages_unacknowledged consumers 2>&1) || true; "
     "echo '@@CM_SECTION:cluster'; rabbitmqctl cluster_status 2>&1 || true; "
-    "echo '@@CM_SECTION:status'; rabbitmq-diagnostics -q status 2>&1 || true; "
+    "echo '@@CM_SECTION:status'; "
+    "(rabbitmq-diagnostics -q status --formatter=json 2>&1 || "
+    "rabbitmq-diagnostics -q status 2>&1) || true; "
+    "exit $cm_rc"
+)
+_CM_GRAFANA_CMD = (
+    "echo '@@CM_SECTION:main'; "
+    "wget -q -T 5 -O - {url}/api/health; cm_rc=$?; echo; "
+    "echo '@@CM_SECTION:metrics'; "
+    "(wget -q -T 5 -O - {url}/metrics 2>/dev/null | "
+    "grep -E '^(grafana_(build_info|stat_totals|stat_active_users|"
+    "stat_total_users|http_request_duration_seconds_count|"
+    "http_request_in_flight|datasource_request_total|"
+    "alerting_active_alerts|alerting_active_configurations))' | head -80) || true; "
     "exit $cm_rc"
 )
 _CM_KSM_CMD = (
@@ -9985,10 +10368,21 @@ _CM_KSM_CMD = (
     "END {printf \"kube_pod_info\\t%d\\nkube_node_info\\t%d\\n\", p+0, n+0}' "
     "\"$f\" 2>/dev/null; rm -f \"$f\"; exit $cm_rc"
 )
+_CM_KUBECTL_NODES_CMD = (
+    "get nodes -o 'jsonpath={range .items[*]}{.metadata.name}{\"|\"}"
+    "{.status.conditions[?(@.type==\"Ready\")].status}{\"|\"}"
+    "{.status.capacity.cpu}{\"|\"}{.status.capacity.memory}{\"|\"}"
+    "{.status.capacity.pods}{\"|\"}{.status.nodeInfo.kubeletVersion}{\"|\"}"
+    "{.status.conditions[?(@.type==\"MemoryPressure\")].status}{\"|\"}"
+    "{.status.conditions[?(@.type==\"DiskPressure\")].status}{\"|\"}"
+    "{.status.conditions[?(@.type==\"PIDPressure\")].status}{\"|\"}"
+    "{.status.allocatable.cpu}{\"|\"}{.status.allocatable.memory}{\"|\"}"
+    "{.status.allocatable.pods}{\"\\n\"}{end}'"
+)
 _CM_DEFAULT_COMMANDS = {
     "kubernetes": {
-        "kubectl": "get nodes -o json",
-        "ssh": "kubectl get nodes -o json",
+        "kubectl": _CM_KUBECTL_NODES_CMD,
+        "ssh": "kubectl " + _CM_KUBECTL_NODES_CMD,
     },
     "mysql": {
         "kubectl_exec": _CM_MYSQL_CMD,
@@ -10007,8 +10401,8 @@ _CM_DEFAULT_COMMANDS = {
         "ssh": _CM_RABBITMQ_CMD,
     },
     "grafana": {
-        "kubectl_exec": "wget -q -T 5 -O - {url}/api/health",
-        "ssh": "wget -q -T 5 -O - {url}/api/health",
+        "kubectl_exec": _CM_GRAFANA_CMD,
+        "ssh": _CM_GRAFANA_CMD,
     },
     "kube-state-metrics": {
         "kubectl_exec": _CM_KSM_CMD,
@@ -10286,6 +10680,96 @@ def _cm_parse_pairs(text, rsplit=True):
             a, b = part.split(":", 1)
         pairs.append((a.strip(), b.strip()))
     return pairs
+
+
+def _cm_rabbitmq_queue_rows(text):
+    """解析 rabbitmqctl list_queues 输出：优先 JSON（--formatter=json），
+    失败时按旧版制表符表格解析。返回小写字段名的行列表。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return []
+    start = raw.find("[")
+    if start >= 0:
+        try:
+            data = json.loads(raw[start:])
+            if isinstance(data, list):
+                rows = []
+                for item in data:
+                    if isinstance(item, dict):
+                        rows.append({str(k).strip().lower(): v for k, v in item.items()})
+                if rows:
+                    return rows
+        except Exception:
+            pass
+    header = None
+    rows = []
+    for line in raw.splitlines():
+        if not line.strip() or line.strip().startswith(("Timeout:", "Listing ")):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 2:
+            parts = line.split()
+        low = [p.strip().lower() for p in parts]
+        if header is None and "name" in low and any("messages" in x for x in low):
+            header = low
+            continue
+        if header is None:
+            continue
+        row = {}
+        for i, h in enumerate(header):
+            row[h] = parts[i] if i < len(parts) else ""
+        rows.append(row)
+    return rows
+
+
+def _cm_rabbitmq_nodes(text):
+    """从 rabbitmqctl cluster_status 文本提取运行中的集群节点名。"""
+    raw = str(text or "")
+    nodes = []
+    in_block = False
+    for line in raw.splitlines():
+        s = line.strip()
+        if "Running Nodes" in s:
+            in_block = True
+            continue
+        if not in_block:
+            continue
+        if not s:
+            if nodes:
+                break
+            continue
+        mm = re.match(r"^(rabbit@[A-Za-z0-9._-]+)$", s)
+        if mm:
+            if mm.group(1) not in nodes:
+                nodes.append(mm.group(1))
+            continue
+        if nodes:
+            break
+    if not nodes:
+        mm = re.search(r"Running Nodes(.*?)(?:\n\s*\n|\Z)", raw, re.S)
+        if mm:
+            nodes = sorted(set(re.findall(
+                r"rabbit@[A-Za-z0-9._-]+", mm.group(1))))
+    return nodes
+
+
+def _cm_rabbitmq_status_json(text):
+    raw = str(text or "").strip()
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        pass
+    start = raw.find("{")
+    if start >= 0:
+        try:
+            data = json.loads(raw[start:])
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            pass
+    return {}
 
 
 def _cm_parse_int(v, default=None):
@@ -10751,45 +11235,39 @@ def _cm_analyze_rabbitmq(result, cfg):
     run_items = [_cm_metric(
         "节点响应", "正常" if ping_rc == 0 else "无响应",
         "ok" if ping_rc == 0 else "bad", "rabbitmq-diagnostics -q ping")]
+    status_text = sections.get("status") or ""
+    status_json = _cm_rabbitmq_status_json(status_text)
     version = ""
     for line in str(sections.get("version") or "").splitlines():
         line = line.strip()
         if re.search(r"\d+\.\d+", line) and "error" not in line.lower():
             version = line.split()[0]
             break
-    status_text = sections.get("status") or ""
+    if not version:
+        version = str(status_json.get("rabbitmq_version")
+                      or status_json.get("product_version") or "").strip()
     if not version:
         mm = re.search(r"RabbitMQ version:\s*([^\s]+)", status_text)
         if mm:
             version = mm.group(1)
     if version:
         run_items.append(_cm_metric("版本", version, "info"))
-    mu = re.search(r"Uptime \(seconds\):\s*(\d+)", status_text)
-    if mu:
+    uptime = status_json.get("uptime")
+    if uptime in (None, ""):
+        mu = re.search(r"Uptime \(seconds\):\s*(\d+)", status_text)
+        uptime = mu.group(1) if mu else None
+    if uptime not in (None, ""):
         run_items.append(_cm_metric(
-            "运行时长", _cm_fmt_seconds(int(mu.group(1))), "info"))
+            "运行时长", _cm_fmt_seconds(_cm_parse_int(uptime, 0) or 0), "info"))
+    totals = status_json.get("totals") if isinstance(
+        status_json.get("totals"), dict) else {}
+    if totals.get("connection_count") is not None:
+        run_items.append(_cm_metric(
+            "连接数", str(totals.get("connection_count")), "info"))
     groups.append({"label": "运行状态", "items": run_items})
 
     cap_items = []
-    queues_text = sections.get("queues") or ""
-    header = None
-    rows = []
-    for line in queues_text.splitlines():
-        if not line.strip():
-            continue
-        parts = line.split("\t")
-        if len(parts) < 2:
-            parts = line.split()
-        low = [p.strip().lower() for p in parts]
-        if header is None and "name" in low and any("messages" in x for x in low):
-            header = low
-            continue
-        if header is None:
-            continue
-        row = {}
-        for i, h in enumerate(header):
-            row[h] = parts[i] if i < len(parts) else ""
-        rows.append(row)
+    rows = _cm_rabbitmq_queue_rows(sections.get("queues") or "")
     if rows:
         total_msgs = sum(_cm_parse_int(r.get("messages"), 0) or 0 for r in rows)
         ready = sum(_cm_parse_int(r.get("messages_ready"), 0) or 0 for r in rows)
@@ -10808,35 +11286,21 @@ def _cm_analyze_rabbitmq(result, cfg):
                     for r in top[:5]), "warn"))
     else:
         cap_items.append(_cm_metric("队列 / 消息", "未采集或无队列", "info"))
+    memory = status_json.get("memory") if isinstance(
+        status_json.get("memory"), dict) else {}
+    mem_total = memory.get("total") if isinstance(memory.get("total"), dict) else {}
+    mem_rss = _cm_parse_int(mem_total.get("rss")) if mem_total else None
+    if mem_rss is not None:
+        cap_items.append(_cm_metric(
+            "内存使用", _cm_fmt_bytes(mem_rss), "info"))
+    disk_free = _cm_parse_int(status_json.get("disk_free"))
+    if disk_free is not None:
+        cap_items.append(_cm_metric(
+            "磁盘可用", _cm_fmt_bytes(disk_free), "info"))
     groups.append({"label": "容量", "items": cap_items})
 
     ha_items = []
-    cluster_text = sections.get("cluster") or ""
-    nodes = []
-    in_block = False
-    for line in cluster_text.splitlines():
-        s = line.strip()
-        if "Running Nodes" in s:
-            in_block = True
-            continue
-        if not in_block:
-            continue
-        if not s:
-            if nodes:
-                break
-            continue
-        mm = re.match(r"^(rabbit@[A-Za-z0-9._-]+)$", s)
-        if mm:
-            if mm.group(1) not in nodes:
-                nodes.append(mm.group(1))
-            continue
-        if nodes:
-            break
-    if not nodes:
-        mm = re.search(r"Running Nodes(.*?)(?:\n\s*\n|\Z)", cluster_text, re.S)
-        if mm:
-            nodes = sorted(set(re.findall(
-                r"rabbit@[A-Za-z0-9._-]+", mm.group(1))))
+    nodes = _cm_rabbitmq_nodes(sections.get("cluster") or "")
     if nodes:
         ha_items.append(_cm_metric(
             "集群节点", "%d 个（%s）" % (len(nodes), "、".join(nodes[:5])),
@@ -10847,7 +11311,15 @@ def _cm_analyze_rabbitmq(result, cfg):
         ha_items.append(_cm_metric("集群节点", "未识别", "info"))
     alarms = sections.get("alarms") or ""
     low = alarms.lower()
-    if "no alarms" in low or not alarms.strip():
+    alarm_list = status_json.get("alarms") if isinstance(
+        status_json.get("alarms"), list) else None
+    if alarm_list is not None:
+        if alarm_list:
+            ha_items.append(_cm_metric(
+                "资源告警", "%d 个" % len(alarm_list), "bad"))
+        else:
+            ha_items.append(_cm_metric("资源告警", "无", "ok"))
+    elif "no alarms" in low or not alarms.strip():
         ha_items.append(_cm_metric("资源告警", "无", "ok"))
     elif "error" in low or "not recognised" in low or "not recognized" in low:
         ha_items.append(_cm_metric("资源告警", "未采集", "na"))
@@ -10870,7 +11342,9 @@ def _cm_analyze_rabbitmq(result, cfg):
 
 
 def _cm_analyze_grafana(result, cfg):
-    text = str(result.get("stdout") or "").strip()
+    sections = _cm_parse_sections(result.get("stdout"))
+    text = str(sections.get("main") if sections.get("main") is not None
+               else (result.get("stdout") or "")).strip()
     try:
         data = json.loads(text)
     except Exception:
@@ -10961,6 +11435,49 @@ def _cm_parse_k8s_mem(v):
     return n * mult.get(u, 1.0)
 
 
+def _cm_parse_k8s_compact_nodes(text):
+    """解析 kubectl get nodes -o jsonpath 的紧凑节点行，并转换成与
+    `kubectl get nodes -o json` 相同的节点结构，供现有分析器复用。"""
+    out = []
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if "|" not in line:
+            continue
+        parts = line.split("|")
+        if len(parts) < 9:
+            continue
+        name = parts[0].strip()
+        if not name:
+            continue
+        ready = parts[1].strip() or "Unknown"
+        cpu_cap = parts[2].strip()
+        mem_cap = parts[3].strip()
+        pods_cap = parts[4].strip()
+        version = parts[5].strip()
+        mem_pressure = parts[6].strip()
+        disk_pressure = parts[7].strip()
+        pid_pressure = parts[8].strip()
+        cpu_alloc = parts[9].strip() if len(parts) > 9 else cpu_cap
+        mem_alloc = parts[10].strip() if len(parts) > 10 else mem_cap
+        pods_alloc = parts[11].strip() if len(parts) > 11 else pods_cap
+        conditions = [{"type": "Ready", "status": ready}]
+        for ptype, pval in (("MemoryPressure", mem_pressure),
+                            ("DiskPressure", disk_pressure),
+                            ("PIDPressure", pid_pressure)):
+            conditions.append({"type": ptype, "status": pval})
+        out.append({
+            "metadata": {"name": name, "labels": {}},
+            "status": {
+                "conditions": conditions,
+                "capacity": {"cpu": cpu_cap, "memory": mem_cap, "pods": pods_cap},
+                "allocatable": {"cpu": cpu_alloc, "memory": mem_alloc,
+                                "pods": pods_alloc},
+                "nodeInfo": {"kubeletVersion": version},
+            },
+        })
+    return out
+
+
 def _cm_analyze_kubernetes(result, cfg):
     text = str(result.get("stdout") or "")
     nodes = []
@@ -10972,6 +11489,8 @@ def _cm_analyze_kubernetes(result, cfg):
             parsed_json = True
     except Exception:
         nodes = []
+    if not nodes:
+        nodes = _cm_parse_k8s_compact_nodes(text)
     if parsed_json and not nodes:
         return _cm_finalize(
             [{"label": "运行状态", "items": [
@@ -11234,6 +11753,7 @@ def _cm_access_defaults(env):
         "ssh_host": host, "ssh_user": ssh.get("user") or "root",
         "ssh_port": ssh.get("port") or 22,
         "auto_enabled": False, "interval_seconds": _CM_DEFAULT_INTERVAL,
+        "prom_url": "", "prom_user": "", "prom_verify_tls": True,
     }
 
 
@@ -11268,6 +11788,35 @@ def _cm_access_cleaned(env, body, existing=None):
         raise ApiError("SSH 直连主机格式无效")
     if out["ssh_user"] and not re.match(r"^[A-Za-z0-9._-]{1,64}$", out["ssh_user"]):
         raise ApiError("SSH 用户名格式无效")
+    # Grafana / Prometheus 指标源（可选）：只接受 http(s) URL；账号口令只写不读，
+    # 写入 access 记录，接口视图只返回 *_set。
+    out["prom_url"] = _cm_txt(
+        body.get("prom_url") if "prom_url" in body else existing.get("prom_url"),
+        500).rstrip("/")
+    if out["prom_url"] and not re.match(r"^https?://[^\s]+$", out["prom_url"]):
+        raise ApiError("Prometheus 地址必须以 http:// 或 https:// 开头")
+    out["prom_user"] = _cm_txt(
+        body.get("prom_user") if "prom_user" in body else existing.get("prom_user"),
+        128)
+    if out["prom_user"] and ("\n" in out["prom_user"] or "\r" in out["prom_user"]):
+        raise ApiError("Prometheus 用户名不能包含换行")
+    if "prom_verify_tls" in body:
+        out["prom_verify_tls"] = _cm_bool(body.get("prom_verify_tls"), True)
+    else:
+        out["prom_verify_tls"] = _cm_bool(existing.get("prom_verify_tls"), True)
+    for field in ("password", "token"):
+        sname = "prom_" + field
+        clear = _cm_bool(body.get("clear_" + sname), False)
+        if clear:
+            out[sname] = ""
+        elif body.get(sname) not in (None, ""):
+            out[sname] = str(body.get(sname))[:1000]
+        elif sname in existing:
+            out[sname] = str(existing.get(sname) or "")[:1000]
+        else:
+            out[sname] = ""
+        if out[sname] and ("\n" in out[sname] or "\r" in out[sname] or "\x00" in out[sname]):
+            raise ApiError("Prometheus 凭据不能包含换行")
     return out
 
 
@@ -11277,7 +11826,8 @@ def _cm_access_view(env):
     defaults = _cm_access_defaults(env)
     out = dict(defaults)
     for key in ("ssh_host", "ssh_user", "ssh_port", "auto_enabled",
-                "interval_seconds"):
+                "interval_seconds", "prom_url", "prom_user",
+                "prom_verify_tls"):
         if key in stored:
             out[key] = stored.get(key)
     if not out.get("ssh_host"):
@@ -11288,6 +11838,13 @@ def _cm_access_view(env):
     out["interval_seconds"] = _cm_as_int(
         out.get("interval_seconds"), _CM_DEFAULT_INTERVAL,
         _CM_MIN_INTERVAL, _CM_MAX_INTERVAL)
+    out["prom_url"] = str(out.get("prom_url") or "").rstrip("/")
+    out["prom_user"] = str(out.get("prom_user") or "")
+    out["prom_verify_tls"] = _cm_bool(out.get("prom_verify_tls"), True)
+    out["prom_password_set"] = bool(stored.get("prom_password"))
+    out["prom_token_set"] = bool(stored.get("prom_token"))
+    out.pop("prom_password", None)
+    out.pop("prom_token", None)
     out["saved"] = bool(stored)
     out["defaults"] = defaults
     return out
@@ -11309,6 +11866,41 @@ def _cm_default_mode(key, dep):
 
 def _cm_default_command(key, mode):
     return (_CM_DEFAULT_COMMANDS.get(key) or {}).get(mode) or ""
+
+
+def _cm_is_previous_default(key, mode, command):
+    """0.352–0.361 期间保存过的默认命令：指标命令扩展后自动升级。
+
+    只匹配与旧默认命令结构一致的文本；用户显式改过的命令不动。MySQL 的
+    SSH 旧默认命令需要用户确认（见 _cm_component_effective），这里仍返回
+    True，由调用方决定是否升级。
+    """
+    cmd = str(command or "")
+    if not cmd:
+        return False
+    if key == "mysql" and mode in ("kubectl_exec", "ssh"):
+        return ("SHOW GLOBAL STATUS LIKE 'Uptime'; "
+                "SHOW GLOBAL STATUS LIKE 'Threads_connected'\";" in cmd
+                and "@@CM_SECTION:replica" in cmd)
+    if key == "clickhouse" and mode in ("kubectl_exec", "ssh"):
+        return ("SELECT 'top_tables'" in cmd
+                and "LIMIT 10)\"" in cmd
+                and "memory_tracking" not in cmd)
+    if key == "rabbitmq" and mode in ("kubectl_exec", "ssh"):
+        return ("rabbitmqctl list_queues name messages messages_ready "
+                "messages_unacknowledged consumers 2>&1 || true;" in cmd
+                and "--formatter=json" not in cmd)
+    if key == "grafana" and mode in ("kubectl_exec", "ssh"):
+        return cmd in (
+            "wget -q -T 5 -O - {url}/api/health",
+            "wget -q -O- http://127.0.0.1:3000/api/health",
+        )
+    if key == "kubernetes":
+        return cmd in (
+            "get nodes -o json", "kubectl get nodes -o json",
+            "get nodes -o wide", "kubectl get nodes -o wide",
+        )
+    return False
 
 
 def _cm_pick_pod(dep, namespace=""):
@@ -11339,7 +11931,10 @@ def _cm_component_effective(env, key, dep, stored, access):
     # 直接换成 TCP root 连接可能连不上；仅 kubectl_exec 自动升级，SSH 留给
     # 用户确认后点「填入当前方式默认命令」。
     auto_legacy = not (key == "mysql" and mode != "kubectl_exec")
-    if stored_command and legacy and stored_command == legacy and auto_legacy:
+    legacy_hit = bool(stored_command) and (
+        (legacy and stored_command == legacy)
+        or _cm_is_previous_default(key, mode, stored_command))
+    if legacy_hit and auto_legacy:
         # 旧默认命令原样保存：自动升级到结构化默认命令；显式自定义命令不动。
         stored_command = ""
     command = stored_command or _cm_default_command(key, mode)
@@ -11441,6 +12036,29 @@ def _cm_view(env, refresh=False):
         cfg = _cm_component_effective(env, key, dep, stored, access)
         result = _cm_get_result(env.get("id"), key)
         analysis = _cm_analyze(key, result, cfg)
+        if key == "kube-state-metrics" and not result:
+            # KSM 镜像没有 shell，kubectl exec 无法进入容器执行默认命令；
+            # 如果 Prometheus 已经在采集 KSM，则把它视为已监控，避免总览一直
+            # 显示“未完整监控”。命令方式仍然可用（用户在镜像有 shell 时可填）。
+            try:
+                prom_cfg = _cm_prom_config(env)
+                if (prom_cfg.get("url") and _cm_prom_metric_present(
+                        str(env.get("id") or ""), prom_cfg,
+                        "kube_pod_info|kube_node_info")):
+                    analysis = {
+                        "status": "ok",
+                        "summary": "Kube State Metrics 由 Prometheus 采集",
+                        "groups": [{"label": "运行状态", "items": [
+                            _cm_metric(
+                                "指标来源", "Prometheus",
+                                "ok",
+                                "KSM Pod 镜像没有 shell；由 Prometheus 采集 "
+                                "kube_pod_info / kube_node_info 等指标"),
+                        ]}],
+                        "alerts": [],
+                    }
+            except Exception:
+                pass
         cfg_public = dict(cfg)
         cfg_public.pop("exec_command", None)
         pod_state = dep.get("state") or "na"
@@ -11571,11 +12189,1599 @@ def _cm_view(env, refresh=False):
             "Kubernetes 配置与环境设置共用（即系统状态巡检的 DeepFlow 集群 kubeconfig）：kubectl / kubectl exec 使用这里的执行节点、kubectl、kubeconfig、context，SSH 用户 / 端口复用系统状态巡检的服务器登录配置；关闭启用开关后系统状态巡检的 K8S / POD 检查走 Web API，组件监控的 kubectl / kubectl exec 采集也不可用。",
             "SSH 模式直接使用「SSH 直连」配置或组件级 SSH 覆盖，在执行主机执行完整 shell 命令；组件级 SSH 覆盖不影响 kubectl / kubectl exec。",
             "连接密码只保存在运行时 component_monitor.json（0600），接口不回显；命令执行前才替换占位符，结果中的命令会脱敏。后台采集默认关闭，开启后按访问配置的间隔仅采集勾选了「启用」的组件。",
+            "Grafana 风格面板：Kubernetes / KSM / 容器资源来自「配置」里的 Prometheus 指标源；MySQL / Redis / ClickHouse / RabbitMQ / Grafana 的命令指标按后台采集（或手动采集）历史绘制。参考 Grafana 官方模板：Kubernetes / Views / Global（15757）、Kube-State-Metrics Overview（25091）、MySQL Overview（7362）、Redis Dashboard（763）、RabbitMQ-Overview（10991）；装有对应 exporter 时自动显示官方面板，未安装则只显示容器资源与命令历史。",
         ],
     }
 
 
 _CM_STORE = _cm_store_load()
+
+# ------------------------- 开源组件监控：指标历史 / Prometheus 面板 -------------------------
+# 采集命令每次成功执行后，把可数值化的关键指标追加到独立的历史文件；页面按
+# Prometheus 官方 dashboard 风格的布局展示时间序列。Kubernetes / KSM / 容器
+# 资源优先来自 Prometheus（如果环境配置了指标源），应用内指标则来自命令历史。
+_CM_METRICS_FILE = os.path.join(DATA_DIR, "component_metrics.json")
+_CM_METRICS_LOCK = threading.RLock()
+_CM_METRICS_RETENTION_MS = 48 * 3600 * 1000
+_CM_METRICS_MAX_POINTS = 2400
+_CM_METRICS = {"version": 1, "envs": {}}
+_CM_PROM_CACHE = {}
+_CM_PROM_CACHE_LOCK = threading.Lock()
+_CM_PROM_CACHE_TTL = 10.0
+_CM_PROM_EXISTS_TTL = 300.0
+_CM_PROM_TIMEOUT = 8.0
+
+
+def _cm_metrics_load():
+    data = {"version": 1, "envs": {}}
+    try:
+        with open(_CM_METRICS_FILE, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict) and isinstance(raw.get("envs"), dict):
+            data["envs"] = raw.get("envs") or {}
+    except Exception:
+        pass
+    return data
+
+
+def _cm_metrics_trim_locked(now=None):
+    now = now if now is not None else _opt_now_ms()
+    cutoff = now - _CM_METRICS_RETENTION_MS
+    envs = _CM_METRICS.get("envs")
+    if not isinstance(envs, dict):
+        _CM_METRICS["envs"] = {}
+        return
+    for env in list(envs.values()):
+        series = env.get("series") if isinstance(env, dict) else None
+        if not isinstance(series, dict):
+            continue
+        for key in list(series.keys()):
+            comp = series.get(key)
+            if not isinstance(comp, dict):
+                series.pop(key, None)
+                continue
+            for metric in list(comp.keys()):
+                arr = comp.get(metric)
+                if not isinstance(arr, list):
+                    comp.pop(metric, None)
+                    continue
+                keep = []
+                for p in arr:
+                    try:
+                        if float(p[0]) >= cutoff:
+                            keep.append([int(p[0]), float(p[1])])
+                    except Exception:
+                        continue
+                if len(keep) > _CM_METRICS_MAX_POINTS:
+                    keep = keep[-_CM_METRICS_MAX_POINTS:]
+                if keep:
+                    comp[metric] = keep
+                else:
+                    comp.pop(metric, None)
+
+
+def _cm_metrics_save_locked():
+    _cm_metrics_trim_locked()
+    tmp = _CM_METRICS_FILE + ".tmp"
+    payload = {
+        "version": 1, "envs": _CM_METRICS.get("envs") or {},
+        "updated_at": int(time.time() * 1000),
+    }
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False)
+    _chmod_private(tmp)
+    os.replace(tmp, _CM_METRICS_FILE)
+    _chmod_private(_CM_METRICS_FILE)
+
+
+def _cm_metrics_record(env_id, key, result):
+    if not isinstance(result, dict) or not result.get("ok"):
+        return
+    try:
+        snap = _cm_metrics_snapshot(key, result)
+    except Exception:
+        return
+    if not snap:
+        return
+    now = _opt_now_ms()
+    with _CM_METRICS_LOCK:
+        envs = _CM_METRICS.setdefault("envs", {})
+        env = envs.setdefault(str(env_id or ""), {})
+        series = env.setdefault("series", {})
+        comp = series.setdefault(str(key or ""), {})
+        for metric, value in snap.items():
+            try:
+                value = float(value)
+            except Exception:
+                continue
+            if value != value or value in (float("inf"), float("-inf")):
+                continue
+            arr = comp.setdefault(str(metric), [])
+            if arr and now <= arr[-1][0]:
+                if now == arr[-1][0]:
+                    arr[-1] = [now, value]
+                else:
+                    continue
+            else:
+                arr.append([now, value])
+            if len(arr) > _CM_METRICS_MAX_POINTS:
+                del arr[:len(arr) - _CM_METRICS_MAX_POINTS]
+        env["updated_at"] = now
+        try:
+            _cm_metrics_save_locked()
+        except Exception:
+            pass
+
+
+def _cm_metrics_for(env_id, key):
+    with _CM_METRICS_LOCK:
+        comp = (((_CM_METRICS.get("envs") or {}).get(str(env_id or "")) or {})
+                .get("series") or {}).get(str(key or "")) or {}
+        return json.loads(json.dumps(comp))
+
+
+def _cm_points_rate(points):
+    out = []
+    for i in range(1, len(points)):
+        t1, v1 = points[i - 1]
+        t2, v2 = points[i]
+        dt = (float(t2) - float(t1)) / 1000.0
+        if dt <= 0:
+            continue
+        dv = float(v2) - float(v1)
+        if dv < 0:
+            # 计数器重置：从 0 重新累计，这一段不画以免出现负尖峰。
+            continue
+        out.append([int(t2), dv / dt])
+    return out
+
+
+def _cm_snapshot_number(kv, *names):
+    for name in names:
+        if name in kv:
+            v = _cm_parse_float(kv.get(name))
+            if v is not None:
+                return v
+    return None
+
+
+def _cm_snapshot_mysql(result, cfg):
+    sections = _cm_parse_sections(result.get("stdout"))
+    main = _cm_parse_kv(sections.get("main", ""))
+    if not main.get("version"):
+        return {}
+    snap = {}
+    mapping = (
+        ("threads_connected", ("threads_connected",)),
+        ("threads_running", ("threads_running",)),
+        ("max_connections", ("max_connections",)),
+        ("questions", ("questions",)),
+        ("slow_queries", ("slow_queries",)),
+        ("bytes_received", ("bytes_received",)),
+        ("bytes_sent", ("bytes_sent",)),
+        ("aborted_connects", ("aborted_connects",)),
+        ("aborted_clients", ("aborted_clients",)),
+        ("buffer_pool_pages_total", ("innodb_buffer_pool_pages_total",)),
+        ("buffer_pool_pages_free", ("innodb_buffer_pool_pages_free",)),
+        ("buffer_pool_pages_data", ("innodb_buffer_pool_pages_data",)),
+        ("buffer_pool_read_requests", ("innodb_buffer_pool_read_requests",)),
+        ("buffer_pool_reads", ("innodb_buffer_pool_reads",)),
+        ("innodb_buffer_pool_size", ("innodb_buffer_pool_size",)),
+        ("uptime_seconds", ("uptime", "uptime_seconds")),
+        ("data_size_bytes", ("data_size_bytes",)),
+        ("table_count", ("table_count",)),
+    )
+    for name, sources in mapping:
+        v = _cm_snapshot_number(main, *sources)
+        if v is not None:
+            snap[name] = v
+    disk = _cm_parse_df(sections.get("disk", ""))
+    if disk:
+        for src, name in (("percent", "disk_use_pct"),
+                          ("total_bytes", "disk_total_bytes"),
+                          ("available_bytes", "disk_available_bytes")):
+            if disk.get(src) is not None:
+                snap[name] = float(disk.get(src))
+    rep = _cm_parse_kv(sections.get("replica", ""))
+    lag = _cm_snapshot_number(
+        rep, "seconds_behind_source", "seconds_behind_master")
+    if lag is not None:
+        snap["replica_lag_seconds"] = lag
+    io = rep.get("replica_io_running") or rep.get("slave_io_running") or ""
+    sql = rep.get("replica_sql_running") or rep.get("slave_sql_running") or ""
+    if io or sql:
+        snap["replica_io_up"] = 1.0 if str(io).lower() == "yes" else 0.0
+        snap["replica_sql_up"] = 1.0 if str(sql).lower() == "yes" else 0.0
+    return snap
+
+
+def _cm_snapshot_redis(result, cfg):
+    kv = _cm_parse_kv(result.get("stdout"))
+    if not kv.get("redis_version") and not kv.get("used_memory"):
+        return {}
+    snap = {}
+    mapping = (
+        ("used_memory", "used_memory"),
+        ("used_memory_rss", "used_memory_rss"),
+        ("maxmemory", "maxmemory"),
+        ("connected_clients", "connected_clients"),
+        ("blocked_clients", "blocked_clients"),
+        ("maxclients", "maxclients"),
+        ("connected_slaves", "connected_slaves"),
+        ("instantaneous_ops_per_sec", "ops_per_sec"),
+        ("keyspace_hits", "keyspace_hits"),
+        ("keyspace_misses", "keyspace_misses"),
+        ("expired_keys", "expired_keys"),
+        ("evicted_keys", "evicted_keys"),
+        ("total_net_input_bytes", "network_in_bytes"),
+        ("total_net_output_bytes", "network_out_bytes"),
+        ("uptime_in_seconds", "uptime_seconds"),
+        ("total_commands_processed", "commands_processed"),
+        ("rejected_connections", "rejected_connections"),
+        ("used_cpu_sys", "cpu_sys_seconds"),
+        ("used_cpu_user", "cpu_user_seconds"),
+    )
+    for src, name in mapping:
+        v = _cm_snapshot_number(kv, src)
+        if v is not None:
+            snap[name] = v
+    keys_total = 0
+    keys_expires = 0
+    key_dbs = 0
+    for k, v in kv.items():
+        if not re.match(r"^db\d+$", k):
+            continue
+        key_dbs += 1
+        mk = re.search(r"keys=(\d+)", str(v))
+        me = re.search(r"expires=(\d+)", str(v))
+        if mk:
+            keys_total += int(mk.group(1))
+        if me:
+            keys_expires += int(me.group(1))
+    if key_dbs:
+        snap["keys"] = float(keys_total)
+        snap["expires"] = float(keys_expires)
+    rdb = str(kv.get("rdb_last_bgsave_status") or "").lower()
+    if rdb:
+        snap["rdb_ok"] = 1.0 if rdb == "ok" else 0.0
+    link = str(kv.get("master_link_status") or "").lower()
+    if link:
+        snap["replica_link_up"] = 1.0 if link == "up" else 0.0
+    return snap
+
+
+def _cm_snapshot_clickhouse(result, cfg):
+    kv = _cm_parse_kv(result.get("stdout"))
+    if not kv.get("version"):
+        return {}
+    snap = {}
+    for src, name in (
+            ("uptime_seconds", "uptime_seconds"),
+            ("active_queries", "active_queries"),
+            ("databases", "databases"),
+            ("data_size_bytes", "data_size_bytes"),
+            ("part_count", "part_count"),
+            ("replica_count", "replica_count"),
+            ("replica_readonly", "replica_readonly"),
+            ("replica_max_delay", "replica_lag_seconds"),
+            ("replication_queue", "replication_queue"),
+            ("memory_tracking", "memory_tracking"),
+            ("tcp_connections", "tcp_connections"),
+            ("query_threads", "query_threads"),
+            ("metrics_queries", "running_queries"),
+            ("select_queries", "select_queries"),
+            ("insert_queries", "insert_queries"),
+            ("failed_queries", "failed_queries"),
+            ("read_bytes", "read_bytes"),
+            ("write_bytes", "write_bytes"),
+            ("merge_threads", "merge_threads"),
+            ("async_memory_resident", "memory_resident")):
+        v = _cm_snapshot_number(kv, src)
+        if v is not None:
+            snap[name] = v
+    total = 0
+    free = 0
+    max_pct = 0
+    for part in str(kv.get("disks") or "").split("|"):
+        bits = part.split(":")
+        if len(bits) < 3:
+            continue
+        t = _cm_parse_int(bits[-2])
+        f = _cm_parse_int(bits[-1])
+        if not t or f is None:
+            continue
+        total += t
+        free += f
+        max_pct = max(max_pct, int(round((float(t - f) / float(t)) * 100.0)))
+    if total:
+        snap["disk_total_bytes"] = float(total)
+        snap["disk_available_bytes"] = float(free)
+        snap["disk_use_pct"] = float(max_pct)
+    return snap
+
+
+def _cm_snapshot_rabbitmq(result, cfg):
+    sections = _cm_parse_sections(result.get("stdout"))
+    status = _cm_rabbitmq_status_json(sections.get("status"))
+    rows = _cm_rabbitmq_queue_rows(sections.get("queues"))
+    snap = {}
+    if rows:
+        snap["queues"] = float(len(rows))
+        snap["messages"] = float(sum(
+            _cm_parse_int(r.get("messages"), 0) or 0 for r in rows))
+        snap["messages_ready"] = float(sum(
+            _cm_parse_int(r.get("messages_ready"), 0) or 0 for r in rows))
+        snap["messages_unacknowledged"] = float(sum(
+            _cm_parse_int(r.get("messages_unacknowledged"), 0) or 0
+            for r in rows))
+        snap["consumers"] = float(sum(
+            _cm_parse_int(r.get("consumers"), 0) or 0 for r in rows))
+    totals = status.get("totals") if isinstance(status.get("totals"), dict) else {}
+    for src, name in (("connection_count", "connections"),
+                      ("queue_count", "queues_status"),
+                      ("virtual_host_count", "vhosts")):
+        v = _cm_parse_float(totals.get(src))
+        if v is not None:
+            snap[name] = v
+    memory = status.get("memory") if isinstance(status.get("memory"), dict) else {}
+    mem_total = memory.get("total") if isinstance(memory.get("total"), dict) else {}
+    for src, name in (("rss", "memory_rss"), ("allocated", "memory_allocated")):
+        v = _cm_parse_float(mem_total.get(src)) if mem_total else None
+        if v is not None:
+            snap[name] = v
+    for src, name in (("disk_free", "disk_free_bytes"),
+                      ("disk_free_limit", "disk_free_limit_bytes"),
+                      ("uptime", "uptime_seconds"),
+                      ("run_queue", "run_queue")):
+        v = _cm_parse_float(status.get(src))
+        if v is not None:
+            snap[name] = v
+    procs = status.get("processes") if isinstance(status.get("processes"), dict) else {}
+    v = _cm_parse_float(procs.get("used"))
+    if v is not None:
+        snap["processes_used"] = v
+    listeners = status.get("listeners")
+    if isinstance(listeners, list):
+        snap["listeners"] = float(len(listeners))
+    alarms = status.get("alarms")
+    if isinstance(alarms, list):
+        snap["alarms"] = float(len(alarms))
+    else:
+        alarm_text = str(sections.get("alarms") or "").lower()
+        if "no alarms" in alarm_text:
+            snap["alarms"] = 0.0
+    nodes = _cm_rabbitmq_nodes(sections.get("cluster") or "")
+    if nodes:
+        snap["cluster_nodes"] = float(len(nodes))
+    return snap
+
+
+def _cm_snapshot_grafana(result, cfg):
+    sections = _cm_parse_sections(result.get("stdout"))
+    snap = {}
+    try:
+        health = json.loads(str(sections.get("main") or "").strip())
+        if isinstance(health, dict) and health.get("database") is not None:
+            snap["database_ok"] = 1.0 if str(
+                health.get("database")).lower() == "ok" else 0.0
+    except Exception:
+        pass
+    sums = {}
+    wanted = {
+        "grafana_http_request_duration_seconds_count": "http_requests_total",
+        "grafana_http_request_in_flight": "http_requests_in_flight",
+        "grafana_alerting_active_alerts": "active_alerts",
+        "grafana_datasource_request_total": "datasource_requests_total",
+        "grafana_stat_total_users": "total_users",
+        "grafana_stat_active_users": "active_users",
+        "grafana_stat_totals_dashboard": "dashboards",
+    }
+    for line in str(sections.get("metrics") or "").splitlines():
+        m = re.match(
+            r"^([A-Za-z_:][A-Za-z0-9_:]*)(\{[^}]*\})?\s+([-+0-9.eE]+)\s*$",
+            line.strip())
+        if not m:
+            continue
+        name = m.group(1)
+        target = wanted.get(name)
+        if not target:
+            continue
+        v = _cm_parse_float(m.group(3))
+        if v is None:
+            continue
+        sums[target] = sums.get(target, 0.0) + v
+    snap.update(sums)
+    return snap
+
+
+def _cm_snapshot_kubernetes(result, cfg):
+    text = str(result.get("stdout") or "")
+    try:
+        data = json.loads(text)
+    except Exception:
+        data = None
+    nodes = None
+    if isinstance(data, dict) and isinstance(data.get("items"), list):
+        nodes = [x for x in data.get("items") if isinstance(x, dict)]
+    if nodes is None:
+        compact = _cm_parse_k8s_compact_nodes(text)
+        if compact:
+            nodes = compact
+    if nodes is None:
+        total = 0
+        ready = 0
+        for line in text.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and re.match(r"^v\d+\.\d+", parts[-1]):
+                total += 1
+                if parts[1] == "Ready":
+                    ready += 1
+        if not total:
+            return {}
+        return {"nodes_total": float(total), "nodes_ready": float(ready)}
+    snap = {"nodes_total": float(len(nodes))}
+    ready = 0
+    pressure = 0
+    control = 0
+    cpu_cap = 0.0
+    cpu_alloc = 0.0
+    mem_cap = 0.0
+    mem_alloc = 0.0
+    pods_cap = 0.0
+    for n in nodes:
+        meta = n.get("metadata") if isinstance(n.get("metadata"), dict) else {}
+        status = n.get("status") if isinstance(n.get("status"), dict) else {}
+        labels = meta.get("labels") if isinstance(meta.get("labels"), dict) else {}
+        rolestr = " ".join(str(k) for k in labels.keys()).lower()
+        if "control-plane" in rolestr or "master" in rolestr:
+            control += 1
+        conds = {}
+        for c in status.get("conditions") or []:
+            if isinstance(c, dict) and c.get("type"):
+                conds[str(c.get("type"))] = str(c.get("status"))
+        if conds.get("Ready") == "True":
+            ready += 1
+        if any(conds.get(p) == "True" for p in
+               ("MemoryPressure", "DiskPressure", "PIDPressure")):
+            pressure += 1
+        cap = status.get("capacity") if isinstance(status.get("capacity"), dict) else {}
+        alloc = status.get("allocatable") if isinstance(status.get("allocatable"), dict) else {}
+        for v, acc in ((_cm_parse_k8s_cpu(cap.get("cpu")), "cpu_cap"),
+                       (_cm_parse_k8s_cpu(alloc.get("cpu")), "cpu_alloc"),
+                       (_cm_parse_k8s_mem(cap.get("memory")), "mem_cap"),
+                       (_cm_parse_k8s_mem(alloc.get("memory")), "mem_alloc")):
+            if v is None:
+                continue
+            if acc == "cpu_cap":
+                cpu_cap += v
+            elif acc == "cpu_alloc":
+                cpu_alloc += v
+            elif acc == "mem_cap":
+                mem_cap += v
+            else:
+                mem_alloc += v
+        pods_cap += _cm_parse_int(cap.get("pods"), 0) or 0
+    snap.update({
+        "nodes_ready": float(ready),
+        "nodes_pressure": float(pressure),
+        "control_plane_nodes": float(control),
+        "cpu_capacity_cores": cpu_cap / 1000.0,
+        "cpu_allocatable_cores": cpu_alloc / 1000.0,
+        "memory_capacity_bytes": mem_cap,
+        "memory_allocatable_bytes": mem_alloc,
+        "pods_capacity": pods_cap,
+    })
+    return snap
+
+
+def _cm_snapshot_ksm(result, cfg):
+    sections = _cm_parse_sections(result.get("stdout"))
+    if sections.get("metrics") is None:
+        return {}
+    kv = _cm_parse_kv(sections.get("metrics"))
+    snap = {}
+    for src, name in (("kube_pod_info", "kube_pod_info"),
+                      ("kube_node_info", "kube_node_info")):
+        v = _cm_snapshot_number(kv, src)
+        if v is not None:
+            snap[name] = v
+    return snap
+
+
+_CM_METRICS_SNAPSHOTS = {
+    "mysql": _cm_snapshot_mysql,
+    "redis": _cm_snapshot_redis,
+    "clickhouse": _cm_snapshot_clickhouse,
+    "rabbitmq": _cm_snapshot_rabbitmq,
+    "grafana": _cm_snapshot_grafana,
+    "kubernetes": _cm_snapshot_kubernetes,
+    "kube-state-metrics": _cm_snapshot_ksm,
+}
+
+
+def _cm_metrics_snapshot(key, result):
+    fn = _CM_METRICS_SNAPSHOTS.get(key)
+    return fn(result, {}) if fn else {}
+
+
+_CM_METRICS = _cm_metrics_load()
+
+
+# ------------------------- 开源组件监控：Grafana 风格面板 -------------------------
+_CM_HISTORY_PANELS = {
+    "mysql": [
+        {"title": "连接与查询", "panels": [
+            {"title": "连接数", "unit": "short", "span": 6, "series": [
+                {"name": "当前连接", "metric": "threads_connected"},
+                {"name": "最大连接", "metric": "max_connections"},
+            ]},
+            {"title": "运行线程", "unit": "short", "span": 6, "series": [
+                {"name": "Threads running", "metric": "threads_running"},
+            ]},
+            {"title": "QPS", "unit": "short", "span": 6, "series": [
+                {"name": "查询/秒", "metric": "questions", "rate": True},
+            ]},
+            {"title": "慢查询 / 秒", "unit": "short", "span": 6, "series": [
+                {"name": "慢查询/秒", "metric": "slow_queries", "rate": True},
+            ]},
+        ]},
+        {"title": "容量与 I/O", "panels": [
+            {"title": "网络流量", "unit": "Bps", "span": 6, "series": [
+                {"name": "接收", "metric": "bytes_received", "rate": True},
+                {"name": "发送", "metric": "bytes_sent", "rate": True},
+            ]},
+            {"title": "InnoDB Buffer Pool 页", "unit": "short", "span": 6, "series": [
+                {"name": "总页数", "metric": "buffer_pool_pages_total"},
+                {"name": "空闲页", "metric": "buffer_pool_pages_free"},
+                {"name": "数据页", "metric": "buffer_pool_pages_data"},
+            ]},
+            {"title": "业务数据量", "unit": "bytes", "span": 6, "series": [
+                {"name": "数据量", "metric": "data_size_bytes"},
+            ]},
+            {"title": "数据盘使用率", "unit": "percent", "span": 6, "series": [
+                {"name": "使用率", "metric": "disk_use_pct"},
+            ]},
+            {"title": "复制延迟", "unit": "seconds", "span": 6, "series": [
+                {"name": "延迟", "metric": "replica_lag_seconds"},
+            ]},
+            {"title": "复制线程状态", "unit": "short", "span": 6, "series": [
+                {"name": "IO 线程", "metric": "replica_io_up"},
+                {"name": "SQL 线程", "metric": "replica_sql_up"},
+            ]},
+        ]},
+    ],
+    "redis": [
+        {"title": "内存与连接", "panels": [
+            {"title": "内存使用", "unit": "bytes", "span": 6, "series": [
+                {"name": "已用内存", "metric": "used_memory"},
+                {"name": "RSS", "metric": "used_memory_rss"},
+                {"name": "maxmemory", "metric": "maxmemory"},
+            ]},
+            {"title": "连接数", "unit": "short", "span": 6, "series": [
+                {"name": "已连接客户端", "metric": "connected_clients"},
+                {"name": "阻塞客户端", "metric": "blocked_clients"},
+                {"name": "maxclients", "metric": "maxclients"},
+            ]},
+            {"title": "命令 / 秒", "unit": "short", "span": 6, "series": [
+                {"name": "命令/秒", "metric": "ops_per_sec"},
+            ]},
+            {"title": "网络流量", "unit": "Bps", "span": 6, "series": [
+                {"name": "输入", "metric": "network_in_bytes", "rate": True},
+                {"name": "输出", "metric": "network_out_bytes", "rate": True},
+            ]},
+        ]},
+        {"title": "键与持久化", "panels": [
+            {"title": "键数量", "unit": "short", "span": 6, "series": [
+                {"name": "键总数", "metric": "keys"},
+                {"name": "设置过期", "metric": "expires"},
+            ]},
+            {"title": "命中 / 未命中", "unit": "short", "span": 6, "series": [
+                {"name": "命中/秒", "metric": "keyspace_hits", "rate": True},
+                {"name": "未命中/秒", "metric": "keyspace_misses", "rate": True},
+            ]},
+            {"title": "过期与驱逐", "unit": "short", "span": 6, "series": [
+                {"name": "过期/秒", "metric": "expired_keys", "rate": True},
+                {"name": "驱逐/秒", "metric": "evicted_keys", "rate": True},
+            ]},
+            {"title": "主从链路", "unit": "short", "span": 6, "series": [
+                {"name": "从节点数", "metric": "connected_slaves"},
+                {"name": "复制链路 up", "metric": "replica_link_up"},
+            ]},
+        ]},
+    ],
+    "clickhouse": [
+        {"title": "查询与内存", "panels": [
+            {"title": "QPS", "unit": "short", "span": 6, "series": [
+                {"name": "Select/秒", "metric": "select_queries", "rate": True},
+                {"name": "Insert/秒", "metric": "insert_queries", "rate": True},
+                {"name": "Failed/秒", "metric": "failed_queries", "rate": True},
+            ]},
+            {"title": "活跃查询与线程", "unit": "short", "span": 6, "series": [
+                {"name": "活跃查询", "metric": "active_queries"},
+                {"name": "查询线程", "metric": "query_threads"},
+                {"name": "TCP 连接", "metric": "tcp_connections"},
+            ]},
+            {"title": "内存", "unit": "bytes", "span": 6, "series": [
+                {"name": "MemoryTracking", "metric": "memory_tracking"},
+                {"name": "MemoryResident", "metric": "memory_resident"},
+            ]},
+            {"title": "读写吞吐", "unit": "Bps", "span": 6, "series": [
+                {"name": "读取", "metric": "read_bytes", "rate": True},
+                {"name": "写入", "metric": "write_bytes", "rate": True},
+            ]},
+        ]},
+        {"title": "容量与复制", "panels": [
+            {"title": "活跃数据量", "unit": "bytes", "span": 6, "series": [
+                {"name": "数据量", "metric": "data_size_bytes"},
+            ]},
+            {"title": "活跃分区数", "unit": "short", "span": 6, "series": [
+                {"name": "分区数", "metric": "part_count"},
+            ]},
+            {"title": "复制延迟", "unit": "seconds", "span": 6, "series": [
+                {"name": "最大延迟", "metric": "replica_lag_seconds"},
+            ]},
+            {"title": "复制队列", "unit": "short", "span": 6, "series": [
+                {"name": "队列", "metric": "replication_queue"},
+            ]},
+            {"title": "磁盘使用率", "unit": "percent", "span": 6, "series": [
+                {"name": "使用率", "metric": "disk_use_pct"},
+            ]},
+            {"title": "只读副本", "unit": "short", "span": 6, "series": [
+                {"name": "只读副本", "metric": "replica_readonly"},
+            ]},
+        ]},
+    ],
+    "rabbitmq": [
+        {"title": "队列消息", "panels": [
+            {"title": "消息", "unit": "short", "span": 6, "series": [
+                {"name": "总消息", "metric": "messages"},
+                {"name": "待消费", "metric": "messages_ready"},
+                {"name": "未确认", "metric": "messages_unacknowledged"},
+            ]},
+            {"title": "队列与消费者", "unit": "short", "span": 6, "series": [
+                {"name": "队列", "metric": "queues"},
+                {"name": "消费者", "metric": "consumers"},
+            ]},
+            {"title": "连接数", "unit": "short", "span": 6, "series": [
+                {"name": "连接", "metric": "connections"},
+            ]},
+            {"title": "集群节点", "unit": "short", "span": 6, "series": [
+                {"name": "节点", "metric": "cluster_nodes"},
+            ]},
+        ]},
+        {"title": "资源", "panels": [
+            {"title": "内存", "unit": "bytes", "span": 6, "series": [
+                {"name": "RSS", "metric": "memory_rss"},
+                {"name": "已分配", "metric": "memory_allocated"},
+            ]},
+            {"title": "磁盘可用", "unit": "bytes", "span": 6, "series": [
+                {"name": "可用", "metric": "disk_free_bytes"},
+                {"name": "低水位", "metric": "disk_free_limit_bytes"},
+            ]},
+            {"title": "资源告警", "unit": "short", "span": 6, "series": [
+                {"name": "告警数", "metric": "alarms"},
+            ]},
+            {"title": "进程与运行队列", "unit": "short", "span": 6, "series": [
+                {"name": "进程数", "metric": "processes_used"},
+                {"name": "运行队列", "metric": "run_queue"},
+            ]},
+        ]},
+    ],
+    "grafana": [
+        {"title": "HTTP 与数据源", "panels": [
+            {"title": "HTTP 请求", "unit": "short", "span": 6, "series": [
+                {"name": "请求/秒", "metric": "http_requests_total", "rate": True},
+            ]},
+            {"title": "并发请求", "unit": "short", "span": 6, "series": [
+                {"name": "并发", "metric": "http_requests_in_flight"},
+            ]},
+            {"title": "数据源请求", "unit": "short", "span": 6, "series": [
+                {"name": "请求/秒", "metric": "datasource_requests_total", "rate": True},
+            ]},
+            {"title": "活跃告警", "unit": "short", "span": 6, "series": [
+                {"name": "告警", "metric": "active_alerts"},
+            ]},
+        ]},
+        {"title": "用户与仪表盘", "panels": [
+            {"title": "活跃用户", "unit": "short", "span": 6, "series": [
+                {"name": "活跃", "metric": "active_users"},
+            ]},
+            {"title": "总用户", "unit": "short", "span": 6, "series": [
+                {"name": "总数", "metric": "total_users"},
+            ]},
+            {"title": "仪表盘数量", "unit": "short", "span": 6, "series": [
+                {"name": "仪表盘", "metric": "dashboards"},
+            ]},
+        ]},
+    ],
+    "kubernetes": [
+        {"title": "节点（命令采集）", "panels": [
+            {"title": "节点 Ready", "unit": "short", "span": 6, "series": [
+                {"name": "节点总数", "metric": "nodes_total"},
+                {"name": "Ready", "metric": "nodes_ready"},
+            ]},
+            {"title": "节点压力", "unit": "short", "span": 6, "series": [
+                {"name": "存在压力的节点", "metric": "nodes_pressure"},
+            ]},
+            {"title": "CPU 容量", "unit": "cores", "span": 6, "series": [
+                {"name": "总容量", "metric": "cpu_capacity_cores"},
+                {"name": "可分配", "metric": "cpu_allocatable_cores"},
+            ]},
+            {"title": "内存容量", "unit": "bytes", "span": 6, "series": [
+                {"name": "总容量", "metric": "memory_capacity_bytes"},
+                {"name": "可分配", "metric": "memory_allocatable_bytes"},
+            ]},
+            {"title": "Pod 容量", "unit": "short", "span": 6, "series": [
+                {"name": "Pod 容量", "metric": "pods_capacity"},
+            ]},
+            {"title": "控制面节点", "unit": "short", "span": 6, "series": [
+                {"name": "控制面", "metric": "control_plane_nodes"},
+            ]},
+        ]},
+    ],
+    "kube-state-metrics": [
+        {"title": "对象数量（命令采集）", "panels": [
+            {"title": "Pod 对象数", "unit": "short", "span": 6, "series": [
+                {"name": "kube_pod_info", "metric": "kube_pod_info"},
+            ]},
+            {"title": "Node 对象数", "unit": "short", "span": 6, "series": [
+                {"name": "kube_node_info", "metric": "kube_node_info"},
+            ]},
+        ]},
+    ],
+}
+
+_CM_EXPORTER_TEMPLATES = {
+    "mysql": {
+        "name": "MySQL Overview",
+        "dashboard": "7362",
+        "regex": "mysql_global_status_.*|mysql_up",
+        "exporter": "mysqld_exporter",
+    },
+    "redis": {
+        "name": "Redis Dashboard for Prometheus Redis Exporter 1.x",
+        "dashboard": "763",
+        "regex": "redis_commands_total|redis_memory_used_bytes|redis_up",
+        "exporter": "redis_exporter",
+    },
+    "rabbitmq": {
+        "name": "RabbitMQ-Overview",
+        "dashboard": "10991",
+        "regex": "rabbitmq_queue_messages.*|rabbitmq_queues|rabbitmq_connections",
+        "exporter": "rabbitmq_exporter",
+    },
+    "grafana": {
+        "name": "Grafana 自身监控",
+        "dashboard": "",
+        "regex": "grafana_build_info|grafana_http_request_duration_seconds_count",
+        "exporter": "Grafana /metrics",
+    },
+}
+
+
+def _cm_prom_cache_clear(env_id=None):
+    with _CM_PROM_CACHE_LOCK:
+        if env_id is None:
+            _CM_PROM_CACHE.clear()
+            return
+        for key in list(_CM_PROM_CACHE.keys()):
+            if isinstance(key, tuple) and key and key[0] == str(env_id):
+                _CM_PROM_CACHE.pop(key, None)
+
+
+def _cm_prom_cache_get(key):
+    now = time.time()
+    with _CM_PROM_CACHE_LOCK:
+        item = _CM_PROM_CACHE.get(key)
+        if not item:
+            return None
+        expires, value = item
+        if expires < now:
+            _CM_PROM_CACHE.pop(key, None)
+            return None
+        return value
+
+
+def _cm_prom_cache_put(key, value, ttl=None):
+    ttl = _CM_PROM_CACHE_TTL if ttl is None else ttl
+    with _CM_PROM_CACHE_LOCK:
+        if len(_CM_PROM_CACHE) > 256:
+            _CM_PROM_CACHE.clear()
+        _CM_PROM_CACHE[key] = (time.time() + ttl, value)
+
+
+def _cm_prom_config(env):
+    rec = _cm_env_record(env.get("id"))
+    stored = rec.get("access") if isinstance(rec.get("access"), dict) else {}
+    view = _cm_access_view(env)
+    return {
+        "env_id": str(env.get("id") or ""),
+        "url": str(view.get("prom_url") or "").strip().rstrip("/"),
+        "user": str(view.get("prom_user") or ""),
+        "password": str(stored.get("prom_password") or ""),
+        "token": str(stored.get("prom_token") or ""),
+        "verify_tls": _cm_bool(view.get("prom_verify_tls"), True),
+    }
+
+
+def _cm_prom_base_url(url):
+    u = str(url or "").strip().rstrip("/")
+    if u.endswith("/api/v1"):
+        u = u[:-7]
+    return u
+
+
+def _cm_prom_request(cfg, path, params=None, method="GET", timeout=None,
+                     refresh=False, cache_ttl=None):
+    url = str((cfg or {}).get("url") or "").strip()
+    if not url:
+        raise ApiError("未配置 Prometheus 地址")
+    params = params or {}
+    if method == "GET":
+        target = _cm_prom_base_url(url) + path
+        if params:
+            target += "?" + urllib.parse.urlencode(
+                {k: str(v) for k, v in params.items()})
+        data = None
+    else:
+        target = _cm_prom_base_url(url) + path
+        data = urllib.parse.urlencode(
+            {k: str(v) for k, v in params.items()}).encode("utf-8")
+    headers = {"Accept": "application/json", "User-Agent": "DeepFlow-Dashboard"}
+    token = str((cfg or {}).get("token") or "")
+    user = str((cfg or {}).get("user") or "")
+    password = str((cfg or {}).get("password") or "")
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    elif user or password:
+        raw = (user + ":" + password).encode("utf-8")
+        headers["Authorization"] = "Basic " + base64.b64encode(raw).decode("ascii")
+    if method != "GET":
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    ctx = None
+    if target.lower().startswith("https://") and not cfg.get("verify_tls", True):
+        ctx = ssl._create_unverified_context()
+    elif target.lower().startswith("https://"):
+        ctx = ssl.create_default_context()
+    req = urllib.request.Request(target, data=data, headers=headers, method=method)
+    timeout = _CM_PROM_TIMEOUT if timeout is None else timeout
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            body = resp.read(16 * 1024 * 1024)
+    except urllib.error.HTTPError as e:
+        try:
+            raw = e.read(65536).decode("utf-8", "replace")
+        except Exception:
+            raw = ""
+        msg = "HTTP %s" % e.code
+        try:
+            j = json.loads(raw)
+            if isinstance(j, dict) and j.get("error"):
+                msg = str(j.get("error"))[:300]
+        except Exception:
+            if raw.strip():
+                msg = raw.strip()[:300]
+        raise ApiError("Prometheus 请求失败：" + msg)
+    except Exception as e:
+        raise ApiError("Prometheus 不可达：" + str(e)[:300])
+    try:
+        j = json.loads(body.decode("utf-8", "replace"))
+    except Exception:
+        raise ApiError("Prometheus 返回的不是 JSON")
+    if not isinstance(j, dict):
+        raise ApiError("Prometheus 返回格式无效")
+    if j.get("status") and j.get("status") != "success":
+        raise ApiError("Prometheus 查询失败：" + str(
+            j.get("error") or j.get("errorType") or "unknown")[:300])
+    return j
+
+
+def _cm_prom_test(env, override=None):
+    cfg = _cm_prom_config(env)
+    if isinstance(override, dict):
+        for k in ("url", "user", "password", "token", "verify_tls"):
+            if k in override and override.get(k) not in (None, ""):
+                cfg[k] = override.get(k)
+        if "verify_tls" in override:
+            cfg["verify_tls"] = _cm_bool(override.get("verify_tls"), True)
+    out = {"ok": False, "reachable": False, "url": cfg.get("url") or "",
+           "version": "", "error": ""}
+    try:
+        j = _cm_prom_request(cfg, "/api/v1/status/buildinfo", timeout=6)
+        data = j.get("data") if isinstance(j.get("data"), dict) else {}
+        out["ok"] = True
+        out["reachable"] = True
+        out["version"] = str(data.get("version") or "")
+    except Exception as e:
+        out["error"] = str(e)[:500]
+        try:
+            j = _cm_prom_request(cfg, "/api/v1/query",
+                                 {"query": "vector(1)"}, timeout=6)
+            if j.get("status") == "success":
+                out["ok"] = True
+                out["reachable"] = True
+                out["error"] = ""
+        except Exception:
+            pass
+    if not out["reachable"] and not out["error"]:
+        out["error"] = "Prometheus 不可达"
+    return out
+
+
+def _cm_prom_request_range(cfg, expr, start_s, end_s, step, refresh=False):
+    key = ("range", cfg.get("env_id") or "", cfg.get("url") or "", expr,
+           int(start_s), int(end_s), int(step))
+    if not refresh:
+        cached = _cm_prom_cache_get(key)
+        if cached is not None:
+            return cached
+    j = _cm_prom_request(cfg, "/api/v1/query_range", {
+        "query": expr, "start": str(int(start_s)), "end": str(int(end_s)),
+        "step": str(int(step)), "timeout": "8s",
+    }, method="POST", timeout=10)
+    data = j.get("data") if isinstance(j.get("data"), dict) else {}
+    out = []
+    for item in data.get("result") or []:
+        if not isinstance(item, dict):
+            continue
+        pts = []
+        for pair in item.get("values") or []:
+            if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+                continue
+            ts = _cm_parse_float(pair[0])
+            val = _cm_parse_float(pair[1])
+            if ts is None or val is None:
+                continue
+            if val != val or val in (float("inf"), float("-inf")):
+                continue
+            pts.append([int(ts * 1000), val])
+        if pts:
+            out.append({"metric": item.get("metric") or {}, "points": pts})
+    _cm_prom_cache_put(key, out)
+    return out
+
+
+def _cm_prom_request_query(cfg, expr, refresh=False, timeout=10):
+    key = ("query", cfg.get("env_id") or "", cfg.get("url") or "", expr)
+    if not refresh:
+        cached = _cm_prom_cache_get(key)
+        if cached is not None:
+            return cached
+    j = _cm_prom_request(cfg, "/api/v1/query", {"query": expr},
+                         method="POST", timeout=timeout)
+    data = j.get("data") if isinstance(j.get("data"), dict) else {}
+    out = []
+    for item in data.get("result") or []:
+        if not isinstance(item, dict):
+            continue
+        pair = item.get("value")
+        val = None
+        if isinstance(pair, (list, tuple)) and len(pair) >= 2:
+            val = _cm_parse_float(pair[1])
+        if val is None or val != val:
+            continue
+        out.append({"metric": item.get("metric") or {}, "value": val})
+    _cm_prom_cache_put(key, out)
+    return out
+
+
+def _cm_prom_metric_present(env_id, cfg, regex, refresh=False):
+    key = ("exists", env_id, cfg.get("url") or "", regex)
+    if not refresh:
+        cached = _cm_prom_cache_get(key)
+        if cached is not None:
+            return bool(cached)
+    try:
+        res = _cm_prom_request_query(
+            cfg, 'count({__name__=~"%s"})' % str(regex).replace('"', '\\"'),
+            refresh=refresh, timeout=3)
+    except Exception:
+        res = []
+    present = bool(res and any(x.get("value", 0) > 0 for x in res))
+    _cm_prom_cache_put(key, present, _CM_PROM_EXISTS_TTL)
+    return present
+
+
+def _cm_prom_label_text(metric):
+    if not isinstance(metric, dict):
+        return ""
+    for key in ("namespace", "pod", "node", "instance", "device",
+                "qos_class", "reason", "deployment", "statefulset",
+                "daemonset", "phase", "status", "job", "container",
+                "interface", "handler", "cmd", "type", "name"):
+        if metric.get(key) not in (None, ""):
+            return "%s=%s" % (key, metric.get(key))
+    bits = ["%s=%s" % (k, v) for k, v in metric.items()
+            if k != "__name__" and v not in (None, "")]
+    return ",".join(bits[:2])
+
+
+def _cm_prom_panel(env_id, cfg, pid, title, ptype, unit, queries,
+                   start_s, end_s, step, span=6, refresh=False,
+                   max_series=12, description=""):
+    series = []
+    errors = []
+    for q in queries:
+        name = str((q or {}).get("name") or title)
+        expr = str((q or {}).get("expr") or "").strip()
+        if not expr:
+            continue
+        try:
+            res = _cm_prom_request_range(
+                cfg, expr, start_s, end_s, step, refresh=refresh)
+        except Exception as e:
+            errors.append("%s: %s" % (title, str(e)[:160]))
+            continue
+        for item in res:
+            label = _cm_prom_label_text(item.get("metric"))
+            sname = name + (" · " + label if label else "")
+            series.append({"name": sname[:120], "points": item.get("points") or []})
+    if not series:
+        return None, errors
+    series.sort(key=lambda s: (s.get("points") or [[0, 0]])[-1][1],
+                reverse=True)
+    if ptype in ("stat", "gauge"):
+        max_series = 1
+    series = series[:max(1, max_series)]
+    return {
+        "id": pid, "title": title, "type": ptype, "unit": unit,
+        "span": span, "source": "prometheus",
+        "description": description, "series": series,
+    }, errors
+
+
+def _cm_append_panel(rows, errs, panel, errors):
+    errs.extend(errors or [])
+    if panel:
+        rows.append(panel)
+
+
+def _cm_prom_panels(env_id, cfg, specs, start_s, end_s, step,
+                    refresh=False, max_series=12, workers=6):
+    """并发构建一组面板，避免 Kubernetes / KSM 这种十几个查询的页面串行等待。"""
+    if not specs:
+        return [], []
+    errs = []
+
+    def one(spec):
+        pid, title, ptype, unit, qs, span = spec
+        queries = [{"name": n, "expr": e} for n, e in qs]
+        return _cm_prom_panel(
+            env_id, cfg, pid, title, ptype, unit, queries,
+            start_s, end_s, step, span=span, refresh=refresh,
+            max_series=max_series)
+
+    out = []
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(specs)))) as ex:
+        for panel, errors in ex.map(one, specs):
+            errs.extend(errors or [])
+            if panel:
+                out.append(panel)
+    return out, errs
+
+
+def _cm_prom_rows_k8s(env_id, cfg, start_s, end_s, step, refresh=False):
+    rows, errs = [], []
+    specs = [
+        ("k8s_cpu", "CPU 使用率", "gauge", "percentunit", [
+            ("node", 'avg(sum by (instance, cpu) '
+                     '(rate(node_cpu_seconds_total{mode!~"idle|iowait|steal"}[5m])))'),
+        ], 3),
+        ("k8s_mem", "内存使用率", "gauge", "percentunit", [
+            ("node", '(sum(node_memory_MemTotal_bytes) - '
+                     'sum(node_memory_MemAvailable_bytes)) / '
+                     'sum(node_memory_MemTotal_bytes)'),
+        ], 3),
+        ("k8s_nodes", "节点数", "stat", "short", [
+            ("node", "count(kube_node_info)"),
+        ], 2),
+        ("k8s_pods", "运行中 Pod", "stat", "short", [
+            ("pods", 'sum(kube_pod_status_phase{phase="Running"})'),
+        ], 2),
+        ("k8s_ns", "命名空间", "stat", "short", [
+            ("ns", "count(kube_namespace_created)"),
+        ], 2),
+        ("k8s_cpu_ts", "集群 CPU 使用率", "timeseries", "percentunit", [
+            ("CPU", 'avg(sum by (instance, cpu) '
+                    '(rate(node_cpu_seconds_total{mode!~"idle|iowait|steal"}[5m])))'),
+        ], 6),
+        ("k8s_mem_ts", "集群内存使用率", "timeseries", "percentunit", [
+            ("内存", '(sum(node_memory_MemTotal_bytes) - '
+                     'sum(node_memory_MemAvailable_bytes)) / '
+                     'sum(node_memory_MemTotal_bytes)'),
+        ], 6),
+        ("k8s_cpu_ns", "按命名空间 CPU", "timeseries", "cores", [
+            ("CPU", 'sum(rate(container_cpu_usage_seconds_total{image!=""}[5m])) '
+                    'by (namespace)'),
+        ], 6),
+        ("k8s_mem_ns", "按命名空间内存", "timeseries", "bytes", [
+            ("内存", 'sum(container_memory_working_set_bytes{image!=""}) '
+                     'by (namespace)'),
+        ], 6),
+        ("k8s_cpu_node", "按节点 CPU 使用率", "timeseries", "percentunit", [
+            ("CPU", 'avg(sum by (instance, cpu) '
+                    '(rate(node_cpu_seconds_total{mode!~"idle|iowait|steal"}[5m]))) '
+                    'by (instance)'),
+        ], 6),
+        ("k8s_mem_node", "按节点内存使用", "timeseries", "bytes", [
+            ("内存", 'sum(node_memory_MemTotal_bytes - '
+                     'node_memory_MemAvailable_bytes) by (instance)'),
+        ], 6),
+        ("k8s_net", "节点网络吞吐", "timeseries", "Bps", [
+            ("接收", 'sum(rate(node_network_receive_bytes_total'
+                     '{device!~"(veth|azv|lxc).*"}[5m])) by (device)'),
+            ("发送", '-sum(rate(node_network_transmit_bytes_total'
+                     '{device!~"(veth|azv|lxc).*"}[5m])) by (device)'),
+        ], 6),
+        ("k8s_net_ns", "按命名空间网络", "timeseries", "Bps", [
+            ("接收", 'sum(rate(container_network_receive_bytes_total[5m])) '
+                     'by (namespace)'),
+            ("发送", '-sum(rate(container_network_transmit_bytes_total[5m])) '
+                     'by (namespace)'),
+        ], 6),
+        ("k8s_restarts", "容器重启", "timeseries", "short", [
+            ("重启", 'sum(increase(kube_pod_container_status_restarts_total'
+                     '[5m])) by (namespace)'),
+        ], 6),
+        ("k8s_qos", "Pod QoS 类别", "timeseries", "short", [
+            ("Pod", 'sum(kube_pod_status_qos_class) by (qos_class)'),
+        ], 6),
+        ("k8s_reason", "Pod 状态原因", "timeseries", "short", [
+            ("Pod", 'sum(kube_pod_status_reason) by (reason)'),
+        ], 6),
+    ]
+    overview, errs = _cm_prom_panels(
+        env_id, cfg, specs, start_s, end_s, step, refresh=refresh)
+    # 概览里的 stat/gauge 与资源时间序列按语义拆成两行：上面的列表顺序天然分组
+    # 不严格，下面按面板 id 重新组织。
+    ov_ids = ("k8s_cpu", "k8s_mem", "k8s_nodes", "k8s_pods", "k8s_ns")
+    gauges = [p for p in overview if p["id"] in ov_ids]
+    rest = [p for p in overview if p["id"] not in ov_ids]
+    rows = []
+    if gauges:
+        rows.append({"title": "全局概览", "panels": gauges})
+    res_panels = [p for p in rest if p["id"] in (
+        "k8s_cpu_ts", "k8s_mem_ts", "k8s_cpu_ns", "k8s_mem_ns",
+        "k8s_cpu_node", "k8s_mem_node")]
+    net_panels = [p for p in rest if p["id"] in (
+        "k8s_net", "k8s_net_ns", "k8s_restarts", "k8s_qos", "k8s_reason")]
+    if res_panels:
+        rows.append({"title": "资源利用", "panels": res_panels})
+    if net_panels:
+        rows.append({"title": "网络与容器", "panels": net_panels})
+    return rows, errs
+
+
+def _cm_prom_rows_ksm(env_id, cfg, start_s, end_s, step, refresh=False):
+    rows, errs = [], []
+    specs = [
+        ("ksm_ready", "Ready 节点", "stat", "short",
+         [("Ready", 'sum(kube_node_status_condition'
+                    '{condition="Ready",status="true"})')], 3),
+        ("ksm_unsched", "不可调度节点", "stat", "short",
+         [("不可调度", "sum(kube_node_spec_unschedulable)")], 3),
+        ("ksm_pods", "Pod 总数", "stat", "short",
+         [("Pod", "count(kube_pod_info)")], 3),
+        ("ksm_running", "Running Pod", "stat", "short",
+         [("Running", 'sum(kube_pod_status_phase{phase="Running"})')], 3),
+        ("ksm_pending", "Pending Pod", "stat", "short",
+         [("Pending", 'sum(kube_pod_status_phase{phase="Pending"})')], 3),
+        ("ksm_failed", "Failed Pod", "stat", "short",
+         [("Failed", 'sum(kube_pod_status_phase{phase="Failed"})')], 3),
+        ("ksm_deploy_avail", "可用 Deployment 副本", "stat", "short",
+         [("可用", "sum(kube_deployment_status_replicas_available)")], 3),
+        ("ksm_deploy_unavail", "不可用 Deployment 副本", "stat", "short",
+         [("不可用", "sum(kube_deployment_status_replicas_unavailable)")], 3),
+        ("ksm_sts_ready", "StatefulSet Ready 副本", "stat", "short",
+         [("Ready", "sum(kube_statefulset_status_replicas_ready)")], 3),
+        ("ksm_ds_ready", "DaemonSet Ready", "stat", "short",
+         [("Ready", "sum(kube_daemonset_status_number_ready)")], 3),
+        ("ksm_notready", "未 Ready 节点", "timeseries", "short",
+         [("节点", 'kube_node_status_condition{condition="Ready",status="false"}==1')], 6),
+        ("ksm_pressure", "节点压力", "timeseries", "short", [
+            ("DiskPressure", 'kube_node_status_condition'
+             '{condition="DiskPressure",status="true"}==1'),
+            ("MemoryPressure", 'kube_node_status_condition'
+             '{condition="MemoryPressure",status="true"}==1'),
+            ("PIDPressure", 'kube_node_status_condition'
+             '{condition="PIDPressure",status="true"}==1'),
+        ], 6),
+        ("ksm_pod_ns", "按命名空间 Pod 数", "timeseries", "short",
+         [("Pod", "count by (namespace) (kube_pod_info)")], 6),
+        ("ksm_restarts", "容器重启", "timeseries", "short",
+         [("重启", "sum(increase(kube_pod_container_status_restarts_total[5m])) "
+                   "by (namespace)")], 6),
+        ("ksm_cpu_req", "CPU Requests by Namespace", "timeseries", "cores",
+         [("CPU", 'sum by (namespace) '
+                  '(kube_pod_container_resource_requests{resource="cpu"})')], 6),
+        ("ksm_mem_req", "Memory Requests by Namespace", "timeseries", "bytes",
+         [("内存", 'sum by (namespace) '
+                  '(kube_pod_container_resource_requests{resource="memory"})')], 6),
+        ("ksm_deploy_ts", "Deployment 副本", "timeseries", "short", [
+            ("期望", "sum by (namespace) (kube_deployment_status_replicas)"),
+            ("可用", "sum by (namespace) (kube_deployment_status_replicas_available)"),
+            ("不可用", "sum by (namespace) (kube_deployment_status_replicas_unavailable)"),
+        ], 6),
+        ("ksm_pvc_bound", "PVC Bound", "stat", "short",
+         [("Bound", 'sum(kube_persistentvolumeclaim_status_phase{phase="Bound"})')], 3),
+        ("ksm_pvc_unbound", "PVC 非 Bound", "stat", "short",
+         [("非 Bound", 'sum(kube_persistentvolumeclaim_status_phase{phase!="Bound"})')], 3),
+    ]
+    panels, errs = _cm_prom_panels(
+        env_id, cfg, specs, start_s, end_s, step, refresh=refresh)
+    stat_ids = (
+        "ksm_ready", "ksm_unsched", "ksm_pods", "ksm_running",
+        "ksm_pending", "ksm_failed", "ksm_deploy_avail",
+        "ksm_deploy_unavail", "ksm_sts_ready", "ksm_ds_ready",
+        "ksm_pvc_bound", "ksm_pvc_unbound")
+    stat_panels = [p for p in panels if p["id"] in stat_ids]
+    ts_panels = [p for p in panels if p["id"] not in stat_ids]
+    if stat_panels:
+        rows.append({"title": "对象状态", "panels": stat_panels})
+    if ts_panels:
+        rows.append({"title": "对象与资源趋势", "panels": ts_panels})
+    return rows, errs
+
+
+def _cm_prom_rows_resource(env_id, cfg, sel, start_s, end_s, step,
+                           refresh=False):
+    if not sel:
+        return [], []
+    rows, errs = [], []
+    cont = sel + ',container!="",container!="POD"'
+    specs = [
+        ("res_cpu", "CPU 使用", "timeseries", "cores",
+         [("CPU", "sum(rate(container_cpu_usage_seconds_total{%s}[5m]))" % cont)],
+         6),
+        ("res_mem", "内存使用", "timeseries", "bytes",
+         [("内存", "sum(container_memory_working_set_bytes{%s})" % cont)], 6),
+        ("res_net", "网络吞吐", "timeseries", "Bps", [
+            ("接收", "sum(rate(container_network_receive_bytes_total{%s}[5m]))" % sel),
+            ("发送", "-sum(rate(container_network_transmit_bytes_total{%s}[5m]))" % sel),
+        ], 6),
+        ("res_restarts", "容器重启", "timeseries", "short", [
+            ("重启", "sum(increase(kube_pod_container_status_restarts_total{%s}[5m]))" % sel),
+        ], 6),
+    ]
+    panels, errs = _cm_prom_panels(
+        env_id, cfg, specs, start_s, end_s, step, refresh=refresh)
+    if panels:
+        rows.append({"title": "容器资源（Prometheus / cAdvisor）", "panels": panels})
+    return rows, errs
+
+
+def _cm_prom_rows_mysql(env_id, cfg, start_s, end_s, step, refresh=False):
+    rows, errs = [], []
+    specs = [
+        ("mysql_qps_stat", "当前 QPS", "stat", "short",
+         [("QPS", "sum(rate(mysql_global_status_questions[5m]))")], 3),
+        ("mysql_conn_stat", "连接数", "stat", "short",
+         [("连接", "sum(mysql_global_status_threads_connected)")], 3),
+        ("mysql_run_stat", "运行线程", "stat", "short",
+         [("线程", "sum(mysql_global_status_threads_running)")], 3),
+        ("mysql_slow_stat", "慢查询 / 秒", "stat", "short",
+         [("慢查询", "sum(rate(mysql_global_status_slow_queries[5m]))")], 3),
+        ("mysql_conn_ts", "连接数", "timeseries", "short", [
+            ("已连接", "max_over_time(mysql_global_status_threads_connected[5m])"),
+            ("最大连接", "mysql_global_variables_max_connections"),
+            ("历史最大", "mysql_global_status_max_used_connections"),
+        ], 6),
+        ("mysql_thread_ts", "客户端线程", "timeseries", "short", [
+            ("运行", "max_over_time(mysql_global_status_threads_running[5m])"),
+        ], 6),
+        ("mysql_qps_ts", "QPS / 慢查询", "timeseries", "short", [
+            ("QPS", "sum(rate(mysql_global_status_questions[5m]))"),
+            ("慢查询/秒", "sum(rate(mysql_global_status_slow_queries[5m]))"),
+        ], 6),
+        ("mysql_net_ts", "网络流量", "timeseries", "Bps", [
+            ("接收", "sum(rate(mysql_global_status_bytes_received[5m]))"),
+            ("发送", "sum(rate(mysql_global_status_bytes_sent[5m]))"),
+        ], 6),
+        ("mysql_cmd_ts", "命令统计", "timeseries", "short", [
+            ("命令/秒", "topk(10, sum by (command) "
+                       "(rate(mysql_global_status_commands_total[5m])))"),
+        ], 6),
+        ("mysql_bp_ts", "InnoDB Buffer Pool", "timeseries", "bytes", [
+            ("Buffer Pool 大小", "mysql_global_variables_innodb_buffer_pool_size"),
+            ("数据页", 'mysql_global_status_buffer_pool_pages{state="data"} * '
+                      'on (instance) mysql_global_status_innodb_page_size'),
+        ], 6),
+    ]
+    panels, errs = _cm_prom_panels(
+        env_id, cfg, specs, start_s, end_s, step, refresh=refresh)
+    if panels:
+        rows.append({"title": "Grafana 官方模板 · MySQL Overview (7362)",
+                     "panels": panels})
+    return rows, errs
+
+
+def _cm_prom_rows_redis(env_id, cfg, start_s, end_s, step, refresh=False):
+    rows, errs = [], []
+    specs = [
+        ("redis_uptime", "运行时长", "stat", "seconds",
+         [("运行时长", "max(redis_uptime_in_seconds)")], 3),
+        ("redis_clients_stat", "客户端", "stat", "short",
+         [("客户端", "sum(redis_connected_clients)")], 3),
+        ("redis_mem_gauge", "内存使用率", "stat", "percent",
+         [("内存", "100 * sum(redis_memory_used_bytes) / "
+                   "sum(redis_memory_max_bytes)")], 3),
+        ("redis_cmd_ts", "命令 / 秒", "timeseries", "short",
+         [("命令/秒", "sum(rate(redis_commands_total[1m])) by (cmd)")], 6),
+        ("redis_hit_ts", "命中 / 未命中", "timeseries", "short", [
+            ("命中", "sum(rate(redis_keyspace_hits_total[5m]))"),
+            ("未命中", "sum(rate(redis_keyspace_misses_total[5m]))"),
+        ], 6),
+        ("redis_mem_ts", "内存使用", "timeseries", "bytes", [
+            ("已用", "sum(redis_memory_used_bytes)"),
+            ("最大值", "sum(redis_memory_max_bytes)"),
+        ], 6),
+        ("redis_net_ts", "网络 I/O", "timeseries", "Bps", [
+            ("输入", "sum(rate(redis_net_input_bytes_total[5m]))"),
+            ("输出", "sum(rate(redis_net_output_bytes_total[5m]))"),
+        ], 6),
+        ("redis_keys_ts", "每个 DB 的键", "timeseries", "short",
+         [("键", "sum(redis_db_keys) by (db)")], 6),
+        ("redis_expire_ts", "过期与驱逐", "timeseries", "short", [
+            ("过期", "sum(rate(redis_expired_keys_total[5m])) by (instance)"),
+            ("驱逐", "sum(rate(redis_evicted_keys_total[5m])) by (instance)"),
+        ], 6),
+        ("redis_conn_ts", "连接 / 阻塞客户端", "timeseries", "short", [
+            ("连接", "sum(redis_connected_clients)"),
+            ("阻塞", "sum(redis_blocked_clients)"),
+        ], 6),
+    ]
+    panels, errs = _cm_prom_panels(
+        env_id, cfg, specs, start_s, end_s, step, refresh=refresh)
+    if panels:
+        rows.append({"title": "Grafana 官方模板 · Redis Dashboard (763)",
+                     "panels": panels})
+    return rows, errs
+
+
+def _cm_prom_rows_rabbitmq(env_id, cfg, start_s, end_s, step, refresh=False):
+    rows, errs = [], []
+    specs = [
+        ("rabbit_ready", "Ready 消息", "stat", "short",
+         [("待消费", "sum(rabbitmq_queue_messages_ready)")], 3),
+        ("rabbit_unacked", "未确认消息", "stat", "short",
+         [("未确认", "sum(rabbitmq_queue_messages_unacked)")], 3),
+        ("rabbit_queues", "队列", "stat", "short",
+         [("队列", "sum(rabbitmq_queues)")], 3),
+        ("rabbit_consumers", "消费者", "stat", "short",
+         [("消费者", "sum(rabbitmq_global_consumers)")], 3),
+        ("rabbit_connections", "连接", "stat", "short",
+         [("连接", "sum(rabbitmq_connections)")], 3),
+        ("rabbit_msg_ts", "队列消息", "timeseries", "short", [
+            ("Ready", "sum(rabbitmq_queue_messages_ready)"),
+            ("Unacked", "sum(rabbitmq_queue_messages_unacked)"),
+        ], 6),
+        ("rabbit_rate_ts", "发布 / 投递速率", "timeseries", "short", [
+            ("发布", "sum(rate(rabbitmq_global_messages_received_total[5m]))"),
+            ("投递", "sum(rate(rabbitmq_global_messages_delivered_total[5m]))"),
+        ], 6),
+        ("rabbit_mem_ts", "内存限制", "timeseries", "bytes", [
+            ("内存", "sum(rabbitmq_resident_memory_limit_bytes)"),
+        ], 6),
+    ]
+    panels, errs = _cm_prom_panels(
+        env_id, cfg, specs, start_s, end_s, step, refresh=refresh)
+    if panels:
+        rows.append({"title": "Grafana 官方模板 · RabbitMQ-Overview (10991)",
+                     "panels": panels})
+    return rows, errs
+
+
+def _cm_prom_rows_grafana(env_id, cfg, start_s, end_s, step, refresh=False):
+    rows, errs = [], []
+    specs = [
+        ("grafana_req", "HTTP 请求 / 秒", "timeseries", "short",
+         [("请求/秒", "sum(rate(grafana_http_request_duration_seconds_count[5m]))")], 6),
+        ("grafana_inflight", "并发请求", "timeseries", "short",
+         [("并发", "sum(grafana_http_request_in_flight)")], 6),
+        ("grafana_alerts", "活跃告警", "stat", "short",
+         [("告警", "sum(grafana_alerting_active_alerts)")], 3),
+        ("grafana_ds", "数据源请求", "timeseries", "short",
+         [("请求/秒", "sum(rate(grafana_datasource_request_total[5m]))")], 6),
+        ("grafana_users", "用户", "timeseries", "short", [
+            ("总用户", "sum(grafana_stat_total_users)"),
+            ("活跃用户", "sum(grafana_stat_active_users)"),
+        ], 6),
+        ("grafana_dash", "仪表盘数量", "timeseries", "short",
+         [("仪表盘", "sum(grafana_stat_totals_dashboard)")], 6),
+    ]
+    panels, errs = _cm_prom_panels(
+        env_id, cfg, specs, start_s, end_s, step, refresh=refresh)
+    if panels:
+        rows.append({"title": "Grafana /metrics", "panels": panels})
+    return rows, errs
+
+
+def _cm_history_rows(env_id, key, range_seconds):
+    spec = _CM_HISTORY_PANELS.get(key) or []
+    now = _opt_now_ms()
+    cutoff = now - max(60, range_seconds) * 1000
+    hist = _cm_metrics_for(env_id, key)
+    rows = []
+    for ri, row in enumerate(spec):
+        panels = []
+        for pi, p in enumerate(row.get("panels") or []):
+            series = []
+            for s in p.get("series") or []:
+                pts = hist.get(s.get("metric")) or []
+                pts = [[int(t), float(v)] for t, v in pts if t >= cutoff]
+                if s.get("rate"):
+                    pts = _cm_points_rate(pts)
+                if pts:
+                    series.append({"name": s.get("name") or s.get("metric"),
+                                   "points": pts})
+            if not series:
+                continue
+            panels.append({
+                "id": "hist-%s-%s-%s" % (key, ri, pi),
+                "title": p.get("title") or "",
+                "type": p.get("type") or "timeseries",
+                "unit": p.get("unit") or "short",
+                "span": p.get("span") or 6,
+                "source": "history", "series": series,
+                "description": "来自组件采集命令的历史记录",
+            })
+        if panels:
+            rows.append({"title": row.get("title") or "采集历史",
+                         "panels": panels})
+    return rows
+
+
+def _cm_prom_rows(env, key, comp, start_s, end_s, step, refresh=False):
+    env_id = str(env.get("id") or "")
+    cfg = _cm_prom_config(env)
+    if not cfg.get("url"):
+        return [], [], {"configured": False, "reachable": False,
+                        "url": "", "version": "", "error": ""}
+    if not refresh:
+        test_key = ("test", env_id, cfg.get("url") or "")
+        tested = _cm_prom_cache_get(test_key)
+        if tested is None:
+            tested = _cm_prom_test(env)
+            _cm_prom_cache_put(test_key, tested, 15.0)
+    else:
+        tested = _cm_prom_test(env)
+    tested = dict(tested or {})
+    tested["configured"] = True
+    if not tested.get("reachable"):
+        tested["error"] = tested.get("error") or "Prometheus 不可达"
+        return [], [], tested
+    rows, errs = [], []
+    if key == "kubernetes":
+        rows, errs = _cm_prom_rows_k8s(
+            env_id, cfg, start_s, end_s, step, refresh=refresh)
+    elif key == "kube-state-metrics":
+        rows, errs = _cm_prom_rows_ksm(
+            env_id, cfg, start_s, end_s, step, refresh=refresh)
+    else:
+        pods = (comp or {}).get("pods") or []
+        cfgc = (comp or {}).get("config") or {}
+        names, namespaces = [], []
+        for p in pods:
+            if not isinstance(p, dict):
+                continue
+            if p.get("name") and p.get("name") not in names:
+                names.append(str(p.get("name")))
+            if p.get("namespace") and p.get("namespace") not in namespaces:
+                namespaces.append(str(p.get("namespace")))
+        if cfgc.get("pod") and cfgc.get("pod") not in names:
+            names.append(str(cfgc.get("pod")))
+        if cfgc.get("namespace") and cfgc.get("namespace") not in namespaces:
+            namespaces.append(str(cfgc.get("namespace")))
+        sel = ""
+        if names and namespaces:
+            sel = ('namespace=~"%s",pod=~"%s"' % (
+                "|".join(namespaces), "|".join(names)))
+        rows, errs = _cm_prom_rows_resource(
+            env_id, cfg, sel, start_s, end_s, step, refresh=refresh)
+        tpl = _CM_EXPORTER_TEMPLATES.get(key)
+        if tpl:
+            if _cm_prom_metric_present(env_id, cfg, tpl.get("regex"),
+                                        refresh=refresh):
+                if key == "mysql":
+                    r, e = _cm_prom_rows_mysql(
+                        env_id, cfg, start_s, end_s, step, refresh=refresh)
+                elif key == "redis":
+                    r, e = _cm_prom_rows_redis(
+                        env_id, cfg, start_s, end_s, step, refresh=refresh)
+                elif key == "rabbitmq":
+                    r, e = _cm_prom_rows_rabbitmq(
+                        env_id, cfg, start_s, end_s, step, refresh=refresh)
+                elif key == "grafana":
+                    r, e = _cm_prom_rows_grafana(
+                        env_id, cfg, start_s, end_s, step, refresh=refresh)
+                else:
+                    r, e = [], []
+                rows.extend(r)
+                errs.extend(e)
+    return rows, errs, tested
+
+
+def _cm_metrics_view(env, range_seconds=3600, keys=None, refresh=False):
+    range_seconds = _cm_as_int(range_seconds, 3600, 60, 7 * 86400)
+    keys = [str(k) for k in (keys or []) if k]
+    view = _cm_view(env)
+    comps = {c.get("key"): c for c in view.get("components") or []}
+    if not keys:
+        keys = list(comps.keys())
+    now_ms = _opt_now_ms()
+    end_s = int(now_ms / 1000)
+    start_s = end_s - range_seconds
+    step = max(15, int(range_seconds // 240))
+    cfg = _cm_prom_config(env)
+    prom = {
+        "configured": bool(cfg.get("url")), "reachable": False,
+        "url": cfg.get("url") or "", "version": "", "error": "",
+    }
+    components = {}
+    all_errors = []
+    for key in keys:
+        comp = comps.get(key)
+        if not comp:
+            continue
+        rows = _cm_history_rows(str(env.get("id") or ""), key, range_seconds)
+        notes = []
+        prom_rows, prom_errs, tested = _cm_prom_rows(
+            env, key, comp, start_s, end_s, step, refresh=refresh)
+        if tested.get("configured"):
+            prom = dict(tested)
+        elif not prom.get("configured"):
+            prom = {"configured": False, "reachable": False,
+                    "url": "", "version": "", "error": ""}
+        # 历史行放在 Prometheus 面板之后（命令历史是补充，不应抢在资源趋势前）
+        rows = prom_rows + rows
+        all_errors.extend(prom_errs)
+        tpl = _CM_EXPORTER_TEMPLATES.get(key)
+        if tpl and cfg.get("url") and tested.get("reachable"):
+            present = _cm_prom_metric_present(
+                str(env.get("id") or ""), cfg, tpl.get("regex"),
+                refresh=refresh)
+            if not present:
+                notes.append(
+                    "未检测到 %s 指标；Grafana 官方 %s 面板已隐藏。部署 %s "
+                    "并让 Prometheus 采集后会自动显示。" % (
+                        tpl.get("exporter"), tpl.get("name"),
+                        tpl.get("exporter")))
+        if not rows:
+            if not cfg.get("url"):
+                notes.append(
+                    "未配置 Prometheus 指标源，容器、Kubernetes、KSM 时间序列"
+                    "不可用；到「配置」填写 Prometheus 地址，或启用后台采集"
+                    "积累命令指标历史。")
+            elif not tested.get("reachable"):
+                notes.append(
+                    "Prometheus 不可达：%s" % (tested.get("error") or "请检查地址"))
+        elif key in ("mysql", "redis", "clickhouse", "rabbitmq", "grafana"):
+            if not any(p.get("source") == "prometheus"
+                       for r in rows for p in r.get("panels", [])):
+                notes.append("暂无 Prometheus 容器指标；资源面板可能缺少 Pod 识别。")
+        if key in _CM_HISTORY_PANELS:
+            hist = _cm_metrics_for(str(env.get("id") or ""), key)
+            if not hist and not rows:
+                notes.append(
+                    "尚无命令采集历史：在组件配置中勾选「启用」并开启后台采集"
+                    "（或在组件标签页点「立即采集」），至少两次采集后显示趋势。")
+        components[key] = {
+            "key": key,
+            "label": comp.get("label") or key,
+            "rows": rows,
+            "notes": notes,
+        }
+    return {
+        "environment": view.get("environment") or {},
+        "generated_at": _opt_now_ms(),
+        "range": {"seconds": range_seconds,
+                  "from": now_ms - range_seconds * 1000,
+                  "to": now_ms, "step": step},
+        "prometheus": prom,
+        "components": components,
+        "errors": all_errors[:20],
+    }
+
 # ---------------------------------------------------- 资源资产清单（云资源 / Kubernetes / 采集器）
 # 数据来自 deepflow-server 的资源清单接口（v2 资源列表 + v1 vtaps）。这些接口返回当前
 # 资源快照，不是时间序列，所以资源资产清单页不提供时间范围选择；可选环境、刷新并展示生成时间。
@@ -26615,6 +28821,33 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
             return
 
+        if path == "/api/component-monitor/metrics":
+            env = find_env(qs.get("env", [None])[0])
+            if not env:
+                self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                range_seconds = int(qs.get("range", ["3600"])[0] or 3600)
+            except Exception:
+                range_seconds = 3600
+            raw_keys = qs.get("key") or qs.get("keys") or []
+            keys = []
+            for item in raw_keys:
+                for k in str(item).split(","):
+                    k = k.strip()
+                    if k and k not in keys:
+                        keys.append(k)
+            refresh = str(qs.get("refresh", ["0"])[0]).lower() in ("1", "true", "yes")
+            try:
+                self._send(200, json.dumps(
+                    _cm_metrics_view(env, range_seconds, keys, refresh=refresh),
+                    ensure_ascii=False))
+            except ApiError as e:
+                self._send(502, json.dumps({"error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
+            return
+
         if path == "/api/env-inspection/config":
             self._send(200, json.dumps(_inspection_config(), ensure_ascii=False))
             return
@@ -27651,6 +29884,27 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             return
 
+        if path == "/api/component-monitor/prometheus/test":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                override = {
+                    "url": body.get("prom_url"),
+                    "user": body.get("prom_user"),
+                    "password": body.get("prom_password") or "",
+                    "token": body.get("prom_token") or "",
+                    "verify_tls": body.get("prom_verify_tls", True),
+                }
+                out = _cm_prom_test(env, override)
+                self._send(200, json.dumps({"ok": bool(out.get("ok")), **out},
+                                           ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "reachable": False,
+                                            "error": str(e)}, ensure_ascii=False))
+            return
+
         if path == "/api/component-monitor/save":
             env = find_env(str((body or {}).get("env") or ""))
             if not env:
@@ -28367,7 +30621,7 @@ def _harden_data_perms():
     """启动时把已存在的敏感运行时数据文件收紧为 0600（目录权限由安装脚本/部署设置 0700）。"""
     for p in (SETTINGS_FILE, ENV_FILE, AUTH_SESSION_FILE, _OPT_FILE, _PROBE_FILE,
               INSPECTION_FILE, CHANGE_FILE, UPGRADE_COMPARE_FILE, _CM_FILE,
-              _CK_FILE, _OPT_INSTALL_KNOWN_HOSTS):
+              _CM_METRICS_FILE, _CK_FILE, _OPT_INSTALL_KNOWN_HOSTS):
         _chmod_private(p)
     for d in (_OPT_INSTALL_RECORD_DIR, _OPT_PKG_DIR, INSPECTION_DIR, CHANGE_RUN_DIR):
         try:

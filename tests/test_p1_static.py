@@ -174,6 +174,7 @@ class P1DocsStaticTests(unittest.TestCase):
         cls.help = read("static/help-content.html")
         cls.readme = read("README.md")
         cls.deploy = read("DEPLOY.md")
+        cls.version = read("VERSION").strip()
 
     def test_install_readme_upgrade_backup_rollback_security(self):
         for snippet in (
@@ -190,8 +191,9 @@ class P1DocsStaticTests(unittest.TestCase):
         self.assertNotIn("文件权限已设 600", self.install_readme)
 
     def test_skill_version_and_security_backup_docs(self):
+        ver = self.version
         for snippet in (
-            "当前 `0.360`", "v0.360", "HOST=127.0.0.1",
+            "当前 `%s`" % ver, "v%s" % ver, "HOST=127.0.0.1",
             "_LOGIN_MAX_FAILS = 8", "_JSON_BODY_MAX", "32MB",
             "CSRF", "_csrf_reason", "接收人", "recipient_mode",
             "备份", "回滚", "保留最近 3 个", "0600",

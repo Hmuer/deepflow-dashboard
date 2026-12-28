@@ -1,5 +1,18 @@
 # 更新记录
 
+## 0.363 (2026-12-28)
+- **业务全景状态 / 服务墙 / 业务健康看板增加 DeepFlow 下钻**：看到某个业务、服务、实例或异常事件后，可直接在新标签页打开 DeepFlow 对应页面继续分析。
+  - **业务级**：业务全景状态卡片右上角、服务墙顶部「DeepFlow 分析」、业务健康看板顶部；V6.6 打开 DeepFlow「服务监控」并按业务 LCUUID 选中（`/universal-map/service-list?lcuuid=…`），V7.x 打开「全景拓扑」（`/universal-map/service-map?id=…`）。未归属业务没有 DeepFlow 业务 ID，不显示业务级入口。
+  - **服务 / 实例级**：服务墙每张卡片、业务健康看板业务 / 服务 / 实例健康 Top 每行、服务 / 实例级异常事件；打开 DeepFlow「调用链追踪」并预置筛选条件。V7 用 `auto_service` 资源 ID（同名多个 ID 合并），V6.6 业务定义服务按其 SEARCH_PARAMS 条件转换；实例追加 `auto_instance` 资源 ID。异常事件链接按实例 → 服务 → 业务优先级选择对应入口，点击 DeepFlow 链接不会触发事件本身的下钻。
+  - **时间窗口**：链接由前端 `static/deepflow-link.js` 补当前环境地址和当前窗口 `timestamp`；时间不参与服务端缓存。DeepFlow 调用链追踪与 V6.6 服务监控按该窗口打开；V7 全景拓扑以 DeepFlow 页面自身时间为准。
+  - **实现 / 测试 / 文档**：后端新增 `_df_map_link` / `_df_trace_link` 等生成器，`build_report` 返回业务 / 服务 / 实例 / 异常事件的 `deepflow` 与 `service_deepflow`；业务墙 / 服务墙 / 看板页面接入并保持整卡点击；新增 `tests/test_deepflow_links.py`（10 项）；更新 `skills/SKILL.md`、`static/help-content.html`。Playwright 实测 demo（V6）与 Cloud Sandbox（V7）的业务 / 服务 / 实例 / 异常事件链接均能打开，卡片点击仍正常。
+
+## 0.362 (2026-12-28)
+- **开源组件监控改为 Grafana 风格指标面板**：每个组件标签页先展示时间序列 / 统计值 / 仪表条面板（带图例当前值、坐标轴单位、悬浮提示、12 列栅格、760px 单列），再展示原有「采集状态与容量」；支持最近 15 分钟 / 1 小时 / 6 小时 / 24 小时范围与 30 秒 / 1 分钟 / 5 分钟 / 关闭自动刷新（记 localStorage）。Kubernetes / KSM / 各组件容器资源来自 Prometheus（cAdvisor + kube-state-metrics），MySQL / Redis / ClickHouse / RabbitMQ / Grafana 的命令指标来自采集历史；检测到对应 exporter 时自动追加 Grafana 官方模板面板（MySQL 7362 / Redis 763 / RabbitMQ 10991 / Kubernetes 15757 / KSM 25091），未检测到时只显示容器资源与命令历史并给出提示。
+- **Prometheus 指标源配置**：配置页新增 Prometheus 地址、可选 Basic Auth 用户名 / 密码、Bearer Token、TLS 校验与「测试连接」；密码 / Token 只写不读，视图只返回是否已保存。新增 `GET /api/component-monitor/metrics` 与 `POST /api/component-monitor/prometheus/test`。未配置或不可达时页面仍显示命令采集历史，不伪造曲线。
+- **命令指标历史**：每次组件采集成功后把可数值化指标写入 `DATA_DIR/component_metrics.json`（0600、`.gitignore` 排除、48 小时滚动 / 每序列最多 2400 点）；MySQL 默认命令增加 `SHOW GLOBAL STATUS` 计数器，ClickHouse 默认查询增加 system.metrics / events / asynchronous_metrics，RabbitMQ 默认命令改用 `--formatter=json` 并兼容旧文本，Grafana 默认命令增加 `/metrics` 抽样；旧默认命令自动升级，自定义命令不动。
+- **修复 Kubernetes 采集截断与误报**：默认 `get nodes -o json` 在 40000 字节输出上限下会被截断，导致内部指标一直显示未完整监控；现改为紧凑 JSONPath（节点 / Ready / 容量 / 可分配 / 版本 / 压力），分析器同时兼容旧 JSON 与 `-o wide`。`build_env_dependencies` 在 kubectl 可用时用当前 Pod phase 校正 DeepFlow 清单：删除过期 Pod、忽略 Succeeded、超过 24 小时的 Failed Pod 不再算当前异常，Pending / Unknown 计为未知；KSM 镜像无 shell 时，Prometheus 已采集 `kube_pod_info` / `kube_node_info` 即视为已监控。
+- **测试 / 文档**：`tests/test_component_monitor.py` 新增紧凑节点解析 / 历史记录与 QPS 差分 / RabbitMQ JSON / Prometheus 面板序列化 / Prometheus 凭据只写不读等 6 项；新增 `tests/test_component_metrics_static.py`（页面面板 / Prometheus 配置 / 新接口 / `.gitignore` / 文档）；`tests/test_component_monitor.py` 更新 Kubernetes 默认命令断言。更新 `static/component-monitor.html`、`static/help-content.html`、`skills/SKILL.md`、`install_README.md`、`online-install.sh`、`AGENTS.md`。Playwright 验证 Kubernetes 22 面板 / MySQL 12 面板 / KSM 17 面板、范围切换、Prometheus 测试连接、600px 无横向溢出、0 console error。
 ## 0.361 (2026-12-28)
 - **「分发链路诊断」改为「流量分发分析」**：`/npb-check.html` 功能名、首页卡片、产品介绍页、功能切换下拉、帮助手册与运维工具入口同步更名；页面改为两个标签页：**流量分发总览**（默认，hash `#overview`）与**分发链路诊断**（原功能，hash `#diag`）。原页面环境 / 时间选择器保留，时间选择器改动时总览自动重载、诊断不自动执行；进入页面不会自动请求 `/api/npb-check`。
 - **新增流量分发总览**：展示分发策略数量（启用 / 有效 / 分发处理）、分发点数量（被启用策略引用 / 未被引用）、策略匹配流量（`flow_metrics.traffic_policy` Sum packet / byte）、采集器分发发送（`deepflow_agent_npb_packet_sender.metrics.tx / tx_bytes`），以及 Top 分发策略、Top 分发点、采集器分发流量 / 包量 Top；列出启用策略配置无效 / 分发点缺失、**持续无流量分发数据的策略**（启用且分发处理，回看最近 7 天；当前窗口更长时取当前窗口）与**流量突然掉 0 的分发策略**（上一等长窗口 >0、当前窗口 0）。Top 分发策略只统计当前策略列表中的策略名，列表外流量名称单独提示；分发点流量优先按 `traffic_policy.npb_tunnel` 标签归集，旧版本回退到策略配置的分发点。`tx_dropped` 只展示为发送失败计数，不等同分发丢包。策略后的「诊断」按钮切到诊断标签页并立即自检该策略。

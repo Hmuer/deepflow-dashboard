@@ -145,7 +145,7 @@ curl -fsSL http://<本系统地址>/install.sh | sudo bash
 | `skills/SKILL.md`、`AGENTS.md` | 开发交接与协作说明（运维也可参考其中的安全、接口与踩坑记录） |
 | `README.md` / `DEPLOY.md` | 历史正文与当前部署记录（部分历史内容已过时，以本文件与 `skills/SKILL.md` 为准） |
 
-运行时会在 `APP_DIR`（或 `DF_DATA_DIR` 指定的数据目录）自动生成：`sessions.json`（登录会话，7 天有效）、`environments.json`、`settings.json`、`ops_tools.json`、`probe.json`、`inspections.json`、`upgrade_compare.json`、`clickhouse_capacity.json`、`component_monitor.json`、`agent_packages/`、`install_records/`、`inspection_runs/`、`agent_install_known_hosts` 等（均不随安装包分发）。其中配置与记录类 JSON 文件含凭据 / 客户数据，写入后权限为 `0600`（服务启动时也会收紧已存在文件）；`agent_packages/` 中的安装包文件受 `APP_DIR` / 数据目录权限保护。非 root 的后台启动模式还会在 `APP_DIR` 生成 `deepflow-dashboard.pid` / `deepflow-dashboard.log`。升级前务必备份（见第 7 节）。
+运行时会在 `APP_DIR`（或 `DF_DATA_DIR` 指定的数据目录）自动生成：`sessions.json`（登录会话，7 天有效）、`environments.json`、`settings.json`、`ops_tools.json`、`probe.json`、`inspections.json`、`upgrade_compare.json`、`clickhouse_capacity.json`、`component_monitor.json`、`component_metrics.json`、`agent_packages/`、`install_records/`、`inspection_runs/`、`agent_install_known_hosts` 等（均不随安装包分发）。其中配置与记录类 JSON 文件含凭据 / 客户数据，写入后权限为 `0600`（服务启动时也会收紧已存在文件）；`agent_packages/` 中的安装包文件受 `APP_DIR` / 数据目录权限保护。非 root 的后台启动模式还会在 `APP_DIR` 生成 `deepflow-dashboard.pid` / `deepflow-dashboard.log`。升级前务必备份（见第 7 节）。
 
 ## 4. 首次配置
 
@@ -290,7 +290,7 @@ kill "$(cat "$HOME/DeepFlow-dashboard/deepflow-dashboard.pid")"
 
 至少备份以下运行时数据与配置（含凭据，备份文件请 `chmod 600` 并妥善保存；建议再复制一份到异机 / 加密存储）：
 
-`settings.json`、`environments.json`、`sessions.json`（可选，备份可保留登录态）、`ops_tools.json`、`probe.json`、`inspections.json`、`upgrade_compare.json`、`clickhouse_capacity.json`、`component_monitor.json`、`agent_packages/`、`install_records/`、`inspection_runs/`、`agent_install_known_hosts`、`dist/deepflow-dashboard.tar.gz`（旧版 Linux 包，回滚用），以及自定义的 systemd unit 与 nginx 反代配置。旧数据 `changes.json` / `change_runs/` 如仍在使用也一并备份。
+`settings.json`、`environments.json`、`sessions.json`（可选，备份可保留登录态）、`ops_tools.json`、`probe.json`、`inspections.json`、`upgrade_compare.json`、`clickhouse_capacity.json`、`component_monitor.json`、`component_metrics.json`、`agent_packages/`、`install_records/`、`inspection_runs/`、`agent_install_known_hosts`、`dist/deepflow-dashboard.tar.gz`（旧版 Linux 包，回滚用），以及自定义的 systemd unit 与 nginx 反代配置。旧数据 `changes.json` / `change_runs/` 如仍在使用也一并备份。
 
 以下命令以 root 身份执行（先 `sudo -i`；普通 sudo 用户直接跑 `cd /opt/DeepFlow-dashboard` 会因目录 `0700` 被拒绝）：
 
@@ -302,7 +302,7 @@ cd "$APP_DIR" || exit 1
 
 # 1) 运行时数据与配置（只打包存在的项）
 items=(settings.json environments.json sessions.json ops_tools.json probe.json
-       inspections.json upgrade_compare.json clickhouse_capacity.json component_monitor.json
+       inspections.json upgrade_compare.json clickhouse_capacity.json component_monitor.json component_metrics.json
        agent_packages install_records inspection_runs agent_install_known_hosts
        changes.json change_runs)
 have=(); for x in "${items[@]}"; do [ -e "$x" ] && have+=("$x"); done
@@ -420,7 +420,7 @@ BK=/root/df-dashboard-uninstall-$(date +%Y%m%d-%H%M%S)
 sudo mkdir -p "$BK" && sudo chmod 700 "$BK"
 cd "$APP_DIR" || exit 1
 items=(settings.json environments.json sessions.json ops_tools.json probe.json
-       inspections.json upgrade_compare.json clickhouse_capacity.json component_monitor.json
+       inspections.json upgrade_compare.json clickhouse_capacity.json component_monitor.json component_metrics.json
        agent_packages install_records inspection_runs agent_install_known_hosts
        changes.json change_runs)
 have=(); for x in "${items[@]}"; do [ -e "$x" ] && have+=("$x"); done

@@ -9,6 +9,7 @@ upgrade_compare.json
 ops_tools.json
 clickhouse_capacity.json
 component_monitor.json
+component_metrics.json
 agent_packages/
 agent_install_known_hosts
 install_records/

@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -67,6 +68,9 @@ class ComponentMonitorTests(unittest.TestCase):
         with server._CM_LOCK:
             server._CM_STORE["envs"] = {}
             server._CM_STORE["results"] = {}
+        with server._CM_METRICS_LOCK:
+            server._CM_METRICS["envs"] = {}
+        server._cm_prom_cache_clear()
         self.view_patch = mock.patch.object(
             server, "build_env_dependencies", return_value=(SNAP, False))
         self.view_patch.start()
@@ -77,6 +81,10 @@ class ComponentMonitorTests(unittest.TestCase):
             os.remove(os.path.join(_TMP, "component_monitor.json"))
         except OSError:
             pass
+        try:
+            os.remove(os.path.join(_TMP, "component_metrics.json"))
+        except OSError:
+            pass
 
     def test_view_has_auto_discovered_pods_and_editable_defaults(self):
         view = server._cm_view(ENV)
@@ -85,7 +93,8 @@ class ComponentMonitorTests(unittest.TestCase):
         self.assertEqual(by_key["mysql"]["config"]["mode"], "kubectl_exec")
         self.assertEqual(by_key["mysql"]["config"]["pod_auto"], "mysql-0")
         self.assertEqual(by_key["kubernetes"]["config"]["mode"], "kubectl")
-        self.assertIn("get nodes -o json", by_key["kubernetes"]["config"]["command"])
+        self.assertIn("get nodes -o", by_key["kubernetes"]["config"]["command"])
+        self.assertIn("jsonpath=", by_key["kubernetes"]["config"]["command"])
         self.assertEqual(view["access"]["ssh_host"], "10.0.0.10")
 
     def test_access_save_and_component_save_merge_overrides(self):
@@ -494,6 +503,130 @@ class ComponentMonitorTests(unittest.TestCase):
         self.assertEqual(grafana["pod_state"], "na")
         self.assertEqual(grafana["analysis"]["status"], "ok")
         self.assertEqual(grafana["overall_state"], "ok")
+
+    def test_compact_kubernetes_output_is_analyzed_and_recorded(self):
+        stdout = (
+            "node-a|True|8|32Gi|110|v1.30.0|False|False|False|7800m|30Gi|110\n"
+            "node-b|False|4|16Gi|110|v1.30.0|True|False|False|3800m|15Gi|110\n"
+        )
+        result = {"ok": True, "exit_code": 0, "stdout": stdout,
+                  "stderr": "", "elapsed_ms": 10, "target": "kubectl"}
+        analysis = server._cm_analyze("kubernetes", result, {})
+        flat = {it["label"]: it for g in analysis["groups"] for it in g["items"]}
+        self.assertEqual(analysis["status"], "bad")
+        self.assertEqual(flat["节点 Ready"]["value"], "1 / 2")
+        self.assertEqual(flat["节点压力"]["status"], "bad")
+        self.assertIn("12.0 核", flat["CPU 容量"]["value"])
+        self.assertIn("48.0 GB", flat["内存容量"]["value"])
+        snap = server._cm_metrics_snapshot("kubernetes", result)
+        self.assertEqual(snap["nodes_total"], 2.0)
+        self.assertEqual(snap["nodes_ready"], 1.0)
+        self.assertEqual(snap["nodes_pressure"], 1.0)
+        self.assertEqual(snap["cpu_capacity_cores"], 12.0)
+
+    def test_metrics_history_records_and_builds_rate_panels(self):
+        base = int(time.time() * 1000)
+        now = [base - 60000]
+        stdout = (
+            "version\t8.0.36\nthreads_connected\t10\nmax_connections\t100\n"
+            "threads_running\t2\nquestions\t1000\nslow_queries\t3\n"
+            "bytes_received\t10000\nbytes_sent\t20000\n"
+            "data_size_bytes\t1048576\ndisk_use_pct\t50\n"
+            "@@CM_SECTION:disk\n"
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+            "/dev/sda1 1000000 600000 400000 60% /var/lib/mysql\n"
+        )
+        result = {"ok": True, "exit_code": 0, "stdout": stdout,
+                  "stderr": "", "elapsed_ms": 5, "target": "x"}
+        with mock.patch.object(server, "_opt_now_ms",
+                               side_effect=lambda: now[0]):
+            server._cm_metrics_record("demo", "mysql", result)
+            now[0] = base
+            # 第二次采集：查询计数增长，便于计算 QPS
+            result2 = dict(result)
+            result2["stdout"] = stdout.replace("questions\t1000",
+                                               "questions\t1300")
+            server._cm_metrics_record("demo", "mysql", result2)
+        hist = server._cm_metrics_for("demo", "mysql")
+        self.assertEqual(len(hist["threads_connected"]), 2)
+        rows = server._cm_history_rows("demo", "mysql", 3600)
+        titles = [r["title"] for r in rows]
+        self.assertIn("连接与查询", titles)
+        panels = {p["title"]: p for r in rows for p in r["panels"]}
+        self.assertIn("连接数", panels)
+        self.assertIn("QPS", panels)
+        qps = [s for s in panels["QPS"]["series"] if s["name"] == "查询/秒"][0]
+        self.assertEqual(len(qps["points"]), 1)
+        self.assertAlmostEqual(qps["points"][0][1], 5.0, places=3)
+
+    def test_rabbitmq_json_sections_are_supported(self):
+        stdout = (
+            "ping_exit 0\n"
+            "@@CM_SECTION:version\n3.12.14\n"
+            "@@CM_SECTION:alarms\n[]\n"
+            "@@CM_SECTION:queues\n"
+            '[{"name":"q1","messages":10,"messages_ready":8,'
+            '"messages_unacknowledged":2,"consumers":1}]\n'
+            "@@CM_SECTION:cluster\nRunning Nodes\nrabbit@n1\n\n"
+            "@@CM_SECTION:status\n"
+            '{"rabbitmq_version":"3.12.14","uptime":3600,"alarms":[],'
+            '"memory":{"total":{"rss":1048576,"allocated":2097152}},'
+            '"disk_free":100000,"totals":{"connection_count":5,"queue_count":1}}'
+        )
+        result = {"ok": True, "exit_code": 0, "stdout": stdout,
+                  "stderr": "", "elapsed_ms": 3, "target": "x"}
+        analysis = server._cm_analyze("rabbitmq", result, {})
+        flat = {it["label"]: it for g in analysis["groups"] for it in g["items"]}
+        self.assertEqual(analysis["status"], "ok")
+        self.assertIn("1 个 / 10 条", flat["队列 / 消息"]["value"])
+        self.assertEqual(flat["版本"]["value"], "3.12.14")
+        self.assertEqual(flat["运行时长"]["value"], "1.0 小时")
+        self.assertEqual(flat["资源告警"]["value"], "无")
+        snap = server._cm_metrics_snapshot("rabbitmq", result)
+        self.assertEqual(snap["queues"], 1.0)
+        self.assertEqual(snap["messages"], 10.0)
+        self.assertEqual(snap["connections"], 5.0)
+        self.assertEqual(snap["alarms"], 0.0)
+
+    def test_prometheus_panel_builder_shapes_series(self):
+        cfg = {"env_id": "demo", "url": "http://prom", "user": "",
+               "password": "", "token": "", "verify_tls": True}
+        fake = [{"metric": {"namespace": "deepflow"},
+                 "points": [[1000, 1.0], [2000, 2.0]]}]
+        with mock.patch.object(server, "_cm_prom_request_range",
+                               return_value=fake):
+            panel, errors = server._cm_prom_panel(
+                "demo", cfg, "p1", "CPU", "timeseries", "cores",
+                [{"name": "CPU", "expr": "up"}], 1, 2, 15, span=6)
+        self.assertEqual(errors, [])
+        self.assertEqual(panel["id"], "p1")
+        self.assertEqual(panel["source"], "prometheus")
+        self.assertEqual(panel["span"], 6)
+        self.assertEqual(panel["series"][0]["name"], "CPU · namespace=deepflow")
+        self.assertEqual(panel["series"][0]["points"][-1][1], 2.0)
+
+    def test_prometheus_access_config_is_write_only(self):
+        server._cm_save_access(ENV, {
+            "prom_url": "http://prom:9090", "prom_user": "reader",
+            "prom_password": "prom-secret", "prom_token": "prom-token",
+            "prom_verify_tls": False,
+        })
+        access = server._cm_access_view(ENV)
+        self.assertEqual(access["prom_url"], "http://prom:9090")
+        self.assertEqual(access["prom_user"], "reader")
+        self.assertFalse(access["prom_verify_tls"])
+        self.assertTrue(access["prom_password_set"])
+        self.assertTrue(access["prom_token_set"])
+        self.assertNotIn("prom-secret", repr(access))
+        self.assertNotIn("prom-token", repr(access))
+        server._cm_save_access(ENV, {
+            "clear_prom_password": True, "clear_prom_token": True,
+        })
+        access2 = server._cm_access_view(ENV)
+        self.assertFalse(access2["prom_password_set"])
+        self.assertFalse(access2["prom_token_set"])
+        with self.assertRaises(server.ApiError):
+            server._cm_save_access(ENV, {"prom_url": "ftp://prom"})
 
 
 if __name__ == "__main__":
