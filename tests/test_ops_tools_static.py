@@ -115,12 +115,15 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertIn("开源组件监控", read_static("landing.html"))
         self.assertIn("开源组件监控", read_static("help-content.html"))
         self.assertIn("共 16 项功能", read_static("landing.html"))
-        # 数据盘 / 库表容量页面已升级为 ClickHouse 容量分析
-        for text in ("ClickHouse 容量分析",):
+        # 数据盘 / 库表容量页面已升级为容量分析（Server / ClickHouse / MySQL）
+        for text in ("容量分析",):
             self.assertIn(text, read_static("index.html"))
             self.assertIn(text, read_static("landing.html"))
             self.assertIn(text, read_static("help-content.html"))
             self.assertIn(text, read_static("feature-nav.js"))
+            self.assertIn("ClickHouse", read_static("index.html"))
+            self.assertIn("ClickHouse", read_static("landing.html"))
+            self.assertIn("ClickHouse", read_static("help-content.html"))
             self.assertNotIn("数据盘 / 库表容量", read_static("index.html"))
             self.assertNotIn("数据盘 / 库表容量", read_static("feature-nav.js"))
 
@@ -130,7 +133,7 @@ class OpsToolsStaticTests(unittest.TestCase):
             ("ops-cloud.html", "云资源录入", "cloud"),
             ("ops-agents.html", "采集器批量升级", "agents"),
             ("ops-install.html", "采集器安装", "install"),
-            ("ops-storage.html", "ClickHouse 容量分析", "storage"),
+            ("ops-storage.html", "容量分析", "storage"),
             ("ops-key.html", "云平台密钥解密", "key"),
         ]
         for filename, title, tool in tools:
@@ -230,10 +233,19 @@ class OpsToolsStaticTests(unittest.TestCase):
             with self.subTest(route=route):
                 self.assertIn(route, src)
 
-    def test_clickhouse_capacity_page_has_expected_ui_and_no_mysql_ssh(self):
+    def test_capacity_page_has_expected_ui_and_apis(self):
         page = read_static("ops-storage.html")
         for snippet in (
-            "ClickHouse 容量分析", "ckNodes", "ckAddNodeBtn", "ckSaveBtn",
+            "容量分析", "Server 容量分析", "ClickHouse 容量分析", "MySQL 容量分析",
+            "capModes", "capPaneServer", "capPaneClickhouse", "capPaneMysql",
+            "capModeServer", "capModeClickhouse", "capModeMysql",
+            "capServerRunBtn", "capServerTable", "capIngesterQueueTable",
+            "capServerQueueTable", "capPipelineTable", "capServerFindings",
+            "capMysqlRunBtn", "capMysqlConfigLink", "capMysqlTable",
+            "capMysqlDbTable", "capMysqlSearch", "capMysqlDbFilter",
+            'data-cap-sort-table="server"', 'data-cap-sort-table="ingesterQueues"',
+            'data-cap-sort-table="mysqlTable"', "cap-sort-btn",
+            "ckNodes", "ckAddNodeBtn", "ckSaveBtn",
             "ckTestBtn", "ckRunBtn", "ckHeroValue", "ckTrendWrap", "ckTable",
             "ckPartitionCard", "ckIncludeSystem", "ckSchedule", "ckInterval",
             "ckRetention", 'window.OPS_PAGE_TOOL = "storage"',
@@ -241,13 +253,17 @@ class OpsToolsStaticTests(unittest.TestCase):
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, page)
-        self.assertNotIn("MySQL 表", page)
-        self.assertNotIn("SSH 用户", page)
         self.assertNotIn("stHost", page)
         self.assertNotIn("stMysqlCmd", page)
         self.assertNotIn("stClickhouseCmd", page)
         js = read_static("ops-tools.js")
         for snippet in (
+            "/api/ops-tools/capacity/server?env=",
+            "/api/ops-tools/capacity/mysql/run",
+            "loadCapServer", "renderCapServer", "loadCapMysql", "renderCapMysql",
+            "renderCapMysqlTables", "bindCapEvents", "capSelectMode",
+            "capSortedRows", "capSortToggle", "capUpdateSortHeaders", "aria-sort",
+            'capSortedRows(tableKey, rows || []).slice(0, 20)',
             "/api/ops-tools/clickhouse?env=",
             "/api/ops-tools/clickhouse/save",
             "/api/ops-tools/clickhouse/test",
@@ -260,6 +276,18 @@ class OpsToolsStaticTests(unittest.TestCase):
                 self.assertIn(snippet, js)
         self.assertNotIn("loadStorage", js)
         self.assertNotIn("saveStorage", js)
+        with open(os.path.join(ROOT, "server.py"), "r", encoding="utf-8") as fh:
+            src = fh.read()
+        for snippet in (
+            "/api/ops-tools/capacity/server",
+            "/api/ops-tools/capacity/mysql/run",
+            "def _cap_server_run",
+            "def _cap_mysql_run",
+            "deepflow_server_ingester_queue",
+            "information_schema.tables",
+        ):
+            with self.subTest(server=snippet):
+                self.assertIn(snippet, src)
 
 
 if __name__ == "__main__":

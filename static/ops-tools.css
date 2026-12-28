@@ -609,3 +609,83 @@
   @media (max-width: 420px) {
     .inst-inline-form .ot-input, .inst-inline-form .ot-btn { flex: 1 1 100%; }
   }
+
+  /* ---- 容量分析：Server / MySQL 与顶层分析对象切换 ---- */
+  .cap-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 0 14px; }
+  .cap-mode-btn { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; position: relative; }
+  .cap-mode-btn:hover { border-color: var(--line2); }
+  .cap-mode-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .cap-mode-btn[aria-selected="true"] { border-color: var(--accent); background: var(--panel2); box-shadow: inset 3px 0 0 var(--accent); }
+  .cap-mode-mark { width: 34px; height: 34px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line2); background: var(--panel2); color: var(--accent); font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+  .cap-mode-btn[aria-selected="true"] .cap-mode-mark { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .cap-mode-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .cap-mode-copy b { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cap-mode-copy span { font-family: var(--mono); font-size: 9.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cap-mode-pane[hidden] { display: none !important; }
+  .cap-toolbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; margin: 0 0 12px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+  .cap-toolbar-title { min-width: 220px; }
+  .cap-toolbar-title h2 { margin: 0 0 2px; font-size: 16px; letter-spacing: .04em; }
+  .cap-toolbar-title span { display: block; font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.6; }
+  .cap-toolbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .cap-inline-field { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .cap-inline-field select { width: auto; min-width: 118px; }
+  .cap-hero-title { margin-top: 4px; font-size: 26px; line-height: 1.2; font-weight: 700; color: var(--text); letter-spacing: .01em; overflow-wrap: anywhere; }
+  .cap-hero-title.is-warn { color: var(--amber); }
+  .cap-hero-title.is-bad { color: var(--red); }
+  .cap-hero-title.is-ok { color: var(--green); }
+  .cap-finding-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .cap-finding { border-left: 2px solid var(--line2); background: var(--panel2); padding: 8px 10px; }
+  .cap-finding.is-risk { border-left-color: var(--red); }
+  .cap-finding.is-warn { border-left-color: var(--amber); }
+  .cap-finding.is-info { border-left-color: var(--accent); }
+  .cap-finding.is-ok { border-left-color: var(--green); }
+  .cap-finding-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .cap-finding-head b { font-size: 12.5px; font-weight: 600; }
+  .cap-finding-detail { margin-top: 4px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); line-height: 1.65; overflow-wrap: anywhere; }
+  .cap-advice { margin-top: 12px; border-top: 1px dashed var(--line2); padding-top: 10px; }
+  .cap-advice h4 { margin: 0 0 6px; font-family: var(--mono); font-size: 10.5px; color: var(--accent); font-weight: 500; letter-spacing: .04em; }
+  .cap-advice ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+  .cap-advice li { font-family: var(--mono); font-size: 10.5px; color: var(--text); line-height: 1.65; }
+  .ck-chip.is-info { color: var(--accent); border-color: var(--accent); }
+  .cap-table { min-width: 1000px; }
+  .cap-table th, .cap-table td { vertical-align: top; }
+  .cap-table td.num, .cap-table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cap-server-table { min-width: 1080px; }
+  .cap-queue-table { min-width: 960px; }
+  .cap-pipeline-table { min-width: 1320px; }
+  .cap-mysql-db-table { min-width: 920px; }
+  .cap-mysql-table { min-width: 1220px; }
+  .cap-table-wrap { max-height: 420px; }
+  .cap-host { font-family: var(--mono); font-size: 11px; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+  .cap-host-sub { margin-top: 2px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); white-space: nowrap; }
+  .cap-cell-main { font-family: var(--mono); font-size: 10.5px; color: var(--text); white-space: nowrap; }
+  .cap-cell-sub { margin-top: 2px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); white-space: nowrap; }
+  .cap-cell-sub.is-warn { color: var(--amber); }
+  .cap-cell-sub.is-bad { color: var(--red); }
+  .cap-mini { height: 3px; min-width: 90px; background: var(--soft-fill); margin-top: 4px; overflow: hidden; }
+  .cap-mini i { display: block; height: 100%; background: var(--accent); }
+  .cap-mini i.is-warn { background: var(--amber); }
+  .cap-mini i.is-bad { background: var(--red); }
+  .cap-queue-module { max-width: 330px; white-space: normal; overflow-wrap: anywhere; font-family: var(--mono); font-size: 10px; line-height: 1.5; }
+  .cap-note-list { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+  .cap-note-list li { font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.65; overflow-wrap: anywhere; }
+  .cap-mysql-note { margin-top: 6px; }
+  @media (max-width: 900px) {
+    .cap-modes { grid-template-columns: 1fr; }
+    .cap-mode-copy span { white-space: normal; }
+  }
+  @media (max-width: 760px) {
+    .cap-toolbar { align-items: flex-start; }
+    .cap-toolbar-actions { width: 100%; }
+    .cap-toolbar-actions .ot-btn { flex: 1 1 0; }
+    .cap-hero-title { font-size: 22px; }
+    .cap-toolbar-title h2 { font-size: 15px; }
+    .cap-inline-field { flex: 1 1 100%; }
+    .cap-inline-field select { flex: 1 1 auto; }
+  }
+  .cap-sort-btn { display: inline-flex; align-items: center; gap: 4px; background: transparent; border: 0; padding: 0; margin: 0; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; text-align: inherit; }
+  .cap-sort-btn:hover, .cap-sort-btn:focus-visible { color: var(--accent); outline: none; }
+  .cap-sort-btn:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+  .cap-sort-ind { font-family: var(--mono); font-size: 9px; color: var(--dim); }
+  th[aria-sort="ascending"] .cap-sort-btn, th[aria-sort="descending"] .cap-sort-btn { color: var(--accent); }
+  th[aria-sort="ascending"] .cap-sort-ind, th[aria-sort="descending"] .cap-sort-ind { color: var(--accent); }

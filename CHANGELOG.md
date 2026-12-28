@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.377 (2026-12-29)
+- **「ClickHouse 容量分析」更名为「容量分析」**：首页卡片、feature-nav、landing、帮助手册、页面标题 / 面包屑 / 页脚统一为「容量分析」；仍使用 `/ops-storage.html` 与 `window.OPS_PAGE_TOOL="storage"`，旧链接不变。页面顶部新增三类分析模式：**Server 容量分析**、**ClickHouse 容量分析**、**MySQL 容量分析**；默认保持 ClickHouse 模式（原三标签页与交互不变），`#server` / `#mysql` 可直达。
+- **新增 Server 容量分析**：基于现有监控指标（`deepflow_server_monitor` / `monitor_disk` / `ingester_queue` / `server_queue` / `decoder` / `ckwriter` / `unmarshaller` / `recviver` / `querier_querier_count` / `ingester_pool` / `agent_monitor`）聚合最近 1 小时 / 6 小时 / 24 小时 / 7 天的进程 CPU、load/核、内存 RSS、主机可用内存、磁盘、Ingester / Server 队列与数据管道，输出瓶颈判断（需处理 / 需关注 / 接近阈值 / 正常）和扩容 / 处理建议。队列按全量返回，页面默认 Top 20 且支持数字列头排序；CPU 峰值、load 峰值、磁盘接近阈值、overwritten、查询延迟与解码 / 写入 / 接收错误均有明确阈值与依据。接口 `GET /api/ops-tools/capacity/server?env=&minutes=`。
+- **新增 MySQL 容量分析**：复用「开源组件监控」的 MySQL 连接与 kubectl_exec / SSH 访问方式，后台只读查询 `information_schema.tables`，展示业务库数据总量、数据库汇总与表明细（Top 1000、搜索、按库筛选、排序）；数据量 = 数据 + 索引，行数为信息模式估算值；不返回密码 / 命令、不落盘、不写库。未配置时给出跳转「开源组件监控 → MySQL 配置」入口。接口 `POST /api/ops-tools/capacity/mysql/run`。
+- **页面排序与无障碍**：Server 资源、队列、管道、MySQL 数据库 / 表明细支持点击数字列头排序（首次降序、再次升序，▲ / ▼ 与 `aria-sort`，Enter / 空格可触发，排序不重新请求接口；Top 20 队列先按全量排序再截取）；MySQL 表保留排序下拉并与列头同步。
+- **测试 / 文档 / 部署**：新增 `tests/test_capacity_analysis.py` 7 项（Server 判断、风险、全量队列、MySQL 解析 / 截断 / 回退、复用配置不泄漏密码、失败路径）；全量 332 项测试通过；`node --check static/ops-tools.js` 通过。帮助手册、`skills/SKILL.md`、首页、landing、feature-nav 同步。Playwright 验证 1440 / 600px、模式与 hash、Server 1h/24h、MySQL 搜索筛选排序、全量 Top20 排序、无 console error 与无整页横向溢出。本地与 Demo 升级到 0.377；真实 Demo 验证 Server 返回 2 台 server / 455 个队列，MySQL 返回 4 个业务库 / 520 张表 / 1.65 GB，ClickHouse 模式保持原三标签与采集配置。
+
 ## 0.376 (2026-12-29)
 - **5 组件总览排布适配**：Grafana / Kube State Metrics 退出后默认只剩 5 个组件，原 4 列网格会形成 4+1 单卡悬空。总览容器 `#cmOverviewCards` 写入 `data-count`；`data-count=5` 且 ≥1100px 时改为 6 轨 3+2 排布：第一行 Kubernetes / MySQL / Redis 三张等宽卡（各 span 2），第二行 ClickHouse / RabbitMQ 两张宽卡（各 span 3）填满整行，≥1340px 时第二行宽卡的 4 项当前指标横向排开；<1100px 仍走 2/1 列自适应。1500 / 1440 / 1366px 均能一屏展示 5 个组件。
 - **测试 / 文档**：静态断言补 `[data-count="5"]` 与 `dataset.count`；Playwright 验证 1500 / 1440 / 1366 / 1280 / 1024 / 600px 排布与指标不截断。Demo 与本地均已升级到 0.376。

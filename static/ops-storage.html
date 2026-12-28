@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>DeepFlow · ClickHouse 容量分析</title>
+<title>DeepFlow · 容量分析</title>
 <script>
 (function () {
   var c = "auto";
@@ -29,7 +29,7 @@
           <a class="crumb-home" href="/" title="返回工作台">工作台</a>
           <span class="crumb-sep" aria-hidden="true">/</span>
         </nav>
-        <h1 class="feature-title" data-feature-nav>ClickHouse 容量分析</h1>
+        <h1 class="feature-title" data-feature-nav>容量分析</h1>
       </div>
     </div>
     <div class="ot-ctl">
@@ -39,9 +39,205 @@
     </div>
   </div>
 
-  <div class="ot-sub">直接查询 DeepFlow 集群每个 ClickHouse 节点的 HTTP 接口，汇总库表容量、TTL 老化策略、分区分布与增长趋势；不采集 MySQL，也不依赖 SSH。</div>
+  <div class="ot-sub">在一个功能内完成三类容量分析：Server 利用既有监控判断 CPU / 内存 / 队列瓶颈并给出扩容依据；ClickHouse 保持节点 / 库表 / TTL / 增长分析；MySQL 通过后台只读命令查询库表数据量。</div>
 
   <div class="ot-pane" id="pane-storage" data-pane="storage">
+    <div class="cap-modes" id="capModes" role="tablist" aria-label="容量分析对象">
+      <button type="button" class="cap-mode-btn" id="capModeServer" data-cap-mode="server" role="tab" aria-selected="false" aria-controls="capPaneServer">
+        <span class="cap-mode-mark">S</span>
+        <span class="cap-mode-copy"><b>Server 容量分析</b><span>CPU / 内存 / 队列 / 扩容建议</span></span>
+      </button>
+      <button type="button" class="cap-mode-btn active" id="capModeClickhouse" data-cap-mode="clickhouse" role="tab" aria-selected="true" aria-controls="capPaneClickhouse">
+        <span class="cap-mode-mark">CH</span>
+        <span class="cap-mode-copy"><b>ClickHouse 容量分析</b><span>节点 / 库表 / TTL / 增长趋势</span></span>
+      </button>
+      <button type="button" class="cap-mode-btn" id="capModeMysql" data-cap-mode="mysql" role="tab" aria-selected="false" aria-controls="capPaneMysql">
+        <span class="cap-mode-mark">My</span>
+        <span class="cap-mode-copy"><b>MySQL 容量分析</b><span>库表数据量 / Top 表</span></span>
+      </button>
+    </div>
+
+    <!-- ==================== Server 容量分析 ==================== -->
+    <div class="cap-mode-pane" id="capPaneServer" role="tabpanel" aria-labelledby="capModeServer" hidden>
+      <div class="cap-toolbar">
+        <div class="cap-toolbar-title">
+          <h2>Server 容量分析</h2>
+          <span>基于现有监控指标聚合 CPU、load、内存、磁盘与各队列，判断瓶颈并给出扩容依据。</span>
+        </div>
+        <div class="cap-toolbar-actions">
+          <label class="cap-inline-field"><span>统计窗口</span>
+            <select id="capServerRange" class="ot-select">
+              <option value="60">最近 1 小时</option>
+              <option value="360">最近 6 小时</option>
+              <option value="1440">最近 24 小时</option>
+              <option value="10080">最近 7 天</option>
+            </select>
+          </label>
+          <button type="button" class="ot-btn primary" id="capServerRunBtn">重新分析</button>
+        </div>
+      </div>
+      <div class="ot-msg" id="capServerMsg" role="status" aria-live="polite"></div>
+      <div class="ot-card ck-loading" id="capServerLoading">
+        <div class="ot-empty">正在聚合 server 资源 / 队列监控…</div>
+      </div>
+      <div class="ot-card ck-empty" id="capServerEmpty" hidden>
+        <div class="ot-empty" id="capServerEmptyText">选择环境后开始分析。</div>
+      </div>
+      <div id="capServerResult" hidden>
+        <div class="ot-card ck-hero-card">
+          <div class="ck-result-head">
+            <h3>Server 容量判断</h3>
+            <span class="ot-hint ck-generated" id="capServerGenerated"></span>
+          </div>
+          <div class="ck-hero">
+            <div class="ck-hero-main">
+              <div class="ck-hero-label">瓶颈判断</div>
+              <div class="cap-hero-title" id="capServerHeroTitle">—</div>
+              <div class="ck-hero-sub" id="capServerHeadline"></div>
+            </div>
+            <div class="ck-hero-chips" id="capServerChips"></div>
+          </div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>瓶颈判断与扩容依据 <span class="ck-sub" id="capServerFindingsMeta"></span></h3>
+          </div>
+          <div class="cap-finding-list" id="capServerFindings"></div>
+          <div class="cap-advice" id="capServerAdvice" hidden></div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>Server 资源 <span class="ck-sub">进程 CPU / load / 内存 RSS / 磁盘</span></h3>
+          </div>
+          <div class="ot-table-wrap">
+            <table class="ot-table cap-table cap-server-table" id="capServerTable" data-cap-sort-table="server">
+              <thead><tr><th>Server</th><th><button type="button" class="cap-sort-btn" data-cap-sort-key="cpu_max" title="按 CPU 峰值排序">进程 CPU <span class="cap-sort-ind">↕</span></button></th><th><button type="button" class="cap-sort-btn" data-cap-sort-key="lpc_max" title="按 load 峰值/核排序">load1 <span class="cap-sort-ind">↕</span></button></th><th><button type="button" class="cap-sort-btn" data-cap-sort-key="mem_max_gb" title="按内存 RSS 峰值排序">内存 RSS <span class="cap-sort-ind">↕</span></button></th><th><button type="button" class="cap-sort-btn" data-cap-sort-key="host_mem_avail_pct" title="按主机可用内存排序">主机可用内存 <span class="cap-sort-ind">↕</span></button></th><th><button type="button" class="cap-sort-btn" data-cap-sort-key="disk_pct" title="按磁盘使用率排序">磁盘 <span class="cap-sort-ind">↕</span></button></th><th><button type="button" class="cap-sort-btn" data-cap-sort-key="queue_pending_max" title="按队列 pending 峰值排序">队列 <span class="cap-sort-ind">↕</span></button></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="ot-note">CPU% 为 deepflow-server 进程占用，不是主机整体 CPU；load1/核由 load1 与监控推算核数折算；主机可用内存来自同机 agent 上报。点击列头可按对应峰值 / 使用率排序。</div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>队列压力 <span class="ck-sub" id="capQueueMeta"></span></h3>
+          </div>
+          <h4>Ingester 队列（Top 20）</h4>
+          <div class="ot-table-wrap cap-table-wrap">
+            <table class="ot-table cap-table cap-queue-table" id="capIngesterQueueTable" data-cap-sort-table="ingesterQueues">
+              <thead><tr><th>Server</th><th>队列 module</th><th>Index</th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="pending_max">峰值 pending <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="pending_avg">平均 pending <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="in_sum">入队累计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="out_sum">出队累计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="overwritten">覆盖 overwritten <span class="cap-sort-ind">↕</span></button></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <h4>Server 队列（Top 20）</h4>
+          <div class="ot-table-wrap cap-table-wrap">
+            <table class="ot-table cap-table cap-queue-table" id="capServerQueueTable" data-cap-sort-table="serverQueues">
+              <thead><tr><th>Server</th><th>队列 module</th><th>Index</th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="pending_max">峰值 pending <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="pending_avg">平均 pending <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="in_sum">入队累计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="out_sum">出队累计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="overwritten">覆盖 overwritten <span class="cap-sort-ind">↕</span></button></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="ot-note">优先关注 overwritten 与持续升高的 pending；入队≈出队且无覆盖时，短时 pending 峰值不必然代表瓶颈。点击数字列头排序（默认按峰值 pending 降序，先对全量队列排序再展示 Top 20）。</div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>数据管道与查询 <span class="ck-sub" id="capPipelineMeta"></span></h3>
+          </div>
+          <div class="ot-table-wrap">
+            <table class="ot-table cap-table cap-pipeline-table" id="capPipelineTable" data-cap-sort-table="pipeline">
+              <thead><tr><th>Server</th><th><button type="button" class="cap-sort-btn" data-cap-sort-key="decoder_drop" title="按 decoder drop 排序">解码 drop / err <span class="cap-sort-ind">↕</span></button></th><th><button type="button" class="cap-sort-btn" data-cap-sort-key="ckwriter_failed" title="按 ckwriter 失败数排序">CK 写入 失败 / 重试 / 非法 <span class="cap-sort-ind">↕</span></button></th><th><button type="button" class="cap-sort-btn" data-cap-sort-key="unmarshaller_drop" title="按 unmarshaller 丢弃数排序">解包 丢弃 / 错误 / 过期 <span class="cap-sort-ind">↕</span></button></th><th><button type="button" class="cap-sort-btn" data-cap-sort-key="receiver_dropped" title="按 receiver 丢弃数排序">接收 丢弃 / 非法 / 乱序 <span class="cap-sort-ind">↕</span></button></th><th><button type="button" class="cap-sort-btn" data-cap-sort-key="querier_max_ms" title="按查询峰值耗时排序">查询 平均 / 峰值 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="querier_count" title="按查询数排序">查询数 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="pool_bytes" title="按对象池峰值排序">对象池峰值 <span class="cap-sort-ind">↕</span></button></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="ot-note">解码 / 写入 / 解包 / 接收错误会直接影响数据完整性；查询延迟用于判断 querier 是否需要横向扩容。点击列头按主指标（错误 / 丢弃 / 查询峰值 / 查询数 / 对象池）排序。</div>
+        </div>
+        <details class="ck-adv" id="capServerNotes">
+          <summary>指标口径与阈值</summary>
+          <ul class="cap-note-list" id="capServerNotesBody"></ul>
+        </details>
+      </div>
+    </div>
+
+    <!-- ==================== MySQL 容量分析 ==================== -->
+    <div class="cap-mode-pane" id="capPaneMysql" role="tabpanel" aria-labelledby="capModeMysql" hidden>
+      <div class="cap-toolbar">
+        <div class="cap-toolbar-title">
+          <h2>MySQL 容量分析</h2>
+          <span>复用「开源组件监控」的 MySQL 连接，通过后台命令只读查询库表数据量。</span>
+        </div>
+        <div class="cap-toolbar-actions">
+          <a class="ot-btn" id="capMysqlConfigLink" href="/component-monitor.html#config">MySQL 配置</a>
+          <button type="button" class="ot-btn primary" id="capMysqlRunBtn">立即查询</button>
+        </div>
+      </div>
+      <div class="ot-msg" id="capMysqlMsg" role="status" aria-live="polite"></div>
+      <div class="ot-card ck-loading" id="capMysqlLoading" hidden>
+        <div class="ot-empty">正在通过后台命令查询 MySQL 库表数据量…</div>
+      </div>
+      <div class="ot-card ck-empty" id="capMysqlEmpty" hidden>
+        <div class="ot-empty" id="capMysqlEmptyText"></div>
+        <div class="ck-empty-actions">
+          <a class="ot-btn small" id="capMysqlConfigLink2" href="/component-monitor.html#config">去开源组件监控配置 MySQL</a>
+        </div>
+      </div>
+      <div id="capMysqlResult" hidden>
+        <div class="ot-card ck-hero-card">
+          <div class="ck-result-head">
+            <h3>MySQL 数据量</h3>
+            <span class="ot-hint ck-generated" id="capMysqlGenerated"></span>
+          </div>
+          <div class="ck-hero">
+            <div class="ck-hero-main">
+              <div class="ck-hero-label">业务库数据总量（数据 + 索引）</div>
+              <div class="ck-hero-value" id="capMysqlTotal">—</div>
+              <div class="ck-hero-sub" id="capMysqlSub"></div>
+            </div>
+            <div class="ck-hero-chips" id="capMysqlChips"></div>
+          </div>
+          <div class="ot-note" id="capMysqlMeta"></div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>数据库容量 <span class="ck-sub" id="capMysqlDbMeta"></span></h3>
+          </div>
+          <div class="ot-table-wrap">
+            <table class="ot-table cap-table cap-mysql-db-table" id="capMysqlDbTable" data-cap-sort-table="mysqlDb">
+              <thead><tr><th>数据库</th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="tables">表数 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="rows">估算行数 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="data">数据量 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="index">索引量 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="total">合计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="free">空闲 <span class="cap-sort-ind">↕</span></button></th><th><button type="button" class="cap-sort-btn" data-cap-sort-key="share">占比 <span class="cap-sort-ind">↕</span></button></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>表明细 <span class="ck-sub" id="capMysqlTableMeta"></span></h3>
+          </div>
+          <div class="ot-row ck-table-tools">
+            <input type="text" class="ot-input" id="capMysqlSearch" placeholder="搜索数据库 / 表…" autocomplete="off">
+            <select id="capMysqlDbFilter" class="ot-select" title="按数据库筛选"></select>
+            <select id="capMysqlSort" class="ot-select" title="排序方式">
+              <option value="total">按合计大小</option>
+              <option value="data">按数据量</option>
+              <option value="index">按索引量</option>
+              <option value="rows">按估算行数</option>
+              <option value="free">按空闲空间</option>
+              <option value="name">按数据库 / 表名</option>
+            </select>
+            <span class="ot-hint" id="capMysqlTableCount"></span>
+          </div>
+          <div class="ot-table-wrap ck-table-wrap">
+            <table class="ot-table cap-table cap-mysql-table" id="capMysqlTable" data-cap-sort-table="mysqlTable">
+              <thead><tr><th>数据库</th><th>表</th><th>引擎</th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="rows">估算行数 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="data">数据量 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="index">索引量 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="total">合计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="free">空闲 <span class="cap-sort-ind">↕</span></button></th><th>排序规则</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="ot-note" id="capMysqlNote"></div>
+        </div>
+        <details class="ck-adv" id="capMysqlNotes">
+          <summary>查询口径与说明</summary>
+          <ul class="cap-note-list" id="capMysqlNotesBody"></ul>
+        </details>
+      </div>
+    </div>
+
+    <div class="cap-mode-pane" id="capPaneClickhouse" role="tabpanel" aria-labelledby="capModeClickhouse">
     <div class="df-tabbar ck-tabbar">
       <div class="df-tabs" id="ckTabs" role="tablist" aria-label="ClickHouse 容量分析">
         <button type="button" class="df-tab active" id="ckTabOverview" data-ck-tab="overview" role="tab" aria-selected="true" aria-controls="ckPaneOverview">容量总览</button>
@@ -220,9 +416,10 @@
         <div class="ck-test-list" id="ckTestResult" hidden></div>
       </div>
     </div>
+    </div>
   </div>
 
-  <div class="ot-foot">DeepFlow · ClickHouse 容量分析 · <span class="js-app-version"></span></div>
+  <div class="ot-foot">DeepFlow · 容量分析 · <span class="js-app-version"></span></div>
 </div>
 
 <div class="modal-mask" id="otModal" hidden>

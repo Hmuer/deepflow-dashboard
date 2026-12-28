@@ -4162,8 +4162,8 @@ _OPS_MODULES = [
 
 
 def _admin_top(env, table, metrics, group, top="20", where=None, start=None, end=None, interval=60,
-               include_history=True):
-    """deepflow_admin 库的 Top 查询（无 DATA_SOURCE 字段）。
+               include_history=True, db="deepflow_admin"):
+    """deepflow_admin / deepflow_tenant 库的 Top 查询（无 DATA_SOURCE 字段）。
 
     group 可以是单个 tag 字符串（如 "`tag.username`"）或 tag 列表（如
     ["`tag.host`", "`tag.type`", "`tag.index`"]）。include_history=False 时
@@ -4173,7 +4173,7 @@ def _admin_top(env, table, metrics, group, top="20", where=None, start=None, end
     gsel = ", ".join(tags)
     ms = [k + " AS `" + a + "`" for k, a in metrics]
     q = {"INCLUDE_HISTORY": include_history, "SORT": {"ORDER_BY": "'c'", "SORTED_BY": "DESC"},
-         "TOP": top, "DATABASE": "deepflow_admin", "TABLE": table,
+         "TOP": top, "DATABASE": db, "TABLE": table,
          "QUERIES": [{"QUERY_ID": "R1", "ROLES": ["R"],
                       "SELECT": "newTag('R1') as query_id, " + ", ".join(ms) + ", " + gsel,
                       "TAGS": tags, "METRICS": ms, "GROUP_BY": gsel}],
@@ -10183,8 +10183,10 @@ def _cm_save_component(env, key, body):
     return clean
 
 
-def _cm_execute(env, key, dep, cfg, access, source):
+def _cm_execute(env, key, dep, cfg, access, source,
+                max_stdout=60000, output_limit=None):
     t0 = time.time()
+    out_limit = int(output_limit or _CM_OUTPUT_LIMIT)
     mode = (cfg or {}).get("mode") or "ssh"
     # 配置里保存的是带占位符的命令模板；执行用已替换的 exec_command，
     # 展示 / 落盘用脱敏后的 command_display，避免把连接密码写进结果文件。
@@ -10259,13 +10261,17 @@ def _cm_execute(env, key, dep, cfg, access, source):
             remote_cmd = command
             result["target"] = "SSH %s" % host
         res = _inspection_ssh_exec(
-            host, user, port, remote_cmd, timeout=_CM_TIMEOUT, max_stdout=60000)
+            host, user, port, remote_cmd, timeout=_CM_TIMEOUT,
+            max_stdout=max_stdout)
         result["elapsed_ms"] = res.get("elapsed_ms") or 0
         result["exit_code"] = res.get("exit_code")
         result["ok"] = bool(res.get("ok")) and res.get("exit_code") == 0
-        result["stdout"] = (res.get("stdout") or "")[:_CM_OUTPUT_LIMIT]
-        result["stderr"] = (res.get("stderr") or "")[:_CM_OUTPUT_LIMIT]
-        result["truncated"] = bool(res.get("truncated"))
+        raw_out = res.get("stdout") or ""
+        raw_err = res.get("stderr") or ""
+        result["stdout"] = raw_out[:out_limit]
+        result["stderr"] = raw_err[:out_limit]
+        result["truncated"] = bool(res.get("truncated")) or (
+            len(raw_out) > out_limit or len(raw_err) > out_limit)
         if not result["ok"]:
             result["error"] = (
                 result["stderr"] or result["stdout"] or
@@ -26984,6 +26990,953 @@ def _opt_storage_run(env, cfg):
 
 
 
+# ---- 容量分析：Server 资源/队列 + MySQL 库表 ----
+# Server 容量只用 deepflow_admin 既有监控数据做聚合与瓶颈判断；MySQL 容量复用
+# 开源组件监控的 MySQL 连接（kubectl exec / SSH 后台只读查询 information_schema）。
+_CAP_SERVER_RANGES = (60, 360, 1440, 10080)
+_CAP_SERVER_THRESHOLDS = {
+    "cpu_warn": 60, "cpu_risk": 80,
+    "load_core_warn": 0.5, "load_core_risk": 1.0,
+    "load_peak_warn": 1.0, "load_peak_risk": 2.0,
+    "disk_warn": 80, "disk_risk": 90, "disk_near": 75,
+    "mem_avail_warn": 20, "mem_avail_risk": 10,
+    "queue_pending_warn": 5000, "queue_pending_risk": 20000,
+    "queue_overwritten_risk": 1,
+    "query_avg_warn_ms": 1000, "query_avg_risk_ms": 3000,
+    "query_max_warn_ms": 5000, "query_max_risk_ms": 15000,
+}
+_CAP_MYSQL_TABLE_LIMIT = 1000
+_CAP_MYSQL_META_QUERY = "SELECT VERSION(), @@hostname, @@port"
+_CAP_MYSQL_DB_QUERY = (
+    "SELECT table_schema, COUNT(*), COALESCE(SUM(table_rows),0), "
+    "COALESCE(SUM(data_length),0), COALESCE(SUM(index_length),0), "
+    "COALESCE(SUM(data_free),0) FROM information_schema.tables "
+    "WHERE table_schema NOT IN "
+    "('information_schema','performance_schema','mysql','sys') "
+    "GROUP BY table_schema ORDER BY SUM(data_length + index_length) DESC"
+)
+_CAP_MYSQL_TABLE_QUERY = (
+    "SELECT table_schema, table_name, engine, table_rows, data_length, "
+    "index_length, data_free, table_collation FROM information_schema.tables "
+    "WHERE table_schema NOT IN "
+    "('information_schema','performance_schema','mysql','sys') "
+    "ORDER BY (data_length + index_length) DESC, table_schema, table_name "
+    "LIMIT 1000"
+)
+_CAP_MYSQL_CMD = (
+    "MYSQL_PWD={password}; export MYSQL_PWD; "
+    "echo '@@CM_SECTION:meta'; mysql --host={host} --port={port} --user={user} "
+    "--default-character-set=utf8 -N -B -e \"" + _CAP_MYSQL_META_QUERY + "\"; "
+    "echo '@@CM_SECTION:databases'; mysql --host={host} --port={port} --user={user} "
+    "--default-character-set=utf8 -N -B -e \"" + _CAP_MYSQL_DB_QUERY + "\"; "
+    "echo '@@CM_SECTION:tables'; mysql --host={host} --port={port} --user={user} "
+    "--default-character-set=utf8 -N -B -e \"" + _CAP_MYSQL_TABLE_QUERY + "\""
+)
+
+
+def _cap_num(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _cap_int(value):
+    num = _cap_num(value)
+    return int(round(num)) if num is not None else 0
+
+
+def _cap_gb(value):
+    num = _cap_num(value)
+    return round(num / (1024.0 ** 3), 2) if num is not None else None
+
+
+def _cap_round(value, nd=2):
+    num = _cap_num(value)
+    return round(num, nd) if num is not None else None
+
+
+def _cap_mysql_parse(result):
+    sections = _cm_parse_sections((result or {}).get("stdout") or "")
+    meta = {"version": "", "hostname": "", "port": ""}
+    meta_line = ""
+    for line in (sections.get("meta") or "").splitlines():
+        if line.strip():
+            meta_line = line.strip()
+            break
+    if meta_line:
+        parts = meta_line.split("\t")
+        meta["version"] = parts[0].strip() if len(parts) > 0 else ""
+        meta["hostname"] = parts[1].strip() if len(parts) > 1 else ""
+        meta["port"] = parts[2].strip() if len(parts) > 2 else ""
+    databases = []
+    for raw in (sections.get("databases") or "").splitlines():
+        if not raw.strip():
+            continue
+        parts = raw.split("\t")
+        if len(parts) < 6:
+            continue
+        name = parts[0].strip()
+        if not name:
+            continue
+        data_bytes = _cap_int(parts[3])
+        index_bytes = _cap_int(parts[4])
+        databases.append({
+            "name": name,
+            "tables": _cap_int(parts[1]),
+            "rows": _cap_int(parts[2]),
+            "data_bytes": data_bytes,
+            "index_bytes": index_bytes,
+            "total_bytes": data_bytes + index_bytes,
+            "free_bytes": _cap_int(parts[5]),
+        })
+    tables = []
+    for raw in (sections.get("tables") or "").splitlines():
+        if not raw.strip():
+            continue
+        parts = raw.split("\t")
+        if len(parts) < 8:
+            continue
+        database = parts[0].strip()
+        table = parts[1].strip()
+        if not database or not table:
+            continue
+        data_bytes = _cap_int(parts[4])
+        index_bytes = _cap_int(parts[5])
+        tables.append({
+            "database": database,
+            "table": table,
+            "engine": parts[2].strip() or "—",
+            "rows": _cap_int(parts[3]),
+            "data_bytes": data_bytes,
+            "index_bytes": index_bytes,
+            "total_bytes": data_bytes + index_bytes,
+            "free_bytes": _cap_int(parts[6]),
+            "collation": parts[7].strip() or "—",
+        })
+    if not databases and tables:
+        agg = {}
+        for t in tables:
+            row = agg.setdefault(t["database"], {
+                "name": t["database"], "tables": 0, "rows": 0,
+                "data_bytes": 0, "index_bytes": 0, "total_bytes": 0,
+                "free_bytes": 0,
+            })
+            row["tables"] += 1
+            row["rows"] += t["rows"]
+            row["data_bytes"] += t["data_bytes"]
+            row["index_bytes"] += t["index_bytes"]
+            row["total_bytes"] += t["total_bytes"]
+            row["free_bytes"] += t["free_bytes"]
+        databases = list(agg.values())
+    databases.sort(key=lambda x: (-x["total_bytes"], x["name"]))
+    tables.sort(key=lambda x: (-x["total_bytes"], x["database"], x["table"]))
+    total_bytes = sum(d["total_bytes"] for d in databases)
+    for d in databases:
+        d["share_pct"] = round(d["total_bytes"] * 100.0 / total_bytes, 2) if total_bytes else 0.0
+    total_tables = sum(d["tables"] for d in databases)
+    tables_truncated = total_tables > len(tables)
+    summary = {
+        "databases": len(databases),
+        "tables": total_tables,
+        "rows": sum(d["rows"] for d in databases),
+        "data_bytes": sum(d["data_bytes"] for d in databases),
+        "index_bytes": sum(d["index_bytes"] for d in databases),
+        "total_bytes": total_bytes,
+        "free_bytes": sum(d["free_bytes"] for d in databases),
+        "top_database": databases[0]["name"] if databases else "",
+        "top_database_bytes": databases[0]["total_bytes"] if databases else 0,
+        "top_table": (tables[0]["database"] + "." + tables[0]["table"]) if tables else "",
+        "top_table_bytes": tables[0]["total_bytes"] if tables else 0,
+        "tables_truncated": tables_truncated,
+    }
+    return {
+        "meta": meta,
+        "summary": summary,
+        "databases": databases,
+        "tables": tables,
+        "tables_truncated": tables_truncated,
+    }
+
+
+def _cap_mysql_run(env):
+    env_id = str(env.get("id") or "")
+    generated = _opt_now_ms()
+    base = {
+        "generated_at": generated,
+        "environment": {"id": env_id, "name": env.get("name") or env_id},
+        "configured": False,
+    }
+    try:
+        dep_snap, _ = build_env_dependencies(env)
+        rec = _cm_env_record(env_id)
+        stored = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+        access = _cm_access_view(env)
+        configs = _cm_component_configs(env, dep_snap, stored, access)
+        matched = None
+        for key, dep, cfg in configs:
+            if key == "mysql":
+                matched = (key, dep, cfg)
+                break
+        if not matched:
+            out = dict(base)
+            out.update({
+                "ok": False,
+                "error": "未找到 MySQL 组件配置；请先在「开源组件监控」中配置 MySQL 连接与访问方式。",
+                "notes": ["MySQL 容量分析复用开源组件监控的 MySQL 配置，不在本页单独保存连接参数。"],
+            })
+            return out
+        _key, dep, cfg = matched
+        raw_stored = stored.get("mysql") if isinstance(stored.get("mysql"), dict) else {}
+        conn = _cm_conn_values(raw_stored, "mysql")
+        mode = cfg.get("mode") or "ssh"
+        template = _CAP_MYSQL_CMD
+        resolved = _cm_resolve_command("mysql", mode, template, conn)
+        cap_cfg = dict(cfg)
+        cap_cfg["exec_command"] = resolved
+        cap_cfg["command"] = template
+        cap_cfg["command_display"] = _cm_mask_command(resolved, conn)
+        res = _cm_execute(
+            env, "mysql", dep, cap_cfg, access, "mysql-capacity",
+            max_stdout=4 * 1024 * 1024, output_limit=4 * 1024 * 1024)
+        base.update({
+            "configured": True,
+            "mode": mode,
+            "mode_label": _CM_MODE_LABELS.get(mode, mode),
+            "target": res.get("target") or "",
+            "elapsed_ms": res.get("elapsed_ms") or 0,
+            "connection": {
+                "host": conn.get("host") or "",
+                "port": conn.get("port") or "",
+                "user": conn.get("user") or "",
+                "db": conn.get("db") or "",
+            },
+        })
+        if not res.get("ok"):
+            out = dict(base)
+            out.update({
+                "ok": False,
+                "error": (res.get("error") or "MySQL 容量查询失败")[:1000],
+                "exit_code": res.get("exit_code"),
+                "truncated": bool(res.get("truncated")),
+                "notes": [
+                    "查询通过开源组件监控的 MySQL 访问方式（kubectl exec / SSH）在后台执行，只读读取 information_schema。",
+                ],
+            })
+            return out
+        parsed = _cap_mysql_parse(res)
+        out = dict(base)
+        out.update(parsed)
+        out["ok"] = True
+        out["truncated"] = bool(res.get("truncated"))
+        out["notes"] = [
+            "只统计业务库，已排除 information_schema / performance_schema / mysql / sys。",
+            "表行数来自 information_schema.tables 的估算值（InnoDB 尤其为估算）；数据量 = data_length + index_length。",
+            "表明细仅展示按总大小排序的前 1000 张表；数据库汇总按全部表统计。" if parsed.get("tables_truncated")
+            else "表明细按总大小排序展示，当前未截断。",
+            "查询通过开源组件监控的 MySQL 连接在后台只读执行，不在本页单独保存密码。",
+        ]
+        if res.get("truncated"):
+            out["notes"].append("命令输出达到上限，部分表数据可能未返回。")
+        return out
+    except ApiError as e:
+        out = dict(base)
+        out.update({"ok": False, "error": str(e)[:1000]})
+        return out
+    except Exception as e:
+        out = dict(base)
+        out.update({"ok": False, "error": ("MySQL 容量查询失败：" + str(e))[:1000]})
+        return out
+
+
+def _cap_server_specs():
+    """Server 容量分析的监控查询清单；首列 metric 别名必须为 c（Top 排序键）。"""
+    return [
+        ("monitor", "deepflow_admin", "deepflow_server_monitor", [
+            ("Max(`metrics.cpu_percent`)", "c"),
+            ("Avg(`metrics.cpu_percent`)", "cpu_avg"),
+            ("Max(`metrics.mem_rss`)", "mem_max"),
+            ("Avg(`metrics.mem_rss`)", "mem_avg"),
+            ("Max(`metrics.load1`)", "load_max"),
+            ("Avg(`metrics.load1`)", "load_avg"),
+            ("Max(`metrics.load1_by_cpu_num`)", "lpc_max"),
+            ("Avg(`metrics.load1_by_cpu_num`)", "lpc_avg"),
+        ], ["`tag.host_ip`", "`tag.host`"], "200", "`tag.host_ip` != ''"),
+        ("disk", "deepflow_admin", "deepflow_server_monitor_disk", [
+            ("Max(`metrics.used_percent`)", "c"),
+            ("Max(`metrics.used`)", "used_max"),
+        ], ["`tag.host_ip`", "`tag.host`", "`tag.path`"], "500",
+         "`tag.host_ip` != ''"),
+        ("agent_memory", "deepflow_tenant", "deepflow_agent_monitor", [
+            ("Avg(`metrics.sys_available_memory`)", "c"),
+        ], ["`tag.host`", "`tag.ip`"], "20000",
+         "exist(`tag.host`) AND exist(`tag.ip`)"),
+        ("ingester_queue", "deepflow_admin", "deepflow_server_ingester_queue", [
+            ("Max(`metrics.pending`)", "c"),
+            ("Avg(`metrics.pending`)", "pending_avg"),
+            ("Sum(`metrics.in`)", "in_sum"),
+            ("Sum(`metrics.out`)", "out_sum"),
+            ("Sum(`metrics.overwritten`)", "ov_sum"),
+        ], ["`tag.host`", "`tag.module`", "`tag.index`"], "1000", None),
+        ("server_queue", "deepflow_admin", "deepflow_server_queue", [
+            ("Max(`metrics.pending`)", "c"),
+            ("Avg(`metrics.pending`)", "pending_avg"),
+            ("Sum(`metrics.in`)", "in_sum"),
+            ("Sum(`metrics.out`)", "out_sum"),
+            ("Sum(`metrics.overwritten`)", "ov_sum"),
+        ], ["`tag.host`", "`tag.module`"], "1000", None),
+        ("decoder", "deepflow_admin", "deepflow_server_ingester_decoder", [
+            ("Sum(`metrics.drop_count`)", "c"),
+            ("Sum(`metrics.err_count`)", "err"),
+            ("Sum(`metrics.count`)", "cnt"),
+        ], ["`tag.host`"], "200", None),
+        ("ckwriter", "deepflow_admin", "deepflow_server_ingester_ckwriter", [
+            ("Sum(`metrics.write_failed_count`)", "c"),
+            ("Sum(`metrics.write_success_count`)", "ok"),
+            ("Sum(`metrics.retry_count`)", "retry"),
+            ("Sum(`metrics.retry_failed_count`)", "retry_failed"),
+            ("Sum(`metrics.org_invalid_count`)", "invalid"),
+        ], ["`tag.host`"], "200", None),
+        ("unmarshaller", "deepflow_admin", "deepflow_server_ingester_unmarshaller", [
+            ("Sum(`metrics.drop_doc_count`)", "c"),
+            ("Sum(`metrics.doc_count`)", "docs"),
+            ("Sum(`metrics.err_doc_count`)", "err"),
+            ("Sum(`metrics.expired_doc_count`)", "expired"),
+            ("Max(`metrics.max_delay`)", "max_delay"),
+        ], ["`tag.host`"], "200", None),
+        ("recviver", "deepflow_admin", "deepflow_server_ingester_recviver", [
+            ("Sum(`metrics.udp_dropped`)", "c"),
+            ("Sum(`metrics.rx_packets`)", "rx"),
+            ("Sum(`metrics.invalid`)", "invalid"),
+            ("Sum(`metrics.udp_disorder`)", "disorder"),
+            ("Max(`metrics.max_delay`)", "max_delay"),
+        ], ["`tag.host`"], "200", None),
+        ("querier", "deepflow_admin", "deepflow_server_querier_querier_count", [
+            ("Max(`metrics.query_time_max`)", "c"),
+            ("Sum(`metrics.query_count`)", "qcnt"),
+            ("Avg(`metrics.query_time_avg`)", "qavg"),
+            ("Max(`metrics.api_time_max`)", "amax"),
+            ("Sum(`metrics.api_count`)", "acnt"),
+        ], ["`tag.host`"], "200", None),
+        ("pool", "deepflow_admin", "deepflow_server_ingester_pool", [
+            ("Max(`metrics.in_use_bytes`)", "c"),
+            ("Max(`metrics.in_use_objects`)", "objs"),
+        ], ["`tag.host`"], "200", None),
+    ]
+
+
+def _cap_server_run(env, minutes=60):
+    if not _has_admin_ds(env):
+        raise ApiError("该环境未配置 deepflow_admin 数据源（管理侧监控数据），无法统计 Server 容量")
+    try:
+        minutes = int(minutes)
+    except (TypeError, ValueError):
+        minutes = 60
+    minutes = max(5, min(1440 * 7, minutes))
+    end = int(time.time())
+    start = end - minutes * 60
+    interval = 60 if minutes <= 120 else (300 if minutes <= 1440 else 900)
+    generated = _opt_now_ms()
+    errors = []
+    results = {}
+
+    def run(spec):
+        name, db, table, metrics, group, top, where = spec
+        try:
+            rows = _admin_top(
+                env, table, metrics, group, top=top, where=where,
+                start=start, end=end, interval=interval,
+                include_history=False, db=db)
+            return name, rows
+        except Exception as exc:
+            return name, (exc,)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for name, data in pool.map(run, _cap_server_specs()):
+            if isinstance(data, tuple):
+                errors.append({"query": name, "error": str(data[0])[:500]})
+                results[name] = []
+            else:
+                results[name] = data
+
+    servers = {}
+
+    def ensure_host(name, ip=""):
+        name = str(name or ip or "").strip()
+        if not name:
+            return None
+        item = servers.get(name)
+        if item is None:
+            item = {
+                "host": name, "ip": str(ip or "").strip(),
+                "cpu_avg": None, "cpu_max": None,
+                "mem_avg_gb": None, "mem_max_gb": None,
+                "load_avg": None, "load_max": None,
+                "lpc_avg": None, "lpc_max": None, "cores": None,
+                "disk_pct": None, "disk_path": "", "disk_used_gb": None,
+                "disks": [],
+                "host_mem_avail_pct": None,
+                "queue_pending_max": 0, "queue_overwritten": 0,
+                "queue_count": 0,
+            }
+            servers[name] = item
+        elif ip and not item.get("ip"):
+            item["ip"] = str(ip).strip()
+        return item
+
+    for row in results.get("monitor") or []:
+        host = str(row.get("tag.host") or "").strip()
+        ip = str(row.get("tag.host_ip") or "").strip()
+        item = ensure_host(host, ip)
+        if not item:
+            continue
+        item["cpu_max"] = _cap_round(row.get("c"), 1)
+        item["cpu_avg"] = _cap_round(row.get("cpu_avg"), 1)
+        item["mem_max_gb"] = _cap_gb(row.get("mem_max"))
+        item["mem_avg_gb"] = _cap_gb(row.get("mem_avg"))
+        item["load_max"] = _cap_round(row.get("load_max"), 2)
+        item["load_avg"] = _cap_round(row.get("load_avg"), 2)
+        item["lpc_max"] = _cap_round(row.get("lpc_max"), 2)
+        item["lpc_avg"] = _cap_round(row.get("lpc_avg"), 2)
+
+    for row in results.get("disk") or []:
+        host = str(row.get("tag.host") or "").strip()
+        item = ensure_host(host, row.get("tag.host_ip") or "")
+        if not item:
+            continue
+        path = str(row.get("tag.path") or "/").strip() or "/"
+        pct = _cap_round(row.get("c"), 1)
+        used_gb = _cap_gb(row.get("used_max"))
+        item["disks"].append({"path": path, "pct": pct, "used_gb": used_gb})
+        if pct is not None and (item["disk_pct"] is None or pct > item["disk_pct"]):
+            item["disk_pct"] = pct
+            item["disk_path"] = path
+            item["disk_used_gb"] = used_gb
+
+    avail_by_ip = {}
+    avail_by_host = {}
+    for row in results.get("agent_memory") or []:
+        val = _cap_round(row.get("c"), 1)
+        if val is None:
+            continue
+        ip = str(row.get("tag.ip") or "").strip()
+        host = str(row.get("tag.host") or "").strip()
+        if ip:
+            avail_by_ip[ip] = val if ip not in avail_by_ip else min(avail_by_ip[ip], val)
+        if host:
+            avail_by_host[host] = val if host not in avail_by_host else min(avail_by_host[host], val)
+    for item in servers.values():
+        val = avail_by_ip.get(item.get("ip") or "")
+        if val is None:
+            val = avail_by_host.get(item.get("host") or "")
+        if val is None and item.get("host"):
+            for host, hv in avail_by_host.items():
+                if host.startswith(item["host"] + "-") or item["host"].startswith(host + "-"):
+                    val = hv
+                    break
+        item["host_mem_avail_pct"] = val
+
+    all_queues = []
+    for kind, source in (("ingester", "ingester_queue"), ("server", "server_queue")):
+        for row in results.get(source) or []:
+            host = str(row.get("tag.host") or "").strip()
+            item = ensure_host(host)
+            if not item:
+                continue
+            pending_max = _cap_int(row.get("c"))
+            pending_avg = _cap_round(row.get("pending_avg"), 1) or 0.0
+            item["queue_pending_max"] = max(item["queue_pending_max"], pending_max)
+            item["queue_overwritten"] += _cap_int(row.get("ov_sum"))
+            item["queue_count"] += 1
+            all_queues.append({
+                "kind": kind,
+                "host": host,
+                "module": str(row.get("tag.module") or "").strip(),
+                "index": str(row.get("tag.index") or "").strip(),
+                "pending_max": pending_max,
+                "pending_avg": pending_avg,
+                "in_sum": _cap_int(row.get("in_sum")),
+                "out_sum": _cap_int(row.get("out_sum")),
+                "overwritten": _cap_int(row.get("ov_sum")),
+            })
+
+    pipe = {}
+
+    def pipe_host(name):
+        name = str(name or "").strip()
+        if not name:
+            return None
+        ensure_host(name)
+        item = pipe.setdefault(name, {
+            "host": name,
+            "decoder_drop": 0, "decoder_err": 0, "decoder_count": 0,
+            "ckwriter_failed": 0, "ckwriter_ok": 0, "ckwriter_retry": 0,
+            "ckwriter_retry_failed": 0, "ckwriter_invalid": 0,
+            "unmarshaller_drop": 0, "unmarshaller_docs": 0,
+            "unmarshaller_err": 0, "unmarshaller_expired": 0,
+            "unmarshaller_max_delay": 0,
+            "receiver_dropped": 0, "receiver_rx": 0,
+            "receiver_invalid": 0, "receiver_disorder": 0,
+            "receiver_max_delay": 0,
+            "querier_max_ns": 0, "querier_count": 0,
+            "querier_avg_ns": 0, "api_max_ns": 0, "api_count": 0,
+            "pool_bytes": 0, "pool_objects": 0,
+        })
+        return item
+
+    for row in results.get("decoder") or []:
+        p = pipe_host(row.get("tag.host"))
+        if p:
+            p["decoder_drop"] = _cap_int(row.get("c"))
+            p["decoder_err"] = _cap_int(row.get("err"))
+            p["decoder_count"] = _cap_int(row.get("cnt"))
+    for row in results.get("ckwriter") or []:
+        p = pipe_host(row.get("tag.host"))
+        if p:
+            p["ckwriter_failed"] = _cap_int(row.get("c"))
+            p["ckwriter_ok"] = _cap_int(row.get("ok"))
+            p["ckwriter_retry"] = _cap_int(row.get("retry"))
+            p["ckwriter_retry_failed"] = _cap_int(row.get("retry_failed"))
+            p["ckwriter_invalid"] = _cap_int(row.get("invalid"))
+    for row in results.get("unmarshaller") or []:
+        p = pipe_host(row.get("tag.host"))
+        if p:
+            p["unmarshaller_drop"] = _cap_int(row.get("c"))
+            p["unmarshaller_docs"] = _cap_int(row.get("docs"))
+            p["unmarshaller_err"] = _cap_int(row.get("err"))
+            p["unmarshaller_expired"] = _cap_int(row.get("expired"))
+            p["unmarshaller_max_delay"] = _cap_int(row.get("max_delay"))
+    for row in results.get("recviver") or []:
+        p = pipe_host(row.get("tag.host"))
+        if p:
+            p["receiver_dropped"] = _cap_int(row.get("c"))
+            p["receiver_rx"] = _cap_int(row.get("rx"))
+            p["receiver_invalid"] = _cap_int(row.get("invalid"))
+            p["receiver_disorder"] = _cap_int(row.get("disorder"))
+            p["receiver_max_delay"] = _cap_int(row.get("max_delay"))
+    for row in results.get("querier") or []:
+        p = pipe_host(row.get("tag.host"))
+        if p:
+            p["querier_max_ns"] = _cap_num(row.get("c")) or 0
+            p["querier_count"] = _cap_int(row.get("qcnt"))
+            p["querier_avg_ns"] = _cap_num(row.get("qavg")) or 0
+            p["api_max_ns"] = _cap_num(row.get("amax")) or 0
+            p["api_count"] = _cap_int(row.get("acnt"))
+    for row in results.get("pool") or []:
+        p = pipe_host(row.get("tag.host"))
+        if p:
+            p["pool_bytes"] = _cap_int(row.get("c"))
+            p["pool_objects"] = _cap_int(row.get("objs"))
+
+    server_list = []
+    for item in servers.values():
+        load_avg = item.get("load_avg")
+        lpc_avg = item.get("lpc_avg")
+        load_max = item.get("load_max")
+        lpc_max = item.get("lpc_max")
+        cores = None
+        if load_avg and lpc_avg:
+            cores = int(round(load_avg / lpc_avg))
+        elif load_max and lpc_max:
+            cores = int(round(load_max / lpc_max))
+        if cores is not None and (cores < 1 or cores > 1024):
+            cores = None
+        item["cores"] = cores
+        if lpc_max is None and load_max is not None and cores:
+            item["lpc_max"] = round(load_max / cores, 2)
+        if lpc_avg is None and load_avg is not None and cores:
+            item["lpc_avg"] = round(load_avg / cores, 2)
+        if item.get("mem_avg_gb") is not None:
+            item["mem_avg_gb"] = round(item["mem_avg_gb"], 2)
+        if item.get("mem_max_gb") is not None:
+            item["mem_max_gb"] = round(item["mem_max_gb"], 2)
+        if item.get("disk_used_gb") is not None:
+            item["disk_used_gb"] = round(item["disk_used_gb"], 1)
+        item["disks"].sort(key=lambda d: (-(d.get("pct") if d.get("pct") is not None else -1), d.get("path") or ""))
+        server_list.append(item)
+    server_list.sort(key=lambda x: x.get("host") or "")
+
+    pipeline = []
+    for name, p in sorted(pipe.items()):
+        item = dict(p)
+        item["querier_max_ms"] = round((p["querier_max_ns"] or 0) / 1e6, 1)
+        item["querier_avg_ms"] = round((p["querier_avg_ns"] or 0) / 1e6, 1)
+        item["api_max_ms"] = round((p["api_max_ns"] or 0) / 1e6, 1)
+        item.pop("querier_max_ns", None)
+        item.pop("querier_avg_ns", None)
+        item.pop("api_max_ns", None)
+        pipeline.append(item)
+
+    def qsort(q):
+        return (-(q.get("overwritten") or 0), -(q.get("pending_max") or 0),
+                q.get("host") or "", q.get("module") or "")
+
+    # 返回全部队列：前端默认展示 Top 20，但列头排序必须基于全量候选，
+    # 不能只对先截断后的子集排序（见 SKILL §4.6）。
+    ingester_queues = sorted(
+        [q for q in all_queues if q["kind"] == "ingester"], key=qsort)
+    server_queues = sorted(
+        [q for q in all_queues if q["kind"] == "server"], key=qsort)
+    total_overwritten = sum(q.get("overwritten") or 0 for q in all_queues)
+    max_pending_q = max(all_queues, key=lambda q: q.get("pending_max") or 0) if all_queues else None
+    max_pending = (max_pending_q or {}).get("pending_max") or 0
+    high_pending = len([q for q in all_queues if (q.get("pending_max") or 0) >= _CAP_SERVER_THRESHOLDS["queue_pending_warn"]])
+    queue_summary = {
+        "total": len(all_queues),
+        "ingester": len([q for q in all_queues if q["kind"] == "ingester"]),
+        "server": len([q for q in all_queues if q["kind"] == "server"]),
+        "max_pending": max_pending,
+        "max_pending_host": (max_pending_q or {}).get("host") or "",
+        "max_pending_kind": (max_pending_q or {}).get("kind") or "",
+        "max_pending_module": (max_pending_q or {}).get("module") or "",
+        "overwritten": total_overwritten,
+        "high_pending": high_pending,
+    }
+
+    sums = {
+        "decoder_drop": sum(p["decoder_drop"] for p in pipeline),
+        "decoder_err": sum(p["decoder_err"] for p in pipeline),
+        "ckwriter_failed": sum(p["ckwriter_failed"] for p in pipeline),
+        "ckwriter_retry": sum(p["ckwriter_retry"] for p in pipeline),
+        "ckwriter_retry_failed": sum(p["ckwriter_retry_failed"] for p in pipeline),
+        "ckwriter_invalid": sum(p["ckwriter_invalid"] for p in pipeline),
+        "unmarshaller_drop": sum(p["unmarshaller_drop"] for p in pipeline),
+        "unmarshaller_err": sum(p["unmarshaller_err"] for p in pipeline),
+        "unmarshaller_expired": sum(p["unmarshaller_expired"] for p in pipeline),
+        "receiver_dropped": sum(p["receiver_dropped"] for p in pipeline),
+        "receiver_invalid": sum(p["receiver_invalid"] for p in pipeline),
+        "receiver_disorder": sum(p["receiver_disorder"] for p in pipeline),
+        "querier_count": sum(p["querier_count"] for p in pipeline),
+        "api_count": sum(p["api_count"] for p in pipeline),
+        "max_query_avg_ms": max((p.get("querier_avg_ms") or 0) for p in pipeline) if pipeline else 0,
+        "max_query_max_ms": max((p.get("querier_max_ms") or 0) for p in pipeline) if pipeline else 0,
+        "max_api_max_ms": max((p.get("api_max_ms") or 0) for p in pipeline) if pipeline else 0,
+        "max_pool_bytes": max((p.get("pool_bytes") or 0) for p in pipeline) if pipeline else 0,
+    }
+
+    findings = []
+    T = _CAP_SERVER_THRESHOLDS
+
+    def add_finding(level, category, title, detail, brief, advice=""):
+        findings.append({
+            "level": level, "category": category, "title": title,
+            "detail": detail, "brief": brief, "advice": advice,
+        })
+
+    for h in server_list:
+        nm = h.get("host") or h.get("ip") or "server"
+        cpu_avg, cpu_max = h.get("cpu_avg"), h.get("cpu_max")
+        if cpu_avg is not None and cpu_avg >= T["cpu_risk"]:
+            add_finding(
+                "risk", "cpu", "进程 CPU 均值偏高",
+                "%s 窗口内进程 CPU 均值 %.1f%%（峰值 %.1f%%），持续高于 %d%%。" % (
+                    nm, cpu_avg, cpu_max if cpu_max is not None else 0, T["cpu_risk"]),
+                "%s CPU 均值 %.1f%%" % (nm, cpu_avg),
+                "优先排查 CPU 占用来源；若持续高位，增加 server 副本或提升节点 CPU 规格。")
+        elif cpu_avg is not None and cpu_avg >= T["cpu_warn"]:
+            add_finding(
+                "warn", "cpu", "进程 CPU 均值偏高",
+                "%s 窗口内进程 CPU 均值 %.1f%%（峰值 %.1f%%），高于 %d%% 关注线。" % (
+                    nm, cpu_avg, cpu_max if cpu_max is not None else 0, T["cpu_warn"]),
+                "%s CPU 均值 %.1f%%" % (nm, cpu_avg),
+                "持续观察 CPU 均值；如随业务增长，提前规划增加 server 副本或 CPU 规格。")
+        elif cpu_max is not None and cpu_max >= T["cpu_risk"]:
+            add_finding(
+                "warn", "cpu", "进程 CPU 峰值偏高",
+                "%s 进程 CPU 峰值 %.1f%%，窗口均值 %.1f%%；峰值超过 %d%%，但均值不高。" % (
+                    nm, cpu_max, cpu_avg if cpu_avg is not None else 0, T["cpu_risk"]),
+                "%s CPU 峰值 %.1f%%" % (nm, cpu_max),
+                "先确认该峰值是否为短时尖峰、是否与某类查询或写入突发相关；若持续出现，优先增加 server 副本或 CPU。")
+        lpc_avg, lpc_max = h.get("lpc_avg"), h.get("lpc_max")
+        load_avg, load_max, cores = h.get("load_avg"), h.get("load_max"), h.get("cores")
+        if lpc_avg is not None and lpc_avg >= T["load_core_risk"]:
+            add_finding(
+                "risk", "cpu", "主机 load 均值偏高",
+                "%s load1 均值 %.2f（%s 核，均值 %.2f/核），持续高于 %.1f/核。" % (
+                    nm, load_avg if load_avg is not None else 0,
+                    cores if cores else "?", lpc_avg, T["load_core_risk"]),
+                "%s load 均值 %.2f/核" % (nm, lpc_avg),
+                "主机 CPU 压力偏大：建议增加 server 节点或拆分 ingester / querier 到更多节点。")
+        elif lpc_avg is not None and lpc_avg >= T["load_core_warn"]:
+            add_finding(
+                "warn", "cpu", "主机 load 均值偏高",
+                "%s load1 均值 %.2f（%s 核，均值 %.2f/核），高于 %.1f/核。" % (
+                    nm, load_avg if load_avg is not None else 0,
+                    cores if cores else "?", lpc_avg, T["load_core_warn"]),
+                "%s load 均值 %.2f/核" % (nm, lpc_avg),
+                "关注 load 与 CPU 峰值是否同源；若持续，考虑扩容 server 节点或 CPU。")
+        if lpc_max is not None and lpc_max >= T["load_peak_risk"]:
+            add_finding(
+                "risk", "cpu", "主机 load 峰值偏高",
+                "%s load1 峰值 %.2f（%s 核，峰值 %.2f/核），超过 %.1f/核。" % (
+                    nm, load_max if load_max is not None else 0,
+                    cores if cores else "?", lpc_max, T["load_peak_risk"]),
+                "%s load 峰值 %.2f/核" % (nm, lpc_max),
+                "排查峰值时段的其他进程 / 备份 / 采集任务；若峰值频繁，增加 server 节点或提升 CPU。")
+        elif lpc_max is not None and lpc_max >= T["load_peak_warn"]:
+            add_finding(
+                "warn", "cpu", "主机 load 峰值偏高",
+                "%s load1 峰值 %.2f（%s 核，峰值 %.2f/核），超过 %.1f/核。" % (
+                    nm, load_max if load_max is not None else 0,
+                    cores if cores else "?", lpc_max, T["load_peak_warn"]),
+                "%s load 峰值 %.2f/核" % (nm, lpc_max),
+                "确认峰值是否由备份 / 查询突发引起；若持续，规划增加 server 副本或 CPU。")
+        disk_pct = h.get("disk_pct")
+        if disk_pct is not None:
+            if disk_pct >= T["disk_risk"]:
+                add_finding(
+                    "risk", "disk", "磁盘使用率过高",
+                    "%s 磁盘 %s 使用率 %.1f%%（已用 %.1f GB），≥%d%%。" % (
+                        nm, h.get("disk_path") or "/", disk_pct,
+                        h.get("disk_used_gb") or 0, T["disk_risk"]),
+                    "%s 磁盘 %.1f%%" % (nm, disk_pct),
+                    "立即扩容数据盘或清理历史数据 / 缩短保留周期；避免影响写入。")
+            elif disk_pct >= T["disk_warn"]:
+                add_finding(
+                    "warn", "disk", "磁盘使用率偏高",
+                    "%s 磁盘 %s 使用率 %.1f%%（已用 %.1f GB），≥%d%% 预警线。" % (
+                        nm, h.get("disk_path") or "/", disk_pct,
+                        h.get("disk_used_gb") or 0, T["disk_warn"]),
+                    "%s 磁盘 %.1f%%" % (nm, disk_pct),
+                    "安排数据盘扩容或清理；扩容前优先处理占用最大的数据目录。")
+            elif disk_pct >= T["disk_near"]:
+                add_finding(
+                    "info", "disk", "磁盘接近预警线",
+                    "%s 磁盘 %s 使用率 %.1f%%（已用 %.1f GB），接近 %d%% 预警线。" % (
+                        nm, h.get("disk_path") or "/", disk_pct,
+                        h.get("disk_used_gb") or 0, T["disk_warn"]),
+                    "%s 磁盘 %.1f%%" % (nm, disk_pct),
+                    "提前规划数据盘扩容或清理，避免达到 80% 后影响写入。")
+        avail = h.get("host_mem_avail_pct")
+        if avail is not None:
+            if avail <= T["mem_avail_risk"]:
+                add_finding(
+                    "risk", "memory", "主机可用内存不足",
+                    "%s 主机可用内存 %.1f%%（同机 agent 上报），≤%d%%。" % (
+                        nm, avail, T["mem_avail_risk"]),
+                    "%s 可用内存 %.1f%%" % (nm, avail),
+                    "扩容主机内存或拆分 server 进程；先检查是否有异常内存增长。")
+            elif avail <= T["mem_avail_warn"]:
+                add_finding(
+                    "warn", "memory", "主机可用内存偏低",
+                    "%s 主机可用内存 %.1f%%，≤%d%%。" % (
+                        nm, avail, T["mem_avail_warn"]),
+                    "%s 可用内存 %.1f%%" % (nm, avail),
+                    "关注进程 RSS 趋势；如持续下降，扩容主机内存或拆分 server。")
+
+    if not any(f["category"] in ("cpu",) for f in findings):
+        cpu_max_all = max((h.get("cpu_max") or 0) for h in server_list) if server_list else 0
+        cpu_avg_all = max((h.get("cpu_avg") or 0) for h in server_list) if server_list else 0
+        lpc_max_all = max((h.get("lpc_max") or 0) for h in server_list) if server_list else 0
+        add_finding(
+            "ok", "cpu", "CPU 未触发瓶颈阈值",
+            "进程 CPU 最高均值 %.1f%%、最高峰值 %.1f%%；load 峰值最高 %.2f/核。" % (
+                cpu_avg_all, cpu_max_all, lpc_max_all),
+            "CPU / load 无瓶颈",
+            "")
+    if not any(f["category"] == "memory" for f in findings):
+        items = [h for h in server_list if h.get("host_mem_avail_pct") is not None]
+        avail_min = min((h["host_mem_avail_pct"] for h in items), default=None)
+        rss_max = max((h.get("mem_max_gb") or 0) for h in server_list) if server_list else 0
+        detail = "server 进程 RSS 峰值 %.2f GB" % rss_max
+        if avail_min is not None:
+            detail += "；主机可用内存最低 %.1f%%" % avail_min
+        add_finding(
+            "ok", "memory", "内存未触发瓶颈阈值", detail,
+            "内存无瓶颈", "")
+    if not any(f["category"] == "disk" for f in findings):
+        disk_max = max((h.get("disk_pct") or 0) for h in server_list) if server_list else 0
+        add_finding(
+            "ok", "disk", "磁盘未触发瓶颈阈值",
+            "磁盘最高使用率 %.1f%%，低于 %d%% 提示线。" % (disk_max, T["disk_near"]),
+            "磁盘无瓶颈", "")
+
+    if total_overwritten > 0:
+        top = [q for q in sorted(all_queues, key=qsort) if q["overwritten"] > 0][:3]
+        detail = "；".join("%s %s 覆盖 %d 次" % (
+            q["host"], q["module"], q["overwritten"]) for q in top)
+        add_finding(
+            "risk", "queue", "队列出现 overwritten",
+            "窗口内队列覆盖共 %d 次。" % total_overwritten + ((" " + detail) if detail else ""),
+            "队列覆盖 %d 次" % total_overwritten,
+            "立即排查并扩容 ingester 或提升 ClickHouse 写入能力；检查对应 module 的下游是否阻塞。")
+    elif max_pending >= T["queue_pending_risk"]:
+        add_finding(
+            "risk", "queue", "队列 pending 峰值过高",
+            "%s %s（%s）pending 峰值 %d，≥%d。" % (
+                max_pending_q.get("host") or "", max_pending_q.get("module") or "",
+                max_pending_q.get("kind") or "", max_pending,
+                T["queue_pending_risk"]),
+            "队列峰值 pending %d" % max_pending,
+            "优先扩容 ingester 或排查下游写入；观察 pending 是否持续高于均值。")
+    elif max_pending >= T["queue_pending_warn"]:
+        add_finding(
+            "warn", "queue", "队列 pending 峰值偏高",
+            "%s %s（%s）pending 峰值 %d，≥%d；窗口内 overwritten=%d。" % (
+                max_pending_q.get("host") or "", max_pending_q.get("module") or "",
+                max_pending_q.get("kind") or "", max_pending,
+                T["queue_pending_warn"], total_overwritten),
+            "队列峰值 pending %d" % max_pending,
+            "若 pending 峰值持续或 overwritten 增长，优先扩容 ingester / 提升写入；仅短时峰值可先观察。")
+    else:
+        add_finding(
+            "ok", "queue", "队列无覆盖，pending 未触发阈值",
+            "最高 pending %d（%s %s），窗口内 overwritten=%d；入队/出队总量基本一致。" % (
+                max_pending, (max_pending_q or {}).get("host") or "",
+                (max_pending_q or {}).get("module") or "", total_overwritten),
+            "队列无覆盖", "")
+
+    pipeline_issues = False
+    if sums["decoder_drop"] or sums["decoder_err"]:
+        pipeline_issues = True
+        add_finding(
+            "risk", "pipeline", "解码出现丢弃或错误",
+            "decoder drop=%d，err=%d。" % (sums["decoder_drop"], sums["decoder_err"]),
+            "decoder 丢弃 %d / 错误 %d" % (sums["decoder_drop"], sums["decoder_err"]),
+            "检查解码模块与数据格式；先排查错误来源，再评估扩容。")
+    if (sums["ckwriter_failed"] or sums["ckwriter_retry_failed"]
+            or sums["ckwriter_invalid"] or sums["ckwriter_retry"]):
+        pipeline_issues = True
+        level = "risk" if (sums["ckwriter_failed"] or sums["ckwriter_retry_failed"]
+                           or sums["ckwriter_invalid"]) else "warn"
+        add_finding(
+            level, "pipeline", "ClickHouse 写入存在失败或重试",
+            "ckwriter success=%d，failed=%d，retry=%d，retry_failed=%d，invalid=%d。" % (
+                sum(p["ckwriter_ok"] for p in pipeline), sums["ckwriter_failed"],
+                sums["ckwriter_retry"], sums["ckwriter_retry_failed"],
+                sums["ckwriter_invalid"]),
+            "ckwriter 失败 %d / 重试 %d" % (sums["ckwriter_failed"], sums["ckwriter_retry"]),
+            "排查 ClickHouse 写入链路与磁盘；写入失败期间扩容应优先解决下游问题。")
+    if (sums["unmarshaller_drop"] or sums["unmarshaller_err"]
+            or sums["unmarshaller_expired"]):
+        pipeline_issues = True
+        level = "risk" if (sums["unmarshaller_drop"] or sums["unmarshaller_err"]) else "warn"
+        add_finding(
+            level, "pipeline", "解包出现丢弃、错误或过期",
+            "unmarshaller drop=%d，err=%d，expired=%d。" % (
+                sums["unmarshaller_drop"], sums["unmarshaller_err"],
+                sums["unmarshaller_expired"]),
+            "unmarshaller 丢弃 %d / 错误 %d" % (
+                sums["unmarshaller_drop"], sums["unmarshaller_err"]),
+            "排查解包延迟与数据源时间戳；若过期/丢弃持续，先检查网络与时钟同步。")
+    if (sums["receiver_dropped"] or sums["receiver_invalid"]
+            or sums["receiver_disorder"]):
+        pipeline_issues = True
+        level = "risk" if (sums["receiver_dropped"] or sums["receiver_invalid"]) else "warn"
+        add_finding(
+            level, "pipeline", "接收端出现 UDP 丢弃、非法或乱序",
+            "receiver udp_dropped=%d，invalid=%d，disorder=%d。" % (
+                sums["receiver_dropped"], sums["receiver_invalid"], sums["receiver_disorder"]),
+            "receiver 丢弃 %d / 非法 %d" % (
+                sums["receiver_dropped"], sums["receiver_invalid"]),
+            "检查数据节点到 server 的网络、UDP 缓冲与队列；源端丢包问题扩容 server 不能单独解决。")
+    q_lat_issues = []
+    if sums["max_query_avg_ms"] >= T["query_avg_risk_ms"]:
+        q_lat_issues.append(("risk", "查询平均耗时 %.1f ms（≥%d ms）" % (
+            sums["max_query_avg_ms"], T["query_avg_risk_ms"])))
+    elif sums["max_query_avg_ms"] >= T["query_avg_warn_ms"]:
+        q_lat_issues.append(("warn", "查询平均耗时 %.1f ms（≥%d ms）" % (
+            sums["max_query_avg_ms"], T["query_avg_warn_ms"])))
+    if sums["max_query_max_ms"] >= T["query_max_risk_ms"]:
+        q_lat_issues.append(("risk", "查询峰值耗时 %.1f ms（≥%d ms）" % (
+            sums["max_query_max_ms"], T["query_max_risk_ms"])))
+    elif sums["max_query_max_ms"] >= T["query_max_warn_ms"]:
+        q_lat_issues.append(("warn", "查询峰值耗时 %.1f ms（≥%d ms）" % (
+            sums["max_query_max_ms"], T["query_max_warn_ms"])))
+    if q_lat_issues:
+        pipeline_issues = True
+        level = "risk" if any(x[0] == "risk" for x in q_lat_issues) else "warn"
+        add_finding(
+            level, "pipeline", "Querier 查询延迟偏高",
+            "；".join(x[1] for x in q_lat_issues) + "。",
+            q_lat_issues[0][1],
+            "检查慢查询与并发；若查询量持续增长，优先增加 querier 副本。")
+    if not pipeline_issues:
+        add_finding(
+            "ok", "pipeline", "数据管道无丢弃 / 写入失败",
+            "decoder / ckwriter / unmarshaller / receiver 错误计数均为 0；"
+            "查询平均最高 %.1f ms、峰值最高 %.1f ms。" % (
+                sums["max_query_avg_ms"], sums["max_query_max_ms"]),
+            "数据管道健康", "")
+
+    order = {"risk": 0, "warn": 1, "info": 2, "ok": 3}
+    findings.sort(key=lambda f: (order.get(f["level"], 9), f["category"], f["title"]))
+    risks = len([f for f in findings if f["level"] == "risk"])
+    warns = len([f for f in findings if f["level"] == "warn"])
+    infos = len([f for f in findings if f["level"] == "info"])
+    status = "risk" if risks else ("warn" if warns else "ok")
+    notable = [f for f in findings if f["level"] in ("risk", "warn", "info")]
+    if notable:
+        briefs = [f.get("brief") or f.get("title") or "" for f in notable[:3]]
+        if status == "ok":
+            headline = "未发现硬瓶颈；" + "；".join(briefs) + (
+                " 等" if len(notable) > 3 else "")
+        else:
+            headline = "；".join(briefs) + (" 等" if len(notable) > 3 else "")
+    else:
+        headline = "未发现 CPU / 内存 / 磁盘 / 队列硬瓶颈"
+    advice = []
+    for f in findings:
+        if f.get("level") in ("risk", "warn", "info") and f.get("advice"):
+            if f["advice"] not in advice:
+                advice.append(f["advice"])
+    if not advice:
+        advice.append("当前未触发扩容阈值；建议持续观察峰值与队列，并结合业务增长预留冗余。")
+    max_cpu_h = max(server_list, key=lambda h: h.get("cpu_max") or 0) if server_list else {}
+    max_lpc_h = max(server_list, key=lambda h: h.get("lpc_max") or 0) if server_list else {}
+    max_mem_h = max(server_list, key=lambda h: h.get("mem_max_gb") or 0) if server_list else {}
+    max_disk_h = max(server_list, key=lambda h: h.get("disk_pct") or 0) if server_list else {}
+    summary = {
+        "status": status,
+        "headline": headline,
+        "servers": len(server_list),
+        "risks": risks, "warns": warns, "infos": infos,
+        "attention": risks + warns + infos,
+        "max_cpu": max_cpu_h.get("cpu_max"),
+        "max_cpu_host": max_cpu_h.get("host") or "",
+        "max_lpc": max_lpc_h.get("lpc_max"),
+        "max_lpc_host": max_lpc_h.get("host") or "",
+        "max_mem_gb": max_mem_h.get("mem_max_gb"),
+        "max_mem_host": max_mem_h.get("host") or "",
+        "max_disk_pct": max_disk_h.get("disk_pct"),
+        "max_disk_host": max_disk_h.get("host") or "",
+        "max_pending": max_pending,
+        "max_pending_host": (max_pending_q or {}).get("host") or "",
+        "max_pending_module": (max_pending_q or {}).get("module") or "",
+        "queue_overwritten": total_overwritten,
+    }
+    notes = [
+        "数据来自 DeepFlow 既有监控（deepflow_admin / deepflow_tenant 的 server_monitor、ingester_queue、server_queue、decoder、ckwriter、unmarshaller、recviver、querier、ingester_pool、monitor_disk、agent_monitor）；只做聚合，不在 server 上执行命令。",
+        "CPU% 为 deepflow-server 进程 CPU 使用率，不是主机整体 CPU；同时用 load1 / 核数评估主机 CPU 压力。",
+        "队列看 overwritten 与 pending：overwritten>0 视为硬风险；pending 峰值 ≥5000 提醒、≥20000 高风险；in≈out 且无 overwritten 时，pending 高不等于必然瓶颈。",
+        "阈值：CPU 均值 %d%%/%d%%；load/核均值 %s/%s、峰值 %s/%s；磁盘 %d%%/%d%%（%d%% 提示接近）；主机可用内存 %d%%/%d%%；查询均值 %d/%d ms、峰值 %d/%d ms。" % (
+            T["cpu_warn"], T["cpu_risk"], T["load_core_warn"], T["load_core_risk"],
+            T["load_peak_warn"], T["load_peak_risk"], T["disk_warn"], T["disk_risk"],
+            T["disk_near"], T["mem_avail_warn"], T["mem_avail_risk"],
+            T["query_avg_warn_ms"], T["query_avg_risk_ms"],
+            T["query_max_warn_ms"], T["query_max_risk_ms"]),
+        "扩容建议基于当前窗口的峰值 / 均值；扩容前请结合持续时长、业务增长与 DeepFlow 官方容量规划。",
+    ]
+    return {
+        "ok": bool(server_list),
+        "generated_at": generated,
+        "range": {"minutes": minutes, "start": start * 1000, "end": end * 1000},
+        "environment": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
+        "summary": summary,
+        "servers": server_list,
+        "ingester_queues": ingester_queues,
+        "server_queues": server_queues,
+        "queue_summary": queue_summary,
+        "pipeline": pipeline,
+        "pipeline_summary": sums,
+        "findings": findings,
+        "advice": advice,
+        "thresholds": dict(T),
+        "errors": errors,
+        "notes": notes,
+    }
+
+
 # ---- ClickHouse 集群容量分析
 # 通过各节点 HTTP 接口（默认 8123 / HTTPS 8443）读取 system.parts / system.tables /
 # system.disks，按 DeepFlow 分片部署把各节点数据相加；不支持 MySQL，也不依赖 SSH。
@@ -30006,6 +30959,24 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
             return
 
+        if path == "/api/ops-tools/capacity/server":
+            env = find_env(qs.get("env", [None])[0])
+            if not env:
+                self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                minutes = int(qs.get("minutes", ["60"])[0] or 60)
+            except Exception:
+                minutes = 60
+            try:
+                self._send(200, json.dumps(
+                    _cap_server_run(env, minutes), ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
+            return
+
         if path == "/api/ops-tools/clickhouse":
             env = find_env(qs.get("env", [None])[0])
             if not env:
@@ -31233,6 +32204,19 @@ class Handler(BaseHTTPRequestHandler):
                                             "result": result,
                                             "view": _opt_ck_view(env)},
                                            ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/capacity/mysql/run":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                self._send(200, json.dumps(_cap_mysql_run(env), ensure_ascii=False))
             except ApiError as e:
                 self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             except Exception as e:

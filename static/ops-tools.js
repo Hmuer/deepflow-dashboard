@@ -24,6 +24,10 @@
     agentJobResultsPromise: null,
     ck: null, ckSeq: 0, ckPartition: null, ckPartitionSeq: 0, ckTab: "",
     ckDb: "", ckSearch: "", ckNodeColors: {}, ckNodeNames: {},
+    capMode: "", capServer: null, capServerSeq: 0, capServerRange: 60, capServerLoading: false,
+    capMysql: null, capMysqlSeq: 0, capMysqlLoading: false,
+    capMysqlSearch: "", capMysqlDb: "", capMysqlSort: "total",
+    capSort: {},
     installPkgs: null, installPkgSeq: 0, installPkgBusy: false, installPkgError: "",
     installUploading: false, installStarting: false, installPortTouched: false,
     installBuild: "", installTargets: [], installResults: {}, installEditing: null,
@@ -354,7 +358,7 @@
       location.href = "/ops-install.html";
       return;
     } else if (name === "storage") {
-      // 旧聚合页的 #storage 入口跳到独立的 ClickHouse 容量分析页
+      // 旧聚合页的 #storage 入口跳到独立的容量分析页
       location.href = "/ops-storage.html";
       return;
     } else if (!TOOL_IDS.includes(name)) {
@@ -393,7 +397,7 @@
       // 仅独立安装页允许加载 install；旧聚合页已无 install DOM（见 selectTab 重定向）。
       if (PAGE_TOOL === "install") loadInstall();
     }
-    else if (name === "storage") loadCk();
+    else if (name === "storage") loadCapActive();
     else if (name === "key") loadKeyInfo();
   }
   function syncNpbLinks() {
@@ -434,6 +438,7 @@
       sel.value = state.envId;
     }
     syncNpbLinks();
+    syncCapLinks();
   }
   function pageJobKinds() {
     // 旧聚合页只剩 npb / cloud / agents / key 四个页签；agent_install 结果只在独立安装页恢复，
@@ -4609,6 +4614,778 @@
     }
   }
 
+  // ---------------- 容量分析：Server / MySQL ----------------
+  const CAP_MODE_PANES = { server: "capPaneServer", clickhouse: "capPaneClickhouse", mysql: "capPaneMysql" };
+
+  function capNum(v) {
+    const n = Number(v);
+    return isFinite(n) ? n : null;
+  }
+  function capFixed(v, nd) {
+    const n = capNum(v);
+    if (n == null) return "—";
+    return n.toFixed(nd == null ? 1 : nd);
+  }
+  function capPct(v, nd) {
+    const s = capFixed(v, nd);
+    return s === "—" ? s : s + "%";
+  }
+  function capGb(v) {
+    const s = capFixed(v, 2);
+    return s === "—" ? s : s + " GB";
+  }
+  function capMs(ms) {
+    const n = capNum(ms);
+    if (n == null) return "—";
+    return n >= 1000 ? (n / 1000).toFixed(2) + " s" : n.toFixed(1) + " ms";
+  }
+  function capElapsed(ms) {
+    const n = capNum(ms);
+    if (n == null) return "—";
+    return n >= 1000 ? (n / 1000).toFixed(2) + " s" : Math.round(n) + " ms";
+  }
+  function capRangeLabel(minutes) {
+    const m = Number(minutes) || 60;
+    if (m === 60) return "最近 1 小时";
+    if (m === 360) return "最近 6 小时";
+    if (m === 1440) return "最近 24 小时";
+    if (m === 10080) return "最近 7 天";
+    return "最近 " + m + " 分钟";
+  }
+  function capChip(text, cls) {
+    return '<span class="ck-chip' + (cls ? " " + cls : "") + '">' + esc(text) + "</span>";
+  }
+  function capMiniBar(pct, cls) {
+    const n = capNum(pct);
+    const w = Math.max(0, Math.min(100, n == null ? 0 : n));
+    return '<div class="cap-mini"><i' + (cls ? ' class="' + cls + '"' : "") +
+      ' style="width:' + w.toFixed(1) + '%"></i></div>';
+  }
+  function capPost(url, body) {
+    return fetch(url, {
+      method: "POST", cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    }).then(async (r) => {
+      let j = null;
+      try { j = await r.json(); } catch (e) {}
+      if (r.status === 401) {
+        location.href = "/?login=1";
+        throw new Error("登录已失效");
+      }
+      if (!r.ok) throw new Error((j && (j.error || j.message)) || ("HTTP " + r.status));
+      return j || {};
+    });
+  }
+
+  // 数字列点击排序（SKILL §4.6）：TopN 表格先按全量候选排序，再截取展示。
+  const CAP_SORT_DEFAULTS = {
+    server: { key: "cpu_max", dir: "desc" },
+    ingesterQueues: { key: "pending_max", dir: "desc" },
+    serverQueues: { key: "pending_max", dir: "desc" },
+    pipeline: { key: "decoder_drop", dir: "desc" },
+    mysqlDb: { key: "total", dir: "desc" },
+    mysqlTable: { key: "total", dir: "desc" },
+  };
+  function capSortState(tableKey) {
+    if (!state.capSort[tableKey]) {
+      const d = CAP_SORT_DEFAULTS[tableKey] || { key: "", dir: "desc" };
+      state.capSort[tableKey] = { key: d.key, dir: d.dir };
+    }
+    return state.capSort[tableKey];
+  }
+  function capSortValue(tableKey, key, row) {
+    if (!row) return null;
+    if (tableKey === "server") {
+      const map = {
+        cpu_max: "cpu_max", lpc_max: "lpc_max", mem_max_gb: "mem_max_gb",
+        host_mem_avail_pct: "host_mem_avail_pct", disk_pct: "disk_pct",
+        queue_pending_max: "queue_pending_max",
+      };
+      return row[map[key] || key];
+    }
+    if (tableKey === "ingesterQueues" || tableKey === "serverQueues") {
+      return row[key];
+    }
+    if (tableKey === "pipeline") {
+      return row[key];
+    }
+    if (tableKey === "mysqlDb") {
+      const map = {
+        tables: "tables", rows: "rows", data: "data_bytes", index: "index_bytes",
+        total: "total_bytes", free: "free_bytes", share: "share_pct",
+      };
+      return row[map[key] || key];
+    }
+    if (tableKey === "mysqlTable") {
+      if (key === "name") return (row.database || "") + "." + (row.table || "");
+      const map = {
+        rows: "rows", data: "data_bytes", index: "index_bytes",
+        total: "total_bytes", free: "free_bytes",
+      };
+      return row[map[key] || key];
+    }
+    return row[key];
+  }
+  function capSortTie(tableKey, a, b) {
+    if (tableKey === "server") return String(a.host || "").localeCompare(String(b.host || ""));
+    if (tableKey === "ingesterQueues" || tableKey === "serverQueues") {
+      return (String(a.host || "") + "\u0000" + String(a.module || "") + "\u0000" + String(a.index || ""))
+        .localeCompare(String(b.host || "") + "\u0000" + String(b.module || "") + "\u0000" + String(b.index || ""));
+    }
+    if (tableKey === "pipeline") return String(a.host || "").localeCompare(String(b.host || ""));
+    if (tableKey === "mysqlDb") return String(a.name || "").localeCompare(String(b.name || ""));
+    if (tableKey === "mysqlTable") {
+      return (String(a.database || "") + "\u0000" + String(a.table || ""))
+        .localeCompare(String(b.database || "") + "\u0000" + String(b.table || ""));
+    }
+    return 0;
+  }
+  function capSortedRows(tableKey, rows) {
+    const st = capSortState(tableKey);
+    const list = (rows || []).slice();
+    const dir = st.dir === "asc" ? 1 : -1;
+    list.sort((a, b) => {
+      const av = capSortValue(tableKey, st.key, a);
+      const bv = capSortValue(tableKey, st.key, b);
+      const aMissing = av === null || av === undefined || av === "" ||
+        (typeof av === "number" && !isFinite(av));
+      const bMissing = bv === null || bv === undefined || bv === "" ||
+        (typeof bv === "number" && !isFinite(bv));
+      if (aMissing !== bMissing) return aMissing ? 1 : -1;
+      let c = 0;
+      if (typeof av === "number" && typeof bv === "number") c = av - bv;
+      else if (!aMissing && !bMissing) c = String(av).localeCompare(String(bv));
+      if (c === 0) c = capSortTie(tableKey, a, b);
+      return c * dir;
+    });
+    return list;
+  }
+  function capSortToggle(tableKey, key) {
+    if (!key) return;
+    const st = capSortState(tableKey);
+    if (st.key === key) st.dir = st.dir === "desc" ? "asc" : "desc";
+    else { st.key = key; st.dir = "desc"; }
+    if (tableKey === "mysqlTable") {
+      state.capMysqlSort = key;
+      const sel = $("capMysqlSort");
+      if (sel) sel.value = key;
+      renderCapMysqlTables();
+    } else if (tableKey === "mysqlDb") {
+      renderCapMysql();
+    } else {
+      renderCapServer();
+    }
+    capUpdateSortHeaders();
+  }
+  function capUpdateSortHeaders() {
+    document.querySelectorAll("table[data-cap-sort-table]").forEach((table) => {
+      const tableKey = table.dataset.capSortTable;
+      if (!tableKey) return;
+      const st = capSortState(tableKey);
+      table.querySelectorAll("th").forEach((th) => {
+        const btn = th.querySelector("[data-cap-sort-key]");
+        if (!btn) {
+          th.removeAttribute("aria-sort");
+          return;
+        }
+        const active = btn.dataset.capSortKey === st.key;
+        th.setAttribute("aria-sort", active ? (st.dir === "asc" ? "ascending" : "descending") : "none");
+        const ind = btn.querySelector(".cap-sort-ind");
+        if (ind) ind.textContent = active ? (st.dir === "asc" ? "▲" : "▼") : "↕";
+      });
+    });
+  }
+
+  function capModeFromHash() {
+    const h = (location.hash || "").replace(/^#/, "");
+    if (h === "server" || h === "mysql") return h;
+    if (h === "clickhouse" || CK_TABS.includes(CK_TAB_ALIASES[h] || h)) return "clickhouse";
+    return "";
+  }
+  function capSetHash(hash) {
+    if (!hash) return;
+    const target = "#" + hash;
+    if (location.hash !== target) {
+      try { history.replaceState(null, "", target); } catch (e) {}
+    }
+  }
+  function capApplyMode(mode) {
+    state.capMode = mode;
+    document.querySelectorAll("#capModes .cap-mode-btn").forEach((b) => {
+      const on = b.dataset.capMode === mode;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    Object.keys(CAP_MODE_PANES).forEach((key) => {
+      const el = $(CAP_MODE_PANES[key]);
+      if (el) el.hidden = key !== mode;
+    });
+  }
+  function capSelectMode(mode, opts) {
+    opts = opts || {};
+    if (!CAP_MODE_PANES[mode]) mode = "clickhouse";
+    if (opts.initial) {
+      capApplyMode(mode);
+      return;
+    }
+    if (mode === "clickhouse") {
+      const h = ckTabFromHash();
+      if (h) state.ckTab = h;
+      if (!state.ckTab) state.ckTab = "overview";
+      capApplyMode("clickhouse");
+      selectCkTab(state.ckTab, { initial: true });
+      if (!opts.keepHash) capSetHash(state.ckTab);
+    } else {
+      capApplyMode(mode);
+      if (!opts.keepHash) capSetHash(mode);
+    }
+    if (opts.load !== false) loadCapActive();
+  }
+  function initCapMode() {
+    const mode = capModeFromHash() || "clickhouse";
+    capApplyMode(mode);
+    if (mode === "clickhouse") {
+      const h = ckTabFromHash();
+      if (h) state.ckTab = h;
+      if (!state.ckTab) state.ckTab = "overview";
+      selectCkTab(state.ckTab, { initial: true });
+    }
+  }
+  function syncCapLinks() {
+    const href = "/component-monitor.html" + (state.envId ? ("?env=" + enc(state.envId)) : "") + "#config";
+    ["capMysqlConfigLink", "capMysqlConfigLink2"].forEach((id) => {
+      const a = $(id);
+      if (a) a.href = href;
+    });
+  }
+  function loadCapActive(force) {
+    if (!state.envId) {
+      if (state.capMode === "server") showCapServerEmpty("请先在页面顶部选择 DeepFlow 环境。");
+      else if (state.capMode === "mysql") showCapMysqlEmpty("请先在页面顶部选择 DeepFlow 环境。");
+      else loadCk();
+      return;
+    }
+    if (state.capMode === "server") loadCapServer(!!force);
+    else if (state.capMode === "mysql") loadCapMysql(!!force);
+    else loadCk();
+  }
+
+  // ----- Server 容量分析 -----
+  function showCapServerEmpty(text) {
+    if ($("capServerLoading")) $("capServerLoading").hidden = true;
+    if ($("capServerResult")) $("capServerResult").hidden = true;
+    if ($("capServerEmpty")) $("capServerEmpty").hidden = false;
+    if ($("capServerEmptyText")) $("capServerEmptyText").textContent = text || "未获取到 Server 监控数据。";
+  }
+  async function loadCapServer(force) {
+    if (!state.envId) {
+      showCapServerEmpty("请先在页面顶部选择 DeepFlow 环境。");
+      return;
+    }
+    if (!force && state.capServer) {
+      renderCapServer();
+      return;
+    }
+    const seq = ++state.capServerSeq;
+    state.capServerLoading = true;
+    setMsg("capServerMsg", "");
+    if ($("capServerLoading")) $("capServerLoading").hidden = false;
+    if ($("capServerEmpty")) $("capServerEmpty").hidden = true;
+    if ($("capServerResult")) $("capServerResult").hidden = true;
+    try {
+      const d = await api("/api/ops-tools/capacity/server?env=" + enc(state.envId) +
+        "&minutes=" + enc(String(state.capServerRange || "60")));
+      if (seq !== state.capServerSeq) return;
+      state.capServer = d;
+      renderCapServer();
+    } catch (e) {
+      if (seq !== state.capServerSeq) return;
+      state.capServer = null;
+      showCapServerEmpty("Server 容量分析失败：" + e.message);
+      setMsg("capServerMsg", e.message, "warn");
+    } finally {
+      if (seq === state.capServerSeq) {
+        state.capServerLoading = false;
+        if ($("capServerLoading")) $("capServerLoading").hidden = true;
+      }
+    }
+  }
+  function capServerStatusTitle(summary) {
+    const s = summary || {};
+    if (s.risks) return "发现 " + s.risks + " 项需处理";
+    if (s.warns) return "发现 " + s.warns + " 项需关注";
+    if (s.infos) return "无硬瓶颈，" + s.infos + " 项接近阈值";
+    return "未发现容量瓶颈";
+  }
+  function renderCapServer() {
+    const view = state.capServer;
+    if (!view || !view.ok) {
+      const errs = (view && view.errors) || [];
+      const detail = errs.map((x) => x.query + "：" + x.error).join("；");
+      showCapServerEmpty("未获取到 Server 监控数据。" + (detail ? " " + detail : ""));
+      return;
+    }
+    if ($("capServerLoading")) $("capServerLoading").hidden = true;
+    if ($("capServerEmpty")) $("capServerEmpty").hidden = true;
+    if ($("capServerResult")) $("capServerResult").hidden = false;
+    const s = view.summary || {};
+    const title = capServerStatusTitle(s);
+    const tcls = s.risks ? "is-bad" : ((s.warns || s.infos) ? "is-warn" : "is-ok");
+    const titleEl = $("capServerHeroTitle");
+    if (titleEl) {
+      titleEl.textContent = title;
+      titleEl.className = "cap-hero-title " + tcls;
+    }
+    if ($("capServerHeadline")) $("capServerHeadline").textContent = s.headline || "";
+    if ($("capServerGenerated")) {
+      $("capServerGenerated").textContent = "生成于 " + fmtTime(view.generated_at) +
+        " · " + capRangeLabel(view.range && view.range.minutes);
+    }
+    const chips = [];
+    chips.push(capChip("Server " + fmtInt(s.servers)));
+    if (s.max_cpu != null) {
+      chips.push(capChip("最大 CPU " + capPct(s.max_cpu) +
+        (s.max_cpu_host ? " · " + s.max_cpu_host : ""), s.max_cpu >= 80 ? "is-warn" : ""));
+    }
+    if (s.max_lpc != null) chips.push(capChip("最高 load/核 " + capFixed(s.max_lpc, 2)));
+    if (s.max_disk_pct != null) {
+      chips.push(capChip("最高磁盘 " + capPct(s.max_disk_pct), s.max_disk_pct >= 80 ? "is-warn" : ""));
+    }
+    chips.push(capChip("队列覆盖 " + fmtInt(s.queue_overwritten), s.queue_overwritten > 0 ? "is-bad" : "is-ok"));
+    chips.push(capChip("最高 pending " + fmtInt(s.max_pending)));
+    if ($("capServerChips")) $("capServerChips").innerHTML = chips.join("");
+
+    const lvLabel = { risk: "需处理", warn: "需关注", info: "接近阈值", ok: "正常" };
+    const lvChip = { risk: "is-bad", warn: "is-warn", info: "is-info", ok: "is-ok" };
+    const findings = view.findings || [];
+    if ($("capServerFindingsMeta")) {
+      const meta = [s.risks ? s.risks + " 项需处理" : "", s.warns ? s.warns + " 项需关注" : "",
+        s.infos ? s.infos + " 项接近阈值" : ""].filter(Boolean).join(" · ");
+      $("capServerFindingsMeta").textContent = meta || "全部检查正常";
+    }
+    if ($("capServerFindings")) {
+      $("capServerFindings").innerHTML = findings.length ? findings.map((f) => {
+        const lv = f.level || "ok";
+        return '<div class="cap-finding is-' + esc(lv) + '">' +
+          '<div class="cap-finding-head"><span class="ck-chip ' + (lvChip[lv] || "is-dim") + '">' +
+          esc(lvLabel[lv] || lv) + '</span><b>' + esc(f.title || "") + "</b></div>" +
+          '<div class="cap-finding-detail">' + esc(f.detail || "") + "</div></div>";
+      }).join("") : '<div class="ot-empty">暂无判断结果</div>';
+    }
+    const adv = view.advice || [];
+    const advEl = $("capServerAdvice");
+    if (advEl) {
+      if (adv.length) {
+        advEl.hidden = false;
+        advEl.innerHTML = "<h4>扩容 / 处理建议</h4><ol>" +
+          adv.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ol>";
+      } else {
+        advEl.hidden = true;
+        advEl.innerHTML = "";
+      }
+    }
+
+    // 资源表
+    const body = $("capServerTable") && $("capServerTable").querySelector("tbody");
+    if (body) {
+      const servers = capSortedRows("server", view.servers || []);
+      body.innerHTML = servers.length ? servers.map((h) => {
+        const cpuMax = capNum(h.cpu_max);
+        const lpcMax = capNum(h.lpc_max);
+        const diskPct = capNum(h.disk_pct);
+        const avail = capNum(h.host_mem_avail_pct);
+        const cpuCls = cpuMax == null ? "" : (cpuMax >= 80 ? "is-bad" : (cpuMax >= 60 ? "is-warn" : ""));
+        const loadCls = lpcMax == null ? "" : (lpcMax >= 2 ? "is-bad" : (lpcMax >= 1 ? "is-warn" : ""));
+        const diskCls = diskPct == null ? "" : (diskPct >= 90 ? "is-bad" : (diskPct >= 80 ? "is-warn" : ""));
+        const availCls = avail == null ? "" : (avail <= 10 ? "is-bad" : (avail <= 20 ? "is-warn" : ""));
+        const diskTitle = (h.disks || []).map((d) => (d.path || "/") + " " + capPct(d.pct)).join(" / ");
+        return "<tr>" +
+          '<td><div class="cap-host">' + esc(h.host || h.ip || "—") + '</div><div class="cap-host-sub">' +
+          esc(h.ip || "—") + " · " + (h.cores ? esc(String(h.cores)) + " 核" : "核数未知") + "</div></td>" +
+          '<td><div class="cap-cell-main">均值 ' + esc(capPct(h.cpu_avg)) + " · 峰值 " + esc(capPct(h.cpu_max)) +
+          "</div>" + capMiniBar(cpuMax, cpuCls) + "</td>" +
+          '<td><div class="cap-cell-main">均值 ' + esc(capFixed(h.load_avg, 2)) + " · 峰值 " + esc(capFixed(h.load_max, 2)) +
+          '</div><div class="cap-cell-sub ' + loadCls + '">峰值 ' + esc(capFixed(h.lpc_max, 2)) + "/核</div></td>" +
+          '<td><div class="cap-cell-main">均值 ' + esc(capGb(h.mem_avg_gb)) + " · 峰值 " + esc(capGb(h.mem_max_gb)) + "</div></td>" +
+          '<td><div class="cap-cell-main">' + esc(capPct(avail)) + '</div><div class="cap-cell-sub ' + availCls + '">' +
+          (avail == null ? "未采集" : (avail <= 10 ? "内存紧张" : (avail <= 20 ? "偏低" : "同机 agent 上报"))) + "</div></td>" +
+          '<td title="' + esc(diskTitle) + '"><div class="cap-cell-main">' + esc(capPct(h.disk_pct)) + " · " +
+          esc(h.disk_path || "—") + "</div>" + capMiniBar(diskPct, diskCls) +
+          '<div class="cap-cell-sub">已用 ' + esc(capGb(h.disk_used_gb)) + "</div></td>" +
+          '<td><div class="cap-cell-main">峰值 ' + esc(fmtInt(h.queue_pending_max)) + "</div>" +
+          '<div class="cap-cell-sub ' + ((h.queue_overwritten || 0) > 0 ? "is-bad" : "") + '">覆盖 ' +
+          esc(fmtInt(h.queue_overwritten || 0)) + " · " + esc(fmtInt(h.queue_count || 0)) + " 个队列</div></td>" +
+          "</tr>";
+      }).join("") : '<tr><td colspan="7" class="ot-empty">暂无 server 数据</td></tr>';
+    }
+
+    // 队列
+    const qs = view.queue_summary || {};
+    if ($("capQueueMeta")) {
+      $("capQueueMeta").textContent = "共 " + fmtInt(qs.total || 0) + " 个队列（Ingester " +
+        fmtInt(qs.ingester || 0) + " / Server " + fmtInt(qs.server || 0) + "）· 最高 pending " +
+        fmtInt(qs.max_pending || 0) + " · 覆盖 " + fmtInt(qs.overwritten || 0);
+    }
+    function renderQueueTable(tableId, tableKey, rows) {
+      const tb = $(tableId) && $(tableId).querySelector("tbody");
+      if (!tb) return;
+      // 先按全量队列排序，再截取 Top 20（SKILL §4.6 对 TopN 排序的要求）。
+      const list = capSortedRows(tableKey, rows || []).slice(0, 20);
+      tb.innerHTML = list.length ? list.map((q) => {
+        const bad = (q.overwritten || 0) > 0;
+        const warn = !bad && (q.pending_max || 0) >= 5000;
+        return "<tr>" +
+          '<td><div class="cap-host">' + esc(q.host || "—") + "</div></td>" +
+          '<td><div class="cap-queue-module">' + esc(q.module || "—") + "</div></td>" +
+          '<td class="num">' + esc(q.index === "" || q.index == null ? "—" : String(q.index)) + "</td>" +
+          '<td class="num ' + (bad || warn ? "cap-flag-warn" : "") + '">' + esc(fmtInt(q.pending_max)) + "</td>" +
+          '<td class="num">' + esc(capFixed(q.pending_avg, 1)) + "</td>" +
+          '<td class="num">' + esc(fmtInt(q.in_sum)) + "</td>" +
+          '<td class="num">' + esc(fmtInt(q.out_sum)) + "</td>" +
+          '<td class="num ' + (bad ? "cap-flag-bad" : "") + '">' + esc(fmtInt(q.overwritten)) + "</td>" +
+          "</tr>";
+      }).join("") : '<tr><td colspan="8" class="ot-empty">暂无队列上报</td></tr>';
+    }
+    renderQueueTable("capIngesterQueueTable", "ingesterQueues", view.ingester_queues);
+    renderQueueTable("capServerQueueTable", "serverQueues", view.server_queues);
+
+    // 数据管道
+    const ps = view.pipeline_summary || {};
+    if ($("capPipelineMeta")) {
+      const errs = (ps.decoder_drop || 0) + (ps.decoder_err || 0) + (ps.ckwriter_failed || 0) +
+        (ps.ckwriter_retry_failed || 0) + (ps.ckwriter_invalid || 0) + (ps.unmarshaller_drop || 0) +
+        (ps.unmarshaller_err || 0) + (ps.unmarshaller_expired || 0) + (ps.receiver_dropped || 0) +
+        (ps.receiver_invalid || 0);
+      $("capPipelineMeta").textContent = (errs ? "存在错误 / 丢弃计数 " + fmtInt(errs) : "错误 / 丢弃计数为 0") +
+        " · 查询平均最高 " + capMs(ps.max_query_avg_ms) + " / 峰值最高 " + capMs(ps.max_query_max_ms);
+    }
+    const pbody = $("capPipelineTable") && $("capPipelineTable").querySelector("tbody");
+    if (pbody) {
+      const rows = capSortedRows("pipeline", view.pipeline || []);
+      pbody.innerHTML = rows.length ? rows.map((p) => {
+        const decBad = (p.decoder_drop || 0) + (p.decoder_err || 0) > 0;
+        const ckBad = (p.ckwriter_failed || 0) + (p.ckwriter_retry_failed || 0) + (p.ckwriter_invalid || 0) > 0;
+        const ckWarn = !ckBad && (p.ckwriter_retry || 0) > 0;
+        const unBad = (p.unmarshaller_drop || 0) + (p.unmarshaller_err || 0) > 0;
+        const unWarn = !unBad && (p.unmarshaller_expired || 0) > 0;
+        const rxBad = (p.receiver_dropped || 0) + (p.receiver_invalid || 0) > 0;
+        const rxWarn = !rxBad && (p.receiver_disorder || 0) > 0;
+        const qBad = (p.querier_avg_ms || 0) >= 3000 || (p.querier_max_ms || 0) >= 15000;
+        const qWarn = !qBad && ((p.querier_avg_ms || 0) >= 1000 || (p.querier_max_ms || 0) >= 5000);
+        function cell(main, sub, cls) {
+          return '<td><div class="cap-cell-main ' + (cls || "") + '">' + main +
+            '</div><div class="cap-cell-sub">' + sub + "</div></td>";
+        }
+        return "<tr>" +
+          '<td><div class="cap-host">' + esc(p.host || "—") + "</div></td>" +
+          cell("drop " + fmtInt(p.decoder_drop) + " / err " + fmtInt(p.decoder_err),
+            "处理 " + fmtInt(p.decoder_count), decBad ? "cap-flag-bad" : "") +
+          cell("失败 " + fmtInt(p.ckwriter_failed) + " / 重试 " + fmtInt(p.ckwriter_retry),
+            "非法 " + fmtInt(p.ckwriter_invalid) + " · 成功 " + fmtInt(p.ckwriter_ok),
+            ckBad ? "cap-flag-bad" : (ckWarn ? "cap-flag-warn" : "")) +
+          cell("丢弃 " + fmtInt(p.unmarshaller_drop) + " / 错误 " + fmtInt(p.unmarshaller_err),
+            "过期 " + fmtInt(p.unmarshaller_expired) + " · 文档 " + fmtInt(p.unmarshaller_docs),
+            unBad ? "cap-flag-bad" : (unWarn ? "cap-flag-warn" : "")) +
+          cell("丢弃 " + fmtInt(p.receiver_dropped) + " / 非法 " + fmtInt(p.receiver_invalid),
+            "乱序 " + fmtInt(p.receiver_disorder) + " · 收包 " + fmtInt(p.receiver_rx),
+            rxBad ? "cap-flag-bad" : (rxWarn ? "cap-flag-warn" : "")) +
+          cell(capMs(p.querier_avg_ms) + " / " + capMs(p.querier_max_ms),
+            "API 峰值 " + capMs(p.api_max_ms), qBad ? "cap-flag-bad" : (qWarn ? "cap-flag-warn" : "")) +
+          '<td class="num">' + esc(fmtInt(p.querier_count)) + "</td>" +
+          '<td class="num">' + esc(fmtBytes(p.pool_bytes)) + "</td>" +
+          "</tr>";
+      }).join("") : '<tr><td colspan="8" class="ot-empty">暂无管道 / 查询指标</td></tr>';
+    }
+
+    // 口径 / 错误
+    if ($("capServerNotesBody")) {
+      const items = [];
+      const errs = view.errors || [];
+      if (errs.length) {
+        items.push("部分指标查询失败：" + errs.map((x) => x.query + "：" + x.error).join("；"));
+      }
+      (view.notes || []).forEach((x) => items.push(x));
+      $("capServerNotesBody").innerHTML = items.map((x) => "<li>" + esc(x) + "</li>").join("");
+    }
+    setMsg("capServerMsg", (view.errors && view.errors.length) ? "部分监控指标查询失败，结果可能不完整。" : "");
+    capUpdateSortHeaders();
+  }
+
+  // ----- MySQL 容量分析 -----
+  function showCapMysqlEmpty(text) {
+    if ($("capMysqlLoading")) $("capMysqlLoading").hidden = true;
+    if ($("capMysqlResult")) $("capMysqlResult").hidden = true;
+    if ($("capMysqlEmpty")) $("capMysqlEmpty").hidden = false;
+    if ($("capMysqlEmptyText")) $("capMysqlEmptyText").textContent = text || "尚未配置 MySQL 或查询失败。";
+  }
+  async function loadCapMysql(force) {
+    if (!state.envId) {
+      showCapMysqlEmpty("请先在页面顶部选择 DeepFlow 环境。");
+      return;
+    }
+    if (!force && state.capMysql) {
+      renderCapMysql();
+      return;
+    }
+    const seq = ++state.capMysqlSeq;
+    state.capMysqlLoading = true;
+    setMsg("capMysqlMsg", "");
+    if ($("capMysqlLoading")) $("capMysqlLoading").hidden = false;
+    if ($("capMysqlEmpty")) $("capMysqlEmpty").hidden = true;
+    if ($("capMysqlResult")) $("capMysqlResult").hidden = true;
+    try {
+      const d = await capPost("/api/ops-tools/capacity/mysql/run", { env: state.envId });
+      if (seq !== state.capMysqlSeq) return;
+      state.capMysql = d;
+      renderCapMysql();
+    } catch (e) {
+      if (seq !== state.capMysqlSeq) return;
+      state.capMysql = null;
+      showCapMysqlEmpty("MySQL 容量查询失败：" + e.message);
+      setMsg("capMysqlMsg", e.message, "warn");
+    } finally {
+      if (seq === state.capMysqlSeq) {
+        state.capMysqlLoading = false;
+        if ($("capMysqlLoading")) $("capMysqlLoading").hidden = true;
+      }
+    }
+  }
+  function renderCapMysql() {
+    const view = state.capMysql;
+    if (!view || !view.ok) {
+      if (view && view.configured === false) {
+        showCapMysqlEmpty(view.error || "未找到 MySQL 配置；请先在开源组件监控中配置 MySQL 连接。");
+      } else {
+        showCapMysqlEmpty("MySQL 容量查询失败：" + ((view && view.error) || "未知错误"));
+      }
+      if (view && view.error) setMsg("capMysqlMsg", view.error, "warn");
+      return;
+    }
+    if ($("capMysqlLoading")) $("capMysqlLoading").hidden = true;
+    if ($("capMysqlEmpty")) $("capMysqlEmpty").hidden = true;
+    if ($("capMysqlResult")) $("capMysqlResult").hidden = false;
+    const s = view.summary || {};
+    const meta = view.meta || {};
+    const conn = view.connection || {};
+    if ($("capMysqlGenerated")) {
+      $("capMysqlGenerated").textContent = "查询于 " + fmtTime(view.generated_at) +
+        " · 耗时 " + capElapsed(view.elapsed_ms);
+    }
+    if ($("capMysqlTotal")) $("capMysqlTotal").textContent = fmtBytes(s.total_bytes || 0);
+    if ($("capMysqlSub")) {
+      $("capMysqlSub").textContent = fmtInt(s.databases || 0) + " 个业务库 · " +
+        fmtInt(s.tables || 0) + " 张表 · 数据 " + fmtBytes(s.data_bytes || 0) +
+        " + 索引 " + fmtBytes(s.index_bytes || 0) + " + 空闲 " + fmtBytes(s.free_bytes || 0);
+    }
+    const chips = [];
+    chips.push(capChip("估算行数 " + fmtInt(s.rows || 0)));
+    if (s.top_database) chips.push(capChip("最大库 " + s.top_database + " · " + fmtBytes(s.top_database_bytes)));
+    if (s.top_table) chips.push(capChip("最大表 " + s.top_table + " · " + fmtBytes(s.top_table_bytes)));
+    chips.push(capChip("数据 " + fmtBytes(s.data_bytes || 0)));
+    chips.push(capChip("索引 " + fmtBytes(s.index_bytes || 0)));
+    if ($("capMysqlChips")) $("capMysqlChips").innerHTML = chips.join("");
+    if ($("capMysqlMeta")) {
+      const parts = [];
+      if (meta.version) parts.push("MySQL " + meta.version + (meta.hostname ? " @ " + meta.hostname + (meta.port ? ":" + meta.port : "") : ""));
+      if (view.mode_label) parts.push("访问方式 " + view.mode_label);
+      if (conn.host) parts.push("连接 " + conn.user + "@" + conn.host + ":" + conn.port + (conn.db ? "/" + conn.db : ""));
+      if (view.target) parts.push("目标 " + view.target);
+      $("capMysqlMeta").textContent = parts.join(" · ");
+    }
+
+    // 数据库汇总
+    const dbBody = $("capMysqlDbTable") && $("capMysqlDbTable").querySelector("tbody");
+    const dbs = capSortedRows("mysqlDb", view.databases || []);
+    if ($("capMysqlDbMeta")) {
+      $("capMysqlDbMeta").textContent = fmtInt(dbs.length) + " 个业务库 · 合计 " +
+        fmtBytes(s.total_bytes || 0);
+    }
+    if (dbBody) {
+      dbBody.innerHTML = dbs.length ? dbs.map((d) => {
+        const share = capNum(d.share_pct) || 0;
+        return "<tr>" +
+          '<td><div class="cap-host">' + esc(d.name) + "</div></td>" +
+          '<td class="num">' + esc(fmtInt(d.tables)) + "</td>" +
+          '<td class="num">' + esc(fmtInt(d.rows)) + "</td>" +
+          '<td class="num">' + esc(fmtBytes(d.data_bytes)) + "</td>" +
+          '<td class="num">' + esc(fmtBytes(d.index_bytes)) + "</td>" +
+          '<td class="num">' + esc(fmtBytes(d.total_bytes)) + "</td>" +
+          '<td class="num">' + esc(fmtBytes(d.free_bytes)) + "</td>" +
+          '<td><div class="ck-share"><div class="ck-share-track"><i style="width:' +
+          Math.max(0, Math.min(100, share)).toFixed(1) + '%"></i></div><span>' +
+          esc(share.toFixed(2)) + "%</span></div></td>" +
+          "</tr>";
+      }).join("") : '<tr><td colspan="8" class="ot-empty">未查询到业务库</td></tr>';
+    }
+
+    // 数据库筛选
+    const sel = $("capMysqlDbFilter");
+    if (sel) {
+      const keep = state.capMysqlDb;
+      const names = dbs.map((d) => d.name);
+      if (!names.includes(keep)) state.capMysqlDb = "";
+      sel.innerHTML = '<option value="">全部数据库</option>' +
+        names.map((n) => '<option value="' + esc(n) + '">' + esc(n) + "</option>").join("");
+      sel.value = state.capMysqlDb || "";
+    }
+    if ($("capMysqlSearch")) $("capMysqlSearch").value = state.capMysqlSearch || "";
+    if ($("capMysqlSort")) $("capMysqlSort").value = state.capMysqlSort || "total";
+    renderCapMysqlTables();
+    if ($("capMysqlNote")) {
+      const notes = [];
+      if (view.tables_truncated) notes.push("表明细仅显示 Top 1000，数据库汇总仍按全部表统计。");
+      notes.push("行数为 information_schema 估算值；容量 = 数据量 + 索引量。");
+      notes.push("点击数字列头或使用上方下拉可排序。");
+      $("capMysqlNote").textContent = notes.join(" ");
+    }
+    if ($("capMysqlNotesBody")) {
+      const items = [];
+      if (view.error) items.push("查询错误：" + view.error);
+      (view.notes || []).forEach((x) => items.push(x));
+      $("capMysqlNotesBody").innerHTML = items.map((x) => "<li>" + esc(x) + "</li>").join("");
+    }
+    setMsg("capMysqlMsg", "");
+    capUpdateSortHeaders();
+  }
+  function renderCapMysqlTables() {
+    const view = state.capMysql;
+    if (!view || !view.ok) return;
+    const all = view.tables || [];
+    const q = (state.capMysqlSearch || "").trim().toLowerCase();
+    const db = state.capMysqlDb || "";
+    const st = capSortState("mysqlTable");
+    const sort = state.capMysqlSort || st.key || "total";
+    if (st.key !== sort) {
+      st.key = sort;
+      st.dir = sort === "name" ? "asc" : "desc";
+    }
+    let rows = all.filter((t) => {
+      if (db && t.database !== db) return false;
+      if (!q) return true;
+      return (String(t.database || "") + "." + String(t.table || "")).toLowerCase().includes(q);
+    });
+    rows = capSortedRows("mysqlTable", rows);
+    if ($("capMysqlTableCount")) {
+      const sum = rows.reduce((acc, t) => acc + (t.total_bytes || 0), 0);
+      $("capMysqlTableCount").textContent = "显示 " + fmtInt(rows.length) + " / " +
+        fmtInt(all.length) + " 张表 · 合计 " + fmtBytes(sum);
+    }
+    if ($("capMysqlTableMeta")) {
+      const sortLabel = {
+        total: "按合计大小", data: "按数据量", index: "按索引量",
+        rows: "按估算行数", free: "按空闲空间", name: "按数据库 / 表名",
+      }[sort] || "按合计大小";
+      $("capMysqlTableMeta").textContent = fmtInt(all.length) + " 张表 · " + sortLabel;
+    }
+    const body = $("capMysqlTable") && $("capMysqlTable").querySelector("tbody");
+    if (!body) return;
+    body.innerHTML = rows.length ? rows.map((t) => {
+      return "<tr>" +
+        '<td><div class="cap-host">' + esc(t.database) + "</div></td>" +
+        '<td><div class="cap-host">' + esc(t.table) + "</div></td>" +
+        '<td class="cap-mono">' + esc(t.engine || "—") + "</td>" +
+        '<td class="num">' + esc(fmtInt(t.rows)) + "</td>" +
+        '<td class="num">' + esc(fmtBytes(t.data_bytes)) + "</td>" +
+        '<td class="num">' + esc(fmtBytes(t.index_bytes)) + "</td>" +
+        '<td class="num">' + esc(fmtBytes(t.total_bytes)) + "</td>" +
+        '<td class="num">' + esc(fmtBytes(t.free_bytes)) + "</td>" +
+        '<td class="cap-mono">' + esc(t.collation || "—") + "</td>" +
+        "</tr>";
+    }).join("") : '<tr><td colspan="9" class="ot-empty">没有匹配的表</td></tr>';
+    capUpdateSortHeaders();
+  }
+
+  function bindCapEvents() {
+    if (!$("capModes")) return;
+    document.querySelectorAll("#capModes .cap-mode-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        const mode = b.dataset.capMode;
+        if (!mode || mode === state.capMode) return;
+        capSelectMode(mode, { load: true });
+      });
+    });
+    $("capModes").addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      const tabs = [...document.querySelectorAll("#capModes .cap-mode-btn")];
+      const i = tabs.findIndex((x) => x.getAttribute("aria-selected") === "true");
+      if (i < 0) return;
+      const n = (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+      tabs[n].focus();
+      tabs[n].click();
+      e.preventDefault();
+    });
+    if ($("capServerRange")) {
+      $("capServerRange").value = String(state.capServerRange || 60);
+      $("capServerRange").addEventListener("change", (e) => {
+        state.capServerRange = Number(e.target.value) || 60;
+        loadCapServer(true);
+      });
+    }
+    if ($("capServerRunBtn")) {
+      $("capServerRunBtn").addEventListener("click", () => loadCapServer(true));
+    }
+    if ($("capMysqlRunBtn")) {
+      $("capMysqlRunBtn").addEventListener("click", () => loadCapMysql(true));
+    }
+    if ($("capMysqlSearch")) {
+      $("capMysqlSearch").addEventListener("input", (e) => {
+        state.capMysqlSearch = e.target.value || "";
+        renderCapMysqlTables();
+      });
+    }
+    if ($("capMysqlDbFilter")) {
+      $("capMysqlDbFilter").addEventListener("change", (e) => {
+        state.capMysqlDb = e.target.value || "";
+        renderCapMysqlTables();
+      });
+    }
+    if ($("capMysqlSort")) {
+      $("capMysqlSort").addEventListener("change", (e) => {
+        state.capMysqlSort = e.target.value || "total";
+        const st = capSortState("mysqlTable");
+        st.key = state.capMysqlSort;
+        st.dir = state.capMysqlSort === "name" ? "asc" : "desc";
+        renderCapMysqlTables();
+        capUpdateSortHeaders();
+      });
+    }
+    // 列头排序：按钮是原生 button，Enter / 空格会触发 click；不重新请求接口。
+    document.addEventListener("click", (e) => {
+      const btn = e.target.closest("#pane-storage .cap-sort-btn");
+      if (!btn) return;
+      const table = btn.closest("table[data-cap-sort-table]");
+      if (!table) return;
+      e.preventDefault();
+      capSortToggle(table.dataset.capSortTable, btn.dataset.capSortKey);
+    });
+    window.addEventListener("hashchange", () => {
+      const raw = (location.hash || "").replace(/^#/, "");
+      if (raw === "server" || raw === "mysql") {
+        if (state.capMode !== raw) capSelectMode(raw, { keepHash: true, load: true });
+        return;
+      }
+      if (!raw || raw === "clickhouse") {
+        if (raw === "clickhouse" && state.capMode === "clickhouse") {
+          if (state.ckTab !== "overview") selectCkTab("overview");
+          return;
+        }
+        if (state.capMode !== "clickhouse") {
+          if (raw === "clickhouse") state.ckTab = "overview";
+          capSelectMode("clickhouse", { keepHash: true, load: true });
+        }
+        return;
+      }
+      const ck = ckTabFromHash();
+      if (ck && state.capMode !== "clickhouse") {
+        state.ckTab = ck;
+        capSelectMode("clickhouse", { keepHash: true, load: true });
+      }
+    });
+    syncCapLinks();
+    initCapMode();
+  }
+
   // ---------------- cloud platform key decrypt ----------------
   async function loadKeyInfo() {
     try {
@@ -4995,6 +5772,18 @@
       state.ckPartitionSeq++;
       state.ckDb = "";
       state.ckSearch = "";
+      state.capServer = null;
+      state.capServerSeq++;
+      state.capServerLoading = false;
+      state.capMysql = null;
+      state.capMysqlSeq++;
+      state.capMysqlLoading = false;
+      state.capMysqlSearch = "";
+      state.capMysqlDb = "";
+      state.capMysqlSort = "total";
+      state.capSort.mysqlTable = { key: "total", dir: "desc" };
+      if ($("capMysqlSearch")) $("capMysqlSearch").value = "";
+      syncCapLinks();
       if ($("ckTestResult")) { $("ckTestResult").hidden = true; $("ckTestResult").innerHTML = ""; }
       if ($("ckNodeEmpty")) clearCkResultPanes();
       setMsg("ckMsg", "");
@@ -5166,6 +5955,7 @@
     if (PAGE_TOOL === "install") bindInstallEvents();
     if (!PAGE_TOOL || PAGE_TOOL === "storage") {
       bindCkEvents();
+      bindCapEvents();
     }
     if (!PAGE_TOOL || PAGE_TOOL === "key") {
       document.querySelectorAll('input[name="keyCaMode"]').forEach((r) => r.addEventListener("change", syncKeyMode));
