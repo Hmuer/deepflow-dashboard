@@ -62,6 +62,29 @@ class ComponentMetricsStaticTests(unittest.TestCase):
         # 600px 下单列，不保留 12 列固定宽度
         self.assertIn("grid-column: 1 / -1", self.page)
 
+    def test_page_has_redesigned_console_layout(self):
+        for snippet in (
+            '<style id="cm-redesign">', 'id="cmMetaStrip"',
+            'class="cm-health', 'class="cm-health-mark"',
+            'class="cm-comp-row"', 'class="cm-glyph',
+            'class="cm-tab-dot', 'class="cm-meta-item"',
+            'class="cm-notes-panel"', "data-cm-analysis",
+            "function glyphHtml", "function tabState",
+            "function overallStateFromKpis", "function contextChip",
+            "function sparklineSvg", "cm-stat-spark",
+            "cm-chart-axis", "analysisOpen",
+            "cm-notes-panel", "cm-badge", "prefers-reduced-motion",
+            "grid-template-areas", "backdrop-filter: blur(16px)",
+            "--cm-chart-1", "grid-column: 1 / -1",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, self.page)
+        # 旧的 KPI 卡片与总览卡片结构已退出，列表改为单行组件条目；
+        # 配置表的命令列只显示「默认 / 自定义」徽标，完整命令留在配置弹窗与输出弹窗。
+        self.assertNotIn('id="cmContext"', self.page)
+        self.assertNotIn('class="cm-ov-card"', self.page)
+        self.assertNotIn("command_display.slice(0, 220)", self.page)
+
     def test_server_has_metrics_history_and_prometheus_endpoints(self):
         for snippet in (
             "_CM_METRICS_FILE", "component_metrics.json",

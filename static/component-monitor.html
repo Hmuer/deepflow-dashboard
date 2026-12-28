@@ -33,15 +33,6 @@
   .cm-btn.primary:hover { filter: brightness(1.06); color: var(--on-accent); }
   .cm-btn.small { min-height: 24px; padding: 0 8px; font-size: 10.5px; }
   .cm-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 10px 0 12px; line-height: 1.65; }
-  .cm-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin: 0 0 14px; }
-  .cm-kpi { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; min-width: 0; }
-  .cm-kpi .k { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
-  .cm-kpi .v { margin-top: 4px; font-size: 25px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
-  .cm-kpi .s { margin-top: 2px; font-family: var(--mono); font-size: 10px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cm-kpi.ok .v { color: var(--green); }
-  .cm-kpi.warn .v { color: var(--amber); }
-  .cm-kpi.bad .v { color: var(--red); }
-  .cm-kpi.unknown .v { color: var(--muted); }
   .cm-card { border: 1px solid var(--line); background: var(--panel); padding: 14px 16px; margin-bottom: 14px; min-width: 0; }
   .cm-card h3 { margin: 0 0 6px; font-size: 14px; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .cm-card h3::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
@@ -101,25 +92,11 @@
   .cm-flex-pair { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
   .cm-modal .form-actions { margin-top: 12px; }
 
-  .cm-ov-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-  .cm-ov-card { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: var(--panel2); border: 1px solid var(--line); padding: 11px 12px; cursor: pointer; min-width: 0; }
-  .cm-ov-card:hover { border-color: var(--accent); }
-  .cm-ov-card:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
-  .cm-ov-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .cm-ov-name { font-family: var(--mono); font-size: 12.5px; color: var(--text); font-weight: 600; }
-  .cm-ov-sum { font-family: var(--mono); font-size: 10.5px; color: var(--muted); line-height: 1.65; margin-top: 7px; word-break: break-word; }
-  .cm-ov-facts { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 7px; font-family: var(--mono); font-size: 10px; color: var(--dim); }
-  .cm-ov-facts .bad { color: var(--red); }
-  .cm-ov-facts .warn { color: var(--amber); }
-  .cm-ov-facts .ok { color: var(--green); }
-  .cm-ov-foot { margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--line); font-family: var(--mono); font-size: 10px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .cm-ov-foot .go { color: var(--accent); }
   .cm-alert-list { display: grid; gap: 6px; margin-bottom: 12px; }
   .cm-alert-item { display: flex; align-items: flex-start; gap: 8px; border: 1px solid var(--line); background: var(--panel2); padding: 8px 10px; font-family: var(--mono); font-size: 10.5px; line-height: 1.6; color: var(--muted); }
   .cm-alert-item .cm-alert-label { color: var(--text); flex: none; }
   .cm-alert-item .cm-alert-text { flex: 1; min-width: 0; word-break: break-word; }
   .cm-alert-item .cm-btn.small { flex: none; }
-  .cm-allok { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--panel2); padding: 9px 11px; font-family: var(--mono); font-size: 11px; color: var(--muted); margin-bottom: 12px; }
 
   .cm-comp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
   .cm-comp-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
@@ -210,14 +187,12 @@
   .cm-analysis-title::before { content: ""; width: 5px; height: 5px; background: var(--accent); flex: none; }
 
   @media (max-width: 1100px) {
-    .cm-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .cm-grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .cm-ov-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 760px) {
     .cm { padding: 0 14px 12px; }
     .cm-ctl { width: 100%; }
-    .cm-kpis, .cm-grid2, .cm-grid3, .cm-ov-cards { grid-template-columns: 1fr; }
+    .cm-grid2, .cm-grid3 { grid-template-columns: 1fr; }
     .cm-head { align-items: flex-start; }
     .cm-dash { grid-template-columns: 1fr; }
     .cm-panel, .cm-panel.span-1, .cm-panel.span-2, .cm-panel.span-3,
@@ -227,6 +202,829 @@
       grid-column: 1 / -1;
     }
     .cm-toolbar-inline { font-size: 9.5px; }
+  }
+</style>
+<style id="cm-redesign">
+  /* Open-source component monitor: a quieter, higher-contrast operations console. */
+  body {
+    background:
+      radial-gradient(1100px 560px at 84% -12%, var(--accent-soft), transparent 68%),
+      var(--bg);
+  }
+  body::before { opacity: .34; }
+  body::after { opacity: .55; }
+  .cm {
+    --cm-radius: 14px;
+    --cm-radius-sm: 10px;
+    --cm-sticky: rgba(5, 8, 12, .86);
+    --cm-chart-1: #6bb9ff;
+    --cm-chart-2: #6fe3a1;
+    --cm-chart-3: #ffc36b;
+    --cm-chart-4: #ff7d89;
+    --cm-chart-5: #c2a8ff;
+    --cm-chart-6: #5ad7e6;
+    --cm-chart-7: #f3a2bf;
+    --cm-chart-8: #d8cf70;
+    --cm-chart-9: #9ec7ff;
+    --cm-chart-10: #9cdbb0;
+    position: relative;
+    z-index: 1;
+    max-width: 1680px;
+    margin: 0 auto;
+    padding: 0 32px 30px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  html[data-theme="light"] .cm {
+    --cm-sticky: rgba(242, 245, 249, .88);
+    --cm-chart-1: #2563eb;
+    --cm-chart-2: #15803d;
+    --cm-chart-3: #b45309;
+    --cm-chart-4: #c62828;
+    --cm-chart-5: #6d4aff;
+    --cm-chart-6: #0e8f9e;
+    --cm-chart-7: #b83280;
+    --cm-chart-8: #7c6f00;
+    --cm-chart-9: #3b82f6;
+    --cm-chart-10: #2f855a;
+  }
+  .cm button, .cm input, .cm select, .cm textarea { font: inherit; }
+  .cm-head {
+    padding: 22px 0 18px;
+    border-bottom: 1px solid var(--line);
+    gap: 18px;
+  }
+  .cm-head .cm-brand { gap: 14px; }
+  .cm-head .cm-brand img { height: 28px; }
+  .cm-ctl { gap: 8px; }
+  .cm-ctl select {
+    height: 32px;
+    border: 1px solid var(--line2);
+    border-radius: 9px;
+    background: var(--input-bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 12px;
+    padding: 0 9px;
+  }
+  .cm-ctl select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .cm-sub {
+    margin: 12px 0 10px;
+    font-family: var(--sans);
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .cm-context {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 14px;
+  }
+  .cm-context-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
+    padding: 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel);
+    font-family: var(--sans);
+    font-size: 10.5px;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .cm-context-item b {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--text);
+  }
+  .cm-context-item::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--dim);
+    flex: none;
+    align-self: center;
+  }
+  .cm-context-item.is-accent::before { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .cm-context-item.is-ok::before { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .cm-context-item.is-violet::before { background: var(--violet); }
+  .cm-context-item.is-muted { color: var(--dim); }
+  .cm-msg { margin: 0 0 8px; }
+  .cm-tabbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    align-items: center;
+    gap: 10px 14px;
+    margin: 0 0 22px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--cm-sticky);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+  }
+  .cm-tabbar .df-tabs {
+    gap: 4px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 0;
+  }
+  .cm-tabbar .df-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    flex: none;
+    margin: 0;
+    padding: 8px 12px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 12px;
+    line-height: 1.2;
+  }
+  .cm-tabbar .df-tab:hover { color: var(--text); background: var(--panel2); }
+  .cm-tabbar .df-tab.active {
+    color: var(--text);
+    background: var(--panel2);
+    border-color: var(--line2);
+    box-shadow: inset 0 0 0 1px var(--accent-line);
+    font-weight: 600;
+    margin-bottom: 0;
+  }
+  .cm-tab-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--dim);
+    flex: none;
+  }
+  .cm-tab-dot.ok { background: var(--green); }
+  .cm-tab-dot.warn, .cm-tab-dot.unknown, .cm-tab-dot.unmonitored { background: var(--amber); }
+  .cm-tab-dot.bad { background: var(--red); }
+  .cm-tabbar .df-tab-actions {
+    gap: 8px;
+    padding-bottom: 0;
+    align-items: center;
+  }
+  .cm-toolbar-inline {
+    gap: 6px;
+    font-family: var(--sans);
+    font-size: 11px;
+    color: var(--dim);
+  }
+  .cm-toolbar-inline select {
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--line2);
+    border-radius: 8px;
+    background: var(--input-bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 11.5px;
+  }
+  .cm-btn {
+    min-height: 34px;
+    padding: 0 14px;
+    border: 1px solid var(--line2);
+    border-radius: 9px;
+    background: var(--panel2);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0;
+    transition: border-color .18s ease, background .18s ease, color .18s ease;
+  }
+  .cm-btn:hover { border-color: var(--accent-line); background: var(--accent-soft); color: var(--text); }
+  .cm-btn.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+  .cm-btn.primary:hover { color: var(--on-accent); filter: brightness(1.06); }
+  .cm-btn.small { min-height: 28px; padding: 0 10px; font-size: 11.5px; border-radius: 8px; }
+  .cm-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .cm-btn:disabled { opacity: .45; cursor: default; }
+  .cm-card {
+    margin-bottom: 16px;
+    padding: 22px 24px;
+    border: 1px solid var(--line);
+    border-radius: var(--cm-radius);
+    background: var(--panel);
+  }
+  .cm-card h3 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 0 0 8px;
+    font-family: var(--display);
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: 0;
+    color: var(--text);
+  }
+  .cm-card h3::before { display: none; }
+  .cm-desc {
+    max-width: 96ch;
+    margin: 0 0 16px;
+    font-family: var(--sans);
+    font-size: 12.5px;
+    line-height: 1.7;
+    color: var(--muted);
+  }
+  .cm-desc code, .cm-note code {
+    padding: 1px 5px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--panel2);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text);
+  }
+  .cm-note {
+    margin-top: 12px;
+    font-family: var(--sans);
+    font-size: 11.5px;
+    line-height: 1.7;
+    color: var(--dim);
+  }
+  .cm-hint { font-size: 11px; color: var(--dim); }
+  .cm-source-hint {
+    grid-column: 1 / -1;
+    align-self: start;
+    padding-bottom: 0;
+    font-family: var(--sans);
+    font-size: 11.5px;
+    line-height: 1.6;
+  }
+  .cm-grid2, .cm-grid3 { gap: 12px 16px; }
+  .cm-row { gap: 10px 12px; margin: 12px 0; }
+  .cm-field > span {
+    font-family: var(--sans);
+    font-size: 11.5px;
+    color: var(--muted);
+    letter-spacing: 0;
+  }
+  .cm-field input[type="text"], .cm-field input[type="number"],
+  .cm-field input[type="password"], .cm-field select, .cm-field textarea {
+    border: 1px solid var(--line2);
+    border-radius: 9px;
+    background: var(--input-bg);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .cm-field input[type="text"], .cm-field input[type="number"],
+  .cm-field input[type="password"], .cm-field select { height: 34px; padding: 0 10px; }
+  .cm-field textarea { padding: 10px; line-height: 1.65; min-height: 120px; }
+  .cm-field input:focus, .cm-field select:focus, .cm-field textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .cm-check {
+    gap: 7px;
+    font-family: var(--sans);
+    font-size: 12px;
+    color: var(--muted);
+    white-space: normal;
+  }
+  .cm-check input { accent-color: var(--accent); width: 15px; height: 15px; }
+
+  /* overview */
+  .cm-kpis { display: block; margin: 0 0 22px; }
+  .cm-health {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(280px, .9fr);
+    align-items: center;
+    gap: 20px 24px;
+    padding: 22px 24px 22px 26px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: linear-gradient(135deg, var(--panel), var(--panel2));
+  }
+  .cm-health::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 3px;
+    background: var(--accent);
+    opacity: .9;
+  }
+  .cm-health.ok::before { background: var(--green); }
+  .cm-health.warn::before { background: var(--amber); }
+  .cm-health.bad::before { background: var(--red); }
+  .cm-health.unknown::before { background: var(--dim); }
+  .cm-health-mark {
+    width: 46px;
+    height: 46px;
+    display: grid;
+    place-items: center;
+    position: relative;
+    border: 1px solid var(--line2);
+    border-radius: 50%;
+    background: var(--panel);
+  }
+  .cm-health-mark::before {
+    content: "";
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+  }
+  .cm-health-mark i {
+    position: absolute;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--dim);
+  }
+  .cm-health.ok .cm-health-mark i { background: var(--green); box-shadow: 0 0 0 4px var(--panel), 0 0 14px var(--green); }
+  .cm-health.warn .cm-health-mark i { background: var(--amber); box-shadow: 0 0 0 4px var(--panel), 0 0 14px var(--amber); }
+  .cm-health.bad .cm-health-mark i { background: var(--red); box-shadow: 0 0 0 4px var(--panel), 0 0 14px var(--red); }
+  .cm-health.is-loading { grid-template-columns: auto 1fr; }
+  .cm-health.is-loading .cm-health-mark i { display: none; }
+  .cm-health-copy { min-width: 0; }
+  .cm-health-title {
+    font-family: var(--display);
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--text);
+  }
+  .cm-health-sub {
+    margin-top: 7px;
+    font-family: var(--sans);
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .cm-health-side { display: grid; gap: 12px; min-width: 0; }
+  .cm-health-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .cm-health-stat { display: flex; flex-direction: column; gap: 4px; padding-left: 10px; border-left: 1px solid var(--line); }
+  .cm-health-stat b { font-family: var(--display); font-size: 22px; font-weight: 600; line-height: 1; }
+  .cm-health-stat span { font-family: var(--sans); font-size: 10.5px; color: var(--dim); }
+  .cm-health-stat.ok b { color: var(--green); }
+  .cm-health-stat.warn b { color: var(--amber); }
+  .cm-health-stat.bad b { color: var(--red); }
+  .cm-health-stat.unknown b { color: var(--dim); }
+  .cm-health-bar {
+    display: flex;
+    height: 6px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel);
+  }
+  .cm-health-bar i { display: block; height: 100%; }
+  .cm-health-bar i.ok { background: var(--green); }
+  .cm-health-bar i.warn { background: var(--amber); }
+  .cm-health-bar i.bad { background: var(--red); }
+  .cm-health-bar i.unknown { background: var(--dim); }
+  .cm-section-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0 0 12px;
+  }
+  .cm-section-heading { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .cm-section-title { margin: 0; font-family: var(--display); font-size: 16px; font-weight: 600; }
+  .cm-section-meta { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .cm-ov-cards { display: flex; flex-direction: column; gap: 8px; }
+  .cm-comp-row {
+    display: grid;
+    grid-template-columns: auto minmax(180px, 1.2fr) minmax(240px, 1.5fr) auto auto;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    appearance: none;
+    transition: border-color .18s ease, background .18s ease;
+  }
+  .cm-comp-row:hover { border-color: var(--accent-line); background: var(--panel2); }
+  .cm-comp-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .cm-row-main, .cm-row-side { min-width: 0; }
+  .cm-row-main { display: flex; flex-direction: column; gap: 5px; }
+  .cm-row-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-family: var(--display); font-size: 14px; font-weight: 600; }
+  .cm-row-sum {
+    overflow: hidden;
+    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 12px;
+    line-height: 1.55;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cm-row-facts { display: flex; flex-wrap: wrap; gap: 5px 14px; min-width: 0; }
+  .cm-fact {
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    line-height: 1.5;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cm-fact.bad { color: var(--red); }
+  .cm-fact.warn { color: var(--amber); }
+  .cm-fact.ok { color: var(--green); }
+  .cm-row-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+  .cm-row-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+  .cm-row-time { font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
+  .cm-row-go { color: var(--dim); font-size: 20px; line-height: 1; transition: color .18s ease, transform .18s ease; }
+  .cm-comp-row:hover .cm-row-go { color: var(--accent); transform: translateX(2px); }
+  .cm-glyph {
+    width: 40px;
+    height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    border: 1px solid var(--line2);
+    border-radius: 12px;
+    background: var(--panel2);
+    color: var(--accent);
+    font-family: var(--display);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .02em;
+    line-height: 1;
+  }
+  .cm-glyph.ok { color: var(--green); }
+  .cm-glyph.warn, .cm-glyph.unknown, .cm-glyph.unmonitored { color: var(--amber); }
+  .cm-glyph.bad { color: var(--red); }
+  .cm-glyph.is-sm { width: 28px; height: 28px; border-radius: 9px; font-size: 10.5px; }
+  .cm-alert-list { display: grid; gap: 8px; margin: 0 0 16px; }
+  .cm-alert-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel);
+    font-family: var(--sans);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .cm-alert-label { color: var(--text); font-weight: 600; }
+  .cm-alert-text { flex: 1; min-width: 240px; line-height: 1.6; }
+  .cm-alert-item .cm-btn.small { margin-left: auto; }
+  .cm-notes-panel { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .cm-notes-panel summary,
+  .cm-analysis-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 0;
+    cursor: pointer;
+    list-style: none;
+    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 11.5px;
+  }
+  .cm-notes-panel summary::-webkit-details-marker,
+  .cm-analysis summary::-webkit-details-marker { display: none; }
+  .cm-notes-panel summary::before,
+  .cm-analysis summary::before {
+    content: "›";
+    display: inline-block;
+    color: var(--dim);
+    font-family: var(--mono);
+    font-size: 16px;
+    line-height: 1;
+    transition: transform .15s ease;
+  }
+  .cm-notes-panel[open] summary::before,
+  .cm-analysis[open] summary::before { transform: rotate(90deg); }
+
+  /* component detail */
+  .cm-card.cm-comp-sheet {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  .cm-comp-head {
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 18px;
+    flex-wrap: wrap;
+    padding-bottom: 18px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .cm-comp-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .cm-comp-heading { min-width: 0; }
+  .cm-comp-name-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .cm-comp-name-row h2 { margin: 0; font-family: var(--display); font-size: 22px; line-height: 1.2; font-weight: 600; }
+  .cm-comp-sum {
+    max-width: 82ch;
+    margin: 8px 0 0;
+    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+  .cm-comp-meta { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0 0 18px; }
+  .cm-meta-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 5px 9px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--dim);
+  }
+  .cm-meta-item em { font-style: normal; color: var(--dim); }
+  .cm-meta-item b { font-weight: 500; color: var(--text); }
+  .cm-flex-pair { gap: 8px; }
+  .cm-metrics-wrap { margin-top: 6px; }
+  .cm-metrics-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 6px 0 12px;
+  }
+  .cm-metrics-head h3 {
+    margin: 0;
+    font-family: var(--display);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+  .cm-metrics-meta {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px 10px;
+    flex-wrap: wrap;
+    color: var(--dim);
+    font-family: var(--sans);
+    font-size: 10.5px;
+  }
+  .cm-meta-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel);
+    font-family: var(--sans);
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .cm-meta-tag.is-command { color: var(--accent); border-color: var(--accent-line); }
+  .cm-meta-tag.is-prom { color: var(--violet); }
+  .cm-meta-tag.is-bad { color: var(--red); border-color: var(--red); }
+  .cm-meta-tag.is-dim { color: var(--dim); }
+  .cm-meta-text { font-family: var(--mono); font-size: 10px; }
+  .cm-dash { gap: 14px; }
+  .cm-dash .cm-row-title {
+    margin: 14px 0 -2px;
+    color: var(--dim);
+    font-family: var(--sans);
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+  .cm-panel {
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel);
+  }
+  .cm-panel:hover { border-color: var(--line2); }
+  .cm-panel-head { align-items: flex-start; padding: 12px 14px 7px; }
+  .cm-panel-title {
+    font-family: var(--sans);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .cm-panel-src {
+    padding: 2px 0;
+    border: 0;
+    color: var(--dim);
+    font-family: var(--sans);
+    font-size: 9.5px;
+    letter-spacing: 0;
+  }
+  .cm-panel-body { padding: 0 12px 12px; }
+  .cm-chart { width: 100%; height: auto; display: block; }
+  .cm-chart-grid { stroke: var(--line); opacity: .55; }
+  .cm-chart-axis { fill: var(--muted); font-family: var(--sans); font-size: 10px; }
+  .cm-chart-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  .cm-chart-area { opacity: .12; }
+  .cm-chart-dot { stroke: var(--panel); }
+  .cm-legend { gap: 6px 14px; margin-top: 6px; }
+  .cm-legend-item { gap: 6px; font-family: var(--sans); font-size: 10.5px; }
+  .cm-legend-item b { font-family: var(--mono); font-weight: 500; }
+  .cm-panel-empty { color: var(--dim); font-family: var(--sans); font-size: 11.5px; }
+  .cm-dash-notes { margin-top: 12px; color: var(--dim); font-family: var(--sans); font-size: 11px; }
+  .cm-chart-tip {
+    max-width: 250px;
+    padding: 8px 10px;
+    border: 1px solid var(--line2);
+    border-radius: 10px;
+    background: var(--panel);
+    font-family: var(--sans);
+    font-size: 10px;
+  }
+  .cm-stat { justify-content: flex-start; min-height: 86px; padding: 4px 2px 0; }
+  .cm-stat-value { font-size: 28px; }
+  .cm-stat-sub { font-size: 10.5px; }
+  .cm-stat-spark { height: 46px; margin-top: 8px; color: var(--accent); }
+  .cm-stat-spark svg { display: block; width: 100%; height: 46px; }
+  .cm-spark-line { fill: none; stroke: currentColor; stroke-width: 1.5; }
+  .cm-spark-area { fill: currentColor; opacity: .12; }
+  .cm-stat.ok .cm-stat-spark { color: var(--green); }
+  .cm-stat.warn .cm-stat-spark { color: var(--amber); }
+  .cm-stat.bad .cm-stat-spark { color: var(--red); }
+  .cm-gauge-track { height: 8px; border: 0; border-radius: 999px; background: var(--panel2); }
+  .cm-gauge-track > i { border-radius: 999px; }
+  .cm-gauge-meta { font-size: 10px; }
+  .cm-analysis { margin-top: 20px; padding-top: 0; border-top: 1px solid var(--line); }
+  .cm-analysis-title { padding: 12px 0; }
+  .cm-analysis-body { padding-top: 4px; }
+  .cm-group {
+    margin-top: 10px;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel);
+  }
+  .cm-group h4 {
+    margin: 0 0 10px;
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .cm-group h4::before { display: none; }
+  .cm-metrics { gap: 12px 16px; }
+  .cm-metric .mk { font-family: var(--sans); font-size: 11px; }
+  .cm-metric .mv { font-family: var(--mono); font-size: 12px; }
+  .cm-metric .mh { font-family: var(--sans); font-size: 10px; }
+  .cm-empty-box { border-radius: 10px; font-family: var(--sans); }
+  .cm-comp-msg, .cm-comp-error { border-radius: 9px; font-family: var(--sans); }
+  .cm-st { font-family: var(--sans); }
+
+  /* config */
+  .cm-table-wrap { border-radius: 12px; background: var(--panel); }
+  .cm-table { font-family: var(--sans); font-size: 12px; min-width: 980px; }
+  .cm-table th {
+    padding: 11px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel2);
+    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .cm-table td { padding: 12px; border-bottom: 1px solid var(--line); }
+  .cm-table tbody tr:hover td { background: var(--panel2); }
+  .cm-table tr.is-bad td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+  .cm-table tr.is-warn td:first-child { box-shadow: inset 3px 0 0 var(--amber); }
+  .cm-table-name {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--text);
+    font-family: var(--display);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .cm-subline { font-family: var(--sans); font-size: 10.5px; color: var(--dim); }
+  .cm-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel2);
+    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+  .cm-badge.is-default { color: var(--green); }
+  .cm-badge.is-custom { color: var(--amber); }
+  .cm-config-notes { margin-top: 12px; }
+  .cm-modal { border-radius: 16px; }
+  .cm-modal .modal-head h2 { font-family: var(--display); font-size: 18px; }
+  .cm-modal-body { margin-top: 8px; }
+  .cm-modal-meta {
+    margin-bottom: 14px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel2);
+    font-family: var(--sans);
+    font-size: 11.5px;
+    line-height: 1.7;
+    color: var(--muted);
+  }
+  .cm-modal-meta b { color: var(--text); font-weight: 600; }
+  .cm-pre {
+    border-radius: 10px;
+    background: var(--input-bg);
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .cm-foot {
+    margin-top: 28px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    color: var(--dim);
+    font-family: var(--sans);
+    font-size: 11px;
+  }
+  .cm :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .cm input:focus-visible, .cm select:focus-visible, .cm textarea:focus-visible { outline: none; }
+  .cm .cm-field input:focus, .cm .cm-field select:focus, .cm .cm-field textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cm *, .cm *::before, .cm *::after { transition: none !important; animation: none !important; }
+  }
+  @media (max-width: 1150px) {
+    .cm-health { grid-template-columns: auto minmax(0, 1fr); }
+    .cm-health-side { grid-column: 1 / -1; }
+    .cm-health.is-loading { grid-template-columns: auto 1fr; }
+    .cm-comp-row {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-areas:
+        "glyph main go"
+        "glyph facts side";
+      align-items: start;
+    }
+    .cm-comp-row > .cm-glyph { grid-area: glyph; }
+    .cm-row-main { grid-area: main; }
+    .cm-row-facts { grid-area: facts; padding-top: 2px; }
+    .cm-row-side { grid-area: side; }
+    .cm-row-go { grid-area: go; }
+  }
+  @media (max-width: 900px) {
+    .cm-tabbar { position: static; padding: 8px 10px; }
+    .cm-tabbar .df-tab { padding: 7px 10px; }
+    .cm-tabbar .df-tabs { flex-wrap: wrap; overflow-x: visible; }
+  }
+  @media (max-width: 760px) {
+    .cm { padding: 0 16px 20px; }
+    .cm-head { padding: 16px 0 14px; }
+    .cm-health { grid-template-columns: 1fr; padding: 18px; gap: 14px; }
+    .cm-health-side { grid-column: auto; }
+    .cm-health-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .cm-health-title { font-size: 21px; }
+    .cm-comp-row {
+      grid-template-columns: auto minmax(0, 1fr);
+      grid-template-areas:
+        "glyph main"
+        "facts facts"
+        "side side";
+      gap: 10px 12px;
+      padding: 13px 14px;
+    }
+    .cm-row-main { min-width: 0; }
+    .cm-row-facts { padding-top: 0; }
+    .cm-row-side { align-items: flex-start; flex-direction: row; flex-wrap: wrap; justify-content: space-between; }
+    .cm-row-go { display: none; }
+    .cm-row-sum { white-space: normal; }
+    .cm-section-head { align-items: center; }
+    .cm-card { padding: 18px; border-radius: 12px; }
+    .cm-comp-head { gap: 12px; }
+    .cm-comp-name-row h2 { font-size: 19px; }
+    .cm-metrics-head h3 { font-size: 14px; }
+    .cm-comp-row .cm-row-chips { justify-content: flex-start; }
+    .cm-alert-text { min-width: 0; }
+  }
+  @media (max-width: 520px) {
+    .cm-health-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cm-context-item { white-space: normal; }
+    .cm-toolbar-inline span { display: none; }
   }
 </style>
 </head>
@@ -253,7 +1051,8 @@
     </div>
   </div>
 
-  <div class="cm-sub">监控 DeepFlow 使用的开源组件：总览看状态，每个组件标签页以 Grafana 风格面板展示时间序列，支持时间范围和自动刷新。默认命令采集（不访问 Prometheus）：Kubernetes / KSM / 组件 Pod 资源由 kubectl 与 kubelet summary 采样，MySQL / Redis / ClickHouse / RabbitMQ / Grafana 由组件命令采集历史；配置页可切换 Prometheus 作为可选指标源。</div>
+  <p class="cm-sub">DeepFlow 使用的开源组件状态与指标。</p>
+  <div class="cm-context" id="cmMetaStrip" aria-label="监控上下文"></div>
 
   <div class="cm-msg" id="cmMsg" role="alert"></div>
 
@@ -285,14 +1084,27 @@
 
   <div class="df-pane" id="cmPaneOverview" role="tabpanel" aria-labelledby="cmTabOverview">
     <div class="cm-kpis" id="cmKpis">
-      <div class="cm-kpi"><div class="k">组件</div><div class="v">—</div><div class="s">加载中</div></div>
+      <div class="cm-health is-loading">
+        <div class="cm-health-mark"></div>
+        <div class="cm-health-copy">
+          <div class="cm-health-title">正在加载…</div>
+          <div class="cm-health-sub">读取组件状态</div>
+        </div>
+      </div>
     </div>
-    <div class="cm-card">
-      <h3>总览 <span class="cm-hint" id="cmListHint"></span><button type="button" class="cm-btn small" id="cmGoConfig" style="margin-left:auto" title="打开配置标签页">配置 →</button></h3>
-      <div id="cmOverviewAlerts"></div>
-      <div class="cm-ov-cards" id="cmOverviewCards"></div>
+    <div class="cm-section-head">
+      <div class="cm-section-heading">
+        <h2 class="cm-section-title">组件</h2>
+        <span class="cm-section-meta" id="cmListHint"></span>
+      </div>
+      <button type="button" class="cm-btn small" id="cmGoConfig" title="打开配置标签页">配置</button>
+    </div>
+    <div id="cmOverviewAlerts"></div>
+    <div class="cm-ov-cards" id="cmOverviewCards"></div>
+    <details class="cm-notes-panel">
+      <summary>指标口径与配置说明</summary>
       <div class="cm-note" id="cmNotes"></div>
-    </div>
+    </details>
   </div>
 
   <div id="cmPanes"></div>
@@ -300,7 +1112,7 @@
   <div class="df-pane" id="cmPaneConfig" role="tabpanel" aria-labelledby="cmTabConfig" hidden>
     <div class="cm-card">
       <h3>Kubernetes 配置（与系统状态巡检共用）</h3>
-      <p class="cm-desc">这里的字段就是「系统状态巡检 → 设置 → DeepFlow 集群 kubeconfig」的同一份环境配置，两处修改互相同步。kubectl / kubectl exec 采集先用系统状态巡检的服务器登录配置（SSH 用户 / 端口）登录「执行节点」，再使用这里的 kubectl 与 kubeconfig 查询 DeepFlow 集群。关闭启用开关后，系统状态巡检的 K8S / POD 检查改走 Web API，开源组件监控的 kubectl / kubectl exec 采集也会被禁用；SSH 直连采集不受影响。</p>
+      <p class="cm-desc">与系统状态巡检共用同一份 kubeconfig。kubectl 采集使用这里的 kubectl / kubeconfig 和巡检的 SSH 身份；关闭后 kubectl 采集不可用，SSH 直连不受影响。</p>
       <div class="cm-grid3">
         <label class="cm-check" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="cmKubeEnabled"> 启用 DeepFlow 集群 kubectl（巡检与组件监控共用）</label>
         <label class="cm-field"><span>执行节点（复用系统状态巡检的 SSH 用户 / 端口）</span><input type="text" id="cmKubeHost" placeholder="例如 10.1.21.70"></label>
@@ -320,7 +1132,7 @@
     </div>
     <div class="cm-card">
       <h3>指标来源（默认命令采集；Prometheus 可选）</h3>
-      <p class="cm-desc">默认不通过 Prometheus：Kubernetes / Kube State Metrics / 组件 Pod 资源由 kubectl 与 kubelet <code>/stats/summary</code> 采样，MySQL / Redis / ClickHouse / RabbitMQ / Grafana 由组件命令采集历史。选择 Prometheus 时才使用下方指标源，并可使用 Grafana 官方模板：Kubernetes / Views / Global（15757）、Kube-State-Metrics Overview（25091）、MySQL Overview（7362）、Redis Dashboard（763）、RabbitMQ-Overview（10991）；装了对应 exporter 后官方面板自动出现。</p>
+      <p class="cm-desc">默认命令采集，不访问 Prometheus；选择 Prometheus 后，Kubernetes / KSM / 容器资源改用 Prometheus，并可按 exporter 显示官方模板。</p>
       <div class="cm-grid3">
         <label class="cm-field"><span>指标来源</span>
           <select id="cmMetricSource">
@@ -328,7 +1140,7 @@
             <option value="prometheus">Prometheus（可选，使用官方模板）</option>
           </select>
         </label>
-        <span class="cm-hint" id="cmMetricSourceHint" style="align-self:end;padding-bottom:8px"></span>
+        <span class="cm-hint cm-source-hint" id="cmMetricSourceHint"></span>
       </div>
       <div id="cmPromFields" hidden>
         <div class="cm-grid3" style="margin-top:10px">
@@ -352,10 +1164,14 @@
       </div>
       <div class="cm-msg" id="cmPromMsg" role="status" aria-live="polite"></div>
       <div class="cm-note">命令采集模式需要启用 Kubernetes（kubectl）并开启后台采集（默认 60 秒），由 kubelet summary 与 kubectl get 采样节点 / Pod 资源和 KSM 对象数；不访问 Prometheus。Prometheus 字段只在切换到 Prometheus 模式时显示和使用；未配置或不可达不影响命令采集。密码 / Token 只保存在本机运行时数据文件中，接口不回显。</div>
+      <details class="cm-notes-panel">
+        <summary>Grafana 官方模板</summary>
+        <div class="cm-note">选择 Prometheus 且检测到对应 exporter 指标时自动显示：Kubernetes / Views / Global（15757）、Kube-State-Metrics Overview（25091）、MySQL Overview（7362）、Redis Dashboard（763）、RabbitMQ-Overview（10991）。未安装 exporter 时不会伪造 0。</div>
+      </details>
     </div>
     <div class="cm-card">
       <h3>SSH 直连与后台采集</h3>
-      <p class="cm-desc">SSH 模式（不进入 Pod）使用这里的 SSH 主机 / 用户 / 端口；组件级配置可覆盖。组件级 SSH 覆盖只对 SSH 模式生效，kubectl / kubectl exec 使用上面的 Kubernetes 配置，不读取这里的 SSH 主机。</p>
+      <p class="cm-desc">SSH 模式组件使用这里的连接；kubectl 模式使用上面的 Kubernetes 配置。SSH 覆盖只影响 SSH 模式。</p>
       <div class="cm-grid3">
         <label class="cm-field"><span>SSH 直连主机</span><input type="text" id="cmSshHost" placeholder="DeepFlow 节点 / Kubernetes 节点 IP"></label>
         <label class="cm-field"><span>SSH 用户名</span><input type="text" id="cmSshUser" placeholder="root"></label>
@@ -368,11 +1184,11 @@
         <span class="cm-hint" id="cmAccessHint"></span>
       </div>
       <div class="cm-msg" id="cmAccessMsg"></div>
-      <div class="cm-note">后台采集默认关闭。开启后只采集组件配置中勾选了「启用」的组件；连接密码与命令模板保存在本机运行时数据文件中，请限制访问。SSH 直连需要执行主机可免密 SSH。</div>
+      <div class="cm-note">后台自动采集默认开启、默认 60 秒，只采集「启用采集」且开启「自动刷新」的组件。连接密码与命令模板保存在本机运行时数据文件中，请限制访问。SSH 直连需要执行主机可免密 SSH。</div>
     </div>
     <div class="cm-card">
       <h3>组件连接与采集配置</h3>
-      <p class="cm-desc">每个组件的连接参数单独配置。保存的密码不会在页面回显；留空表示保持原密码，勾选「清除已保存密码」才会清空。组件配置弹窗中的「填入当前方式默认命令」会把默认命令模板填回，模板里的 <code>{host}</code> / <code>{port}</code> / <code>{user}</code> / <code>{password}</code> / <code>{db}</code> / <code>{url}</code> / <code>{data_dir}</code> 会在采集时替换为这里的值。</p>
+      <p class="cm-desc">每个组件独立保存连接参数、采集命令与自动刷新。密码只写不读；默认命令会自动升级，自定义命令保持不变。模板占位符会在采集时替换为当前连接参数。</p>
       <div class="cm-table-wrap cm-config-wrap">
         <table class="cm-table cm-config-table" id="cmConnTable">
           <thead><tr>
@@ -381,7 +1197,10 @@
           <tbody></tbody>
         </table>
       </div>
-      <div class="cm-note cm-config-notes" id="cmConfigNotes"></div>
+      <details class="cm-notes-panel">
+        <summary>口径说明</summary>
+        <div class="cm-note cm-config-notes" id="cmConfigNotes"></div>
+      </details>
     </div>
   </div>
 
@@ -486,6 +1305,7 @@
     rangeSec: 3600, refreshSec: 60, pollTimer: null,
     metrics: null, metricsKey: "", metricsRange: 0, metricsEnv: "",
     metricsAt: 0, metricsError: "", metricSeq: 0,
+    analysisOpen: {},
   };
   const POD_TEXT = { ok: "正常", warn: "需关注", bad: "异常", unknown: "无法检查", na: "未发现" };
   const STATUS_TEXT = {
@@ -530,6 +1350,12 @@
     if (n < 60) return Math.round(n) + " 秒";
     if (n < 3600) return Math.round(n / 60) + " 分钟";
     return (n / 3600).toFixed(1) + " 小时";
+  }
+  function fmtMillis(ms) {
+    const n = Number(ms);
+    if (!isFinite(n) || n < 0) return "—";
+    if (n < 1000) return Math.round(n) + " ms";
+    return (n / 1000).toFixed(1) + " s";
   }
   function fmtBytes(v) {
     let n = Number(v);
@@ -632,6 +1458,60 @@
     return ((state.data && state.data.components) || [])
       .find((c) => c.key === key);
   }
+  function overallStateFromKpis(k) {
+    k = k || {};
+    if (!k.components) return "unknown";
+    if (k.bad) return "bad";
+    if (k.warn) return "warn";
+    if (k.unknown || k.unmonitored) return "warn";
+    return "ok";
+  }
+  function tabState(name) {
+    if (!state.data) return "";
+    if (name === "overview") return overallStateFromKpis(state.data.kpis || {});
+    if (String(name).indexOf("c-") === 0) {
+      const c = componentByKey(String(name).slice(2));
+      return c ? (c.overall_state || "unknown") : "";
+    }
+    return "";
+  }
+  function tabDot(name) {
+    const st = tabState(name);
+    return st ? '<span class="cm-tab-dot ' + esc(st) + '" aria-hidden="true"></span>' : "";
+  }
+  function refreshTabDots() {
+    document.querySelectorAll("#cmTabs .df-tab").forEach((b) => {
+      const st = tabState(b.dataset.cmTab);
+      let dot = b.querySelector(".cm-tab-dot");
+      if (!st) {
+        if (dot) dot.remove();
+        return;
+      }
+      if (!dot) {
+        dot = document.createElement("span");
+        dot.setAttribute("aria-hidden", "true");
+        b.insertBefore(dot, b.firstChild);
+      }
+      dot.className = "cm-tab-dot " + st;
+    });
+  }
+  const GLYPHS = {
+    kubernetes: "K8s", mysql: "My", redis: "Re", clickhouse: "CH",
+    rabbitmq: "MQ", grafana: "Gr", "kube-state-metrics": "KS",
+    prometheus: "Pm", kafka: "Kf", zookeeper: "Zk",
+    elasticsearch: "ES", influxdb: "In", minio: "Mi", etcd: "Et",
+  };
+  function glyphHtml(c, small) {
+    const key = String((c && c.key) || "");
+    let label = GLYPHS[key];
+    if (!label) {
+      const raw = String((c && c.label) || key || "?").replace(/[^A-Za-z0-9]/g, "");
+      label = (raw.slice(0, 2) || "?").toUpperCase();
+    }
+    const st = (c && c.overall_state) || "unknown";
+    return '<span class="cm-glyph ' + esc(st) + (small ? " is-sm" : "") +
+      '" aria-hidden="true">' + esc(label) + "</span>";
+  }
   function tabKeyForComponent(key) {
     return "c-" + key;
   }
@@ -678,7 +1558,8 @@
     $("cmTabs").innerHTML = available.map((name) => (
       '<button type="button" class="df-tab" id="' + esc(tabDomId(name)) +
       '" data-cm-tab="' + esc(name) + '" role="tab" aria-selected="false" aria-controls="' +
-      esc(paneDomId(name)) + '" tabindex="-1">' + esc(tabLabel(name)) + "</button>"
+      esc(paneDomId(name)) + '" tabindex="-1">' + tabDot(name) +
+      '<span class="cm-tab-label">' + esc(tabLabel(name)) + "</span></button>"
     )).join("");
   }
   function ensureTabs() {
@@ -706,6 +1587,7 @@
       buildTabs(available);
       state.tabSig = sig;
     }
+    refreshTabDots();
   }
   function applyTabVisibility() {
     const t = state.tab;
@@ -781,8 +1663,11 @@
     state.metricsAt = 0;
     state.metricsError = "";
     state.metricsErrorKey = "";
-    $("cmKpis").innerHTML = '<div class="cm-kpi"><div class="k">当前环境</div><div class="v">—</div><div class="s">' +
-      esc(reason || "加载中…") + "</div></div>";
+    $("cmKpis").innerHTML = '<div class="cm-health is-loading">' +
+      '<div class="cm-health-mark"></div><div class="cm-health-copy">' +
+      '<div class="cm-health-title">' + esc(reason || "加载中…") + "</div>" +
+      '<div class="cm-health-sub">' + esc(emptyText || "正在读取组件状态") + "</div></div></div>";
+    $("cmMetaStrip").innerHTML = "";
     $("cmOverviewAlerts").innerHTML = "";
     $("cmOverviewCards").innerHTML = '<div class="cm-empty">' +
       esc(emptyText || "正在加载组件…") + "</div>";
@@ -799,31 +1684,70 @@
     ensureTabs();
     applyTabVisibility();
   }
+  function contextChip(label, value, tone) {
+    return '<span class="cm-context-item ' + (tone ? "is-" + esc(tone) : "") +
+      '"><span class="cm-context-label">' + esc(label) + '</span><b>' +
+      esc(value) + "</b></span>";
+  }
   function renderKpis(d) {
     const k = d.kpis || {};
     const a = d.auto || {};
-    const autoTxt = a.enabled ? "已开启" : "未开启";
-    const autoSub = a.enabled
-      ? "默认 " + fmtDuration(a.interval_seconds) + " · 上次 " + fmtTime(a.last_auto_at)
-      : "在配置中开启";
-    const scope = (d.management || {});
+    const acc = d.access || {};
+    const scope = d.management || {};
     const scopeTxt = ((scope.clusters || []).join(" / ") || "未识别") + " / " +
       ((scope.namespaces || []).join(" / ") || "未识别");
-    const cards = [
-      { k: "组件", v: k.components || 0, s: "已配置 " + (k.configured || 0) + " · 启用采集 " + (k.enabled || 0) },
-      { k: "正常", v: k.ok || 0, s: "Pod 正常 " + (k.pod_ok || 0), cls: "ok" },
-      { k: "需关注", v: k.warn || 0, s: "含告警项或 Pod 需关注", cls: (k.warn ? "warn" : "") },
-      { k: "异常", v: k.bad || 0, s: "Pod 异常 " + (k.pod_bad || 0), cls: (k.bad ? "bad" : "") },
-      { k: "未完整监控", v: k.unknown || 0, s: "未采集内部指标 " + (k.unmonitored || 0), cls: "" },
-      { k: "自动刷新", v: autoTxt, s: autoSub, cls: "" },
-    ];
-    $("cmKpis").innerHTML = cards.map((x) => (
-      '<div class="cm-kpi ' + (x.cls || "") + '"><div class="k">' + esc(x.k) +
-      '</div><div class="v" style="font-size:' + (typeof x.v === "string" ? "15px" : "25px") + '">' +
-      esc(x.v) + '</div><div class="s" title="' + esc(x.s) + '">' + esc(x.s) + "</div></div>"
-    )).join("");
+    const source = acc.metrics_source || "command";
+    $("cmMetaStrip").innerHTML = [
+      contextChip("指标来源", source === "prometheus" ? "Prometheus" : "命令采集",
+        source === "prometheus" ? "violet" : "accent"),
+      contextChip("自动刷新", a.enabled ? fmtDuration(a.interval_seconds) : "已关闭",
+        a.enabled ? "ok" : "muted"),
+      contextChip("启用采集", (k.enabled || 0) + " / " + (k.components || 0), "muted"),
+      contextChip("管理范围", scopeTxt, "muted"),
+    ].join("");
+    const counts = {
+      ok: k.ok || 0, warn: k.warn || 0, bad: k.bad || 0, unknown: k.unknown || 0,
+    };
+    const total = k.components || 0;
+    let state = "ok";
+    let title = "全部组件运行正常";
+    if (counts.bad) {
+      state = "bad";
+      title = "有 " + counts.bad + " 个组件异常";
+    } else if (counts.warn) {
+      state = "warn";
+      title = "有 " + counts.warn + " 个组件需关注";
+    } else if (counts.unknown || k.unmonitored) {
+      state = "warn";
+      title = "有 " + (counts.unknown || k.unmonitored) + " 个组件未完整监控";
+    }
+    if (!total) {
+      state = "unknown";
+      title = "尚未发现组件";
+    }
+    const sub = total + " 个组件" +
+      (k.unmonitored ? " · " + k.unmonitored + " 个未采集内部指标" : "") +
+      " · Pod 正常 " + (k.pod_ok || 0) + (k.pod_bad ? " · 异常 " + k.pod_bad : "");
+    const stat = (key, label) => (
+      '<div class="cm-health-stat ' + key + '"><b>' + (counts[key] || 0) +
+      "</b><span>" + label + "</span></div>"
+    );
+    const barSegments = ["ok", "warn", "bad", "unknown"].map((key) => {
+      const n = counts[key] || 0;
+      if (!n || !total) return "";
+      return '<i class="' + key + '" style="width:' +
+        (n / Math.max(1, total) * 100).toFixed(1) + '%"></i>';
+    }).join("");
+    $("cmKpis").innerHTML = '<div class="cm-health ' + state + '">' +
+      '<div class="cm-health-mark" aria-hidden="true"><i></i></div>' +
+      '<div class="cm-health-copy"><div class="cm-health-title">' + esc(title) +
+      '</div><div class="cm-health-sub">' + esc(sub) + "</div></div>" +
+      '<div class="cm-health-side"><div class="cm-health-stats">' +
+      stat("ok", "正常") + stat("warn", "需关注") + stat("bad", "异常") +
+      stat("unknown", "未完整") + "</div>" +
+      '<div class="cm-health-bar" aria-hidden="true">' + barSegments + "</div></div></div>";
     $("cmAccessHint").textContent = "管理范围：" + scopeTxt +
-      "。SSH 直连主机 " + ((d.access || {}).ssh_host || "未配置") + "。";
+      "。SSH 直连主机 " + (acc.ssh_host || "未配置") + "。";
   }
   function quickFacts(an) {
     const items = [];
@@ -840,17 +1764,19 @@
     const result = c.result;
     const time = result && result.at ? fmtTime(result.at) : "尚未采集";
     const facts = quickFacts(an).map((it) => (
-      '<span class="' + esc(it.status || "info") + '">' + esc(it.label || "") + " " +
+      '<span class="cm-fact ' + esc(it.status || "info") + '">' + esc(it.label || "") + " " +
       esc(it.value || "") + "</span>"
     )).join("");
-    return '<button type="button" class="cm-ov-card" data-cm-open="' + esc(c.key) + '">' +
-      '<div class="cm-ov-head"><span class="cm-ov-name">' + esc(c.label || c.key) + "</span>" +
-      statusChip(st) + "</div>" +
-      '<div class="cm-ov-sum">' + esc(summary || "尚未采集") + "</div>" +
-      '<div class="cm-ov-facts">' + facts + "</div>" +
-      '<div class="cm-ov-foot"><span>' + statusChip(c.pod_state, "Pod ") +
-      " · " + statusChip(internal, "内部 ") + "</span>" +
-      '<span class="go">最近 ' + esc(time) + " · 详情 →</span></div></button>";
+    return '<button type="button" class="cm-comp-row" data-cm-open="' + esc(c.key) + '">' +
+      glyphHtml(c) +
+      '<span class="cm-row-main"><span class="cm-row-name">' + esc(c.label || c.key) +
+      " " + statusChip(st) + '</span><span class="cm-row-sum">' +
+      esc(summary || "尚未采集") + "</span></span>" +
+      '<span class="cm-row-facts">' + facts + "</span>" +
+      '<span class="cm-row-side"><span class="cm-row-chips">' +
+      statusChip(c.pod_state, "Pod ") + statusChip(internal, "内部 ") +
+      '</span><span class="cm-row-time">' + esc(time) + "</span></span>" +
+      '<span class="cm-row-go" aria-hidden="true">›</span></button>';
   }
   function renderOverview(d) {
     renderKpis(d);
@@ -867,12 +1793,8 @@
       )).join("") + (alerts.length > shown.length
         ? '<div class="cm-hint">还有 ' + (alerts.length - shown.length) + " 项，切换到对应组件标签页查看。</div>" : "") +
         "</div>";
-    } else if ((d.kpis || {}).unknown) {
-      el.innerHTML = '<div class="cm-allok">' + statusChip("unknown") +
-        "<span>当前没有异常项，但仍有组件未采集内部指标，请到「配置」补齐连接参数。</span></div>";
     } else {
-      el.innerHTML = '<div class="cm-allok">' + statusChip("ok") +
-        "<span>全部组件运行正常。</span></div>";
+      el.innerHTML = "";
     }
     const comps = d.components || [];
     $("cmOverviewCards").innerHTML = comps.length
@@ -904,25 +1826,29 @@
     const result = c.result;
     const status = an.status || "unmonitored";
     const summary = an.summary || "";
+    const cfg = c.config || {};
     const actions = '<div class="cm-flex-pair">' +
       '<button type="button" class="cm-btn small primary" data-cm-collect="' + esc(c.key) + '">立即采集</button>' +
       '<button type="button" class="cm-btn small" data-cm-config="' + esc(c.key) + '">配置</button>' +
       (result ? '<button type="button" class="cm-btn small" data-cm-output="' + esc(c.key) + '">原始输出</button>' : "") +
       "</div>";
-    const metaBits = [];
+    const metaItems = [];
     if (result) {
-      metaBits.push("最近采集 " + fmtTime(result.at));
-      metaBits.push("退出码 " + (result.exit_code == null ? "—" : result.exit_code));
-      metaBits.push("耗时 " + (result.elapsed_ms || 0) + " ms");
-      if (result.target) {
-        const target = String(result.target);
-        metaBits.push("目标 " + target.slice(0, 140) +
-          (target.length > 140 ? "…" : ""));
-      }
-      if (result.source) metaBits.push(result.source === "auto" ? "后台采集" : "手动采集");
+      metaItems.push('<span class="cm-meta-item"><em>最近采集</em><b>' +
+        esc(fmtTime(result.at)) + "</b></span>");
+      metaItems.push('<span class="cm-meta-item"><em>来源</em><b>' +
+        esc(result.source === "auto" ? "自动刷新" : "手动采集") + "</b></span>");
+      metaItems.push('<span class="cm-meta-item"><em>耗时</em><b>' +
+        esc(fmtMillis(result.elapsed_ms || 0)) + "</b></span>");
+      metaItems.push('<span class="cm-meta-item"><em>退出码</em><b>' +
+        esc(result.exit_code == null ? "—" : result.exit_code) + "</b></span>");
     } else {
-      metaBits.push("尚未采集");
+      metaItems.push('<span class="cm-meta-item"><em>采集</em><b>尚未采集</b></span>');
     }
+    metaItems.push('<span class="cm-meta-item"><em>自动刷新</em><b>' + esc(
+      cfg.enabled === false ? "未启用采集"
+        : (cfg.auto_refresh === false ? "仅手动" : (cfg.refresh_interval || 60) + " 秒")) +
+      "</b></span>");
     let body = groupsHtml(an);
     if (!body) {
       body = '<div class="cm-empty-box">尚未采集内部指标。请先在「配置」中确认该组件的连接参数，然后点击「立即采集」；默认命令会自动使用这些参数。</div>';
@@ -936,30 +1862,37 @@
     const metrics = '<div class="cm-metrics-wrap" id="cmMetrics-' + esc(c.key) +
       '" data-cm-metrics="' + esc(c.key) + '">' +
       '<div class="cm-metrics-head"><h3>指标面板</h3>' +
-      '<span class="cm-metrics-meta">正在加载 Grafana 风格时间序列…</span></div>' +
+      '<span class="cm-metrics-meta">正在加载指标…</span></div>' +
       '<div class="cm-dash"><div class="cm-panel-empty" style="grid-column:1/-1">' +
       "正在加载指标面板…</div></div></div>";
+    const analysisOpen = state.analysisOpen[c.key] === false ? "" : " open";
     return '<section class="df-pane" id="' + esc(paneDomId(tabKeyForComponent(c.key))) +
       '" data-cm-pane="' + esc(tabKeyForComponent(c.key)) +
       '" role="tabpanel" aria-labelledby="' + esc(tabDomId(tabKeyForComponent(c.key))) + '" hidden>' +
-      '<div class="cm-card">' +
+      '<div class="cm-card cm-comp-sheet">' +
       '<div class="cm-comp-head"><div class="cm-comp-title">' +
-      "<h2>" + esc(c.label || c.key) + "</h2>" +
-      statusChip(status, "内部 ") + statusChip(c.pod_state, "Pod ") +
-      "</div>" + actions + "</div>" +
-      '<p class="cm-desc" style="margin-top:10px">' + esc(summary || "尚未采集") + "</p>" +
-      '<div class="cm-comp-meta">' + esc(metaBits.join(" · ")) + "</div>" +
+      glyphHtml(c) +
+      '<div class="cm-comp-heading"><div class="cm-comp-name-row"><h2>' +
+      esc(c.label || c.key) + "</h2>" + statusChip(status, "内部 ") +
+      statusChip(c.pod_state, "Pod ") + "</div>" +
+      '<p class="cm-comp-sum">' + esc(summary || "尚未采集") + "</p></div></div>" +
+      actions + "</div>" +
+      '<div class="cm-comp-meta">' + metaItems.join("") + "</div>" +
       metrics +
-      '<div class="cm-analysis"><div class="cm-analysis-title">采集状态与容量</div>' +
-      body + "</div>" +
+      '<details class="cm-analysis" data-cm-analysis="' + esc(c.key) + '"' + analysisOpen +
+      '><summary class="cm-analysis-title">' +
+      "采集状态与容量</summary><div class=\"cm-analysis-body\">" +
+      body + "</div></details>" +
       "</div></section>";
   }
   function renderComponentPanes(d) {
     const comps = d.components || [];
     $("cmPanes").innerHTML = comps.map(componentPaneHtml).join("");
   }
-  const CHART_COLORS = ["#7cc4ff", "#6fe39a", "#ffb45c", "#ff6470",
-    "#b58cff", "#52d6e0", "#f78fb3", "#e6c84f", "#8bd3ff", "#a5d6a7"];
+  const CHART_COLORS = ["var(--cm-chart-1)", "var(--cm-chart-2)",
+    "var(--cm-chart-3)", "var(--cm-chart-4)", "var(--cm-chart-5)",
+    "var(--cm-chart-6)", "var(--cm-chart-7)", "var(--cm-chart-8)",
+    "var(--cm-chart-9)", "var(--cm-chart-10)"];
   function chartColor(i) {
     return CHART_COLORS[i % CHART_COLORS.length];
   }
@@ -1097,6 +2030,37 @@
         esc(lp ? fmtNum(lp[1], panel.unit) : "—") + "</b></span>";
     }).join("") + "</div>";
   }
+  function sparklineSvg(points, unit) {
+    const pts = (points || []).filter((p) => isFinite(Number(p[0])) && isFinite(Number(p[1]))).slice(-80);
+    if (pts.length < 2) return "";
+    const W = 200, H = 46, pad = 3;
+    let t0 = Number(pts[0][0]), t1 = Number(pts[pts.length - 1][0]);
+    let vmin = Infinity, vmax = -Infinity;
+    pts.forEach((p) => {
+      const v = Number(p[1]);
+      if (v < vmin) vmin = v;
+      if (v > vmax) vmax = v;
+    });
+    if (t1 <= t0) t1 = t0 + 1;
+    if (vmax === vmin) {
+      const base = Math.abs(vmax) || 1;
+      vmin = Math.min(0, vmin);
+      vmax = vmin + base;
+    }
+    if (vmin >= 0) vmin = 0;
+    const x = (t) => pad + (Number(t) - t0) / (t1 - t0) * (W - pad * 2);
+    const y = (v) => pad + (1 - (Number(v) - vmin) / (vmax - vmin)) * (H - pad * 2);
+    let line = "";
+    pts.forEach((p, i) => {
+      line += (i ? "L" : "M") + x(p[0]).toFixed(1) + "," + y(p[1]).toFixed(1) + " ";
+    });
+    const area = "M" + x(pts[0][0]).toFixed(1) + "," + (H - pad).toFixed(1) + " " +
+      line.replace(/^M/, "L") + "L" + x(pts[pts.length - 1][0]).toFixed(1) + "," +
+      (H - pad).toFixed(1) + " Z";
+    return '<div class="cm-stat-spark" aria-hidden="true"><svg viewBox="0 0 200 46">' +
+      '<path class="cm-spark-area" d="' + area + '"/>' +
+      '<path class="cm-spark-line" d="' + line + '"/></svg></div>';
+  }
   function statHtml(panel) {
     const s = (panel.series || [])[0] || {};
     const pts = s.points || [];
@@ -1117,7 +2081,7 @@
     }
     return '<div class="cm-stat' + cls + '">' +
       '<div class="cm-stat-value">' + esc(fmtNum(v, panel.unit)) + "</div>" +
-      '<div class="cm-stat-sub">' + esc(sub) + "</div></div>";
+      '<div class="cm-stat-sub">' + esc(sub) + "</div>" + sparklineSvg(pts) + "</div>";
   }
   function gaugeHtml(panel) {
     const s = (panel.series || [])[0] || {};
@@ -1222,7 +2186,7 @@
       wrap.innerHTML = '<div class="cm-metrics-head"><h3>指标面板</h3>' +
         '<span class="cm-metrics-meta">正在加载…</span></div>' +
         '<div class="cm-dash"><div class="cm-panel-empty" style="grid-column:1/-1">' +
-        "正在加载 Grafana 风格时间序列…</div></div>";
+        "正在加载指标…</div></div>";
       return;
     }
     const comp = (current.components || {})[key] || {};
@@ -1230,20 +2194,21 @@
     const metricsSource = current.metrics_source || "command";
     const meta = [];
     if (metricsSource === "command") {
-      meta.push("命令采集");
+      meta.push('<span class="cm-meta-tag is-command">命令采集</span>');
     } else if (prom.configured) {
       if (prom.reachable) {
-        meta.push("Prometheus " + (prom.version ? "v" + prom.version : "") + " 已连接");
+        meta.push('<span class="cm-meta-tag is-prom">Prometheus ' +
+          esc(prom.version ? "v" + prom.version : "") + " 已连接</span>");
       } else {
-        meta.push("Prometheus 不可达");
+        meta.push('<span class="cm-meta-tag is-bad">Prometheus 不可达</span>');
       }
     } else {
-      meta.push("未配置 Prometheus");
+      meta.push('<span class="cm-meta-tag is-dim">未配置 Prometheus</span>');
     }
-    meta.push("最近 " + metricsRangeLabel());
-    meta.push("更新 " + fmtTime(current.generated_at));
+    meta.push('<span class="cm-meta-text">最近 ' + esc(metricsRangeLabel()) + "</span>");
+    meta.push('<span class="cm-meta-text">更新 ' + esc(fmtTime(current.generated_at)) + "</span>");
     if (state.metricsError && state.metricsErrorKey === key) {
-      meta.push("刷新失败");
+      meta.push('<span class="cm-meta-tag is-bad">刷新失败</span>');
     }
     const chartMap = {};
     let dash = "";
@@ -1259,7 +2224,10 @@
     if (!dash) {
       dash = '<div class="cm-panel-empty" style="grid-column:1/-1">' +
         esc((comp.notes && comp.notes[0]) ||
-          "暂无可显示的指标。配置 Prometheus 或启用后台采集后再查看。") + "</div>";
+          (metricsSource === "prometheus"
+            ? "暂无可显示的指标。请检查 Prometheus 指标源或 exporter。"
+            : "暂无可显示的指标。请确认 Kubernetes / 组件采集已启用并开启自动刷新。")) +
+        "</div>";
     }
     const notes = (comp.notes || []).slice();
     if (state.metricsError && state.metricsErrorKey === key) {
@@ -1269,7 +2237,7 @@
       notes.unshift("Prometheus 不可达：" + prom.error);
     }
     wrap.innerHTML = '<div class="cm-metrics-head"><h3>指标面板</h3>' +
-      '<span class="cm-metrics-meta">' + esc(meta.join(" · ")) + "</span></div>" +
+      '<span class="cm-metrics-meta">' + meta.join("") + "</span></div>" +
       '<div class="cm-dash">' + dash + "</div>" +
       (notes.length ? '<div class="cm-dash-notes"><ul>' +
         notes.map((n) => "<li>" + esc(n) + "</li>").join("") + "</ul></div>" : "");
@@ -1339,16 +2307,18 @@
       const autoText = !cfg.enabled ? "未启用"
         : (cfg.auto_refresh === false ? "仅手动"
           : "自动 " + (cfg.refresh_interval || 60) + " 秒");
-      return "<tr" + (c.overall_state === "bad" ? ' class="is-bad"' : "") + ">" +
-        '<td class="name">' + esc(c.label || c.key) +
+      const rowClass = c.overall_state === "bad" ? "is-bad"
+        : (c.overall_state === "warn" ? "is-warn" : "");
+      return "<tr" + (rowClass ? ' class="' + rowClass + '"' : "") + ">" +
+        '<td class="name"><div class="cm-table-name">' + glyphHtml(c, true) +
+        "<span>" + esc(c.label || c.key) + "</span></div>" +
         '<div class="cm-subline">' + statusChip(c.pod_state, "Pod ") + "</div></td>" +
         '<td>' + esc(mode) + "</td>" +
         '<td class="wrap">' + esc(connSummary(c)) +
         (cfg.conn && cfg.conn.password_set ? '<div class="cm-subline">密码已保存（不回显）</div>' : "") +
         "</td>" +
-        '<td>' + esc(cmd) +
-        (cfg.command_display ? '<div class="cm-subline">' + esc(cfg.command_display.slice(0, 220) +
-          (cfg.command_display.length > 220 ? "…" : "")) + "</div>" : "") + "</td>" +
+        '<td><span class="cm-badge ' + (cfg.command_is_default ? "is-default" : "is-custom") +
+        '">' + esc(cmd) + "</span></td>" +
         "<td>" + esc(autoText) + "</td>" +
         '<td><div class="cm-flex-pair">' +
         '<button type="button" class="cm-btn small" data-cm-config="' + esc(c.key) + '">配置</button>' +
@@ -1861,6 +2831,7 @@
       state.metricsKey = "";
       state.metricsAt = 0;
       state.metricSeq++;
+      state.analysisOpen = {};
       clearComponentView("正在加载当前环境…", "正在加载当前环境的组件数据…");
       load(false);
     });
@@ -1903,6 +2874,11 @@
     });
     $("cmCollectAll").addEventListener("click", () => collect(null, ""));
     $("cmGoConfig").addEventListener("click", () => selectTab("config"));
+    $("cmPanes").addEventListener("toggle", (e) => {
+      const d = e.target && e.target.closest
+        ? e.target.closest("details[data-cm-analysis]") : null;
+      if (d) state.analysisOpen[d.getAttribute("data-cm-analysis")] = d.open;
+    }, true);
     document.addEventListener("click", (e) => {
       const open = e.target.closest("[data-cm-open]");
       if (open) {
