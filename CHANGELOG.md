@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.351 (2026-12-28)
+- **云平台密钥解密支持多个本机 CA 候选**：此前默认只读 `/run/secrets/kubernetes.io/serviceaccount/ca.crt`，systemd 部署或工作台不在控制器 Pod 内时该路径通常不存在，只能手工上传。现按顺序探测本机候选：`/run/secrets/kubernetes.io/serviceaccount/ca.crt`（控制器权威路径）、`/etc/kubernetes/pki/ca.crt`（kubeadm 节点集群 CA）、k3s / RKE2 的 `server-ca.crt`、k0s 与 MicroK8s 的集群 CA；GET `/api/ops-tools/cloud-key` 返回 `candidates`（路径 / 是否可用 / 大小）与 `default_paths`，默认模式页面列出候选（不可用置灰）并可选择，POST 新增 `ca_candidate`（仅接受 GET 返回的候选索引），响应新增 `ca_path`，PKCS#7 填充失败会显示本次使用的 CA 路径。候选只有在工作台与控制器处于同一集群 / 主机环境时才匹配，跨集群 / 托管集群仍以上传或粘贴控制器实际使用的 `ca.crt` 为准；显式设置 `DF_CLOUD_CA_PATH` 后只检测该路径，不再探测其他候选。
+- **测试 / 文档**：`tests/test_cloud_key_decrypt.py` 新增多候选选择、无可用候选、显式路径禁用回退、`ca_path` 回显与页面静态断言（共 13 项）；`static/help-content.html`、`static/ops-key.html`、`static/ops-tools.html` 与 `skills/SKILL.md` 同步候选顺序、匹配前提与选择方式；Playwright 验证默认候选选择、解密成功与切换上传模式后候选控件隐藏。
+
 ## 0.350 (2026-12-28)
 - **ClickHouse 表明细第一列限宽**：`#ckTable` 的「数据库 / 表」列设置 340px 上限，长表名使用省略号并在单元格 `title` 中保留完整名称；避免第一列占满表格把大小 / 行数 / 分区 / TTL 等列挤到右侧。操作列设置 64px 最小宽度并禁止「分区」按钮换行。静态回归断言同步。
 
