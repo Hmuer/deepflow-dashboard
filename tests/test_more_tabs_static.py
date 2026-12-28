@@ -139,33 +139,54 @@ class MoreTabsStaticTests(unittest.TestCase):
     # ---------- ClickHouse storage ----------
     def test_clickhouse_tabs_and_actions(self):
         page = self.ck
-        for val in ("overview", "nodes", "tables", "partitions", "config"):
+        for val in ("overview", "tables", "config"):
             with self.subTest(tab=val):
                 self.assertIn('data-ck-tab="%s"' % val, page)
                 self.assertIn('data-ck-pane="%s"' % val, page)
-        for dom_id in ("ckTabs", "ckTabOverview", "ckTabNodes", "ckTabTables", "ckTabPartitions",
-                       "ckTabConfig", "ckPaneOverview", "ckPaneNodes", "ckPaneTables",
-                       "ckPanePartitions", "ckPaneConfig", "ckRunBtn", "ckRefreshBtn",
+        # 0.347：节点并入容量总览，分区信息改为库表排行弹窗
+        for gone in ("ckTabNodes", "ckTabPartitions", "ckPaneNodes", "ckPanePartitions",
+                     "data-ck-tab=\"nodes\"", "data-ck-pane=\"partitions\"", "ckGoTables"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, page)
+        for dom_id in ("ckTabs", "ckTabOverview", "ckTabTables", "ckTabConfig",
+                       "ckPaneOverview", "ckPaneTables", "ckPaneConfig",
+                       "ckRunBtn", "ckRefreshBtn",
                        "ckGoConfig", "ckEmpty", "ckResult", "ckKpis", "ckTrendWrap",
                        "ckNodeTable", "ckTable", "ckPartitionCard", "ckCfgCard",
+                       "ckCap", "ckCapBar", "ckCapLegend", "ckNodesCard",
+                       "ckPartModal", "ckPartitionTitle", "ckPartitionBody",
+                       "ckPartitionChart", "ckPartitionTable", "ckPartitionByDay",
+                       "ckPartitionClose",
                        "ckNodes", "ckAddNodeBtn", "ckSaveBtn", "ckTestBtn", "ckUser",
                        "ckPass", "ckSchedule", "ckInterval", "ckRetention", "ckTestResult"):
             with self.subTest(dom_id=dom_id):
                 self.assertEqual(page.count('id="%s"' % dom_id), 1, "缺少或重复 ID：" + dom_id)
-        # 立即采集 / 刷新常驻在标签栏动作区；配置卡在 config pane；空态在 overview pane
+        # 立即采集 / 刷新常驻在标签栏动作区；配置卡在 config pane；空态 / 节点表在 overview pane
         bar = page[page.index('class="df-tabbar'):page.index('id="ckPaneOverview"')]
         self.assertIn('class="df-tab-actions', bar)
         self.assertIn('id="ckRunBtn"', bar)
         self.assertIn('id="ckRefreshBtn"', bar)
         overview_at = page.index('id="ckPaneOverview"')
+        tables_at = page.index('id="ckPaneTables"')
         config_at = page.index('id="ckPaneConfig"')
         self.assertGreater(page.index('id="ckEmpty"'), overview_at)
         self.assertLess(page.index('id="ckEmpty"'), config_at)
         self.assertGreater(page.index('id="ckCfgCard"'), config_at)
+        self.assertGreater(page.index('id="ckNodeTable"'), overview_at)
+        self.assertLess(page.index('id="ckNodeTable"'), tables_at)
+        # 分区信息放在独立弹窗，保持在三个标签页之外
+        modal_at = page.index('id="ckPartModal"')
+        self.assertGreater(page.index('id="ckPartitionCard"'), modal_at)
+        self.assertGreater(page.index('id="ckPartitionTable"'), modal_at)
+        self.assertGreater(modal_at, config_at)
         for snippet in ("function ckTabFromHash", "function selectCkTab", "selectCkTab(",
-                        "hashchange", "replaceState", "state.ckTab", "ckGoConfig"):
+                        "hashchange", "replaceState", "state.ckTab", "ckGoConfig",
+                        "CK_TAB_ALIASES", "openCkPartitionModal", "closeCkPartitionModal"):
             with self.subTest(snippet=snippet):
                 self.assertTrue(snippet in page or snippet in self.ck_js, "ClickHouse 页缺少：" + snippet)
+        # 库表行的分区按钮在弹窗内展示，不再切换标签页
+        self.assertNotIn('selectCkTab("partitions")', self.ck_js)
+        self.assertIn("loadCkPartitions(btn.dataset.db, btn.dataset.table)", self.ck_js)
         # 旧聚合页/独立安装页不受 storage tab 影响
         self.assertIn('window.OPS_PAGE_TOOL = "storage"', page)
         for snippet in ('if (PAGE_TOOL === "install")', "selectInstallTab", "pageJobKinds"):

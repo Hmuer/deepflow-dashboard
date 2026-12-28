@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.347 (2026-12-28)
+- **容量总览与节点标签页合并**：ClickHouse 容量分析改为三个标签页（容量总览 / 库表排行 / 采集配置）；原「节点」表并入容量总览，容量总览新增「容量构成」条与 6 个 KPI（本地磁盘总量 / ClickHouse 数据总量 / 磁盘已用 / 剩余可用 / 净增长 / TTL 覆盖），节点表增加数据量占比、磁盘分段条与其他占用，采集失败节点仍在表内显示原因。旧 hash `#nodes` / `#partitions` 自动映射并归一化。
+- **库表行「分区」改为弹窗**：在库表排行点击「分区」打开 `#ckPartModal`，弹窗内展示按天 / 按分区柱状图、分区明细表、时间范围、TTL 与节点分布；不切换标签页，支持关闭按钮、点击遮罩与 Esc。原「分区分布」标签页移除。
+- **本地磁盘总量虚高根因与修复**：demo 的 ClickHouse 节点把 `default=/var/lib/clickhouse/` 与 `path_0=/var/lib/clickhouse_storage/` 两个 `system.disks` 挂载到同一文件系统（`/dev/vda1`），原实现按磁盘逐个相加，本地磁盘总量被重复计算（demo 显示约 845 GB，实际约 422 GB）。`_ck_parse_disks` 现按 total_space / free_space 识别同一文件系统（标记 `duplicate_of`），`_ck_disk_summary` 只计一次并输出 `disk_count / disk_fs_count / disk_merged_count`；`_opt_ck_view` 对旧 `latest` 幂等重算，升级后无需等待下次采集即显示正确总量（旧快照未保存 disks，无法回补）。页面和 insights 显示去重说明，并区分「ClickHouse 活跃数据」与「其他占用」（system 库、非活跃 part、日志或其他应用文件）。
+- **文档 / 测试**：`static/help-content.html`、`skills/SKILL.md` 同步三标签页、总览合并、分区弹窗与磁盘去重口径；`tests/test_clickhouse_capacity.py` 新增同文件系统去重与旧 latest 重算 2 项（共 15 项），`tests/test_more_tabs_static.py` 更新 ClickHouse 标签 / 弹窗断言。验证：真实 demo 节点 `system.disks` 与 `df`（/dev/vda1 197G）核对，接口 / 页面 / 弹窗 / 600px 响应式与全量 unittest。
+
 ## 0.346 (2026-12-28)
 - **Linux 非 root 安装**：`install.sh` 不再强制 root。普通用户直接 `bash install.sh`（不要加 `sudo`）即可安装，默认目录 `$HOME/DeepFlow-dashboard`；root 默认仍为 `/opt/DeepFlow-dashboard`。非 root 只能监听 ≥1024 端口，脚本会校验并给出明确提示；`sudo` 报「用户 xxx 无权以 root 的身份执行 ...」时可按 `install_README.md` §2.1 免 sudo 安装。
 - **非 root 服务托管**：能连接 `systemd --user` 且当前用户已开启 linger 时，写 `~/.config/systemd/user/${SERVICE_NAME}.service` 并 `systemctl --user enable --now`（`WantedBy=default.target`）；连接不到用户级 systemd 或未开启 linger（此时用户级服务会在注销时停止）时用 `nohup` 后台启动，PID / 日志写入 `APP_DIR/deepflow-dashboard.pid` / `deepflow-dashboard.log`，重跑会先校验 PID 对应进程再停旧 PID 启动，避免陈旧 PID 误杀无关进程。需要用户级服务常驻时先 `sudo loginctl enable-linger <user>` 再重跑脚本；root 仍注册系统级 `/etc/systemd/system/` 服务。

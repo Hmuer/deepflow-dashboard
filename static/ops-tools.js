@@ -3631,10 +3631,12 @@
   }
 
   // ----- tabs -----
-  const CK_TABS = ["overview", "nodes", "tables", "partitions", "config"];
+  const CK_TABS = ["overview", "tables", "config"];
+  const CK_TAB_ALIASES = { nodes: "overview", partitions: "tables" };
   function ckTabFromHash() {
     const h = (location.hash || "").replace(/^#/, "");
-    return CK_TABS.includes(h) ? h : "";
+    const t = CK_TAB_ALIASES[h] || h;
+    return CK_TABS.includes(t) ? t : "";
   }
   function setCkRunMsg(text, kind) {
     const el = $("ckRunMsg");
@@ -3658,12 +3660,11 @@
         renderCkDatabases(view);
         renderCkTables(view);
       }
-    } else if (name === "partitions") {
-      renderCkPartitions();
     }
   }
   function selectCkTab(name, opts) {
     opts = opts || {};
+    if (CK_TAB_ALIASES[name]) name = CK_TAB_ALIASES[name];
     if (!CK_TABS.includes(name)) name = "overview";
     state.ckTab = name;
     document.querySelectorAll("#ckTabs .df-tab").forEach((b) => {
@@ -3671,10 +3672,7 @@
       b.classList.toggle("active", on);
       b.setAttribute("aria-selected", on ? "true" : "false");
     });
-    const paneIds = {
-      overview: "ckPaneOverview", nodes: "ckPaneNodes", tables: "ckPaneTables",
-      partitions: "ckPanePartitions", config: "ckPaneConfig",
-    };
+    const paneIds = { overview: "ckPaneOverview", tables: "ckPaneTables", config: "ckPaneConfig" };
     CK_TABS.forEach((t) => {
       const p = $(paneIds[t]);
       if (p) p.hidden = t !== name;
@@ -3693,9 +3691,8 @@
     const title = $("ckPartitionTitle");
     if (title) title.textContent = "分区分布";
     if ($("ckPartitionMeta")) $("ckPartitionMeta").textContent = "";
-    if ($("ckPartitionEmpty")) $("ckPartitionEmpty").hidden = false;
+    if ($("ckPartitionEmpty")) $("ckPartitionEmpty").hidden = true;
     if ($("ckPartitionBody")) $("ckPartitionBody").hidden = true;
-    if ($("ckPartitionClose")) $("ckPartitionClose").hidden = true;
     if ($("ckPartitionChart")) $("ckPartitionChart").innerHTML = "";
     const pt = $("ckPartitionTable");
     if (pt) {
@@ -3703,10 +3700,15 @@
       if (tb) tb.innerHTML = "";
     }
   }
-  function clearCkResultPanes() {
+  function closeCkPartitionModal() {
+    const m = $("ckPartModal");
+    if (m) m.hidden = true;
     state.ckPartition = null;
     state.ckPartitionSeq++;
     resetCkPartitionView();
+  }
+  function clearCkResultPanes() {
+    closeCkPartitionModal();
     ["ckNodeTable", "ckDbTable", "ckTable"].forEach((id) => {
       const t = $(id);
       if (!t) return;
@@ -3796,36 +3798,62 @@
     renderCkNodes(view);
     renderCkDatabases(view);
     renderCkTables(view);
-    if (state.ckPartition && state.ckPartition.database) renderCkPartitions();
-    else resetCkPartitionView();
+    if (state.ckPartition && state.ckPartition.database) {
+      if ($("ckPartModal") && !$("ckPartModal").hidden) renderCkPartitions();
+    } else {
+      resetCkPartitionView();
+    }
   }
 
+  function ckCapSegs(dataBytes, usedBytes, totalBytes) {
+    const total = ckNum(totalBytes);
+    if (!total) return "";
+    const used = Math.min(total, Math.max(0, ckNum(usedBytes)));
+    const data = Math.min(used, Math.max(0, ckNum(dataBytes)));
+    const other = Math.max(0, used - data);
+    const free = Math.max(0, total - used);
+    return [
+      ["data", data, "ClickHouse 活跃数据 " + fmtBytes(data)],
+      ["other", other, "其他占用 " + fmtBytes(other)],
+      ["free", free, "剩余 " + fmtBytes(free)],
+    ].filter((x) => x[1] > 0).map((x) => (
+      '<span class="ck-cap-seg is-' + x[0] + '" style="width:' + (x[1] * 100 / total).toFixed(2) +
+      '%" title="' + esc(x[2]) + '"></span>'
+    )).join("");
+  }
+  function ckCapLegendItem(cls, label, value, total) {
+    return '<span class="ck-cap-key"><i class="ck-cap-dot is-' + cls + '"></i>' + esc(label) +
+      ' <b>' + esc(fmtBytes(value)) + '</b> ' + esc(total ? ckPct(value * 100 / total) : "—") + '</span>';
+  }
   function renderCkOverview(view) {
     const latest = view.latest || {};
     const s = latest.summary || {};
     const meta = view.meta || {};
     const g = latest.growth || s.growth || {};
-    const top = s.top_table || {};
-    const topDb = s.top_database || {};
-    const largest = s.largest_node || {};
-    const kpis = [];
-    kpis.push(ckKpi("数据总量", fmtBytes(s.total_bytes),
-      (s.table_count || 0) + " 个表 / " + (s.database_count || 0) + " 个库" +
-      (s.system_included ? " · 含 system" : "") + (latest.partial ? " · 部分节点" : "")));
-    const nodeSub = (s.failed_node_count ? "失败 " + s.failed_node_count + " 个 · " : "") +
-      (largest.key ? "最大节点 " + ckNodeName(largest.key) + " · " + ckPct(largest.share) : "—");
-    kpis.push(ckKpi("节点", (s.ok_node_count || 0) + " / " + (s.node_count || 0), nodeSub,
-      s.failed_node_count ? "ck-kpi-bad" : ""));
+    const diskTotal = ckNum(s.disk_total_bytes);
+    const diskUsed = ckNum(s.disk_used_bytes);
+    const diskFree = ckNum(s.disk_free_bytes);
+    const dataBytes = ckNum(s.total_bytes);
+    const otherUsed = Math.max(0, diskUsed - dataBytes);
+    const merged = ckNum(s.disk_merged_count);
     const diskCls = (s.disk_use_pct || 0) >= 90 ? "ck-kpi-bad" : ((s.disk_use_pct || 0) >= 80 ? "ck-kpi-warn" : "");
-    kpis.push(ckKpi("本地磁盘使用率",
-      s.disk_total_bytes ? ckPct(s.disk_use_pct) : "—",
-      s.disk_total_bytes ? ("已用 " + fmtBytes(s.disk_used_bytes) + " / " + fmtBytes(s.disk_total_bytes) + " · 剩余 " + fmtBytes(s.disk_free_bytes)) : "未读取到 system.disks",
+    const kpis = [];
+    kpis.push(ckKpi("本地磁盘总量", diskTotal ? fmtBytes(diskTotal) : "—",
+      diskTotal ? ("使用率 " + ckPct(s.disk_use_pct) + " · 剩余 " + fmtBytes(diskFree) +
+        (merged ? " · 同文件系统已去重 " + merged + " 个挂载点" : "")) : "未读取到 system.disks",
       diskCls));
-    const ttlSub = "无 TTL " + fmtBytes(s.no_ttl_bytes) +
-      ((s.ttl_overdue_count || 0) + (s.ttl_stale_count || 0) ? " · 异常 " + ((s.ttl_overdue_count || 0) + (s.ttl_stale_count || 0)) : "") +
-      (s.ttl_unknown_table_count ? " · 未知 " + s.ttl_unknown_table_count : "");
-    kpis.push(ckKpi("TTL 覆盖", (s.ttl_table_count || 0) + " / " + (s.table_count || 0), ttlSub,
-      (s.ttl_overdue_count || 0) ? "ck-kpi-bad" : ((s.ttl_stale_count || 0) ? "ck-kpi-warn" : "")));
+    kpis.push(ckKpi("ClickHouse 数据总量", fmtBytes(dataBytes),
+      "有效节点 " + (s.ok_node_count || 0) + "/" + (s.node_count || 0) +
+      " · " + (s.table_count || 0) + " 个表 / " + (s.database_count || 0) + " 个库" +
+      (s.system_included ? " · 含 system" : "") + (latest.partial ? " · 部分节点" : "") +
+      (diskUsed ? " · 占磁盘已用 " + ckPct(dataBytes * 100 / diskUsed) : "")));
+    kpis.push(ckKpi("磁盘已用", diskTotal ? fmtBytes(diskUsed) : "—",
+      diskTotal ? ("数据 " + fmtBytes(dataBytes) + " · 其他 " + fmtBytes(otherUsed)) : "—", diskCls));
+    let remainSub = diskTotal ? ("占磁盘总量 " + ckPct(s.disk_use_pct) + " 已用") : "";
+    if (g.days_left != null) remainSub += " · 预计 " + g.days_left + " 天用满";
+    else if (g.avg_daily != null && g.avg_daily <= 0) remainSub += " · 净增长不为正";
+    else if (!g.basis) remainSub += " · 趋势积累中";
+    kpis.push(ckKpi("剩余可用", diskTotal ? fmtBytes(diskFree) : "—", remainSub || "—"));
     if (g.basis) {
       const d24 = g.delta_24h;
       const d7 = g.delta_7d;
@@ -3841,7 +3869,26 @@
     } else {
       kpis.push(ckKpi("净增长", "积累中", latest.history_note || "需至少 2 次完整采集"));
     }
+    const ttlSub = "无 TTL " + fmtBytes(s.no_ttl_bytes) +
+      ((s.ttl_overdue_count || 0) + (s.ttl_stale_count || 0) ? " · 异常 " + ((s.ttl_overdue_count || 0) + (s.ttl_stale_count || 0)) : "") +
+      (s.ttl_unknown_table_count ? " · 未知 " + s.ttl_unknown_table_count : "");
+    kpis.push(ckKpi("TTL 覆盖", (s.ttl_table_count || 0) + " / " + (s.table_count || 0), ttlSub,
+      (s.ttl_overdue_count || 0) ? "ck-kpi-bad" : ((s.ttl_stale_count || 0) ? "ck-kpi-warn" : "")));
     $("ckKpis").innerHTML = kpis.join("");
+    // 容量构成：ClickHouse 活跃数据 / 其他已用 / 剩余
+    const cap = $("ckCap");
+    if (cap) {
+      cap.hidden = !diskTotal;
+      if (diskTotal) {
+        $("ckCapBar").innerHTML = ckCapSegs(dataBytes, diskUsed, diskTotal);
+        $("ckCapLegend").innerHTML =
+          ckCapLegendItem("data", "ClickHouse 活跃数据", dataBytes, diskTotal) +
+          ckCapLegendItem("other", "其他占用", otherUsed, diskTotal) +
+          ckCapLegendItem("free", "剩余", diskFree, diskTotal);
+        $("ckCapNote").textContent = "使用率 " + ckPct(s.disk_use_pct) +
+          (merged ? " · 同一文件系统 " + merged + " 个挂载点已去重" : "");
+      }
+    }
     // 生成时间 / 触发
     const t = meta.last_collect_at || latest.generated_at;
     const trig = meta.last_trigger === "schedule" ? "定时采集" : (meta.last_trigger === "manual" ? "手动采集" : "");
@@ -3972,18 +4019,27 @@
     const latest = view.latest || {};
     const nodes = latest.nodes || [];
     const total = (latest.summary || {}).total_bytes || 0;
+    const merged = ckNum((latest.summary || {}).disk_merged_count);
     $("ckNodeMeta").textContent = "共 " + nodes.length + " 个节点，成功 " + (latest.ok_node_count || 0) + " 个" +
-      (latest.partial ? " · 部分节点失败" : "");
+      (latest.partial ? " · 部分节点失败" : "") +
+      (merged ? " · 同文件系统已去重 " + merged + " 个挂载点" : "");
     const body = $("ckNodeTable").querySelector("tbody");
     if (!nodes.length) {
-      body.innerHTML = '<tr><td colspan="9" class="ot-empty">没有节点数据</td></tr>';
+      body.innerHTML = '<tr><td colspan="7" class="ot-empty">没有节点数据</td></tr>';
       return;
     }
     body.innerHTML = nodes.map((n) => {
       const ok = !!n.ok;
-      const share = total ? (ckNum(n.data_bytes) / total * 100) : 0;
+      const share = total && ok ? (ckNum(n.data_bytes) / total * 100) : 0;
       const pct = n.disk_use_pct;
-      const pctCls = pct == null ? "" : (pct >= 90 ? "ot-down" : (pct >= 80 ? "ot-warn" : "ot-up"));
+      const diskTotal = ckNum(n.disk_total_bytes);
+      const diskUsed = ckNum(n.disk_used_bytes);
+      const dataBytes = ckNum(n.data_bytes);
+      const other = Math.max(0, diskUsed - dataBytes);
+      const dups = ckNum(n.disk_merged_count);
+      const mounts = (n.disks || []).map((d) => (
+        (d.path || d.name || "") + (d.duplicate_of ? "（与 " + d.duplicate_of + " 同文件系统）" : "")
+      )).filter(Boolean).join("\n");
       return '<tr' + (ok ? "" : ' class="is-bad"') + ">" +
         '<td class="name"><b>' + esc(n.name || n.host || n.key) + '</b><div class="ck-sub">' +
           esc((n.scheme || "http") + "://" + n.host + ":" + n.port) + "</div>" +
@@ -3992,13 +4048,19 @@
           '<span class="ot-badge ot-down"><i class="ot-dot"></i>失败</span>') + "</td>" +
         '<td class="mono">' + esc(n.version || "—") + '<div class="ck-sub">' + esc(n.hostname || "") + "</div></td>" +
         "<td>" + esc(n.shard_label || "—") + "</td>" +
-        '<td class="num">' + (ok ? esc(fmtBytes(n.data_bytes)) : "—") + "</td>" +
-        '<td class="num">' + (ok && total ? esc(ckPct(share)) : "—") + "</td>" +
-        "<td>" + (n.disk_total_bytes ? (
-          '<div class="ck-disk-line"><span>' + esc(fmtBytes(n.disk_used_bytes)) + " / " + esc(fmtBytes(n.disk_total_bytes)) + "</span></div>" +
-          '<div class="ck-minibar"><i style="width:' + Math.min(100, ckNum(pct)).toFixed(1) + '%"></i></div>'
+        '<td class="num">' + (ok ? '<div class="ck-size">' + esc(fmtBytes(dataBytes)) + "</div>" +
+          '<div class="ck-share"><div class="ck-share-track"><i style="width:' +
+          Math.max(0, Math.min(100, share)).toFixed(1) + '%"></i></div><span>' +
+          esc(ckPct(share)) + "</span></div>" : "—") + "</td>" +
+        "<td>" + (diskTotal ? (
+          '<div class="ck-node-disk"' + (mounts ? ' title="' + esc(mounts) + '"' : '') + ">" +
+            '<div class="ck-disk-line">已用 ' + esc(fmtBytes(diskUsed)) + " / " + esc(fmtBytes(diskTotal)) +
+              " · " + esc(ckPct(pct)) + "</div>" +
+            '<div class="ck-cap-bar is-sm">' + ckCapSegs(dataBytes, diskUsed, diskTotal) + "</div>" +
+            '<div class="ck-sub">数据 ' + esc(fmtBytes(dataBytes)) + " · 其他 " + esc(fmtBytes(other)) +
+              (dups ? " · 去重 " + esc(dups) + " 个挂载点" : "") + "</div>" +
+          "</div>"
         ) : '<span class="ck-dim">—</span>') + "</td>" +
-        '<td class="num ' + pctCls + '">' + (pct == null ? "—" : esc(ckPct(pct))) + "</td>" +
         '<td class="num">' + (n.elapsed_ms != null ? esc(fmtInt(n.elapsed_ms)) + " ms" : "—") + "</td>" +
         "</tr>";
     }).join("");
@@ -4266,20 +4328,24 @@
   }
 
   // ----- partitions -----
+  function openCkPartitionModal() {
+    const m = $("ckPartModal");
+    if (!m) return;
+    m.hidden = false;
+    const close = $("ckPartitionClose");
+    if (close) setTimeout(() => close.focus(), 30);
+  }
   async function loadCkPartitions(db, table) {
-    const card = $("ckPartitionCard");
     const seq = ++state.ckPartitionSeq;
     state.ckPartition = null;
-    // 从库表操作列点击「分区」时先切到分区分布标签页，再加载；避免在隐藏面板中渲染。
-    if (state.ckTab !== "partitions") selectCkTab("partitions");
+    // 在弹窗中展示，不切换当前标签页；请求返回前弹窗内显示加载态。
+    openCkPartitionModal();
     if ($("ckPartitionEmpty")) $("ckPartitionEmpty").hidden = true;
     if ($("ckPartitionBody")) $("ckPartitionBody").hidden = false;
-    if ($("ckPartitionClose")) $("ckPartitionClose").hidden = false;
     $("ckPartitionTitle").textContent = "分区分布 · " + db + "." + table;
     $("ckPartitionMeta").textContent = "正在读取 " + db + "." + table + " 的分区…";
     $("ckPartitionChart").innerHTML = '<div class="ot-empty">正在读取分区数据…</div>';
     $("ckPartitionTable").querySelector("tbody").innerHTML = "";
-    try { card.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) {}
     try {
       const d = await api("/api/ops-tools/clickhouse/partitions?env=" + enc(state.envId) +
         "&database=" + enc(db) + "&table=" + enc(table));
@@ -4300,7 +4366,6 @@
     }
     if ($("ckPartitionEmpty")) $("ckPartitionEmpty").hidden = true;
     if ($("ckPartitionBody")) $("ckPartitionBody").hidden = false;
-    if ($("ckPartitionClose")) $("ckPartitionClose").hidden = false;
     $("ckPartitionTitle").textContent = "分区分布 · " + d.database + "." + d.table;
     if (!d.ok && !(d.partitions || []).length) {
       $("ckPartitionMeta").textContent = "";
@@ -4410,10 +4475,14 @@
       if (h && h !== state.ckTab) selectCkTab(h);
     });
     // 初始标签页：hash 优先，无 hash 默认「容量总览」。
+    const rawHash = (location.hash || "").replace(/^#/, "");
+    if (CK_TAB_ALIASES[rawHash]) {
+      // 兼容旧书签：原「节点」「分区分布」标签已合并 / 改为弹窗。
+      try { history.replaceState(null, "", "#" + CK_TAB_ALIASES[rawHash]); } catch (e) {}
+    }
     if (!state.ckTab) state.ckTab = ckTabFromHash() || "overview";
     selectCkTab(state.ckTab, { initial: true });
     if ($("ckGoConfig")) $("ckGoConfig").addEventListener("click", () => selectCkTab("config"));
-    if ($("ckGoTables")) $("ckGoTables").addEventListener("click", () => selectCkTab("tables"));
     $("ckAddNodeBtn").addEventListener("click", () => addCkNodeRow(null));
     $("ckNodes").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-ck-remove]");
@@ -4472,12 +4541,15 @@
     $("ckTrendSelect").addEventListener("change", renderCkTrendChart);
     $("ckTrendPoints").addEventListener("change", renderCkTrendChart);
     $("ckPartitionByDay").addEventListener("change", renderCkPartitions);
-    $("ckPartitionClose").addEventListener("click", () => {
-      state.ckPartition = null;
-      state.ckPartitionSeq++;
-      resetCkPartitionView();
-      selectCkTab("tables");
-    });
+    $("ckPartitionClose").addEventListener("click", closeCkPartitionModal);
+    if ($("ckPartModal")) {
+      $("ckPartModal").addEventListener("click", (e) => {
+        if (e.target === $("ckPartModal")) closeCkPartitionModal();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !$("ckPartModal").hidden) closeCkPartitionModal();
+      });
+    }
   }
 
   // ---------------- cloud platform key decrypt ----------------

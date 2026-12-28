@@ -22245,6 +22245,54 @@ def _ck_table_meta_from_row(row):
     }
 
 
+def _ck_same_filesystem(a, b):
+    """判断两个 system.disks 行是否指向同一文件系统。
+
+    ClickHouse 的 system.disks 没有设备号 / inode 字段；同一文件系统被多个
+    ClickHouse disk（例如 default 与 storage policy 的 path_0）挂载到不同
+    目录时，会报告完全相同的 total_space 和几乎相同的 free_space。
+    """
+    try:
+        ta = int(a.get("total_bytes") or 0)
+        tb = int(b.get("total_bytes") or 0)
+        fa = int(a.get("free_bytes") or 0)
+        fb = int(b.get("free_bytes") or 0)
+    except Exception:
+        return False
+    if ta <= 0 or ta != tb:
+        return False
+    # 同一次查询内同一文件系统的剩余空间应当一致；允许极小的时间漂移。
+    tol = max(1024 * 1024, ta // 100000)
+    return abs(fa - fb) <= tol
+
+
+def _ck_annotate_disks(disks):
+    """标记同一文件系统上的重复挂载点，返回被合并的数量。"""
+    primaries = []
+    merged = 0
+    for d in disks or []:
+        if not isinstance(d, dict):
+            continue
+        d["duplicate_of"] = ""
+        d["duplicate_path"] = ""
+        if not d.get("total_bytes"):
+            continue
+        if (d.get("type") or "local").lower() != "local":
+            continue
+        dup = None
+        for p in primaries:
+            if _ck_same_filesystem(d, p):
+                dup = p
+                break
+        if dup is not None:
+            d["duplicate_of"] = str(dup.get("name") or "")
+            d["duplicate_path"] = str(dup.get("path") or "")
+            merged += 1
+        else:
+            primaries.append(d)
+    return merged
+
+
 def _ck_parse_disks(rows):
     disks = []
     for row in rows or []:
@@ -22270,22 +22318,60 @@ def _ck_parse_disks(rows):
             "unreserved_bytes": _ck_num(row.get("unreserved_space"), free),
             "keep_free_bytes": _ck_num(row.get("keep_free_space")),
         })
+    _ck_annotate_disks(disks)
     return disks
 
 
 def _ck_disk_summary(disks):
-    local = [d for d in (disks or []) if (d.get("type") or "Local").lower() == "local" and d.get("total_bytes")]
-    if not local:
-        local = [d for d in (disks or []) if d.get("total_bytes")]
-    total = sum(d.get("total_bytes") or 0 for d in local)
-    free = sum(d.get("free_bytes") or 0 for d in local)
+    items = [d for d in (disks or []) if isinstance(d, dict) and d.get("total_bytes")]
+    local = [d for d in items if (d.get("type") or "local").lower() == "local"]
+    base = local or items
+    # 同一文件系统被多个 ClickHouse disk 挂载时只计一次容量，避免磁盘总量虚高。
+    unique = [d for d in base if not d.get("duplicate_of")]
+    if not unique:
+        unique = base
+    total = sum(d.get("total_bytes") or 0 for d in unique)
+    free = sum(d.get("free_bytes") or 0 for d in unique)
     used = max(0, total - free)
     return {
         "disk_total_bytes": total,
         "disk_free_bytes": free,
         "disk_used_bytes": used,
         "disk_use_pct": round(used * 100.0 / total, 2) if total else None,
+        "disk_count": len(base),
+        "disk_fs_count": len(unique),
+        "disk_merged_count": max(0, len(base) - len(unique)),
     }
+
+
+def _ck_refresh_result_disks(result):
+    """按当前口径重算节点 / 集群磁盘汇总。
+
+    升级前保存的 latest 可能把同一文件系统上的多个 disk 重复相加；查看时
+    重算一次即可立即得到正确容量，无需等待下一次采集。该函数幂等。
+    """
+    if not isinstance(result, dict):
+        return result
+    nodes = result.get("nodes") or []
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        _ck_annotate_disks(n.get("disks") or [])
+        n.update(_ck_disk_summary(n.get("disks")))
+    ok_nodes = [n for n in nodes if isinstance(n, dict) and n.get("ok")]
+    total = sum(n.get("disk_total_bytes") or 0 for n in ok_nodes)
+    free = sum(n.get("disk_free_bytes") or 0 for n in ok_nodes)
+    used = max(0, total - free)
+    summary = result.get("summary")
+    if isinstance(summary, dict):
+        summary["disk_total_bytes"] = total
+        summary["disk_free_bytes"] = free
+        summary["disk_used_bytes"] = used
+        summary["disk_use_pct"] = round(used * 100.0 / total, 2) if total else None
+        summary["disk_count"] = sum(n.get("disk_count") or 0 for n in ok_nodes)
+        summary["disk_fs_count"] = sum(n.get("disk_fs_count") or 0 for n in ok_nodes)
+        summary["disk_merged_count"] = sum(n.get("disk_merged_count") or 0 for n in ok_nodes)
+    return result
 
 
 def _ck_collect_node(node, cfg):
@@ -22542,6 +22628,9 @@ def _ck_build_result(env, cfg, node_results, now_ts=None):
         n["disk_free_bytes"] = dsum["disk_free_bytes"]
         n["disk_used_bytes"] = dsum["disk_used_bytes"]
         n["disk_use_pct"] = dsum["disk_use_pct"]
+        n["disk_count"] = dsum.get("disk_count") or 0
+        n["disk_fs_count"] = dsum.get("disk_fs_count") or 0
+        n["disk_merged_count"] = dsum.get("disk_merged_count") or 0
         n["shard_label"] = ""
         macros = n.get("macros") or {}
         cl = n.get("cluster") or {}
@@ -22753,6 +22842,9 @@ def _ck_build_result(env, cfg, node_results, now_ts=None):
         "table_count": len(tables_sorted), "database_count": len(databases),
         "disk_total_bytes": disk_total, "disk_free_bytes": disk_free,
         "disk_used_bytes": disk_used, "disk_use_pct": disk_pct,
+        "disk_count": sum(n.get("disk_count") or 0 for n in ok_nodes),
+        "disk_fs_count": sum(n.get("disk_fs_count") or 0 for n in ok_nodes),
+        "disk_merged_count": sum(n.get("disk_merged_count") or 0 for n in ok_nodes),
         "ttl_table_count": ttl_tables, "no_ttl_table_count": no_ttl_tables,
         "ttl_unknown_table_count": ttl_unknown_tables,
         "no_ttl_bytes": no_ttl_bytes, "ttl_overdue_count": len(ttl_overdue),
@@ -23178,6 +23270,16 @@ def _ck_build_insights(latest):
         out.append({"level": lvl, "text": "节点本地磁盘已用 %s / %s（%.1f%%），剩余 %s。" % (
             _ck_fmt_bytes(s.get("disk_used_bytes")), _ck_fmt_bytes(s.get("disk_total_bytes")),
             pct or 0, _ck_fmt_bytes(s.get("disk_free_bytes")))})
+        merged = s.get("disk_merged_count") or 0
+        if merged:
+            out.append({"level": "info", "text": "检测到 %d 个 ClickHouse 磁盘挂载点与其他磁盘共用同一文件系统，磁盘容量已按文件系统去重（同一文件系统只计一次）。" % merged})
+        used = s.get("disk_used_bytes") or 0
+        data_bytes = s.get("total_bytes") or 0
+        if used > 0:
+            other = max(0, used - data_bytes)
+            share = data_bytes * 100.0 / used
+            out.append({"level": "info", "text": "磁盘已用 %s：ClickHouse 活跃数据 %s（%.1f%%），其他占用 %s（system 库、非活跃 part、日志或其他应用文件）。" % (
+                _ck_fmt_bytes(used), _ck_fmt_bytes(data_bytes), share, _ck_fmt_bytes(other))})
     if g.get("basis"):
         parts = []
         if g.get("delta_24h") is not None:
@@ -23236,6 +23338,7 @@ def _opt_ck_view(env):
     node_keys = [n.get("key") for n in public_cfg["nodes"]]
     matching = [s for s in snaps if list(s.get("node_keys") or []) == node_keys]
     if latest:
+        _ck_refresh_result_disks(latest)
         if list(latest.get("node_keys") or []) != node_keys:
             latest["config_stale"] = True
             latest["history_note"] = "节点配置与上次采集不一致，历史趋势未套用。"

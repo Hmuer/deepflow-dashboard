@@ -213,9 +213,27 @@
   .ck-result-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .ck-result-head h3 { margin-bottom: 0; }
   .ck-result-tools { margin: 0; }
-  .ck-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .ck-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ck-kpi-bad .v, .ck-kpi-bad .k { color: var(--red); }
   .ck-kpi-warn .v, .ck-kpi-warn .k { color: var(--amber); }
+  .ck-cap { margin: 12px 0 2px; }
+  .ck-cap-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .ck-cap-title { font-family: var(--mono); font-size: 10.5px; color: var(--muted); letter-spacing: .04em; }
+  .ck-cap-note { font-family: var(--mono); font-size: 9.5px; color: var(--dim); }
+  .ck-cap-bar { display: flex; height: 14px; border: 1px solid var(--line); background: var(--soft-fill); overflow: hidden; }
+  .ck-cap-seg { display: block; height: 100%; min-width: 0; }
+  .ck-cap-seg.is-data { background: var(--accent); }
+  .ck-cap-seg.is-other { background: var(--amber); }
+  .ck-cap-seg.is-free { background: var(--green); }
+  .ck-cap-bar.is-sm { height: 6px; border: 0; margin-top: 4px; min-width: 120px; }
+  .ck-cap-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 6px; font-family: var(--mono); font-size: 10px; color: var(--muted); }
+  .ck-cap-key { display: inline-flex; align-items: center; gap: 5px; }
+  .ck-cap-key b { color: var(--text); font-weight: 600; }
+  .ck-cap-dot { display: inline-block; flex: none; width: 8px; height: 8px; }
+  .ck-cap-dot.is-data { background: var(--accent); }
+  .ck-cap-dot.is-other { background: var(--amber); }
+  .ck-cap-dot.is-free { background: var(--green); }
+  .ck-node-disk { min-width: 150px; }
   .ck-insights { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
   .ck-insight, .ck-warning { display: flex; align-items: flex-start; gap: 7px; font-family: var(--mono); font-size: 10.5px; line-height: 1.65; color: var(--muted); }
   .ck-insight > i { flex: none; width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--accent); }
@@ -289,6 +307,9 @@
   .ck-test-item .ck-sub { display: inline; }
   .ck-partition-table-wrap { max-height: 360px; }
   .ck-partition-table-wrap table { min-width: 820px; }
+  .ck-part-modal { width: min(1100px, 96vw); max-width: 100%; }
+  .ck-part-tools { align-items: center; gap: 10px; margin: 10px 0 2px; }
+  .ck-part-modal .ck-partition-table-wrap { max-height: min(46vh, 420px); }
   @media (max-width: 1200px) {
     .ck-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .ck-node-row { grid-template-columns: minmax(90px, 1fr) 88px minmax(150px, 1.4fr) 88px auto; }

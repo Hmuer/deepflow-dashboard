@@ -401,6 +401,66 @@ class ClickHouseCapacityUnitTests(unittest.TestCase):
         self.assertGreater(res2["summary"]["ttl_unknown_table_count"], 0)
         self.assertNotIn("未设置 TTL", "\n".join(res2["warnings"]))
 
+    def test_disk_total_dedupes_same_filesystem(self):
+        total = 200 * 1024 ** 3
+        free = 50 * 1024 ** 3
+        d1 = disk_row(total=total, free=free, name="default")
+        d2 = disk_row(total=total, free=free, name="path_0")
+        d2["path"] = "/var/lib/clickhouse_storage/"
+        ds = self._standard_dataset()
+        ds["disks"] = [d1, d2]
+        fake = self.fake(ds)
+        cfg = save_cfg([fake])
+        res = server._opt_ck_collect_and_store(ENV, cfg, trigger="manual")
+        s = res["summary"]
+        # 同一文件系统上的两个 ClickHouse disk 只计一次容量
+        self.assertEqual(s["disk_total_bytes"], total)
+        self.assertEqual(s["disk_free_bytes"], free)
+        self.assertEqual(s["disk_used_bytes"], total - free)
+        self.assertEqual(s["disk_count"], 2)
+        self.assertEqual(s["disk_fs_count"], 1)
+        self.assertEqual(s["disk_merged_count"], 1)
+        node = res["nodes"][0]
+        self.assertEqual(node["disk_total_bytes"], total)
+        self.assertEqual(node["disk_merged_count"], 1)
+        self.assertEqual(node["disks"][1]["duplicate_of"], "default")
+        self.assertIn("共用同一文件系统", "\n".join(res["warnings"] + [
+            i["text"] for i in server._opt_ck_view(ENV)["insights"]]))
+
+        # 不同文件系统（容量 / 剩余不同）仍应相加
+        ds["disks"] = [d1, disk_row(total=100 * 1024 ** 3, free=20 * 1024 ** 3,
+                                    name="path_0")]
+        res = server._opt_ck_collect_and_store(ENV, cfg, trigger="manual")
+        self.assertEqual(res["summary"]["disk_total_bytes"], total + 100 * 1024 ** 3)
+        self.assertEqual(res["summary"]["disk_merged_count"], 0)
+
+    def test_view_recomputes_legacy_duplicate_disk_total(self):
+        ds = self._standard_dataset()
+        total = 200 * 1024 ** 3
+        free = 50 * 1024 ** 3
+        ds["disks"] = [disk_row(total=total, free=free, name="default"),
+                       disk_row(total=total, free=free, name="path_0")]
+        fake = self.fake(ds)
+        cfg = save_cfg([fake])
+        server._opt_ck_collect_and_store(ENV, cfg, trigger="manual")
+        # 模拟升级前保存的 latest：磁盘容量 / 剩余被重复相加
+        with server._CK_LOCK:
+            st = server._ck_store_ensure()
+            latest = st["latest"][ENV["id"]]
+            latest["summary"]["disk_total_bytes"] = total * 2
+            latest["summary"]["disk_free_bytes"] = free * 2
+            latest["summary"]["disk_used_bytes"] = (total - free) * 2
+            latest["summary"]["disk_use_pct"] = round((total - free) * 100.0 / total, 2)
+            for n in latest["nodes"]:
+                n["disk_total_bytes"] = total * 2
+                n["disk_free_bytes"] = free * 2
+                for d in n.get("disks") or []:
+                    d.pop("duplicate_of", None)
+        view = server._opt_ck_view(ENV)
+        self.assertEqual(view["latest"]["summary"]["disk_total_bytes"], total)
+        self.assertEqual(view["latest"]["summary"]["disk_merged_count"], 1)
+        self.assertEqual(view["latest"]["nodes"][0]["disk_total_bytes"], total)
+
     def test_auth_failure_and_test_endpoint(self):
         fake = self.fake(self._standard_dataset(), username="dfcap", password="other")
         cfg = cfg_for([fake])

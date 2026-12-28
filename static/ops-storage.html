@@ -45,9 +45,7 @@
     <div class="df-tabbar ck-tabbar">
       <div class="df-tabs" id="ckTabs" role="tablist" aria-label="ClickHouse 容量分析">
         <button type="button" class="df-tab active" id="ckTabOverview" data-ck-tab="overview" role="tab" aria-selected="true" aria-controls="ckPaneOverview">容量总览</button>
-        <button type="button" class="df-tab" id="ckTabNodes" data-ck-tab="nodes" role="tab" aria-selected="false" aria-controls="ckPaneNodes">节点</button>
         <button type="button" class="df-tab" id="ckTabTables" data-ck-tab="tables" role="tab" aria-selected="false" aria-controls="ckPaneTables">库表排行</button>
-        <button type="button" class="df-tab" id="ckTabPartitions" data-ck-tab="partitions" role="tab" aria-selected="false" aria-controls="ckPanePartitions">分区分布</button>
         <button type="button" class="df-tab" id="ckTabConfig" data-ck-tab="config" role="tab" aria-selected="false" aria-controls="ckPaneConfig">采集配置</button>
       </div>
       <div class="df-tab-actions ck-global-actions">
@@ -75,8 +73,32 @@
             <span class="ot-hint ck-generated" id="ckGenerated"></span>
           </div>
           <div class="ot-kpis ck-kpis" id="ckKpis"></div>
+          <div class="ck-cap" id="ckCap">
+            <div class="ck-cap-head">
+              <span class="ck-cap-title">容量构成</span>
+              <span class="ck-cap-note" id="ckCapNote"></span>
+            </div>
+            <div class="ck-cap-bar" id="ckCapBar"></div>
+            <div class="ck-cap-legend" id="ckCapLegend"></div>
+          </div>
           <div class="ck-insights" id="ckInsights"></div>
           <div class="ck-warnings" id="ckWarnings"></div>
+        </div>
+
+        <div class="ot-card" id="ckNodesCard">
+          <div class="ck-result-head">
+            <h3>节点容量 <span class="ck-sub" id="ckNodeMeta"></span></h3>
+          </div>
+          <div class="ot-empty ck-pane-empty" id="ckNodeEmpty">尚无节点采集数据。点击页面顶部「立即采集」后，在此查看每个节点的数据量、磁盘容量、使用率与失败原因。</div>
+          <div id="ckNodeBody" hidden>
+            <div class="ot-table-wrap">
+              <table class="ot-table ck-node-table" id="ckNodeTable">
+                <thead><tr><th>节点</th><th>状态</th><th>版本 / 主机名</th><th>分片 / 副本</th><th class="num">数据量</th><th>磁盘容量</th><th class="num">耗时</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <div class="ot-note">磁盘容量来自各节点 <code>system.disks</code>；同一文件系统上的多个 ClickHouse 磁盘挂载点只计一次。磁盘已用包含该文件系统上的全部文件，因此可能明显大于 ClickHouse 活跃数据（system 库、非活跃 part、日志或其他应用文件）。</div>
+          </div>
         </div>
 
         <div class="ot-card">
@@ -95,22 +117,6 @@
               </table>
             </div>
           </details>
-        </div>
-      </div>
-    </div>
-
-    <!-- ==================== 节点 ==================== -->
-    <div class="df-pane" id="ckPaneNodes" data-ck-pane="nodes" role="tabpanel" aria-labelledby="ckTabNodes" hidden>
-      <div class="ot-card">
-        <h3>节点容量 <span class="ck-sub" id="ckNodeMeta"></span></h3>
-        <div class="ot-empty ck-pane-empty" id="ckNodeEmpty">尚无节点采集数据。请点击页面顶部「立即采集」，采集完成后在此查看每个节点的容量、磁盘使用率与失败原因。</div>
-        <div id="ckNodeBody" hidden>
-          <div class="ot-table-wrap">
-            <table class="ot-table ck-node-table" id="ckNodeTable">
-              <thead><tr><th>节点</th><th>状态</th><th>版本 / 主机名</th><th>分片 / 副本</th><th class="num">数据量</th><th class="num">占比</th><th>本地磁盘</th><th class="num">使用率</th><th class="num">耗时</th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
         </div>
       </div>
     </div>
@@ -152,35 +158,6 @@
       </div>
     </div>
 
-    <!-- ==================== 分区分布 ==================== -->
-    <div class="df-pane" id="ckPanePartitions" data-ck-pane="partitions" role="tabpanel" aria-labelledby="ckTabPartitions" hidden>
-      <div class="ot-card" id="ckPartitionCard">
-        <div class="ck-result-head">
-          <h3 id="ckPartitionTitle">分区分布</h3>
-          <button type="button" class="ot-btn small" id="ckPartitionClose" hidden>返回库表排行</button>
-        </div>
-        <div class="ot-empty ck-pane-empty" id="ckPartitionEmpty">
-          <div>尚未选择表。请先到「库表排行」点击某一行操作列的「分区」，即可查看该表按分区 / 按天的容量分布。</div>
-          <div class="ck-empty-actions">
-            <button type="button" class="ot-btn small" id="ckGoTables">去库表排行</button>
-          </div>
-        </div>
-        <div id="ckPartitionBody" hidden>
-          <div class="ot-row">
-            <label class="ot-check"><input type="checkbox" id="ckPartitionByDay" checked> 按天汇总</label>
-            <span class="ot-hint" id="ckPartitionMeta"></span>
-          </div>
-          <div class="ck-chart-wrap" id="ckPartitionChart"></div>
-          <div class="ot-table-wrap ck-partition-table-wrap">
-            <table class="ot-table" id="ckPartitionTable">
-              <thead><tr><th>分区</th><th>时间范围</th><th class="num">大小</th><th class="num">行数</th><th class="num">part 数</th><th>节点分布</th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- ==================== 采集配置 ==================== -->
     <div class="df-pane" id="ckPaneConfig" data-ck-pane="config" role="tabpanel" aria-labelledby="ckTabConfig" hidden>
       <div class="ot-card" id="ckCfgCard">
@@ -215,7 +192,7 @@
           <button type="button" class="ot-btn" id="ckTestBtn">测试连接</button>
           <span class="ot-hint" id="ckHint"></span>
         </div>
-        <div class="ot-note ck-cfg-run-hint">保存配置后，可切换到「容量总览」并点击页面顶部「立即采集」开始采集；采集结果会显示在「容量总览」「节点」「库表排行」「分区分布」标签页。</div>
+        <div class="ot-note ck-cfg-run-hint">保存配置后，可切换到「容量总览」并点击页面顶部「立即采集」开始采集；采集结果会显示在「容量总览」（含节点容量）和「库表排行」标签页，库表行点击「分区」可在弹窗中查看分区信息。</div>
         <div class="ot-msg" id="ckMsg"></div>
         <div class="ck-test-list" id="ckTestResult" hidden></div>
       </div>
@@ -235,6 +212,29 @@
     <div class="form-actions">
       <button type="button" class="ot-btn" id="otModalCancel">取消</button>
       <button type="button" class="ot-btn primary" id="otModalOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="ckPartModal" hidden>
+  <div class="modal ck-part-modal" id="ckPartitionCard" role="dialog" aria-modal="true" aria-labelledby="ckPartitionTitle">
+    <div class="modal-head">
+      <h2 id="ckPartitionTitle">分区分布</h2>
+      <button type="button" class="x" id="ckPartitionClose" aria-label="关闭">×</button>
+    </div>
+    <div class="ot-empty ck-pane-empty" id="ckPartitionEmpty" hidden></div>
+    <div id="ckPartitionBody" hidden>
+      <div class="ot-row ck-part-tools">
+        <label class="ot-check"><input type="checkbox" id="ckPartitionByDay" checked> 按天汇总</label>
+        <span class="ot-hint" id="ckPartitionMeta"></span>
+      </div>
+      <div class="ck-chart-wrap" id="ckPartitionChart"></div>
+      <div class="ot-table-wrap ck-partition-table-wrap">
+        <table class="ot-table" id="ckPartitionTable">
+          <thead><tr><th>分区</th><th>时间范围</th><th class="num">大小</th><th class="num">行数</th><th class="num">part 数</th><th>节点分布</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </div>
   </div>
 </div>
