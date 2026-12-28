@@ -27,6 +27,7 @@ ENV = {"id": "demo", "name": "DeepFlow Demo"}
 NOW = int(time.time())
 PARTS_COLS = [
     "active", "database", "table", "engine", "bytes_on_disk", "rows", "partition",
+    "disk_name",
     "min_time", "max_time", "min_date", "max_date", "delete_ttl_info_min",
     "delete_ttl_info_max", "data_compressed_bytes", "data_uncompressed_bytes",
 ]
@@ -94,6 +95,7 @@ def make_dataset(hostname="ck-1", tables=None, parts=None, disks=None,
         "hostname": hostname, "version": "24.8.1.1", "timezone": "UTC",
         "tables": tables or [], "parts": parts or [], "disks": disks if disks is not None else [disk_row()],
         "partitions": partitions or [], "macros": macros or {}, "clusters": clusters or [],
+        "disk_usage": [],
         "columns": {"parts": PARTS_COLS, "tables": TABLES_COLS, "disks": DISKS_COLS},
     }
 
@@ -140,15 +142,18 @@ class _FakeCHHandler(BaseHTTPRequestHandler):
         elif "system.clusters" in sql:
             data = ds["clusters"]
         elif "system.parts" in sql:
-            qs = parse_qs(urlparse(self.path).query)
-            if "param_database" in qs:
-                db = qs.get("param_database", [""])[0]
-                tbl = qs.get("param_table", [""])[0]
-                data = [p for p in ds["partitions"] if p.get("database") == db and p.get("table") == tbl]
+            if "GROUP BY disk_name" in sql:
+                data = ds.get("disk_usage") or []
             else:
-                data = ds["parts"]
-                if "database NOT IN" in sql:
-                    data = [x for x in data if x.get("database") not in ("system", "information_schema", "INFORMATION_SCHEMA")]
+                qs = parse_qs(urlparse(self.path).query)
+                if "param_database" in qs:
+                    db = qs.get("param_database", [""])[0]
+                    tbl = qs.get("param_table", [""])[0]
+                    data = [p for p in ds["partitions"] if p.get("database") == db and p.get("table") == tbl]
+                else:
+                    data = ds["parts"]
+                    if "database NOT IN" in sql:
+                        data = [x for x in data if x.get("database") not in ("system", "information_schema", "INFORMATION_SCHEMA")]
         elif "version()" in sql:
             data = [{"version": ds["version"], "hostname": ds["hostname"],
                      "timezone": ds["timezone"]}]
@@ -460,6 +465,50 @@ class ClickHouseCapacityUnitTests(unittest.TestCase):
         self.assertEqual(view["latest"]["summary"]["disk_total_bytes"], total)
         self.assertEqual(view["latest"]["summary"]["disk_merged_count"], 1)
         self.assertEqual(view["latest"]["nodes"][0]["disk_total_bytes"], total)
+
+    def test_disk_scope_uses_monitoring_data_disk(self):
+        total_default = 100 * 1024 ** 3
+        total_data = 200 * 1024 ** 3
+        d1 = disk_row(total=total_default, free=20 * 1024 ** 3, name="default")
+        d2 = disk_row(total=total_data, free=50 * 1024 ** 3, name="path_0")
+        d2["path"] = "/var/lib/clickhouse_storage/"
+        ds = self._standard_dataset()
+        ds["disks"] = [d1, d2]
+        # default 只存 system 库；监控数据都在 path_0。
+        ds["disk_usage"] = [
+            {"disk_name": "default", "bytes": str(1600 * 1024 * 1024), "data_bytes": "0"},
+            {"disk_name": "path_0", "bytes": "1550", "data_bytes": "1550"},
+        ]
+        fake = self.fake(ds)
+        cfg = save_cfg([fake])
+        res = server._opt_ck_collect_and_store(ENV, cfg, trigger="manual")
+        s = res["summary"]
+        # 容量只取监控数据所在磁盘（path_0），不把只存 system 库的 default 根分区算进来
+        self.assertEqual(s["disk_total_bytes"], total_data)
+        self.assertEqual(s["disk_free_bytes"], 50 * 1024 ** 3)
+        self.assertEqual(s["disk_scope"], "monitor")
+        self.assertEqual(s["disk_selected_count"], 1)
+        self.assertEqual(s["disk_excluded_count"], 1)
+        self.assertEqual(s["disk_fs_count"], 1)
+        self.assertEqual(s["disk_merged_count"], 0)
+        self.assertEqual(s["disk_data_bytes"], 1550)
+        node = res["nodes"][0]
+        self.assertEqual(node["disk_total_bytes"], total_data)
+        self.assertFalse(node["disks"][0]["capacity_selected"])
+        self.assertTrue(node["disks"][1]["capacity_selected"])
+        ins = "\n".join(i["text"] for i in server._opt_ck_view(ENV)["insights"])
+        self.assertIn("未存放监控数据的磁盘", ins)
+
+        # 两个不同文件系统都有实质监控数据时都计入容量
+        ds["disk_usage"] = [
+            {"disk_name": "default", "bytes": str(1600 * 1024 * 1024), "data_bytes": "500"},
+            {"disk_name": "path_0", "bytes": "1050", "data_bytes": "1050"},
+        ]
+        res = server._opt_ck_collect_and_store(ENV, cfg, trigger="manual")
+        self.assertEqual(res["summary"]["disk_total_bytes"], total_default + total_data)
+        self.assertEqual(res["summary"]["disk_scope"], "monitor")
+        self.assertEqual(res["summary"]["disk_excluded_count"], 0)
+        self.assertEqual(res["summary"]["disk_selected_count"], 2)
 
     def test_auth_failure_and_test_endpoint(self):
         fake = self.fake(self._standard_dataset(), username="dfcap", password="other")

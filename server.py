@@ -22326,13 +22326,35 @@ def _ck_disk_summary(disks):
     items = [d for d in (disks or []) if isinstance(d, dict) and d.get("total_bytes")]
     local = [d for d in items if (d.get("type") or "local").lower() == "local"]
     base = local or items
-    # 同一文件系统被多个 ClickHouse disk 挂载时只计一次容量，避免磁盘总量虚高。
-    unique = [d for d in base if not d.get("duplicate_of")]
+    selected = base
+    scope = "all"
+    known_data = bool(base) and all(d.get("data_bytes") is not None for d in base)
+    # 容量范围：只统计实际存放监控数据（非 system 表 active part）的磁盘。
+    # 这样 /var/lib/clickhouse/ 与 /var/lib/clickhouse_storage/ 在不同挂载点时，
+    # 不会把只存 system 库 / 测试数据的根分区也算进监控容量；同一文件系统
+    # 上的多个 disk 仍然只计一次容量。
+    if known_data:
+        max_data = max(d.get("data_bytes") or 0 for d in base)
+        if max_data > 0:
+            threshold = max_data * 0.01
+            monitor = [d for d in base if (d.get("data_bytes") or 0) >= threshold]
+            if monitor:
+                selected = monitor
+                scope = "monitor"
+    # 在选中的磁盘范围内按文件系统去重（不能直接使用全量 disk 的 duplicate_of，
+    # 因为 primary 可能已被排除在容量范围之外）。
+    unique = []
+    for d in selected:
+        if not any(_ck_same_filesystem(d, u) for u in unique):
+            unique.append(d)
     if not unique:
-        unique = base
+        unique = selected
     total = sum(d.get("total_bytes") or 0 for d in unique)
     free = sum(d.get("free_bytes") or 0 for d in unique)
     used = max(0, total - free)
+    selected_ids = set(id(d) for d in selected)
+    for d in base:
+        d["capacity_selected"] = id(d) in selected_ids
     return {
         "disk_total_bytes": total,
         "disk_free_bytes": free,
@@ -22340,7 +22362,12 @@ def _ck_disk_summary(disks):
         "disk_use_pct": round(used * 100.0 / total, 2) if total else None,
         "disk_count": len(base),
         "disk_fs_count": len(unique),
-        "disk_merged_count": max(0, len(base) - len(unique)),
+        "disk_merged_count": max(0, len(selected) - len(unique)),
+        "disk_scope": scope,
+        "disk_selected_count": len(selected),
+        "disk_excluded_count": max(0, len(base) - len(selected)),
+        "disk_data_bytes": sum(d.get("data_bytes") or 0 for d in selected) if known_data else None,
+        "disk_active_bytes": sum(d.get("active_bytes") or 0 for d in selected) if known_data else None,
     }
 
 
@@ -22364,6 +22391,8 @@ def _ck_refresh_result_disks(result):
     used = max(0, total - free)
     summary = result.get("summary")
     if isinstance(summary, dict):
+        data_vals = [n.get("disk_data_bytes") for n in ok_nodes if n.get("disk_data_bytes") is not None]
+        active_vals = [n.get("disk_active_bytes") for n in ok_nodes if n.get("disk_active_bytes") is not None]
         summary["disk_total_bytes"] = total
         summary["disk_free_bytes"] = free
         summary["disk_used_bytes"] = used
@@ -22371,6 +22400,11 @@ def _ck_refresh_result_disks(result):
         summary["disk_count"] = sum(n.get("disk_count") or 0 for n in ok_nodes)
         summary["disk_fs_count"] = sum(n.get("disk_fs_count") or 0 for n in ok_nodes)
         summary["disk_merged_count"] = sum(n.get("disk_merged_count") or 0 for n in ok_nodes)
+        summary["disk_scope"] = "monitor" if any(n.get("disk_scope") == "monitor" for n in ok_nodes) else "all"
+        summary["disk_selected_count"] = sum(n.get("disk_selected_count") or 0 for n in ok_nodes)
+        summary["disk_excluded_count"] = sum(n.get("disk_excluded_count") or 0 for n in ok_nodes)
+        summary["disk_data_bytes"] = sum(data_vals) if data_vals else None
+        summary["disk_active_bytes"] = sum(active_vals) if active_vals else None
     return result
 
 
@@ -22413,6 +22447,30 @@ def _ck_collect_node(node, cfg):
                 out["disk_error"] = "system.disks 不可用或缺少列"
         except Exception as e:
             out["disk_error"] = str(e)[:300]
+        # 每个 disk 上的非 system active part 数据量，用于确定监控数据所在磁盘。
+        if "disk_name" in pcols and out.get("disks"):
+            try:
+                dsql = ("SELECT disk_name, sum(bytes_on_disk) AS bytes, "
+                        "sumIf(bytes_on_disk, database NOT IN (%s)) AS data_bytes "
+                        "FROM system.parts WHERE active = 1 GROUP BY disk_name FORMAT JSON"
+                        % ", ".join(_ck_sql_literal(x) for x in _CK_SYSTEM_DBS))
+                dj = _ck_query(node, cfg, dsql)
+                disk_usage = {}
+                for r in dj.get("data") or []:
+                    name = str(r.get("disk_name") or "")
+                    if not name:
+                        continue
+                    disk_usage[name] = {
+                        "bytes": _ck_num(r.get("bytes")),
+                        "data_bytes": _ck_num(r.get("data_bytes")),
+                    }
+                for d in out.get("disks") or []:
+                    u = disk_usage.get(d.get("name") or "") or {}
+                    d["data_bytes"] = _ck_num(u.get("data_bytes"))
+                    d["active_bytes"] = _ck_num(u.get("bytes"))
+            except Exception:
+                # 兼容不支持 disk_name / 查询失败的 ClickHouse；容量退回全部本地磁盘。
+                pass
         # 表 DDL / TTL
         meta_map = {}
         try:
@@ -22631,6 +22689,11 @@ def _ck_build_result(env, cfg, node_results, now_ts=None):
         n["disk_count"] = dsum.get("disk_count") or 0
         n["disk_fs_count"] = dsum.get("disk_fs_count") or 0
         n["disk_merged_count"] = dsum.get("disk_merged_count") or 0
+        n["disk_scope"] = dsum.get("disk_scope") or "all"
+        n["disk_selected_count"] = dsum.get("disk_selected_count") or 0
+        n["disk_excluded_count"] = dsum.get("disk_excluded_count") or 0
+        n["disk_data_bytes"] = dsum.get("disk_data_bytes")
+        n["disk_active_bytes"] = dsum.get("disk_active_bytes")
         n["shard_label"] = ""
         macros = n.get("macros") or {}
         cl = n.get("cluster") or {}
@@ -22832,6 +22895,8 @@ def _ck_build_result(env, cfg, node_results, now_ts=None):
     disk_used = max(0, disk_total - disk_free)
     disk_pct = round(disk_used * 100.0 / disk_total, 2) if disk_total else None
     ok_nodes = [n for n in node_results if n.get("ok")]
+    disk_data_vals = [n.get("disk_data_bytes") for n in ok_nodes if n.get("disk_data_bytes") is not None]
+    disk_active_vals = [n.get("disk_active_bytes") for n in ok_nodes if n.get("disk_active_bytes") is not None]
     largest_node = max(ok_nodes, key=lambda x: x.get("data_bytes") or 0) if ok_nodes else None
     top_table = tables_sorted[0] if tables_sorted else None
     top_db = databases[0] if databases else None
@@ -22845,6 +22910,11 @@ def _ck_build_result(env, cfg, node_results, now_ts=None):
         "disk_count": sum(n.get("disk_count") or 0 for n in ok_nodes),
         "disk_fs_count": sum(n.get("disk_fs_count") or 0 for n in ok_nodes),
         "disk_merged_count": sum(n.get("disk_merged_count") or 0 for n in ok_nodes),
+        "disk_scope": "monitor" if any(n.get("disk_scope") == "monitor" for n in ok_nodes) else "all",
+        "disk_selected_count": sum(n.get("disk_selected_count") or 0 for n in ok_nodes),
+        "disk_excluded_count": sum(n.get("disk_excluded_count") or 0 for n in ok_nodes),
+        "disk_data_bytes": sum(disk_data_vals) if disk_data_vals else None,
+        "disk_active_bytes": sum(disk_active_vals) if disk_active_vals else None,
         "ttl_table_count": ttl_tables, "no_ttl_table_count": no_ttl_tables,
         "ttl_unknown_table_count": ttl_unknown_tables,
         "no_ttl_bytes": no_ttl_bytes, "ttl_overdue_count": len(ttl_overdue),
@@ -23246,6 +23316,16 @@ def _ck_history_view(snaps, latest, node_keys, meta):
     return out
 
 
+def _ck_scope_data_bytes(summary):
+    """返回与当前容量范围（监控数据磁盘 / 全部磁盘）对应的 ClickHouse 活跃数据量。"""
+    s = summary or {}
+    if s.get("system_included") and s.get("disk_active_bytes") is not None:
+        return int(s.get("disk_active_bytes") or 0)
+    if s.get("disk_data_bytes") is not None:
+        return int(s.get("disk_data_bytes") or 0)
+    return int(s.get("total_bytes") or 0)
+
+
 def _ck_build_insights(latest):
     out = []
     s = latest.get("summary") or {}
@@ -23267,14 +23347,23 @@ def _ck_build_insights(latest):
     if s.get("disk_total_bytes"):
         pct = s.get("disk_use_pct")
         lvl = "err" if (pct or 0) >= 90 else ("warn" if (pct or 0) >= 80 else "info")
-        out.append({"level": lvl, "text": "节点本地磁盘已用 %s / %s（%.1f%%），剩余 %s。" % (
+        out.append({"level": lvl, "text": "监控数据磁盘已用 %s / %s（%.1f%%），剩余 %s。" % (
             _ck_fmt_bytes(s.get("disk_used_bytes")), _ck_fmt_bytes(s.get("disk_total_bytes")),
             pct or 0, _ck_fmt_bytes(s.get("disk_free_bytes")))})
+        scope = s.get("disk_scope") or "all"
+        excluded = s.get("disk_excluded_count") or 0
         merged = s.get("disk_merged_count") or 0
-        if merged:
+        if scope == "monitor":
+            scope_text = "容量按实际存放监控数据的磁盘统计（按非 system 表 active part 所在 disk 识别）"
+            if excluded:
+                scope_text += "；%d 个未存放监控数据的磁盘未计入" % excluded
+            if merged:
+                scope_text += "；同一文件系统上的 %d 个重复挂载点只计一次" % merged
+            out.append({"level": "info", "text": scope_text + "。"})
+        elif merged:
             out.append({"level": "info", "text": "检测到 %d 个 ClickHouse 磁盘挂载点与其他磁盘共用同一文件系统，磁盘容量已按文件系统去重（同一文件系统只计一次）。" % merged})
         used = s.get("disk_used_bytes") or 0
-        data_bytes = s.get("total_bytes") or 0
+        data_bytes = _ck_scope_data_bytes(s)
         if used > 0:
             other = max(0, used - data_bytes)
             share = data_bytes * 100.0 / used

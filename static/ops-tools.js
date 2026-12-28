@@ -3825,6 +3825,15 @@
     return '<span class="ck-cap-key"><i class="ck-cap-dot is-' + cls + '"></i>' + esc(label) +
       ' <b>' + esc(fmtBytes(value)) + '</b> ' + esc(total ? ckPct(value * 100 / total) : "—") + '</span>';
   }
+  function ckScopeData(summary, fallback) {
+    const s = summary || {};
+    if (s.system_included) {
+      if (s.disk_active_bytes != null) return ckNum(s.disk_active_bytes);
+      return ckNum(fallback);
+    }
+    if (s.disk_data_bytes != null) return ckNum(s.disk_data_bytes);
+    return ckNum(fallback);
+  }
   function renderCkOverview(view) {
     const latest = view.latest || {};
     const s = latest.summary || {};
@@ -3834,21 +3843,25 @@
     const diskUsed = ckNum(s.disk_used_bytes);
     const diskFree = ckNum(s.disk_free_bytes);
     const dataBytes = ckNum(s.total_bytes);
-    const otherUsed = Math.max(0, diskUsed - dataBytes);
+    const scopeData = ckScopeData(s, s.total_bytes);
+    const otherUsed = Math.max(0, diskUsed - scopeData);
     const merged = ckNum(s.disk_merged_count);
+    const excluded = ckNum(s.disk_excluded_count);
+    const scopeMonitor = s.disk_scope === "monitor";
     const diskCls = (s.disk_use_pct || 0) >= 90 ? "ck-kpi-bad" : ((s.disk_use_pct || 0) >= 80 ? "ck-kpi-warn" : "");
     const kpis = [];
-    kpis.push(ckKpi("本地磁盘总量", diskTotal ? fmtBytes(diskTotal) : "—",
+    kpis.push(ckKpi("监控数据磁盘总量", diskTotal ? fmtBytes(diskTotal) : "—",
       diskTotal ? ("使用率 " + ckPct(s.disk_use_pct) + " · 剩余 " + fmtBytes(diskFree) +
-        (merged ? " · 同文件系统已去重 " + merged + " 个挂载点" : "")) : "未读取到 system.disks",
+        (excluded ? " · 未计入 " + excluded + " 个磁盘" : "") +
+        (merged ? " · 同文件系统去重 " + merged + " 个挂载点" : "")) : "未读取到 system.disks",
       diskCls));
     kpis.push(ckKpi("ClickHouse 数据总量", fmtBytes(dataBytes),
       "有效节点 " + (s.ok_node_count || 0) + "/" + (s.node_count || 0) +
       " · " + (s.table_count || 0) + " 个表 / " + (s.database_count || 0) + " 个库" +
       (s.system_included ? " · 含 system" : "") + (latest.partial ? " · 部分节点" : "") +
-      (diskUsed ? " · 占磁盘已用 " + ckPct(dataBytes * 100 / diskUsed) : "")));
+      (diskUsed ? " · 占磁盘已用 " + ckPct(scopeData * 100 / diskUsed) : "")));
     kpis.push(ckKpi("磁盘已用", diskTotal ? fmtBytes(diskUsed) : "—",
-      diskTotal ? ("数据 " + fmtBytes(dataBytes) + " · 其他 " + fmtBytes(otherUsed)) : "—", diskCls));
+      diskTotal ? ("数据 " + fmtBytes(scopeData) + " · 其他 " + fmtBytes(otherUsed)) : "—", diskCls));
     let remainSub = diskTotal ? ("占磁盘总量 " + ckPct(s.disk_use_pct) + " 已用") : "";
     if (g.days_left != null) remainSub += " · 预计 " + g.days_left + " 天用满";
     else if (g.avg_daily != null && g.avg_daily <= 0) remainSub += " · 净增长不为正";
@@ -3880,13 +3893,15 @@
     if (cap) {
       cap.hidden = !diskTotal;
       if (diskTotal) {
-        $("ckCapBar").innerHTML = ckCapSegs(dataBytes, diskUsed, diskTotal);
+        $("ckCapBar").innerHTML = ckCapSegs(scopeData, diskUsed, diskTotal);
         $("ckCapLegend").innerHTML =
-          ckCapLegendItem("data", "ClickHouse 活跃数据", dataBytes, diskTotal) +
+          ckCapLegendItem("data", "ClickHouse 活跃数据", scopeData, diskTotal) +
           ckCapLegendItem("other", "其他占用", otherUsed, diskTotal) +
           ckCapLegendItem("free", "剩余", diskFree, diskTotal);
         $("ckCapNote").textContent = "使用率 " + ckPct(s.disk_use_pct) +
-          (merged ? " · 同一文件系统 " + merged + " 个挂载点已去重" : "");
+          (scopeMonitor ? " · 仅统计监控数据磁盘" : "") +
+          (excluded ? "（未计入 " + excluded + " 个）" : "") +
+          (merged ? " · 同文件系统去重 " + merged + " 个" : "");
       }
     }
     // 生成时间 / 触发
@@ -4018,11 +4033,17 @@
   function renderCkNodes(view) {
     const latest = view.latest || {};
     const nodes = latest.nodes || [];
-    const total = (latest.summary || {}).total_bytes || 0;
-    const merged = ckNum((latest.summary || {}).disk_merged_count);
+    const summary = latest.summary || {};
+    const total = summary.total_bytes || 0;
+    const merged = ckNum(summary.disk_merged_count);
+    const excluded = ckNum(summary.disk_excluded_count);
+    const scopeMonitor = summary.disk_scope === "monitor";
+    const systemIncluded = !!summary.system_included;
     $("ckNodeMeta").textContent = "共 " + nodes.length + " 个节点，成功 " + (latest.ok_node_count || 0) + " 个" +
       (latest.partial ? " · 部分节点失败" : "") +
-      (merged ? " · 同文件系统已去重 " + merged + " 个挂载点" : "");
+      (scopeMonitor ? " · 仅统计监控数据磁盘" : "") +
+      (excluded ? "（未计入 " + excluded + " 个）" : "") +
+      (merged ? " · 同文件系统去重 " + merged + " 个挂载点" : "");
     const body = $("ckNodeTable").querySelector("tbody");
     if (!nodes.length) {
       body.innerHTML = '<tr><td colspan="7" class="ot-empty">没有节点数据</td></tr>';
@@ -4035,11 +4056,18 @@
       const diskTotal = ckNum(n.disk_total_bytes);
       const diskUsed = ckNum(n.disk_used_bytes);
       const dataBytes = ckNum(n.data_bytes);
-      const other = Math.max(0, diskUsed - dataBytes);
+      const scopeData = systemIncluded
+        ? (n.disk_active_bytes != null ? ckNum(n.disk_active_bytes) : dataBytes)
+        : (n.disk_data_bytes != null ? ckNum(n.disk_data_bytes) : dataBytes);
+      const other = Math.max(0, diskUsed - scopeData);
       const dups = ckNum(n.disk_merged_count);
-      const mounts = (n.disks || []).map((d) => (
-        (d.path || d.name || "") + (d.duplicate_of ? "（与 " + d.duplicate_of + " 同文件系统）" : "")
-      )).filter(Boolean).join("\n");
+      const nodeExcluded = ckNum(n.disk_excluded_count);
+      const mounts = (n.disks || []).map((d) => {
+        let label = d.path || d.name || "";
+        if (d.capacity_selected === false) label += "（未存放监控数据，未计入容量）";
+        else if (d.duplicate_of) label += "（与 " + d.duplicate_of + " 同文件系统）";
+        return label;
+      }).filter(Boolean).join("\n");
       return '<tr' + (ok ? "" : ' class="is-bad"') + ">" +
         '<td class="name"><b>' + esc(n.name || n.host || n.key) + '</b><div class="ck-sub">' +
           esc((n.scheme || "http") + "://" + n.host + ":" + n.port) + "</div>" +
@@ -4056,9 +4084,10 @@
           '<div class="ck-node-disk"' + (mounts ? ' title="' + esc(mounts) + '"' : '') + ">" +
             '<div class="ck-disk-line">已用 ' + esc(fmtBytes(diskUsed)) + " / " + esc(fmtBytes(diskTotal)) +
               " · " + esc(ckPct(pct)) + "</div>" +
-            '<div class="ck-cap-bar is-sm">' + ckCapSegs(dataBytes, diskUsed, diskTotal) + "</div>" +
-            '<div class="ck-sub">数据 ' + esc(fmtBytes(dataBytes)) + " · 其他 " + esc(fmtBytes(other)) +
-              (dups ? " · 去重 " + esc(dups) + " 个挂载点" : "") + "</div>" +
+            '<div class="ck-cap-bar is-sm">' + ckCapSegs(scopeData, diskUsed, diskTotal) + "</div>" +
+            '<div class="ck-sub">数据 ' + esc(fmtBytes(scopeData)) + " · 其他 " + esc(fmtBytes(other)) +
+              (dups ? " · 去重 " + esc(dups) + " 个挂载点" : "") +
+              (nodeExcluded ? " · 未计入 " + esc(nodeExcluded) + " 个" : "") + "</div>" +
           "</div>"
         ) : '<span class="ck-dim">—</span>') + "</td>" +
         '<td class="num">' + (n.elapsed_ms != null ? esc(fmtInt(n.elapsed_ms)) + " ms" : "—") + "</td>" +

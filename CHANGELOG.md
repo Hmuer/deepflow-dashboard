@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.348 (2026-12-28)
+- **容量磁盘范围改为「监控数据所在磁盘」**：此前若 `/var/lib/clickhouse/` 与 `/var/lib/clickhouse_storage/` 位于不同挂载点，会把两块盘相加；现在按 `system.parts` 各 disk 上的非 system active part 数据量识别实际存放监控数据的磁盘，只统计这些磁盘的容量，只存 system 库 / 测试数据 / 未使用的磁盘不计入（无数据或旧数据结构时回退全部本地磁盘）。同一文件系统上的多个 disk 仍按文件系统去重。新增 `disk_scope / disk_selected_count / disk_excluded_count / disk_data_bytes / disk_active_bytes`，节点表、容量构成、insights 显示纳入 / 未计入的磁盘数量；KPI 改为「监控数据磁盘总量」，容量构成与「其他占用」按容量范围内的数据计算。
+- 根因示例：demo 的 default 只存 system 库，监控数据全部在 path_0；两个 disk 恰好共用 /dev/vda1，因此本机容量仍为每节点约 196.7 GB。挂载点分离的环境将只取 path_0 所在挂载点，不再把只存 system 的 default 分区算入。
+- **测试 / 文档**：`tests/test_clickhouse_capacity.py` 新增 `disk_usage` 假节点与「监控数据磁盘范围」用例（共 16 项）；`static/help-content.html`、`skills/SKILL.md` 同步新口径。
+
 ## 0.347 (2026-12-28)
 - **容量总览与节点标签页合并**：ClickHouse 容量分析改为三个标签页（容量总览 / 库表排行 / 采集配置）；原「节点」表并入容量总览，容量总览新增「容量构成」条与 6 个 KPI（本地磁盘总量 / ClickHouse 数据总量 / 磁盘已用 / 剩余可用 / 净增长 / TTL 覆盖），节点表增加数据量占比、磁盘分段条与其他占用，采集失败节点仍在表内显示原因。旧 hash `#nodes` / `#partitions` 自动映射并归一化。
 - **库表行「分区」改为弹窗**：在库表排行点击「分区」打开 `#ckPartModal`，弹窗内展示按天 / 按分区柱状图、分区明细表、时间范围、TTL 与节点分布；不切换标签页，支持关闭按钮、点击遮罩与 Esc。原「分区分布」标签页移除。

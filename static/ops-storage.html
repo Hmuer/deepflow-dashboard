@@ -97,7 +97,7 @@
                 <tbody></tbody>
               </table>
             </div>
-            <div class="ot-note">磁盘容量来自各节点 <code>system.disks</code>；同一文件系统上的多个 ClickHouse 磁盘挂载点只计一次。磁盘已用包含该文件系统上的全部文件，因此可能明显大于 ClickHouse 活跃数据（system 库、非活跃 part、日志或其他应用文件）。</div>
+            <div class="ot-note">磁盘容量来自各节点 <code>system.disks</code>，只统计实际存放监控数据（非 system 表 active part）的磁盘；未存放监控数据的磁盘（例如仅存 system 库的 <code>default</code>）不计入，同一文件系统上的多个 ClickHouse 磁盘挂载点也只计一次。磁盘已用包含该文件系统上的全部文件，因此可能明显大于 ClickHouse 活跃数据（system 库、非活跃 part、日志或其他应用文件）。</div>
           </div>
         </div>
 
