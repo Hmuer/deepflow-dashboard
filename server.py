@@ -8773,6 +8773,40 @@ def _cm_component_cleaned(key, body, existing=None):
             body.get("enabled") if "enabled" in body else existing.get("enabled"), False),
         "updated_at": _opt_now_ms(),
     }
+    # 组件连接参数（连接方式与凭据）。密码只写不读；旧配置没有这些字段时
+    # 继续按默认值执行，显式保存过的值按覆盖保存。
+    for field in ("host", "port", "user", "db", "url", "data_dir"):
+        skey = "conn_" + field
+        if skey in body:
+            out[skey] = _cm_txt(body.get(skey), 500)
+        elif skey in existing:
+            out[skey] = _cm_txt(existing.get(skey), 500)
+    if _cm_bool(body.get("clear_password"), False):
+        out["conn_password"] = ""
+    elif body.get("conn_password") not in (None, ""):
+        out["conn_password"] = str(body.get("conn_password"))[:500]
+    elif "conn_password" in existing:
+        out["conn_password"] = str(existing.get("conn_password") or "")[:500]
+    for skey in ("conn_host", "conn_user", "conn_db", "conn_url", "conn_data_dir"):
+        v = out.get(skey)
+        if v and ("\n" in v or "\r" in v or "\x00" in v):
+            raise ApiError("组件连接参数不能包含换行")
+    if out.get("conn_host") and not re.match(
+            r"^[A-Za-z0-9._:\-\[\]]{1,253}$", out.get("conn_host")):
+        raise ApiError("组件地址格式无效")
+    port_raw = out.get("conn_port")
+    if port_raw:
+        if (not re.match(r"^\d{1,5}$", port_raw) or
+                int(port_raw) < 1 or int(port_raw) > 65535):
+            raise ApiError("组件端口必须是 1-65535 的数字")
+    if out.get("conn_url") and not re.match(
+            r"^https?://[^\s]+$", out.get("conn_url")):
+        raise ApiError("组件访问地址必须是 http:// 或 https:// 开头的 URL")
+    if out.get("conn_data_dir") and not out.get("conn_data_dir").startswith("/"):
+        raise ApiError("组件数据目录必须是绝对路径")
+    pw = out.get("conn_password")
+    if pw and ("\n" in pw or "\r" in pw or "\x00" in pw):
+        raise ApiError("组件密码不能包含换行")
     if out["ssh_host"] and not re.match(r"^[A-Za-z0-9._:\-\[\]]{1,253}$", out["ssh_host"]):
         raise ApiError("组件执行的 SSH 主机格式无效")
     if out["ssh_user"] and not re.match(r"^[A-Za-z0-9._-]{1,64}$", out["ssh_user"]):
@@ -8820,7 +8854,10 @@ def _cm_save_component(env, key, body):
 def _cm_execute(env, key, dep, cfg, access, source):
     t0 = time.time()
     mode = (cfg or {}).get("mode") or "ssh"
-    command = (cfg or {}).get("command") or ""
+    # 配置里保存的是带占位符的命令模板；执行用已替换的 exec_command，
+    # 展示 / 落盘用脱敏后的 command_display，避免把连接密码写进结果文件。
+    command = (cfg or {}).get("exec_command") or (cfg or {}).get("command") or ""
+    display_command = (cfg or {}).get("command_display") or command
     host = _cm_txt((cfg or {}).get("ssh_host"), 253)
     user = _cm_txt((cfg or {}).get("ssh_user"), 64) or "root"
     port = _cm_as_int((cfg or {}).get("ssh_port"), 22, 1, 65535)
@@ -8828,7 +8865,7 @@ def _cm_execute(env, key, dep, cfg, access, source):
         "at": _opt_now_ms(), "ok": False, "exit_code": None,
         "stdout": "", "stderr": "", "elapsed_ms": 0,
         "mode": mode, "mode_label": _CM_MODE_LABELS.get(mode, mode),
-        "command": command, "source": source, "target": "",
+        "command": display_command, "source": source, "target": "",
         "error": "", "truncated": False,
     }
     try:
@@ -8877,7 +8914,7 @@ def _cm_execute(env, key, dep, cfg, access, source):
             remote_cmd = command
             result["target"] = "SSH %s" % host
         res = _inspection_ssh_exec(
-            host, user, port, remote_cmd, timeout=30, max_stdout=60000)
+            host, user, port, remote_cmd, timeout=_CM_TIMEOUT, max_stdout=60000)
         result["elapsed_ms"] = res.get("elapsed_ms") or 0
         result["exit_code"] = res.get("exit_code")
         result["ok"] = bool(res.get("ok")) and res.get("exit_code") == 0
@@ -9042,13 +9079,210 @@ _CM_DEFAULT_INTERVAL = 300
 _CM_MIN_INTERVAL = 30
 _CM_MAX_INTERVAL = 86400
 _CM_OUTPUT_LIMIT = 40000
+_CM_TIMEOUT = 45
 _CM_MODES = ("kubectl_exec", "kubectl", "ssh")
 _CM_MODE_LABELS = {
     "kubectl_exec": "kubectl exec（SSH 到执行节点，进入 Pod 执行命令）",
     "kubectl": "kubectl（SSH 到执行节点，执行 kubectl 参数）",
     "ssh": "SSH 命令行（在目标主机执行完整 shell 命令）",
 }
+# 组件页面分析口径（固定阈值，避免每个环境再维护一套；超过阈值仅提示，
+# 不改动组件本身）。容量 / 连接数为常见经验值。
+_CM_THRESHOLDS = {
+    "disk_warn": 80, "disk_bad": 90,
+    "conn_warn": 0.75, "conn_bad": 0.90,
+    "mem_warn": 0.80, "mem_bad": 0.90,
+    "lag_warn": 60, "lag_bad": 300,
+    "repl_queue_warn": 100, "repl_queue_bad": 1000,
+}
+
+# 组件连接参数：存放在 component_monitor.json 的组件配置里；密码只写不读，
+# 接口只返回 password_set。默认命令使用 {host}/{port}/... 占位符，保存的是
+# 命令模板，执行前才替换，结果里的 command 会先脱敏。
+_CM_CONN_FIELD_DEFS = OrderedDict((
+    ("host", {"label": "组件地址", "type": "text", "maxlen": 253, "placeholder": "127.0.0.1"}),
+    ("port", {"label": "端口", "type": "text", "maxlen": 8, "placeholder": "3306"}),
+    ("user", {"label": "用户名", "type": "text", "maxlen": 128, "placeholder": "root"}),
+    ("password", {"label": "密码", "type": "password", "maxlen": 500, "placeholder": "未设置"}),
+    ("db", {"label": "数据库 / DB", "type": "text", "maxlen": 128, "placeholder": "按组件默认"}),
+    ("url", {"label": "访问地址", "type": "text", "maxlen": 500, "placeholder": "http://127.0.0.1:3000"}),
+    ("data_dir", {"label": "数据目录", "type": "text", "maxlen": 500, "placeholder": "/var/lib/mysql"}),
+))
+_CM_CONN_FIELDS_BY_COMP = {
+    "mysql": ["host", "port", "user", "password", "data_dir"],
+    "redis": ["host", "port", "user", "password", "db"],
+    "clickhouse": ["host", "port", "user", "password", "db"],
+    "rabbitmq": [],
+    "grafana": ["url"],
+    "kube-state-metrics": ["url"],
+    "kubernetes": [],
+    "kafka": ["host", "port"],
+    "zookeeper": ["host", "port"],
+    "elasticsearch": ["url", "user", "password"],
+    "influxdb": ["url"],
+    "prometheus": ["url"],
+    "minio": ["url"],
+    "etcd": ["host", "port"],
+}
+_CM_CONN_DEFAULTS = {
+    "mysql": {"host": "127.0.0.1", "port": "3306", "user": "root",
+              "data_dir": "/var/lib/mysql"},
+    "redis": {"host": "127.0.0.1", "port": "6379", "db": "0"},
+    "clickhouse": {"host": "127.0.0.1", "port": "9000", "user": "default",
+                   "db": "default"},
+    "grafana": {"url": "http://127.0.0.1:3000"},
+    "kube-state-metrics": {"url": "http://127.0.0.1:8080"},
+    "kafka": {"host": "127.0.0.1", "port": "9092"},
+    "zookeeper": {"host": "127.0.0.1", "port": "2181"},
+    "elasticsearch": {"url": "http://127.0.0.1:9200"},
+    "influxdb": {"url": "http://127.0.0.1:8086"},
+    "prometheus": {"url": "http://127.0.0.1:9090"},
+    "minio": {"url": "http://127.0.0.1:9000"},
+    "etcd": {"host": "127.0.0.1", "port": "2379"},
+}
+_CM_MYSQL_CMD = (
+    "MYSQL_PWD={password}; export MYSQL_PWD; "
+    "echo '@@CM_SECTION:main'; "
+    "mysql --host={host} --port={port} --user={user} "
+    "--default-character-set=utf8 -N -B -e \""
+    "SET SESSION group_concat_max_len=8192; "
+    "SELECT 'version', VERSION(); "
+    "SELECT 'host', @@hostname; "
+    "SELECT 'max_connections', @@max_connections; "
+    "SELECT 'read_only', @@read_only; "
+    "SELECT 'data_size_bytes', COALESCE(SUM(data_length+index_length),0) "
+    "FROM information_schema.tables WHERE table_schema NOT IN "
+    "('mysql','information_schema','performance_schema','sys'); "
+    "SELECT 'table_count', COUNT(*) FROM information_schema.tables "
+    "WHERE table_schema NOT IN ('mysql','information_schema','performance_schema','sys'); "
+    "SELECT 'schemas', COALESCE(GROUP_CONCAT(CONCAT(table_schema, ':', size) "
+    "ORDER BY size DESC SEPARATOR '|'), '') FROM ("
+    "SELECT table_schema, ROUND(SUM(data_length+index_length)/1024/1024, 2) AS size "
+    "FROM information_schema.tables WHERE table_schema NOT IN "
+    "('mysql','information_schema','performance_schema','sys') "
+    "GROUP BY table_schema) AS schema_sizes; "
+    "SHOW GLOBAL STATUS LIKE 'Uptime'; "
+    "SHOW GLOBAL STATUS LIKE 'Threads_connected'\"; "
+    "cm_rc=$?; "
+    "echo '@@CM_SECTION:replica'; "
+    "(mysql --host={host} --port={port} --user={user} "
+    "-N -B -e \"SHOW REPLICA STATUS\\G\" 2>/dev/null || "
+    "mysql --host={host} --port={port} --user={user} "
+    "-N -B -e \"SHOW SLAVE STATUS\\G\" 2>/dev/null || true); "
+    "echo '@@CM_SECTION:slaves'; "
+    "(mysql --host={host} --port={port} --user={user} "
+    "-N -B -e \"SHOW REPLICAS\\G\" 2>/dev/null || "
+    "mysql --host={host} --port={port} --user={user} "
+    "-N -B -e \"SHOW SLAVE HOSTS\\G\" 2>/dev/null || true); "
+    "echo '@@CM_SECTION:disk'; df -P {data_dir} 2>/dev/null || true; "
+    "exit $cm_rc"
+)
+_CM_CLICKHOUSE_QUERY = (
+    "SELECT 'version', version() "
+    "UNION ALL SELECT 'uptime_seconds', toString(uptime()) "
+    "UNION ALL SELECT 'active_queries', toString((SELECT count() FROM system.processes)) "
+    "UNION ALL SELECT 'databases', toString((SELECT count() FROM system.databases)) "
+    "UNION ALL SELECT 'data_size_bytes', toString(ifNull(sum(bytes_on_disk), 0)) "
+    "FROM system.parts WHERE active "
+    "UNION ALL SELECT 'part_count', toString(count()) FROM system.parts WHERE active "
+    "UNION ALL SELECT 'disks', arrayStringConcat(groupArray(concat(name, ':', "
+    "toString(total_space), ':', toString(free_space))), '|') FROM system.disks "
+    "UNION ALL SELECT 'replica_count', toString(count()) FROM system.replicas "
+    "UNION ALL SELECT 'replica_readonly', toString(countIf(is_readonly)) FROM system.replicas "
+    "UNION ALL SELECT 'replica_max_delay', toString(ifNull(max(absolute_delay), 0)) "
+    "FROM system.replicas "
+    "UNION ALL SELECT 'replication_queue', toString(ifNull(sum(queue_size), 0)) "
+    "FROM system.replicas "
+    "UNION ALL SELECT 'top_tables', arrayStringConcat(groupArray(concat(database, '.', "
+    "table, ':', toString(bytes))), '|') FROM (SELECT database, table, "
+    "sum(bytes_on_disk) AS bytes FROM system.parts WHERE active "
+    "GROUP BY database, table ORDER BY bytes DESC LIMIT 10)"
+)
+_CM_CLICKHOUSE_CMD = (
+    "clickhouse-client --host {host} --port {port} --user {user} {clickhouse_auth} "
+    "--query \"" + _CM_CLICKHOUSE_QUERY + "\""
+)
+_CM_RABBITMQ_CMD = (
+    "echo '@@CM_SECTION:ping'; rabbitmq-diagnostics -q ping; cm_rc=$?; "
+    "echo \"ping_exit $cm_rc\"; "
+    "echo '@@CM_SECTION:version'; rabbitmqctl version 2>&1 || true; "
+    "echo '@@CM_SECTION:alarms'; rabbitmq-diagnostics -q alarms 2>&1 || true; "
+    "echo '@@CM_SECTION:queues'; rabbitmqctl list_queues name messages "
+    "messages_ready messages_unacknowledged consumers 2>&1 || true; "
+    "echo '@@CM_SECTION:cluster'; rabbitmqctl cluster_status 2>&1 || true; "
+    "echo '@@CM_SECTION:status'; rabbitmq-diagnostics -q status 2>&1 || true; "
+    "exit $cm_rc"
+)
+_CM_KSM_CMD = (
+    "f=/tmp/.df_cm_ksm_$$; "
+    "wget -q -T 5 -O \"$f\" {url}/metrics; cm_rc=$?; "
+    "echo '@@CM_SECTION:fetch'; echo \"wget_exit $cm_rc\"; "
+    "echo '@@CM_SECTION:metrics'; "
+    "awk '/^kube_pod_info\\{/{p++} /^kube_node_info\\{/{n++} "
+    "END {printf \"kube_pod_info\\t%d\\nkube_node_info\\t%d\\n\", p+0, n+0}' "
+    "\"$f\" 2>/dev/null; rm -f \"$f\"; exit $cm_rc"
+)
 _CM_DEFAULT_COMMANDS = {
+    "kubernetes": {
+        "kubectl": "get nodes -o json",
+        "ssh": "kubectl get nodes -o json",
+    },
+    "mysql": {
+        "kubectl_exec": _CM_MYSQL_CMD,
+        "ssh": _CM_MYSQL_CMD,
+    },
+    "redis": {
+        "kubectl_exec": "redis-cli --no-auth-warning -h {host} -p {port} {redis_auth} info",
+        "ssh": "redis-cli --no-auth-warning -h {host} -p {port} {redis_auth} info",
+    },
+    "clickhouse": {
+        "kubectl_exec": _CM_CLICKHOUSE_CMD,
+        "ssh": _CM_CLICKHOUSE_CMD,
+    },
+    "rabbitmq": {
+        "kubectl_exec": _CM_RABBITMQ_CMD,
+        "ssh": _CM_RABBITMQ_CMD,
+    },
+    "grafana": {
+        "kubectl_exec": "wget -q -T 5 -O - {url}/api/health",
+        "ssh": "wget -q -T 5 -O - {url}/api/health",
+    },
+    "kube-state-metrics": {
+        "kubectl_exec": _CM_KSM_CMD,
+        "ssh": _CM_KSM_CMD,
+    },
+    "kafka": {
+        "kubectl_exec": "kafka-broker-api-versions.sh --bootstrap-server {host}:{port} | head -20",
+        "ssh": "kafka-broker-api-versions.sh --bootstrap-server {host}:{port} | head -20",
+    },
+    "zookeeper": {
+        "kubectl_exec": "echo ruok | nc {host} {port}",
+        "ssh": "echo ruok | nc {host} {port}",
+    },
+    "elasticsearch": {
+        "kubectl_exec": "wget -q -T 5 -O - {url}/_cluster/health",
+        "ssh": "wget -q -T 5 -O - {url}/_cluster/health",
+    },
+    "influxdb": {
+        "kubectl_exec": "wget -q -T 5 -O - {url}/health",
+        "ssh": "wget -q -T 5 -O - {url}/health",
+    },
+    "prometheus": {
+        "kubectl_exec": "wget -q -T 5 -O - {url}/-/healthy",
+        "ssh": "wget -q -T 5 -O - {url}/-/healthy",
+    },
+    "minio": {
+        "kubectl_exec": "wget -q -T 5 -O - {url}/minio/health/live",
+        "ssh": "wget -q -T 5 -O - {url}/minio/health/live",
+    },
+    "etcd": {
+        "kubectl_exec": "etcdctl --endpoints={host}:{port} endpoint health",
+        "ssh": "etcdctl --endpoints={host}:{port} endpoint health",
+    },
+}
+# 这些是 0.352 之前的默认命令。旧配置里若原样保存了其中之一，按“仍在
+# 使用默认命令”处理，自动切换到新的结构化命令（显式自定义的命令不动）。
+_CM_LEGACY_DEFAULT_COMMANDS = {
     "kubernetes": {
         "kubectl": "get nodes -o wide",
         "ssh": "kubectl get nodes -o wide",
@@ -9133,6 +9367,1056 @@ def _cm_as_int(v, default, low, high):
     except Exception:
         n = default
     return max(low, min(high, n))
+
+
+# ------------------------- 开源组件监控：连接参数与决策分析 -------------------------
+def _cm_conn_field_view(key):
+    defaults = _CM_CONN_DEFAULTS.get(key) or {}
+    out = []
+    for field in _CM_CONN_FIELDS_BY_COMP.get(key, []):
+        d = _CM_CONN_FIELD_DEFS.get(field)
+        if not d:
+            continue
+        out.append({
+            "key": "conn_" + field,
+            "field": field,
+            "label": d.get("label") or field,
+            "type": d.get("type") or "text",
+            "placeholder": defaults.get(field) or d.get("placeholder") or "",
+            "default": defaults.get(field) or "",
+        })
+    return out
+
+
+def _cm_conn_values(stored, key):
+    stored = stored if isinstance(stored, dict) else {}
+    defaults = _CM_CONN_DEFAULTS.get(key) or {}
+    out = {}
+    for field in ("host", "port", "user", "password", "db", "url", "data_dir"):
+        v = stored.get("conn_" + field)
+        if v in (None, ""):
+            v = defaults.get(field, "")
+        out[field] = str(v or "")
+    return out
+
+
+def _cm_conn_public(conn):
+    conn = conn if isinstance(conn, dict) else {}
+    out = {}
+    for field in ("host", "port", "user", "db", "url", "data_dir"):
+        out[field] = str(conn.get(field) or "")
+    out["password_set"] = bool(conn.get("password"))
+    return out
+
+
+def _cm_resolve_command(key, mode, template, conn):
+    """把默认命令 / 用户命令里的占位符替换成 shell 安全的值。
+
+    密码只进入执行命令，不进入配置视图；结果里的 command 用 _cm_mask_command
+    脱敏。MySQL 在 kubectl exec 下未填密码时沿用 Pod 内的 MYSQL_ROOT_PASSWORD。
+    """
+    template = str(template or "")
+    if not template:
+        return ""
+    conn = conn if isinstance(conn, dict) else {}
+    host = shlex.quote(str(conn.get("host") or ""))
+    port = shlex.quote(str(conn.get("port") or ""))
+    user = shlex.quote(str(conn.get("user") or ""))
+    db = shlex.quote(str(conn.get("db") or ""))
+    url = shlex.quote(str(conn.get("url") or "").rstrip("/"))
+    data_dir = shlex.quote(str(conn.get("data_dir") or ""))
+    password = str(conn.get("password") or "")
+    pw_q = shlex.quote(password)
+    if password:
+        password_arg = pw_q
+    elif key == "mysql" and mode == "kubectl_exec":
+        password_arg = '"${MYSQL_ROOT_PASSWORD:-}"'
+    else:
+        password_arg = "''"
+    auth = []
+    if key == "redis" and conn.get("user"):
+        auth += ["--user", shlex.quote(str(conn.get("user") or ""))]
+    if password:
+        auth += ["-a", pw_q]
+    redis_auth = " ".join(auth)
+    clickhouse_auth = ("--password " + pw_q) if password else ""
+    repl = {
+        "{host}": host,
+        "{port}": port,
+        "{user}": user,
+        "{password}": password_arg,
+        "{mysql_password}": password_arg,
+        "{redis_auth}": redis_auth,
+        "{clickhouse_auth}": clickhouse_auth,
+        "{db}": db,
+        "{url}": url,
+        "{data_dir}": data_dir,
+    }
+    text = template
+    for k, v in repl.items():
+        text = text.replace(k, v)
+    return text
+
+
+def _cm_mask_secret(text, secret):
+    text = str(text if text is not None else "")
+    secret = str(secret or "")
+    if not secret:
+        return text
+    forms = []
+    for f in (shlex.quote(secret), secret):
+        if f and f not in forms:
+            forms.append(f)
+    for f in sorted(forms, key=len, reverse=True):
+        text = text.replace(f, "***")
+    return text
+
+
+def _cm_mask_command(text, conn):
+    return _cm_mask_secret(text, (conn or {}).get("password") or "")
+
+
+def _cm_parse_sections(text):
+    sections = OrderedDict()
+    cur = "main"
+    buf = []
+    for line in str(text or "").splitlines():
+        if line.startswith("@@CM_SECTION:"):
+            sections[cur] = "\n".join(buf)
+            cur = line.split(":", 1)[1].strip()[:40] or "main"
+            buf = []
+        else:
+            buf.append(line)
+    sections[cur] = "\n".join(buf)
+    return sections
+
+
+def _cm_parse_kv(text):
+    out = {}
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("*"):
+            continue
+        if "\t" in line:
+            k, v = line.split("\t", 1)
+        elif ":" in line:
+            k, v = line.split(":", 1)
+        elif "=" in line:
+            k, v = line.split("=", 1)
+        else:
+            continue
+        k = re.sub(r"[^a-z0-9]+", "_", k.strip().lower()).strip("_")
+        if k:
+            out[k] = v.strip()
+    return out
+
+
+def _cm_parse_pairs(text, rsplit=True):
+    pairs = []
+    for part in str(text or "").split("|"):
+        part = part.strip()
+        if not part or ":" not in part:
+            continue
+        if rsplit:
+            a, b = part.rsplit(":", 1)
+        else:
+            a, b = part.split(":", 1)
+        pairs.append((a.strip(), b.strip()))
+    return pairs
+
+
+def _cm_parse_int(v, default=None):
+    try:
+        return int(float(str(v).strip()))
+    except Exception:
+        return default
+
+
+def _cm_parse_float(v, default=None):
+    try:
+        return float(str(v).strip())
+    except Exception:
+        return default
+
+
+def _cm_fmt_bytes(v):
+    try:
+        n = float(v)
+    except Exception:
+        return "—"
+    if n < 0:
+        n = 0
+    for unit in ("B", "KB", "MB", "GB", "TB", "PB"):
+        if n < 1024 or unit == "PB":
+            if unit == "B":
+                return "%d B" % int(n)
+            return "%.1f %s" % (n, unit)
+        n /= 1024.0
+    return "%.1f PB" % n
+
+
+def _cm_fmt_seconds(v):
+    try:
+        n = float(v)
+    except Exception:
+        return "—"
+    if n < 0:
+        return "—"
+    if n < 60:
+        return "%d 秒" % int(n)
+    if n < 3600:
+        return "%.1f 分钟" % (n / 60.0)
+    if n < 86400:
+        return "%.1f 小时" % (n / 3600.0)
+    return "%.1f 天" % (n / 86400.0)
+
+
+def _cm_metric(label, value, status="info", hint=""):
+    value = "—" if value in (None, "") else str(value)
+    if len(value) > 600:
+        value = value[:600] + "…"
+    return {"label": str(label), "value": value,
+            "status": status or "info", "hint": str(hint or "")}
+
+
+def _cm_finalize(groups, summary="", alerts=None):
+    real_alerts = []
+    seen = set()
+
+    def add(level, text):
+        if level not in ("warn", "bad") or not text:
+            return
+        if text in seen:
+            return
+        seen.add(text)
+        real_alerts.append({"level": level, "text": text})
+
+    for g in groups:
+        for it in g.get("items") or []:
+            if it.get("status") in ("warn", "bad"):
+                add(it.get("status"), "%s：%s" % (
+                    it.get("label") or "", it.get("value") or ""))
+    for a in alerts or []:
+        add(a.get("level"), a.get("text"))
+    if any(a.get("level") == "bad" for a in real_alerts):
+        status = "bad"
+    elif any(a.get("level") == "warn" for a in real_alerts):
+        status = "warn"
+    else:
+        status = "ok"
+    return {"status": status, "summary": str(summary or ""),
+            "groups": groups, "alerts": real_alerts}
+
+
+def _cm_unknown_analysis(reason):
+    return {"status": "unknown", "summary": reason,
+            "groups": [], "alerts": []}
+
+
+def _cm_generic_analysis(result):
+    if not result:
+        return {"status": "unmonitored", "summary": "尚未采集",
+                "groups": [], "alerts": []}
+    ok = bool(result.get("ok"))
+    exit_code = result.get("exit_code")
+    out = str(result.get("stdout") or "").strip()
+    first = ""
+    for line in out.splitlines():
+        if line.strip():
+            first = line.strip()
+            break
+    err = str(result.get("error") or result.get("stderr") or "").strip()
+    text = first or err or ("退出码 %s" % (
+        "—" if exit_code is None else exit_code))
+    items = [
+        _cm_metric("命令结果", "正常" if ok else "失败",
+                   "ok" if ok else "bad"),
+        _cm_metric("退出码", "—" if exit_code is None else str(exit_code), "info"),
+        _cm_metric("耗时", "%d ms" % (result.get("elapsed_ms") or 0), "info"),
+        _cm_metric("执行目标", result.get("target") or "—", "info"),
+    ]
+    groups = [{"label": "采集结果", "items": items}]
+    if out:
+        groups.append({"label": "原始输出", "items": [_cm_metric(
+            "stdout", first or "（空）", "info")]})
+    alerts = [] if ok else [{"level": "bad",
+                             "text": "采集命令失败：%s" % text[:200]}]
+    return {"status": "ok" if ok else "bad",
+            "summary": text[:300], "groups": groups, "alerts": alerts}
+
+
+def _cm_parse_df(text):
+    for line in str(text or "").splitlines():
+        parts = line.split()
+        if len(parts) < 6:
+            continue
+        m = re.match(r"^(\d{1,3})%$", parts[4])
+        if not m:
+            continue
+        total_kb = _cm_parse_int(parts[1])
+        avail_kb = _cm_parse_int(parts[3])
+        return {
+            "percent": int(m.group(1)),
+            "total_bytes": (total_kb * 1024) if total_kb is not None else None,
+            "available_bytes": (avail_kb * 1024) if avail_kb is not None else None,
+        }
+    return None
+
+
+def _cm_analyze_mysql(result, cfg):
+    sections = _cm_parse_sections(result.get("stdout"))
+    main = _cm_parse_kv(sections.get("main", ""))
+    if not main.get("version"):
+        return None
+    groups = []
+    run_items = [_cm_metric("版本", main.get("version"), "info")]
+    if main.get("host"):
+        run_items.append(_cm_metric("主机名", main.get("host"), "info"))
+    uptime = _cm_parse_int(main.get("uptime_seconds"))
+    if uptime is None:
+        uptime = _cm_parse_int(main.get("uptime"))
+    if uptime is not None:
+        run_items.append(_cm_metric("运行时长", _cm_fmt_seconds(uptime), "info"))
+    threads = _cm_parse_int(main.get("threads_connected"))
+    maxc = _cm_parse_int(main.get("max_connections"))
+    if threads is not None and maxc:
+        ratio = float(threads) / float(maxc)
+        st = "bad" if ratio >= _CM_THRESHOLDS["conn_bad"] else (
+            "warn" if ratio >= _CM_THRESHOLDS["conn_warn"] else "ok")
+        run_items.append(_cm_metric(
+            "连接数", "%d / %d（%.0f%%）" % (threads, maxc, ratio * 100), st))
+    elif threads is not None:
+        run_items.append(_cm_metric("当前连接", str(threads), "info"))
+    ro = _cm_parse_int(main.get("read_only"))
+    if ro is not None:
+        run_items.append(_cm_metric(
+            "实例角色", "只读（从库 / 只读实例）" if ro else "可写（主库 / 单节点）",
+            "info"))
+    groups.append({"label": "运行状态", "items": run_items})
+
+    cap_items = []
+    size = _cm_parse_int(main.get("data_size_bytes"))
+    if size is not None:
+        cap_items.append(_cm_metric("业务数据量", _cm_fmt_bytes(size), "info"))
+    tables = _cm_parse_int(main.get("table_count"))
+    if tables is not None:
+        cap_items.append(_cm_metric("表数量", str(tables), "info"))
+    schemas = _cm_parse_pairs(main.get("schemas") or "")
+    if schemas:
+        cap_items.append(_cm_metric(
+            "库容量 Top", "、".join("%s %s MB" % (n, v) for n, v in schemas[:5]),
+            "info"))
+    disk = _cm_parse_df(sections.get("disk", ""))
+    if disk:
+        pct = disk.get("percent") or 0
+        st = "bad" if pct >= _CM_THRESHOLDS["disk_bad"] else (
+            "warn" if pct >= _CM_THRESHOLDS["disk_warn"] else "ok")
+        cap_items.append(_cm_metric(
+            "数据盘使用率", "%d%%（可用 %s）" % (
+                pct, _cm_fmt_bytes(disk.get("available_bytes"))), st))
+    else:
+        cap_items.append(_cm_metric("数据盘使用率", "未采集（检查数据目录）", "na"))
+    groups.append({"label": "容量", "items": cap_items})
+
+    rep = _cm_parse_kv(sections.get("replica", ""))
+    ha_items = []
+    io = rep.get("replica_io_running") or rep.get("slave_io_running") or ""
+    sql = rep.get("replica_sql_running") or rep.get("slave_sql_running") or ""
+    master_host = rep.get("source_host") or rep.get("master_host") or ""
+    master_port = rep.get("source_port") or rep.get("master_port") or ""
+    lag = rep.get("seconds_behind_source")
+    if lag is None:
+        lag = rep.get("seconds_behind_master")
+    io_err = rep.get("last_io_error") or ""
+    sql_err = rep.get("last_sql_error") or ""
+    slaves_text = sections.get("slaves", "")
+    slave_count = len(re.findall(r"(?im)^server_id\s*:", slaves_text))
+    slave_hosts = re.findall(r"(?im)^host\s*:\s*([^\s]+)", slaves_text)
+    this_is_replica = bool(io or sql or master_host)
+    if this_is_replica:
+        if io and io.lower() == "yes" and sql and sql.lower() == "yes":
+            ha_items.append(_cm_metric("复制线程", "IO=%s / SQL=%s" % (io, sql), "ok"))
+        else:
+            st = "ok"
+            if io and io.lower() != "yes":
+                st = "bad"
+            if sql and sql.lower() != "yes":
+                st = "bad"
+            if not io and not sql:
+                st = "warn"
+            ha_items.append(_cm_metric(
+                "复制线程", "IO=%s / SQL=%s" % (io or "未知", sql or "未知"), st))
+        if master_host:
+            ha_items.append(_cm_metric(
+                "主库地址", "%s:%s" % (master_host, master_port or "—"), "info"))
+        if lag not in (None, "", "NULL", "null"):
+            lag_s = _cm_parse_int(lag)
+            if lag_s is None:
+                ha_items.append(_cm_metric("复制延迟", str(lag), "warn"))
+            else:
+                st = "bad" if lag_s >= _CM_THRESHOLDS["lag_bad"] else (
+                    "warn" if lag_s >= _CM_THRESHOLDS["lag_warn"] else "ok")
+                ha_items.append(_cm_metric("复制延迟", "%s 秒" % lag_s, st))
+        if io_err or sql_err:
+            ha_items.append(_cm_metric(
+                "复制错误", (io_err or sql_err)[:200], "bad"))
+    elif ro == 1:
+        ha_items.append(_cm_metric("主从复制", "只读实例，未返回复制状态", "warn"))
+    if slave_count:
+        ha_items.append(_cm_metric(
+            "从节点", "已连接 %d 个%s" % (
+                slave_count, "（%s）" % "、".join(slave_hosts[:5]) if slave_hosts else ""),
+            "ok"))
+    if not this_is_replica and not slave_count and ro != 1:
+        ha_items.append(_cm_metric("主从复制", "未配置（单节点）", "info"))
+    groups.append({"label": "高可用", "items": ha_items})
+    bits = ["MySQL " + (main.get("version") or "")]
+    if size is not None:
+        bits.append(_cm_fmt_bytes(size))
+    if this_is_replica:
+        bits.append("从节点（主从复制）")
+    elif slave_count:
+        bits.append("主节点（%d 从节点）" % slave_count)
+    else:
+        bits.append("单节点" if ro != 1 else "只读实例")
+    return _cm_finalize(groups, " · ".join(bits))
+
+
+def _cm_analyze_redis(result, cfg):
+    kv = _cm_parse_kv(result.get("stdout"))
+    if not kv.get("redis_version") and not kv.get("used_memory"):
+        return None
+    groups = []
+    run_items = []
+    version = kv.get("redis_version") or "—"
+    run_items.append(_cm_metric("版本", version, "info"))
+    uptime = _cm_parse_int(kv.get("uptime_in_seconds"))
+    if uptime is not None:
+        run_items.append(_cm_metric("运行时长", _cm_fmt_seconds(uptime), "info"))
+    clients = _cm_parse_int(kv.get("connected_clients"))
+    maxclients = _cm_parse_int(kv.get("maxclients"))
+    if clients is not None:
+        if maxclients:
+            ratio = float(clients) / float(maxclients)
+            st = "bad" if ratio >= _CM_THRESHOLDS["conn_bad"] else (
+                "warn" if ratio >= _CM_THRESHOLDS["conn_warn"] else "ok")
+            run_items.append(_cm_metric(
+                "连接数", "%d / %d" % (clients, maxclients), st))
+        else:
+            run_items.append(_cm_metric("连接数", str(clients), "info"))
+    role = kv.get("role") or ""
+    if role:
+        run_items.append(_cm_metric(
+            "实例角色", "主节点（master）" if role == "master" else "从节点（slave）",
+            "info"))
+    groups.append({"label": "运行状态", "items": run_items})
+
+    cap_items = []
+    used = _cm_parse_int(kv.get("used_memory"))
+    maxmem = _cm_parse_int(kv.get("maxmemory"))
+    if used is not None:
+        if maxmem and maxmem > 0:
+            ratio = float(used) / float(maxmem)
+            st = "bad" if ratio >= _CM_THRESHOLDS["mem_bad"] else (
+                "warn" if ratio >= _CM_THRESHOLDS["mem_warn"] else "ok")
+            cap_items.append(_cm_metric(
+                "内存使用", "%s / %s（%.0f%%）" % (
+                    _cm_fmt_bytes(used), _cm_fmt_bytes(maxmem), ratio * 100), st))
+        else:
+            cap_items.append(_cm_metric(
+                "内存使用", "%s（未设置 maxmemory）" % _cm_fmt_bytes(used), "info"))
+    elif kv.get("used_memory_human"):
+        cap_items.append(_cm_metric("内存使用", kv.get("used_memory_human"), "info"))
+    key_total = 0
+    key_dbs = 0
+    for k, v in kv.items():
+        if re.match(r"^db\d+$", k):
+            key_dbs += 1
+            m = re.search(r"keys=(\d+)", v)
+            if m:
+                key_total += int(m.group(1))
+    if key_dbs:
+        cap_items.append(_cm_metric(
+            "键数量", "%d（%d 个 DB）" % (key_total, key_dbs), "info"))
+    groups.append({"label": "容量", "items": cap_items})
+
+    ha_items = []
+    if role == "master":
+        slaves = _cm_parse_int(kv.get("connected_slaves")) or 0
+        ha_items.append(_cm_metric(
+            "主从复制", "主节点，已连接从节点 %d 个" % slaves,
+            "ok" if slaves else "info"))
+        if not slaves:
+            ha_items.append(_cm_metric("部署形态", "单节点（无从节点）", "info"))
+    elif role == "slave":
+        link = kv.get("master_link_status") or ""
+        st = "ok" if link.lower() == "up" else "bad"
+        ha_items.append(_cm_metric("主从复制", "从节点，链路 %s" % (link or "未知"), st))
+        host = kv.get("master_host") or ""
+        if host:
+            ha_items.append(_cm_metric(
+                "主节点地址", "%s:%s" % (host, kv.get("master_port") or "—"), "info"))
+        last_io = _cm_parse_int(kv.get("master_last_io_seconds_ago"))
+        if last_io is not None:
+            st2 = "bad" if last_io >= _CM_THRESHOLDS["lag_bad"] else (
+                "warn" if last_io >= _CM_THRESHOLDS["lag_warn"] else "ok")
+            ha_items.append(_cm_metric("主节点最后 I/O", "%d 秒前" % last_io, st2))
+    else:
+        ha_items.append(_cm_metric("主从复制", "未采集复制信息", "info"))
+    groups.append({"label": "高可用", "items": ha_items})
+
+    p_items = []
+    if "rdb_last_bgsave_status" in kv:
+        p_items.append(_cm_metric(
+            "RDB 持久化", kv.get("rdb_last_bgsave_status"),
+            "ok" if kv.get("rdb_last_bgsave_status") == "ok" else "bad"))
+    if "aof_enabled" in kv:
+        p_items.append(_cm_metric(
+            "AOF", "已开启" if kv.get("aof_enabled") == "1" else "未开启", "info"))
+    if "aof_last_bgrewrite_status" in kv:
+        p_items.append(_cm_metric(
+            "AOF 重写", kv.get("aof_last_bgrewrite_status"),
+            "ok" if kv.get("aof_last_bgrewrite_status") == "ok" else "bad"))
+    rejected = _cm_parse_int(kv.get("rejected_connections")) or 0
+    if rejected:
+        p_items.append(_cm_metric("拒绝连接数", str(rejected), "bad"))
+    evicted = _cm_parse_int(kv.get("evicted_keys")) or 0
+    if evicted:
+        p_items.append(_cm_metric("被驱逐键", str(evicted), "warn"))
+    if p_items:
+        groups.append({"label": "持久化与错误", "items": p_items})
+    bits = ["Redis " + version]
+    if used is not None:
+        bits.append(_cm_fmt_bytes(used))
+    if role:
+        bits.append("主节点" if role == "master" else "从节点")
+    return _cm_finalize(groups, " · ".join(bits))
+
+
+def _cm_analyze_clickhouse(result, cfg):
+    kv = _cm_parse_kv(result.get("stdout"))
+    if not kv.get("version"):
+        return None
+    groups = []
+    run_items = [_cm_metric("版本", kv.get("version"), "info")]
+    uptime = _cm_parse_int(kv.get("uptime_seconds"))
+    if uptime is not None:
+        run_items.append(_cm_metric("运行时长", _cm_fmt_seconds(uptime), "info"))
+    queries = _cm_parse_int(kv.get("active_queries"))
+    if queries is not None:
+        run_items.append(_cm_metric(
+            "当前查询", str(queries),
+            "warn" if queries >= 100 else "info"))
+    if kv.get("databases") is not None:
+        run_items.append(_cm_metric("数据库数量", kv.get("databases"), "info"))
+    groups.append({"label": "运行状态", "items": run_items})
+
+    cap_items = []
+    size = _cm_parse_int(kv.get("data_size_bytes"))
+    if size is not None:
+        cap_items.append(_cm_metric("活跃数据量", _cm_fmt_bytes(size), "info"))
+    if kv.get("part_count") is not None:
+        cap_items.append(_cm_metric("活跃分区数", kv.get("part_count"), "info"))
+    disk_bits = []
+    disk_max = 0
+    for part in str(kv.get("disks") or "").split("|"):
+        if not part.strip() or ":" not in part:
+            continue
+        bits = part.split(":")
+        if len(bits) < 3:
+            continue
+        total = _cm_parse_int(bits[-2])
+        free = _cm_parse_int(bits[-1])
+        if not total or free is None:
+            continue
+        pct = int(round((float(total - free) / float(total)) * 100.0))
+        disk_max = max(disk_max, pct)
+        disk_bits.append("%s %d%%" % (bits[0], pct))
+    if disk_bits:
+        st = "bad" if disk_max >= _CM_THRESHOLDS["disk_bad"] else (
+            "warn" if disk_max >= _CM_THRESHOLDS["disk_warn"] else "ok")
+        cap_items.append(_cm_metric(
+            "磁盘使用率", "、".join(disk_bits), st))
+    else:
+        cap_items.append(_cm_metric("磁盘使用率", "未采集", "na"))
+    top_tables = _cm_parse_pairs(kv.get("top_tables") or "")
+    if top_tables:
+        cap_items.append(_cm_metric(
+            "表容量 Top", "、".join("%s %s" % (n, _cm_fmt_bytes(_cm_parse_int(v)))
+                                    for n, v in top_tables[:5]), "info"))
+    groups.append({"label": "容量", "items": cap_items})
+
+    ha_items = []
+    replicas = _cm_parse_int(kv.get("replica_count")) or 0
+    if replicas:
+        ha_items.append(_cm_metric(
+            "复制副本", "%d 个" % replicas, "info"))
+        delay = _cm_parse_int(kv.get("replica_max_delay")) or 0
+        st = "bad" if delay >= _CM_THRESHOLDS["lag_bad"] else (
+            "warn" if delay >= _CM_THRESHOLDS["lag_warn"] else "ok")
+        ha_items.append(_cm_metric("最大复制延迟", "%d 秒" % delay, st))
+        queue = _cm_parse_int(kv.get("replication_queue")) or 0
+        st2 = "bad" if queue >= _CM_THRESHOLDS["repl_queue_bad"] else (
+            "warn" if queue >= _CM_THRESHOLDS["repl_queue_warn"] else "ok")
+        ha_items.append(_cm_metric("复制队列", str(queue), st2))
+        ro = _cm_parse_int(kv.get("replica_readonly")) or 0
+        if ro:
+            ha_items.append(_cm_metric("只读副本", "%d 个" % ro, "info"))
+    else:
+        ha_items.append(_cm_metric("复制", "未配置复制（单节点）", "info"))
+    groups.append({"label": "高可用", "items": ha_items})
+    bits = ["ClickHouse " + (kv.get("version") or "")]
+    if size is not None:
+        bits.append(_cm_fmt_bytes(size))
+    bits.append("单节点" if not replicas else "复制 %d 副本" % replicas)
+    return _cm_finalize(groups, " · ".join(bits))
+
+
+def _cm_analyze_rabbitmq(result, cfg):
+    sections = _cm_parse_sections(result.get("stdout"))
+    ping_text = sections.get("ping") or ""
+    m = re.search(r"ping_exit\s+(\d+)", ping_text)
+    if m:
+        ping_rc = int(m.group(1))
+    elif sections.get("ping") is None and not sections.get("metrics"):
+        # 旧命令可能没有段落标记
+        ping_rc = 0 if result.get("ok") else 1
+    else:
+        ping_rc = 0 if ("Ping succeeded" in (result.get("stdout") or "")) else (
+            0 if result.get("ok") else 1)
+    groups = []
+    run_items = [_cm_metric(
+        "节点响应", "正常" if ping_rc == 0 else "无响应",
+        "ok" if ping_rc == 0 else "bad", "rabbitmq-diagnostics -q ping")]
+    version = ""
+    for line in str(sections.get("version") or "").splitlines():
+        line = line.strip()
+        if re.search(r"\d+\.\d+", line) and "error" not in line.lower():
+            version = line.split()[0]
+            break
+    status_text = sections.get("status") or ""
+    if not version:
+        mm = re.search(r"RabbitMQ version:\s*([^\s]+)", status_text)
+        if mm:
+            version = mm.group(1)
+    if version:
+        run_items.append(_cm_metric("版本", version, "info"))
+    mu = re.search(r"Uptime \(seconds\):\s*(\d+)", status_text)
+    if mu:
+        run_items.append(_cm_metric(
+            "运行时长", _cm_fmt_seconds(int(mu.group(1))), "info"))
+    groups.append({"label": "运行状态", "items": run_items})
+
+    cap_items = []
+    queues_text = sections.get("queues") or ""
+    header = None
+    rows = []
+    for line in queues_text.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        if len(parts) < 2:
+            parts = line.split()
+        low = [p.strip().lower() for p in parts]
+        if header is None and "name" in low and any("messages" in x for x in low):
+            header = low
+            continue
+        if header is None:
+            continue
+        row = {}
+        for i, h in enumerate(header):
+            row[h] = parts[i] if i < len(parts) else ""
+        rows.append(row)
+    if rows:
+        total_msgs = sum(_cm_parse_int(r.get("messages"), 0) or 0 for r in rows)
+        ready = sum(_cm_parse_int(r.get("messages_ready"), 0) or 0 for r in rows)
+        unacked = sum(
+            _cm_parse_int(r.get("messages_unacknowledged"), 0) or 0 for r in rows)
+        cap_items.append(_cm_metric(
+            "队列 / 消息", "%d 个 / %d 条（待消费 %d，未确认 %d）" % (
+                len(rows), total_msgs, ready, unacked), "info"))
+        top = sorted(rows, key=lambda r: _cm_parse_int(
+            r.get("messages"), 0) or 0, reverse=True)[:5]
+        heavy = [r for r in top if (_cm_parse_int(r.get("messages"), 0) or 0) > 10000]
+        if heavy:
+            cap_items.append(_cm_metric(
+                "积压 Top", "、".join("%s %s 条" % (
+                    r.get("name") or "?", r.get("messages") or "0")
+                    for r in top[:5]), "warn"))
+    else:
+        cap_items.append(_cm_metric("队列 / 消息", "未采集或无队列", "info"))
+    groups.append({"label": "容量", "items": cap_items})
+
+    ha_items = []
+    cluster_text = sections.get("cluster") or ""
+    nodes = []
+    in_block = False
+    for line in cluster_text.splitlines():
+        s = line.strip()
+        if "Running Nodes" in s:
+            in_block = True
+            continue
+        if not in_block:
+            continue
+        if not s:
+            if nodes:
+                break
+            continue
+        mm = re.match(r"^(rabbit@[A-Za-z0-9._-]+)$", s)
+        if mm:
+            if mm.group(1) not in nodes:
+                nodes.append(mm.group(1))
+            continue
+        if nodes:
+            break
+    if not nodes:
+        mm = re.search(r"Running Nodes(.*?)(?:\n\s*\n|\Z)", cluster_text, re.S)
+        if mm:
+            nodes = sorted(set(re.findall(
+                r"rabbit@[A-Za-z0-9._-]+", mm.group(1))))
+    if nodes:
+        ha_items.append(_cm_metric(
+            "集群节点", "%d 个（%s）" % (len(nodes), "、".join(nodes[:5])),
+            "ok" if len(nodes) > 1 else "info"))
+        if len(nodes) == 1:
+            ha_items.append(_cm_metric("部署形态", "单节点", "info"))
+    else:
+        ha_items.append(_cm_metric("集群节点", "未识别", "info"))
+    alarms = sections.get("alarms") or ""
+    low = alarms.lower()
+    if "no alarms" in low or not alarms.strip():
+        ha_items.append(_cm_metric("资源告警", "无", "ok"))
+    elif "error" in low or "not recognised" in low or "not recognized" in low:
+        ha_items.append(_cm_metric("资源告警", "未采集", "na"))
+    else:
+        first = ""
+        for line in alarms.splitlines():
+            if line.strip():
+                first = line.strip()
+                break
+        ha_items.append(_cm_metric("资源告警", first[:200], "bad"))
+    groups.append({"label": "高可用", "items": ha_items})
+    bits = []
+    if version:
+        bits.append("RabbitMQ " + version)
+    if nodes:
+        bits.append("%d 节点" % len(nodes))
+    elif ping_rc == 0:
+        bits.append("节点响应正常")
+    return _cm_finalize(groups, " · ".join(bits) or "RabbitMQ")
+
+
+def _cm_analyze_grafana(result, cfg):
+    text = str(result.get("stdout") or "").strip()
+    try:
+        data = json.loads(text)
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    groups = []
+    run_items = []
+    version = data.get("version") or ""
+    if version:
+        run_items.append(_cm_metric("版本", version, "info"))
+    db = data.get("database")
+    if db is not None:
+        st = "ok" if str(db).lower() == "ok" else "bad"
+        run_items.append(_cm_metric("健康检查数据库", str(db), st))
+    elif version:
+        run_items.append(_cm_metric(
+            "健康检查数据库", "未返回（按 HTTP 成功处理）", "info"))
+    if data.get("commit"):
+        run_items.append(_cm_metric("构建提交", str(data.get("commit"))[:60], "info"))
+    groups.append({"label": "运行状态", "items": run_items})
+    groups.append({"label": "高可用", "items": [_cm_metric(
+        "部署形态", "Grafana 为无状态服务，HA 取决于共享数据库与多实例；此处只检查单实例健康",
+        "info")]})
+    bits = ["Grafana " + (version or "")]
+    if db is not None:
+        bits.append("数据库 " + str(db))
+    return _cm_finalize(groups, " · ".join(bits))
+
+
+def _cm_analyze_ksm(result, cfg):
+    sections = _cm_parse_sections(result.get("stdout"))
+    fetch = sections.get("fetch") or ""
+    metrics_text = sections.get("metrics")
+    if metrics_text is None:
+        return None
+    m = re.search(r"wget_exit\s+(\d+)", fetch)
+    wget_rc = int(m.group(1)) if m else (0 if result.get("ok") else 1)
+    kv = _cm_parse_kv(metrics_text)
+    pods = _cm_parse_int(kv.get("kube_pod_info"))
+    nodes = _cm_parse_int(kv.get("kube_node_info"))
+    groups = []
+    run_items = [_cm_metric(
+        "指标端点", "可访问" if wget_rc == 0 else "不可访问",
+        "ok" if wget_rc == 0 else "bad")]
+    if pods is not None:
+        run_items.append(_cm_metric(
+            "kube_pod_info", str(pods),
+            "ok" if pods > 0 else "warn"))
+    if nodes is not None:
+        run_items.append(_cm_metric(
+            "kube_node_info", str(nodes),
+            "ok" if nodes > 0 else "warn"))
+    groups.append({"label": "运行状态", "items": run_items})
+    groups.append({"label": "高可用", "items": [_cm_metric(
+        "部署形态", "KSM 为无状态指标导出器，HA 依赖多副本；此处检查单实例指标端点",
+        "info")]})
+    if wget_rc != 0:
+        return _cm_finalize(groups, "KSM 指标端点不可访问")
+    if not pods and not nodes:
+        return _cm_finalize(groups, "KSM 指标端点可达，但未解析到 kube_pod_info / kube_node_info")
+    return _cm_finalize(groups, "KSM 指标端点正常")
+
+
+def _cm_parse_k8s_cpu(v):
+    s = str(v or "").strip()
+    if not s:
+        return None
+    if s.endswith("m"):
+        return _cm_parse_float(s[:-1])
+    x = _cm_parse_float(s)
+    return None if x is None else x * 1000.0
+
+
+def _cm_parse_k8s_mem(v):
+    s = str(v or "").strip()
+    m = re.match(r"^([0-9]+(?:\.[0-9]+)?)([KMGTPE]i?|m)?$", s)
+    if not m:
+        return None
+    n = float(m.group(1))
+    u = m.group(2) or ""
+    if u == "m":
+        return n / 1000.0
+    mult = {"": 1.0, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12,
+            "P": 1e15, "E": 1e18, "Ki": 1024.0, "Mi": 1024.0 ** 2,
+            "Gi": 1024.0 ** 3, "Ti": 1024.0 ** 4,
+            "Pi": 1024.0 ** 5, "Ei": 1024.0 ** 6}
+    return n * mult.get(u, 1.0)
+
+
+def _cm_analyze_kubernetes(result, cfg):
+    text = str(result.get("stdout") or "")
+    nodes = []
+    parsed_json = False
+    try:
+        data = json.loads(text)
+        if isinstance(data, dict) and isinstance(data.get("items"), list):
+            nodes = [x for x in data.get("items") if isinstance(x, dict)]
+            parsed_json = True
+    except Exception:
+        nodes = []
+    if parsed_json and not nodes:
+        return _cm_finalize(
+            [{"label": "运行状态", "items": [
+                _cm_metric("节点 Ready", "0 / 0", "bad")]}],
+            "kubectl 未返回任何节点")
+    if not nodes:
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        header_at = None
+        for i, line in enumerate(lines):
+            if "NAME" in line and "STATUS" in line:
+                header_at = i
+                break
+        if header_at is None:
+            return None
+        ready = 0
+        bad = 0
+        total = 0
+        versions = []
+        for line in lines[header_at + 1:]:
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            total += 1
+            st = parts[1]
+            if st == "Ready":
+                ready += 1
+            else:
+                bad += 1
+            for p in parts:
+                if re.match(r"^v\d+\.\d+", p) and p not in versions:
+                    versions.append(p)
+        groups = [
+            {"label": "运行状态", "items": [
+                _cm_metric("节点 Ready", "%d / %d" % (ready, total),
+                           "ok" if total and not bad else "bad"),
+                _cm_metric("Kubelet 版本", "、".join(versions[:3]) or "—", "info"),
+            ]},
+            {"label": "容量", "items": [_cm_metric(
+                "节点容量", "节点列表模式（get nodes -o wide），未返回节点资源明细；"
+                "恢复默认命令 get nodes -o json 可查看 CPU / 内存容量", "info")]},
+            {"label": "高可用", "items": [_cm_metric(
+                "控制面节点", "节点列表模式未识别控制面角色", "info")]},
+        ]
+        return _cm_finalize(groups, "节点 %d/%d Ready" % (ready, total))
+    total = len(nodes)
+    ready = 0
+    control = 0
+    cpu_total = 0.0
+    mem_total = 0.0
+    cpu_alloc = 0.0
+    mem_alloc = 0.0
+    pod_cap = 0
+    versions = []
+    pressure = []
+    for n in nodes:
+        meta = n.get("metadata") if isinstance(n.get("metadata"), dict) else {}
+        status = n.get("status") if isinstance(n.get("status"), dict) else {}
+        labels = meta.get("labels") if isinstance(meta.get("labels"), dict) else {}
+        rolestr = " ".join(str(k) for k in labels.keys()).lower()
+        if "control-plane" in rolestr or "master" in rolestr:
+            control += 1
+        conds = {}
+        for c in status.get("conditions") or []:
+            if isinstance(c, dict) and c.get("type"):
+                conds[str(c.get("type"))] = str(c.get("status"))
+        if conds.get("Ready") == "True":
+            ready += 1
+        for pname in ("MemoryPressure", "DiskPressure", "PIDPressure"):
+            if conds.get(pname) == "True":
+                pressure.append("%s %s" % (meta.get("name") or "?", pname))
+        cap = status.get("capacity") if isinstance(status.get("capacity"), dict) else {}
+        alloc = status.get("allocatable") if isinstance(status.get("allocatable"), dict) else {}
+        c1 = _cm_parse_k8s_cpu(cap.get("cpu"))
+        c2 = _cm_parse_k8s_cpu(alloc.get("cpu"))
+        m1 = _cm_parse_k8s_mem(cap.get("memory"))
+        m2 = _cm_parse_k8s_mem(alloc.get("memory"))
+        if c1:
+            cpu_total += c1
+        if c2:
+            cpu_alloc += c2
+        if m1:
+            mem_total += m1
+        if m2:
+            mem_alloc += m2
+        pod_cap += _cm_parse_int(cap.get("pods"), 0) or 0
+        ver = (status.get("nodeInfo") or {}).get("kubeletVersion") \
+            if isinstance(status.get("nodeInfo"), dict) else ""
+        if ver and ver not in versions:
+            versions.append(ver)
+    groups = [
+        {"label": "运行状态", "items": [
+            _cm_metric("节点 Ready", "%d / %d" % (ready, total),
+                       "ok" if total and ready == total else "bad"),
+            _cm_metric("Kubelet 版本", "、".join(versions[:3]) or "—", "info"),
+            _cm_metric("节点压力", "、".join(pressure[:5]) if pressure else "无",
+                       "bad" if pressure else "ok"),
+        ]},
+        {"label": "容量", "items": [
+            _cm_metric("CPU 容量", "%s 核（可分配 %s 核）" % (
+                ("%.1f" % (cpu_total / 1000.0)), ("%.1f" % (cpu_alloc / 1000.0))),
+                "info"),
+            _cm_metric("内存容量", "%s（可分配 %s）" % (
+                _cm_fmt_bytes(mem_total), _cm_fmt_bytes(mem_alloc)), "info"),
+            _cm_metric("Pod 容量", str(pod_cap), "info"),
+        ]},
+        {"label": "高可用", "items": [
+            _cm_metric("控制面节点", (
+                "%d 个" % control if control else
+                "未识别（可能是托管集群，控制面由云厂商管理）"),
+                "ok" if control >= 3 else "info"),
+        ]},
+    ]
+    return _cm_finalize(
+        groups, "节点 %d/%d Ready · 控制面 %d 个" % (
+            ready, total, control))
+
+
+def _cm_analyze_etcd(result, cfg):
+    text = str(result.get("stdout") or "")
+    low = text.lower()
+    if "is healthy" not in low and "is unhealthy" not in low:
+        return None
+    unhealthy = "is unhealthy" in low
+    groups = [{"label": "运行状态", "items": [_cm_metric(
+        "端点健康", "存在不健康端点" if unhealthy else "全部健康",
+        "bad" if unhealthy else "ok")]}]
+    if "is unhealthy" in low:
+        lines = [ln.strip() for ln in text.splitlines() if "unhealthy" in ln.lower()]
+        groups[0]["items"].append(_cm_metric(
+            "不健康端点", "、".join(lines[:3]), "bad"))
+    groups.append({"label": "高可用", "items": [_cm_metric(
+        "集群形态", "按集群端点列表判断；仅显示 etcd 返回的健康结论", "info")]})
+    return _cm_finalize(groups, "etcd 端点" + ("异常" if unhealthy else "健康"))
+
+
+def _cm_analyze_elasticsearch(result, cfg):
+    text = str(result.get("stdout") or "").strip()
+    try:
+        data = json.loads(text)
+    except Exception:
+        return None
+    if not isinstance(data, dict) or "status" not in data:
+        return None
+    st = str(data.get("status") or "").lower()
+    groups = [{"label": "运行状态", "items": [
+        _cm_metric("集群健康", st or "—",
+                   {"green": "ok", "yellow": "warn", "red": "bad"}.get(st, "warn")),
+        _cm_metric("节点数", str(data.get("number_of_nodes", "—")), "info"),
+    ]}]
+    groups.append({"label": "容量", "items": [
+        _cm_metric("活跃分片", str(data.get("active_shards", "—")), "info"),
+        _cm_metric("未分配分片", str(data.get("unassigned_shards", "—")),
+                   "bad" if (_cm_parse_int(data.get("unassigned_shards")) or 0) else "ok"),
+    ]})
+    groups.append({"label": "高可用", "items": [_cm_metric(
+        "集群形态", "节点 %s 个；高可用由多节点与副本分片决定" % data.get(
+            "number_of_nodes", "—"), "info")]})
+    return _cm_finalize(groups, "Elasticsearch 集群 %s" % (st or "—"))
+
+
+_CM_ANALYZERS = {
+    "mysql": _cm_analyze_mysql,
+    "redis": _cm_analyze_redis,
+    "clickhouse": _cm_analyze_clickhouse,
+    "rabbitmq": _cm_analyze_rabbitmq,
+    "grafana": _cm_analyze_grafana,
+    "kube-state-metrics": _cm_analyze_ksm,
+    "kubernetes": _cm_analyze_kubernetes,
+    "etcd": _cm_analyze_etcd,
+    "elasticsearch": _cm_analyze_elasticsearch,
+}
+
+
+def _cm_analyze(key, result, cfg):
+    if not result:
+        return {"status": "unmonitored", "summary": "尚未采集",
+                "groups": [], "alerts": []}
+    fn = _CM_ANALYZERS.get(key)
+    if fn:
+        try:
+            out = fn(result, cfg)
+        except Exception:
+            out = None
+        if out:
+            if not result.get("ok"):
+                code = result.get("exit_code")
+                err = str(result.get("error") or result.get("stderr") or "").strip()
+                out.setdefault("groups", []).append({
+                    "label": "采集命令",
+                    "items": [_cm_metric(
+                        "退出码", "—" if code is None else str(code), "bad",
+                        err[:200])],
+                })
+                out.setdefault("alerts", []).append({
+                    "level": "bad",
+                    "text": "采集命令退出码非 0" + (
+                        "：" + err[:160] if err else ""),
+                })
+                out["status"] = "bad"
+            out["analyzed"] = True
+            return out
+        generic = _cm_generic_analysis(result)
+        if result.get("ok"):
+            generic["status"] = "unknown"
+            generic["summary"] = (
+                "命令已执行，但未识别到结构化指标；请在组件配置中恢复默认命令后重试")
+        return generic
+    return _cm_generic_analysis(result)
 
 
 def _cm_store_load():
@@ -9297,9 +10581,19 @@ def _cm_component_effective(env, key, dep, stored, access):
         namespace = _cm_txt(pod_auto.get("namespace"), 253)
     pod = _cm_txt(stored.get("pod"), 253)
     container = _cm_txt(stored.get("container"), 253)
-    command = _cm_txt(stored.get("command"), 4000)
-    if not command:
-        command = _cm_default_command(key, mode)
+    stored_command = _cm_txt(stored.get("command"), 4000)
+    legacy = ((_CM_LEGACY_DEFAULT_COMMANDS.get(key) or {}).get(mode) or "")
+    # SSH 模式的旧 MySQL 默认命令依赖执行节点的本地 socket / 当前系统用户，
+    # 直接换成 TCP root 连接可能连不上；仅 kubectl_exec 自动升级，SSH 留给
+    # 用户确认后点「填入当前方式默认命令」。
+    auto_legacy = not (key == "mysql" and mode != "kubectl_exec")
+    if stored_command and legacy and stored_command == legacy and auto_legacy:
+        # 旧默认命令原样保存：自动升级到结构化默认命令；显式自定义命令不动。
+        stored_command = ""
+    command = stored_command or _cm_default_command(key, mode)
+    conn = _cm_conn_values(stored, key)
+    exec_command = _cm_resolve_command(key, mode, command, conn)
+    command_display = _cm_mask_command(exec_command, conn)
     ssh_host = _cm_txt(stored.get("ssh_host"), 253) or access.get("ssh_host") or ""
     ssh_user = _cm_txt(stored.get("ssh_user"), 64) or access.get("ssh_user") or "root"
     try:
@@ -9309,6 +10603,10 @@ def _cm_component_effective(env, key, dep, stored, access):
     return {
         "mode": mode, "mode_default": mode_default,
         "command": command, "command_default": _cm_default_command(key, mode),
+        "command_display": command_display, "exec_command": exec_command,
+        "command_is_default": not stored_command,
+        "conn": _cm_conn_public(conn),
+        "conn_fields": _cm_conn_field_view(key),
         "namespace": namespace, "pod": pod, "pod_auto": (pod_auto or {}).get("name") or "",
         "pod_auto_namespace": (pod_auto or {}).get("namespace") or "",
         "container": container,
@@ -9390,10 +10688,26 @@ def _cm_view(env, refresh=False):
             })
         cfg = _cm_component_effective(env, key, dep, stored, access)
         result = _cm_get_result(env.get("id"), key)
+        analysis = _cm_analyze(key, result, cfg)
+        cfg_public = dict(cfg)
+        cfg_public.pop("exec_command", None)
+        pod_state = dep.get("state") or "na"
+        internal_state = (analysis or {}).get("status") or "unmonitored"
+        if pod_state == "bad" or internal_state == "bad":
+            overall = "bad"
+        elif pod_state == "warn" or internal_state == "warn":
+            overall = "warn"
+        elif internal_state == "ok" and pod_state in ("ok", "na"):
+            # 没发现 Pod 可能是集群外实例（SSH 直连）；内部指标正常即可视为正常。
+            overall = "ok"
+        elif internal_state == "ok" and pod_state == "unknown":
+            overall = "warn"
+        else:
+            overall = "unknown"
         item = {
             "key": key,
             "label": "Kubernetes" if key == "kubernetes" else (dep.get("label") or labels.get(key, key)),
-            "pod_state": dep.get("state") or "na",
+            "pod_state": pod_state,
             "pod_total": dep.get("pod_total") or 0,
             "pod_ok": dep.get("pod_ok") or 0,
             "pod_bad": dep.get("pod_bad") or 0,
@@ -9403,25 +10717,75 @@ def _cm_view(env, refresh=False):
             "clusters": dep.get("clusters") or [],
             "versions": dep.get("versions") or [],
             "nodes": dep.get("nodes") or {},
-            "config": cfg,
+            "config": cfg_public,
             "default_commands": dict(_CM_DEFAULT_COMMANDS.get(key) or {}),
             "result": result,
+            "analysis": analysis,
+            "overall_state": overall,
         }
         components.append(item)
+    overall_counts = {"ok": 0, "warn": 0, "bad": 0, "unknown": 0}
+    for c in components:
+        st = c.get("overall_state") or "unknown"
+        overall_counts[st] = overall_counts.get(st, 0) + 1
+    analysis_counts = {"ok": 0, "warn": 0, "bad": 0, "unknown": 0,
+                       "unmonitored": 0}
+    for c in components:
+        st = ((c.get("analysis") or {}).get("status") or "unmonitored")
+        analysis_counts[st] = analysis_counts.get(st, 0) + 1
     kpis = {
         "components": len(components),
+        "ok": overall_counts.get("ok", 0),
+        "warn": overall_counts.get("warn", 0),
+        "bad": overall_counts.get("bad", 0),
+        "unknown": overall_counts.get("unknown", 0),
+        "monitored": len([c for c in components
+                          if ((c.get("analysis") or {}).get("status") or
+                              "unmonitored") != "unmonitored"]),
+        "unmonitored": analysis_counts.get("unmonitored", 0),
         "pod_ok": len([c for c in components if c["pod_state"] == "ok"]),
         "pod_bad": len([c for c in components if c["pod_state"] == "bad"]),
         "pod_unknown": len([c for c in components
                             if c["pod_state"] not in ("ok", "bad")]),
-        "internal_ok": len([c for c in components if c.get("result")
-                            and c["result"].get("ok")]),
-        "internal_bad": len([c for c in components if c.get("result")
-                             and not c["result"].get("ok")]),
-        "internal_none": len([c for c in components if not c.get("result")]),
+        "internal_ok": analysis_counts.get("ok", 0),
+        "internal_bad": analysis_counts.get("bad", 0),
+        "internal_warn": analysis_counts.get("warn", 0),
+        "internal_unknown": analysis_counts.get("unknown", 0),
+        "internal_none": analysis_counts.get("unmonitored", 0),
         "configured": len([c for c in components if c["config"]["configured"]]),
         "enabled": len([c for c in components if c["config"]["enabled"]]),
     }
+    alerts = []
+    for c in components:
+        if c.get("pod_state") == "bad":
+            alerts.append({
+                "key": c.get("key"), "label": c.get("label"),
+                "level": "bad",
+                "text": "Pod 异常：" + (
+                    c.get("pod_detail") or c.get("detail") or "存在异常 Pod"),
+            })
+        elif c.get("pod_state") == "warn":
+            alerts.append({
+                "key": c.get("key"), "label": c.get("label"),
+                "level": "warn",
+                "text": "Pod 需关注：" + (
+                    c.get("pod_detail") or c.get("detail") or ""),
+            })
+        for a in (c.get("analysis") or {}).get("alerts") or []:
+            alerts.append({
+                "key": c.get("key"), "label": c.get("label"),
+                "level": a.get("level") or "warn",
+                "text": a.get("text") or "",
+            })
+    alerts.sort(key=lambda x: 0 if x.get("level") == "bad" else 1)
+    if overall_counts.get("bad"):
+        overview_state = "bad"
+    elif overall_counts.get("warn"):
+        overview_state = "warn"
+    elif overall_counts.get("unknown") or not components:
+        overview_state = "unknown"
+    else:
+        overview_state = "ok"
     last_auto = rec.get("last_auto_at") or 0
     auto = {
         "enabled": bool(access.get("auto_enabled")),
@@ -9438,13 +10802,20 @@ def _cm_view(env, refresh=False):
         "auto": auto,
         "components": components,
         "kpis": kpis,
+        "overview": {
+            "state": overview_state,
+            "alerts": alerts,
+            "components": len(components),
+        },
+        "alerts": alerts,
         "management": dep_snap.get("management") or {},
         "dependency_errors": dep_snap.get("errors") or [],
         "notes": [
             "Pod 状态仍来自 DeepFlow 资源清单（app:deepflow 标签，限定 DeepFlow 管理集群 / 命名空间）；它不依赖下面的命令访问方式。",
-            "内部状态来自页面配置的命令行结果：退出码 0 记为采集成功，输出原文与退出码会保留；命令输出属于什么含义由你配置的命令决定。",
+            "内部状态来自页面配置的连接参数与命令行结果，平台对 MySQL / Redis / ClickHouse / RabbitMQ / Grafana / Kubernetes 等的默认命令做结构化解析：运行状态、容量与高可用项会分别给出结论；未知或自定义命令仍保留退出码与原始输出。",
+            "默认阈值：连接数 ≥75% 提醒 / ≥90% 异常，磁盘使用率 ≥80% 提醒 / ≥90% 异常，复制延迟 ≥60 秒提醒 / ≥300 秒异常，复制队列 ≥100 提醒 / ≥1000 异常；未识别的字段不会当成异常。",
             "kubectl_exec / kubectl 模式会先从工作台通过免密 SSH 登录执行主机，再调用 kubectl（需要执行主机上有 kubeconfig 或页面配置的 kubeconfig 路径）；SSH 模式直接在执行主机执行完整 shell 命令。",
-            "后台采集默认关闭；开启后按访问配置的间隔仅采集勾选了「启用」的组件，结果保存到 component_monitor.json。",
+            "连接密码只保存在运行时 component_monitor.json（0600），接口不回显；命令执行前才替换占位符，结果中的命令会脱敏。后台采集默认关闭，开启后按访问配置的间隔仅采集勾选了「启用」的组件。",
         ],
     }
 
@@ -21695,6 +23066,8 @@ _CK_QUERY_TIMEOUT = 12
 _CK_SYSTEM_DBS = ("system", "information_schema", "INFORMATION_SCHEMA")
 _CK_INTERVAL_DEFAULT = 60
 _CK_RETENTION_DEFAULT = 30
+_CK_SCHEDULE_MODES = ("interval", "daily", "weekly")
+_CK_SCHEDULE_DEFAULT_TIME = "02:00"
 _CK_HISTORY_POINTS = 240
 _CK_HISTORY_TABLES = 30
 
@@ -21868,10 +23241,53 @@ def _ck_parse_nodes(raw, default_scheme=None):
     return out
 
 
+def _ck_schedule_mode(raw, default="interval"):
+    mode = str(raw or default or "interval").strip().lower()
+    if mode not in _CK_SCHEDULE_MODES:
+        raise ApiError("采集方式只能是按间隔、每天定时或每周定时")
+    return mode
+
+
+def _ck_schedule_time(raw, default=None):
+    s = str(raw or "").strip()
+    if not s:
+        return default or _CK_SCHEDULE_DEFAULT_TIME
+    m = re.match(r"^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$", s)
+    if not m:
+        raise ApiError("采集时间格式应为 HH:MM")
+    return "%02d:%s" % (int(m.group(1)), m.group(2))
+
+
+def _ck_parse_weekdays(raw):
+    if raw is None or raw == "":
+        return []
+    if isinstance(raw, (list, tuple)):
+        items = list(raw)
+    elif isinstance(raw, str):
+        items = [x for x in re.split(r"[\s,，;；]+", raw.strip()) if x]
+    else:
+        raise ApiError("采集星期格式无效")
+    out = []
+    for item in items:
+        try:
+            v = int(item)
+        except Exception:
+            raise ApiError("采集星期只能是周一到周日（0-6）")
+        if v < 0 or v > 6:
+            raise ApiError("采集星期只能是周一到周日（0-6）")
+        if v not in out:
+            out.append(v)
+    out.sort()
+    return out
+
+
 def _ck_default_config():
     return {
         "username": "default", "password": "", "nodes": [], "insecure": False,
         "include_system": False, "schedule_enabled": True,
+        "schedule_mode": "interval",
+        "schedule_time": _CK_SCHEDULE_DEFAULT_TIME,
+        "schedule_weekdays": [0],
         "interval_minutes": _CK_INTERVAL_DEFAULT,
         "retention_days": _CK_RETENTION_DEFAULT, "updated_at": 0,
     }
@@ -21897,6 +23313,9 @@ def _ck_public_config(cfg):
         "insecure": bool(cfg.get("insecure")),
         "include_system": bool(cfg.get("include_system")),
         "schedule_enabled": bool(cfg.get("schedule_enabled", True)),
+        "schedule_mode": str(cfg.get("schedule_mode") or "interval"),
+        "schedule_time": str(cfg.get("schedule_time") or _CK_SCHEDULE_DEFAULT_TIME),
+        "schedule_weekdays": [int(x) for x in (cfg.get("schedule_weekdays") or []) if str(x).isdigit()],
         "interval_minutes": int(cfg.get("interval_minutes") or _CK_INTERVAL_DEFAULT),
         "retention_days": int(cfg.get("retention_days") or _CK_RETENTION_DEFAULT),
         "updated_at": cfg.get("updated_at") or 0,
@@ -21928,6 +23347,17 @@ def _ck_config_from_body(env, body, existing=None):
                       if "include_system" in body else bool(existing.get("include_system")))
     schedule_enabled = (_opt_as_bool(body.get("schedule_enabled"), bool(existing.get("schedule_enabled", True)))
                         if "schedule_enabled" in body else bool(existing.get("schedule_enabled", True)))
+    schedule_mode = _ck_schedule_mode(
+        body.get("schedule_mode") if "schedule_mode" in body else existing.get("schedule_mode"),
+        "interval")
+    schedule_time = _ck_schedule_time(
+        body.get("schedule_time") if "schedule_time" in body else existing.get("schedule_time"),
+        _CK_SCHEDULE_DEFAULT_TIME)
+    weekdays_raw = (body.get("schedule_weekdays") if "schedule_weekdays" in body
+                    else existing.get("schedule_weekdays"))
+    schedule_weekdays = _ck_parse_weekdays(weekdays_raw)
+    if schedule_mode == "weekly" and not schedule_weekdays:
+        raise ApiError("每周定时采集至少选择一天")
     try:
         interval = int(body.get("interval_minutes") if "interval_minutes" in body
                        else existing.get("interval_minutes") or _CK_INTERVAL_DEFAULT)
@@ -21949,6 +23379,9 @@ def _ck_config_from_body(env, body, existing=None):
         "insecure": insecure,
         "include_system": include_system,
         "schedule_enabled": schedule_enabled,
+        "schedule_mode": schedule_mode,
+        "schedule_time": schedule_time,
+        "schedule_weekdays": schedule_weekdays,
         "interval_minutes": interval,
         "retention_days": retention,
         "updated_at": existing.get("updated_at") or 0,
@@ -23477,6 +24910,9 @@ def _opt_ck_view(env):
             "last_error": meta.get("last_error") or "",
             "snapshot_count": len(snaps),
             "schedule_enabled": bool(public_cfg["schedule_enabled"]),
+            "schedule_mode": public_cfg["schedule_mode"],
+            "schedule_time": public_cfg["schedule_time"],
+            "schedule_weekdays": public_cfg["schedule_weekdays"],
             "interval_minutes": public_cfg["interval_minutes"],
             "retention_days": public_cfg["retention_days"],
             "generated_at": now_ms,
@@ -23672,6 +25108,37 @@ def _opt_ck_partitions(env, database, table):
     }
 
 
+def _ck_schedule_due(cfg, last_attempt, now):
+    """判断当前时间是否到达该 ClickHouse 配置的下一次采集时间。"""
+    mode = str(cfg.get("schedule_mode") or "interval").strip().lower()
+    if mode == "interval":
+        interval = int(cfg.get("interval_minutes") or _CK_INTERVAL_DEFAULT) * 60
+        return not last_attempt or now - last_attempt >= interval
+    if mode not in ("daily", "weekly"):
+        return False
+    try:
+        schedule_time = _ck_schedule_time(cfg.get("schedule_time"), _CK_SCHEDULE_DEFAULT_TIME)
+    except Exception:
+        schedule_time = _CK_SCHEDULE_DEFAULT_TIME
+    try:
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
+        scheduled = time.mktime(time.strptime(day + " " + schedule_time, "%Y-%m-%d %H:%M"))
+    except Exception:
+        return False
+    if now < scheduled:
+        return False
+    if last_attempt and last_attempt >= scheduled:
+        return False
+    if mode == "daily":
+        return True
+    weekdays = cfg.get("schedule_weekdays") or []
+    try:
+        today = time.localtime(now).tm_wday
+    except Exception:
+        return False
+    return today in [int(x) for x in weekdays if str(x).isdigit()]
+
+
 def _ck_scheduler_tick(now_ts=None):
     now = float(time.time() if now_ts is None else now_ts)
     with _CK_LOCK:
@@ -23685,10 +25152,9 @@ def _ck_scheduler_tick(now_ts=None):
         env = envs.get(str(eid))
         if not env:
             continue
-        interval = int(cfg.get("interval_minutes") or _CK_INTERVAL_DEFAULT) * 60
         meta = metas.get(eid) or {}
         last = float(meta.get("last_attempt_at") or 0) / 1000.0
-        if last and now - last < interval:
+        if not _ck_schedule_due(cfg, last, now):
             continue
         try:
             with _CK_RUN_LOCK:

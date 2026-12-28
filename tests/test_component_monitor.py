@@ -1,5 +1,6 @@
 """Unit tests for the standalone DeepFlow component monitor."""
 
+import json
 import os
 import shutil
 import sys
@@ -84,7 +85,7 @@ class ComponentMonitorTests(unittest.TestCase):
         self.assertEqual(by_key["mysql"]["config"]["mode"], "kubectl_exec")
         self.assertEqual(by_key["mysql"]["config"]["pod_auto"], "mysql-0")
         self.assertEqual(by_key["kubernetes"]["config"]["mode"], "kubectl")
-        self.assertIn("get nodes -o wide", by_key["kubernetes"]["config"]["command"])
+        self.assertIn("get nodes -o json", by_key["kubernetes"]["config"]["command"])
         self.assertEqual(view["access"]["ssh_host"], "10.0.0.10")
 
     def test_access_save_and_component_save_merge_overrides(self):
@@ -157,6 +158,278 @@ class ComponentMonitorTests(unittest.TestCase):
             server._cm_save_access(ENV, {"kubeconfig": "relative/path"})
         with self.assertRaises(server.ApiError):
             server._cm_save_component(ENV, "not-a-component", {})
+
+    def test_connection_settings_are_masked_and_password_is_write_only(self):
+        server._cm_save_component(ENV, "mysql", {
+            "mode": "kubectl_exec", "enabled": True,
+            "conn_host": "10.0.0.30", "conn_port": "3307",
+            "conn_user": "deepflow", "conn_password": "Sup3r-secret!",
+        })
+        view = server._cm_view(ENV)
+        mysql = [c for c in view["components"] if c["key"] == "mysql"][0]
+        cfg = mysql["config"]
+        self.assertTrue(cfg["conn"]["password_set"])
+        self.assertNotIn("conn_password", cfg["conn"])
+        self.assertNotIn("exec_command", cfg)
+        self.assertNotIn("Sup3r-secret!", repr(view))
+        self.assertIn("***", cfg["command_display"])
+        self.assertIn("--host=10.0.0.30", cfg["command_display"])
+        stored = ((server._cm_env_record("demo").get("components") or {})
+                  .get("mysql") or {})
+        conn = server._cm_conn_values(stored, "mysql")
+        effective = server._cm_component_effective(
+            ENV, "mysql",
+            (SNAP.get("components") or [{}])[0], stored, server._cm_access_view(ENV))
+        self.assertIn("--host=10.0.0.30", effective["exec_command"])
+        self.assertNotIn("Sup3r-secret!", cfg["command"])
+        self.assertEqual(conn.get("password"), "Sup3r-secret!")
+
+        # 不提交密码 = 保持原密码；显式 clear_password 才清空。
+        server._cm_save_component(ENV, "mysql", {"mode": "kubectl_exec"})
+        cfg2 = [c for c in server._cm_view(ENV)["components"]
+                if c["key"] == "mysql"][0]["config"]
+        self.assertTrue(cfg2["conn"]["password_set"])
+        server._cm_save_component(ENV, "mysql", {"clear_password": True})
+        cfg3 = [c for c in server._cm_view(ENV)["components"]
+                if c["key"] == "mysql"][0]["config"]
+        self.assertFalse(cfg3["conn"]["password_set"])
+
+    def test_legacy_default_command_is_upgraded_only_when_unchanged(self):
+        old = server._CM_LEGACY_DEFAULT_COMMANDS["redis"]["kubectl_exec"]
+        server._cm_save_component(ENV, "redis", {
+            "mode": "kubectl_exec", "command": old,
+        })
+        redis = [c for c in server._cm_view(ENV)["components"]
+                 if c["key"] == "redis"][0]
+        self.assertTrue(redis["config"]["command_is_default"])
+        self.assertEqual(redis["config"]["command"],
+                         server._CM_DEFAULT_COMMANDS["redis"]["kubectl_exec"])
+        server._cm_save_component(ENV, "redis", {
+            "mode": "kubectl_exec", "command": "redis-cli --version",
+        })
+        redis2 = [c for c in server._cm_view(ENV)["components"]
+                  if c["key"] == "redis"][0]
+        self.assertFalse(redis2["config"]["command_is_default"])
+        self.assertEqual(redis2["config"]["command"], "redis-cli --version")
+
+    def test_connection_validation(self):
+        for body in (
+            {"conn_port": "70000"},
+            {"conn_url": "127.0.0.1:3000"},
+            {"conn_data_dir": "var/lib/mysql"},
+            {"conn_host": "bad host"},
+        ):
+            with self.subTest(body=body):
+                with self.assertRaises(server.ApiError):
+                    server._cm_save_component(ENV, "mysql", body)
+
+    def test_mysql_default_password_falls_back_to_pod_env_only_for_kubectl_exec(self):
+        dep = SNAP["components"][0]
+        access = server._cm_access_view(ENV)
+        kubectl = server._cm_component_effective(
+            ENV, "mysql", dep, {"mode": "kubectl_exec"}, access)
+        self.assertIn("MYSQL_ROOT_PASSWORD", kubectl["exec_command"])
+        ssh = server._cm_component_effective(
+            ENV, "mysql", dep, {"mode": "ssh"}, access)
+        self.assertNotIn("MYSQL_ROOT_PASSWORD", ssh["exec_command"])
+        self.assertIn("MYSQL_PWD=''; export MYSQL_PWD", ssh["exec_command"])
+
+    def test_mysql_analysis_reports_capacity_and_replication(self):
+        stdout = (
+            "version\t8.0.36\nhost\tmysql-0\nUptime\t3600\nThreads_connected\t10\n"
+            "max_connections\t151\nread_only\t0\ndata_size_bytes\t1073741824\n"
+            "table_count\t42\nschemas\tdeepflow:1024.0|other:12.5\n"
+            "@@CM_SECTION:replica\nSlave_IO_Running: Yes\n"
+            "Slave_SQL_Running: Yes\nMaster_Host: 10.0.0.2\n"
+            "Seconds_Behind_Master: 3\n@@CM_SECTION:disk\n"
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+            "/dev/sda1 1000000 600000 400000 60% /var/lib/mysql\n"
+        )
+        result = {"ok": True, "exit_code": 0, "stdout": stdout, "stderr": "",
+                  "elapsed_ms": 8, "target": "deepflow/mysql-0"}
+        analysis = server._cm_analyze("mysql", result, {})
+        labels = {g["label"] for g in analysis["groups"]}
+        self.assertEqual(labels, {"运行状态", "容量", "高可用"})
+        flat = {it["label"]: it for g in analysis["groups"] for it in g["items"]}
+        self.assertEqual(analysis["status"], "ok")
+        self.assertEqual(flat["业务数据量"]["value"], "1.0 GB")
+        self.assertEqual(flat["库容量 Top"]["value"], "deepflow 1024.0 MB、other 12.5 MB")
+        self.assertIn("60%", flat["数据盘使用率"]["value"])
+        self.assertEqual(flat["复制线程"]["status"], "ok")
+        self.assertEqual(flat["复制延迟"]["value"], "3 秒")
+        self.assertEqual(flat["主库地址"]["value"], "10.0.0.2:—")
+
+    def test_analysis_marks_capacity_and_ha_problems(self):
+        stdout = (
+            "version\t8.0.36\nthreads_connected\t150\nmax_connections\t151\n"
+            "read_only\t1\ndata_size_bytes\t1024\ntable_count\t1\n"
+            "@@CM_SECTION:replica\nSlave_IO_Running: No\n"
+            "Slave_SQL_Running: No\nMaster_Host: 10.0.0.2\n"
+            "Seconds_Behind_Master: 600\n@@CM_SECTION:disk\n"
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+            "/dev/sda1 1000000 950000 50000 95% /var/lib/mysql\n"
+        )
+        analysis = server._cm_analyze("mysql", {
+            "ok": True, "exit_code": 0, "stdout": stdout, "stderr": "",
+            "elapsed_ms": 5, "target": "x"}, {})
+        flat = {it["label"]: it for g in analysis["groups"] for it in g["items"]}
+        self.assertEqual(analysis["status"], "bad")
+        self.assertEqual(flat["连接数"]["status"], "bad")
+        self.assertEqual(flat["数据盘使用率"]["status"], "bad")
+        self.assertEqual(flat["复制线程"]["status"], "bad")
+        self.assertEqual(flat["复制延迟"]["status"], "bad")
+        self.assertTrue(analysis["alerts"])
+
+    def test_mysql_master_reports_connected_replicas(self):
+        stdout = (
+            "version\t8.0.36\nread_only\t0\n"
+            "@@CM_SECTION:replica\n@@CM_SECTION:slaves\n"
+            "*************************** 1. row ***************************\n"
+            "Server_Id: 2\nHost: 10.0.0.3\nPort: 3306\n"
+            "*************************** 2. row ***************************\n"
+            "Server_Id: 3\nHost: 10.0.0.4\nPort: 3306\n"
+        )
+        analysis = server._cm_analyze("mysql", {
+            "ok": True, "exit_code": 0, "stdout": stdout, "stderr": "",
+            "elapsed_ms": 5, "target": "x"}, {})
+        flat = {it["label"]: it for g in analysis["groups"] for it in g["items"]}
+        self.assertEqual(analysis["status"], "ok")
+        self.assertIn("已连接 2 个", flat["从节点"]["value"])
+        self.assertIn("10.0.0.3", flat["从节点"]["value"])
+        self.assertIn("主节点（2 从节点）", analysis["summary"])
+        self.assertNotIn("未配置（单节点）",
+                         [it["value"] for g in analysis["groups"]
+                          for it in g["items"]])
+
+    def test_redis_analysis_reports_memory_and_replication_problem(self):
+        stdout = (
+            "# Server\nredis_version:7.0.1\nuptime_in_seconds:3600\n"
+            "connected_clients:50\nmaxclients:100\n"
+            "# Memory\nused_memory:1048576\nmaxmemory:1073741824\n"
+            "# Replication\nrole:slave\nmaster_host:10.0.0.1\n"
+            "master_port:6379\nmaster_link_status:down\n"
+            "master_last_io_seconds_ago:5\n"
+            "# Persistence\nrdb_last_bgsave_status:ok\n"
+            "# Keyspace\ndb0:keys=100,expires=0,avg_ttl=0\n"
+        )
+        analysis = server._cm_analyze("redis", {
+            "ok": True, "exit_code": 0, "stdout": stdout, "stderr": "",
+            "elapsed_ms": 3, "target": "x"}, {})
+        flat = {it["label"]: it for g in analysis["groups"] for it in g["items"]}
+        self.assertEqual(analysis["status"], "bad")
+        self.assertIn("1.0 MB / 1.0 GB", flat["内存使用"]["value"])
+        self.assertEqual(flat["键数量"]["value"], "100（1 个 DB）")
+        self.assertEqual(flat["主从复制"]["status"], "bad")
+        self.assertEqual(flat["实例角色"]["value"], "从节点（slave）")
+
+    def test_clickhouse_analysis_reports_capacity_and_replication_backlog(self):
+        stdout = (
+            "version\t23.8.1\nuptime_seconds\t3600\nactive_queries\t2\n"
+            "databases\t5\ndata_size_bytes\t1099511627776\npart_count\t10\n"
+            "disks\tdefault:2000000000:1000000000\n"
+            "replica_count\t2\nreplica_readonly\t1\n"
+            "replica_max_delay\t600\nreplication_queue\t2000\n"
+            "top_tables\tdeepflow.flow_log:500000000\n"
+        )
+        analysis = server._cm_analyze("clickhouse", {
+            "ok": True, "exit_code": 0, "stdout": stdout, "stderr": "",
+            "elapsed_ms": 3, "target": "x"}, {})
+        flat = {it["label"]: it for g in analysis["groups"] for it in g["items"]}
+        self.assertEqual(analysis["status"], "bad")
+        self.assertEqual(flat["活跃数据量"]["value"], "1.0 TB")
+        self.assertIn("50%", flat["磁盘使用率"]["value"])
+        self.assertEqual(flat["复制副本"]["value"], "2 个")
+        self.assertEqual(flat["最大复制延迟"]["status"], "bad")
+        self.assertEqual(flat["复制队列"]["status"], "bad")
+        self.assertEqual(flat["只读副本"]["value"], "1 个")
+
+    def test_rabbitmq_analysis_reports_queues_nodes_and_alarms(self):
+        stdout = (
+            "ping_exit 0\n@@CM_SECTION:version\n3.11.4\n"
+            "@@CM_SECTION:alarms\nNo alarms currently set.\n"
+            "@@CM_SECTION:queues\nname\tmessages\tmessages_ready\t"
+            "messages_unacknowledged\tconsumers\nq1\t100\t90\t10\t1\n"
+            "@@CM_SECTION:cluster\nRunning Nodes\nrabbit@n1\nrabbit@n2\n\n"
+            "Versions\nrabbit@n1: 3.11.4\n"
+            "@@CM_SECTION:status\nUptime (seconds): 5000\n"
+            "RabbitMQ version: 3.11.4\n"
+        )
+        analysis = server._cm_analyze("rabbitmq", {
+            "ok": True, "exit_code": 0, "stdout": stdout, "stderr": "",
+            "elapsed_ms": 3, "target": "x"}, {})
+        flat = {it["label"]: it for g in analysis["groups"] for it in g["items"]}
+        self.assertEqual(analysis["status"], "ok")
+        self.assertEqual(flat["版本"]["value"], "3.11.4")
+        self.assertIn("1 个 / 100 条", flat["队列 / 消息"]["value"])
+        self.assertEqual(flat["集群节点"]["value"], "2 个（rabbit@n1、rabbit@n2）")
+        self.assertEqual(flat["资源告警"]["value"], "无")
+
+    def test_kubernetes_analysis_reports_nodes_capacity_and_control_plane(self):
+        def node(name, ready, role):
+            labels = {"node-role.kubernetes.io/control-plane": ""} if role else {}
+            return {
+                "metadata": {"name": name, "labels": labels},
+                "status": {
+                    "conditions": [{"type": "Ready", "status": "True" if ready else "False"}],
+                    "capacity": {"cpu": "4", "memory": "16Gi", "pods": "110"},
+                    "allocatable": {"cpu": "3800m", "memory": "15Gi", "pods": "110"},
+                    "nodeInfo": {"kubeletVersion": "v1.30.0"},
+                },
+            }
+        stdout = json.dumps({"items": [node("n1", True, True), node("n2", True, False)]})
+        analysis = server._cm_analyze("kubernetes", {
+            "ok": True, "exit_code": 0, "stdout": stdout, "stderr": "",
+            "elapsed_ms": 3, "target": "x"}, {})
+        flat = {it["label"]: it for g in analysis["groups"] for it in g["items"]}
+        self.assertEqual(analysis["status"], "ok")
+        self.assertEqual(flat["节点 Ready"]["value"], "2 / 2")
+        self.assertIn("8.0 核", flat["CPU 容量"]["value"])
+        self.assertIn("32.0 GB", flat["内存容量"]["value"])
+        self.assertEqual(flat["控制面节点"]["value"], "1 个")
+
+    def test_partial_parse_with_command_failure_is_not_healthy(self):
+        analysis = server._cm_analyze("mysql", {
+            "ok": False, "exit_code": 1, "stdout": "version\t8.0.36\n",
+            "stderr": "access denied", "error": "access denied",
+            "elapsed_ms": 3, "target": "x"}, {})
+        self.assertEqual(analysis["status"], "bad")
+        self.assertIn("采集命令", [g["label"] for g in analysis["groups"]])
+        self.assertTrue(any("退出码" in a["text"] for a in analysis["alerts"]))
+
+    def test_view_analysis_overview_and_unknown_defaults(self):
+        stdout = "version\t8.0.36\nthreads_connected\t2\nmax_connections\t151\n"
+        with server._CM_LOCK:
+            server._CM_STORE.setdefault("results", {}).setdefault("demo", {})[
+                "mysql"] = {
+                "ok": True, "exit_code": 0, "stdout": stdout, "stderr": "",
+                "elapsed_ms": 3, "target": "x", "at": 1,
+            }
+        view = server._cm_view(ENV)
+        by_key = {c["key"]: c for c in view["components"]}
+        self.assertEqual(by_key["mysql"]["analysis"]["status"], "ok")
+        self.assertEqual(by_key["redis"]["analysis"]["status"], "unmonitored")
+        self.assertEqual(by_key["redis"]["overall_state"], "unknown")
+        self.assertEqual(by_key["mysql"]["overall_state"], "ok")
+        self.assertEqual(view["kpis"]["ok"], 1)
+        self.assertEqual(view["kpis"]["unknown"], 2)
+        self.assertIn("components", view["overview"])
+        self.assertIn("alerts", view["overview"])
+
+    def test_external_component_without_pod_can_still_be_healthy(self):
+        server._cm_save_component(ENV, "grafana", {"mode": "ssh"})
+        with server._CM_LOCK:
+            server._CM_STORE.setdefault("results", {}).setdefault("demo", {})[
+                "grafana"] = {
+                "ok": True, "exit_code": 0,
+                "stdout": '{"database":"ok","version":"10.2.0"}',
+                "stderr": "", "elapsed_ms": 3, "target": "10.0.0.20",
+                "at": 1,
+            }
+        grafana = [c for c in server._cm_view(ENV)["components"]
+                   if c["key"] == "grafana"][0]
+        self.assertEqual(grafana["pod_state"], "na")
+        self.assertEqual(grafana["analysis"]["status"], "ok")
+        self.assertEqual(grafana["overall_state"], "ok")
 
 
 if __name__ == "__main__":

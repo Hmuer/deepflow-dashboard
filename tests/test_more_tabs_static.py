@@ -113,26 +113,30 @@ class MoreTabsStaticTests(unittest.TestCase):
     # ---------- component monitor ----------
     def test_component_monitor_tabs(self):
         page = self.cm
-        for val in ("status", "config"):
-            with self.subTest(tab=val):
-                self.assertIn('data-cm-tab="%s"' % val, page)
-        for dom_id in ("cmTabbar", "cmTabs", "cmTabStatus", "cmTabConfig", "cmPaneStatus",
-                       "cmPaneConfig", "cmGoConfig", "cmKpis", "cmEnvSel", "cmTable",
+        for dom_id in ("cmTabbar", "cmTabs", "cmPaneOverview", "cmPaneConfig",
+                       "cmPanes", "cmGoConfig", "cmKpis", "cmEnvSel", "cmConnTable",
                        "cmAccessSave", "cmSshHost", "cmKubectl", "cmKubeconfig",
                        "cmConfigModal", "cmOutputModal", "cmCollectAll", "cmRefresh"):
             with self.subTest(dom_id=dom_id):
                 self.assertEqual(page.count('id="%s"' % dom_id), 1, "缺少或重复 ID：" + dom_id)
-        # KPI 在标签外；组件列表在 status、访问配置在 config
-        self.assertLess(page.index('id="cmKpis"'), page.index('class="df-tabbar'))
-        status_at = page.index('id="cmPaneStatus"')
+        # 总览 / 每个组件独立标签页 / 配置；KPI 在总览里，组件面板由脚本按发现结果生成
+        self.assertLess(page.index('class="df-tabbar'), page.index('id="cmPaneOverview"'))
+        overview_at = page.index('id="cmPaneOverview"')
         config_at = page.index('id="cmPaneConfig"')
-        self.assertGreater(page.index('id="cmTable"'), status_at)
-        self.assertLess(page.index('id="cmTable"'), config_at)
+        self.assertGreater(page.index('id="cmKpis"'), overview_at)
+        self.assertLess(page.index('id="cmKpis"'), config_at)
+        self.assertGreater(page.index('id="cmConnTable"'), config_at)
         for dom_id in ("cmSshHost", "cmKubectl", "cmKubeconfig", "cmAccessSave"):
             with self.subTest(config_field=dom_id):
                 self.assertGreater(page.index('id="%s"' % dom_id), config_at)
+        # 常驻动作在标签外（标签栏右侧）
+        self.assertLess(page.index('id="cmCollectAll"'), page.index('id="cmPaneOverview"'))
+        self.assertLess(page.index('id="cmRefresh"'), page.index('id="cmPaneOverview"'))
         for snippet in ("function selectTab", "syncTabFromHash", "hashchange", "replaceState",
-                        'TABS = ["status", "config"]'):
+                        "function tabList", "function buildTabs", "function ensureTabs",
+                        '"overview"', 'tabKeyForComponent', "data-cm-open",
+                        "data-cm-config", "data-cm-collect", "cmTabOverview",
+                        'raw === "status"'):
             with self.subTest(snippet=snippet):
                 self.assertTrue(snippet in page, "组件监控页缺少：" + snippet)
 
@@ -207,7 +211,7 @@ class MoreTabsStaticTests(unittest.TestCase):
         for text in (
             "巡检总览", "巡检明细", "服务器巡检", "巡检历史",
             "用户活跃度", "功能使用", "API 调用 Top", "数据输出", "报表推送",
-            "组件状态", "访问配置", "容量总览", "节点", "库表排行", "分区分布", "采集配置",
+            "组件标签页", "访问配置", "容量总览", "节点", "库表排行", "分区分布", "采集配置",
             "URL hash", "默认", "0.342 回退", "运营总览页右上角「报表推送」按钮",
         ):
             with self.subTest(where="help", text=text):
@@ -215,7 +219,7 @@ class MoreTabsStaticTests(unittest.TestCase):
         for text in (
             "巡检总览", "巡检明细", "服务器巡检", "巡检历史",
             "用户活跃度", "功能使用", "API 调用 Top", "数据输出", "报表推送",
-            "组件状态", "访问配置", "容量总览", "库表排行", "分区分布", "采集配置",
+            "组件标签页", "访问配置", "容量总览", "库表排行", "分区分布", "采集配置",
             ".df-tabbar", "df-tabs", "0.342", "验证要点", "平台运营分析已回退单页",
         ):
             with self.subTest(where="skill", text=text):

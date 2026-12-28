@@ -33,16 +33,15 @@
   .cm-btn.primary:hover { filter: brightness(1.06); color: var(--on-accent); }
   .cm-btn.small { min-height: 24px; padding: 0 8px; font-size: 10.5px; }
   .cm-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 10px 0 12px; line-height: 1.65; }
-  .cm-sub code, .cm-desc code, .cm-note code { color: var(--muted); }
-  .cm-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .cm-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin: 0 0 14px; }
   .cm-kpi { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; min-width: 0; }
   .cm-kpi .k { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
   .cm-kpi .v { margin-top: 4px; font-size: 25px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
   .cm-kpi .s { margin-top: 2px; font-family: var(--mono); font-size: 10px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cm-kpi.ok .v { color: var(--green); }
   .cm-kpi.warn .v { color: var(--amber); }
   .cm-kpi.bad .v { color: var(--red); }
-  .cm-tabbar { margin-top: 2px; }
-  .cm-go-config { margin-left: auto; }
+  .cm-kpi.unknown .v { color: var(--muted); }
   .cm-card { border: 1px solid var(--line); background: var(--panel); padding: 14px 16px; margin-bottom: 14px; min-width: 0; }
   .cm-card h3 { margin: 0 0 6px; font-size: 14px; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .cm-card h3::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
@@ -51,11 +50,11 @@
   .cm-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
   .cm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 0; }
   .cm-field > span { font-family: var(--mono); font-size: 10.5px; color: var(--dim); letter-spacing: .02em; }
-  .cm-field input[type="text"], .cm-field input[type="number"], .cm-field select, .cm-field textarea {
+  .cm-field input[type="text"], .cm-field input[type="number"], .cm-field input[type="password"], .cm-field select, .cm-field textarea {
     width: 100%; box-sizing: border-box; background: var(--input-bg); color: var(--text);
     border: 1px solid var(--line2); font-family: var(--mono); font-size: 11.5px; outline: none;
   }
-  .cm-field input[type="text"], .cm-field input[type="number"], .cm-field select { height: 30px; padding: 0 8px; }
+  .cm-field input[type="text"], .cm-field input[type="number"], .cm-field input[type="password"], .cm-field select { height: 30px; padding: 0 8px; }
   .cm-field textarea { padding: 7px 8px; line-height: 1.65; min-height: 96px; resize: vertical; }
   .cm-field input:focus, .cm-field select:focus, .cm-field textarea:focus { border-color: var(--accent); }
   .cm-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 9px 0; }
@@ -74,22 +73,25 @@
   .cm-table td.name { color: var(--text); }
   .cm-table td.detail { min-width: 280px; color: var(--text); word-break: break-word; }
   .cm-table td.wrap { min-width: 220px; word-break: break-word; }
-  .cm-table td.num { text-align: right; color: var(--accent); white-space: nowrap; }
-  .cm-table th.num { text-align: right; }
   .cm-table td.dim { color: var(--dim); }
   .cm-table tr.is-bad td { background: rgba(255,100,112,.05); }
+  .cm-table-wrap.cm-config-wrap { max-height: none; }
+  .cm-table.cm-config-table { min-width: 860px; }
   .cm-st { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; white-space: nowrap; }
   .cm-st i { display: block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
   .cm-st.ok { color: var(--green); }
   .cm-st.warn { color: var(--amber); }
   .cm-st.bad { color: var(--red); font-weight: 700; }
-  .cm-st.unknown { color: var(--amber); }
-  .cm-st.na { color: var(--dim); }
+  .cm-st.unknown, .cm-st.unmonitored { color: var(--amber); }
+  .cm-st.na, .cm-st.info { color: var(--dim); }
+  .cm-st.unmonitored i { background: transparent; border: 1px solid currentColor; }
   .cm-subline { font-family: var(--mono); font-size: 10px; color: var(--dim); margin-top: 2px; line-height: 1.55; word-break: break-word; }
   .cm-target { font-family: var(--mono); font-size: 10px; color: var(--dim); margin-top: 2px; line-height: 1.55; word-break: break-word; }
   .cm-note { font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.7; margin-top: 8px; }
   .cm-note ul { margin: 0; padding-left: 18px; }
   .cm-empty { padding: 18px 0; font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .cm-empty-box { border: 1px dashed var(--line2); background: var(--panel2); padding: 12px 14px; margin-top: 10px; font-family: var(--mono); font-size: 11px; color: var(--muted); line-height: 1.75; }
+  .cm-empty-box b { color: var(--text); font-weight: 500; }
   .cm-modal-body { margin-top: 10px; }
   .cm-modal-meta { border: 1px solid var(--line); background: var(--panel2); padding: 8px 10px; margin-bottom: 10px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); line-height: 1.65; word-break: break-word; }
   .cm-modal-meta b { color: var(--text); font-weight: 500; }
@@ -98,16 +100,62 @@
   .cm-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .cm-flex-pair { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
   .cm-modal .form-actions { margin-top: 12px; }
+
+  .cm-ov-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .cm-ov-card { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: var(--panel2); border: 1px solid var(--line); padding: 11px 12px; cursor: pointer; min-width: 0; }
+  .cm-ov-card:hover { border-color: var(--accent); }
+  .cm-ov-card:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+  .cm-ov-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .cm-ov-name { font-family: var(--mono); font-size: 12.5px; color: var(--text); font-weight: 600; }
+  .cm-ov-sum { font-family: var(--mono); font-size: 10.5px; color: var(--muted); line-height: 1.65; margin-top: 7px; word-break: break-word; }
+  .cm-ov-facts { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 7px; font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .cm-ov-facts .bad { color: var(--red); }
+  .cm-ov-facts .warn { color: var(--amber); }
+  .cm-ov-facts .ok { color: var(--green); }
+  .cm-ov-foot { margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--line); font-family: var(--mono); font-size: 10px; color: var(--dim); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .cm-ov-foot .go { color: var(--accent); }
+  .cm-alert-list { display: grid; gap: 6px; margin-bottom: 12px; }
+  .cm-alert-item { display: flex; align-items: flex-start; gap: 8px; border: 1px solid var(--line); background: var(--panel2); padding: 8px 10px; font-family: var(--mono); font-size: 10.5px; line-height: 1.6; color: var(--muted); }
+  .cm-alert-item .cm-alert-label { color: var(--text); flex: none; }
+  .cm-alert-item .cm-alert-text { flex: 1; min-width: 0; word-break: break-word; }
+  .cm-alert-item .cm-btn.small { flex: none; }
+  .cm-allok { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--panel2); padding: 9px 11px; font-family: var(--mono); font-size: 11px; color: var(--muted); margin-bottom: 12px; }
+
+  .cm-comp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+  .cm-comp-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+  .cm-comp-title h2 { margin: 0; font-size: 18px; letter-spacing: .03em; }
+  .cm-comp-meta { font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.65; margin-top: 6px; word-break: break-word; }
+  .cm-group { border: 1px solid var(--line); background: var(--panel); padding: 11px 13px; margin-top: 10px; }
+  .cm-group h4 { margin: 0 0 8px; font-family: var(--mono); font-size: 11px; font-weight: 500; color: var(--text); letter-spacing: .04em; display: flex; align-items: center; gap: 6px; }
+  .cm-group h4::before { content: ""; width: 4px; height: 4px; background: var(--accent); flex: none; }
+  .cm-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 9px 12px; }
+  .cm-metric { border-left: 2px solid var(--line2); padding: 1px 0 1px 9px; min-width: 0; }
+  .cm-metric.ok { border-left-color: var(--green); }
+  .cm-metric.warn { border-left-color: var(--amber); }
+  .cm-metric.bad { border-left-color: var(--red); }
+  .cm-metric.na { border-left-color: var(--line2); }
+  .cm-metric .mk { display: flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .cm-metric .mk i { display: block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+  .cm-metric .mk .ok { color: var(--green); }
+  .cm-metric .mk .warn { color: var(--amber); }
+  .cm-metric .mk .bad { color: var(--red); }
+  .cm-metric .mk .na { color: var(--dim); }
+  .cm-metric .mv { margin-top: 2px; font-family: var(--mono); font-size: 12px; color: var(--text); line-height: 1.6; word-break: break-word; }
+  .cm-metric .mh { margin-top: 2px; font-family: var(--mono); font-size: 10px; color: var(--dim); line-height: 1.55; }
+  .cm-comp-msg { margin-top: 10px; }
+  .cm-comp-error { margin-top: 10px; border: 1px solid var(--line); background: rgba(255,100,112,.06); padding: 8px 10px; font-family: var(--mono); font-size: 10.5px; color: var(--red); line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+  .cm-config-notes { margin-top: 8px; }
+
   @media (max-width: 1100px) {
     .cm-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .cm-grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cm-ov-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 760px) {
     .cm { padding: 0 14px 12px; }
     .cm-ctl { width: 100%; }
-    .cm-kpis, .cm-grid2, .cm-grid3 { grid-template-columns: 1fr; }
+    .cm-kpis, .cm-grid2, .cm-grid3, .cm-ov-cards { grid-template-columns: 1fr; }
     .cm-head { align-items: flex-start; }
-    .cm-go-config { margin-left: 0; }
   }
 </style>
 </head>
@@ -134,40 +182,31 @@
     </div>
   </div>
 
-  <div class="cm-sub">监控 DeepFlow 自己使用的开源组件：先看它们对应的 Kubernetes Pod 状态，再按页面配置的 SSH / kubectl 访问方式执行命令行，查看 MySQL、Redis、ClickHouse、RabbitMQ、Grafana、Kubernetes 等组件的内部运行状态。Pod 状态自动从 DeepFlow 资源清单识别；内部状态命令与访问方式由你配置。</div>
+  <div class="cm-sub">监控 DeepFlow 使用的开源组件：总览看全部组件是否正常，每个组件有自己的标签页看运行状态、容量与高可用。Pod 状态来自 DeepFlow 资源清单；内部指标来自「配置」中为每个组件设置的连接参数与采集命令。</div>
 
-  <div class="cm-kpis" id="cmKpis">
-    <div class="cm-kpi"><div class="k">组件</div><div class="v">—</div><div class="s">加载中</div></div>
-  </div>
+  <div class="cm-msg" id="cmMsg" role="alert"></div>
 
   <div class="df-tabbar cm-tabbar" id="cmTabbar">
-    <div class="df-tabs" id="cmTabs" role="tablist" aria-label="开源组件监控视图">
-      <button type="button" class="df-tab active" id="cmTabStatus" data-cm-tab="status" role="tab" aria-selected="true" aria-controls="cmPaneStatus">组件状态</button>
-      <button type="button" class="df-tab" id="cmTabConfig" data-cm-tab="config" role="tab" aria-selected="false" aria-controls="cmPaneConfig" tabindex="-1">访问配置</button>
+    <div class="df-tabs" id="cmTabs" role="tablist" aria-label="开源组件监控视图"></div>
+    <div class="df-tab-actions">
+      <button type="button" class="cm-btn primary" id="cmCollectAll" title="采集所有启用后台采集的组件">采集全部（已启用）</button>
+      <button type="button" class="cm-btn" id="cmRefresh" title="刷新 Pod 状态与已保存结果">刷新</button>
     </div>
   </div>
 
-  <div class="df-pane" id="cmPaneStatus" role="tabpanel" aria-labelledby="cmTabStatus">
+  <div class="df-pane" id="cmPaneOverview" role="tabpanel" aria-labelledby="cmTabOverview">
+    <div class="cm-kpis" id="cmKpis">
+      <div class="cm-kpi"><div class="k">组件</div><div class="v">—</div><div class="s">加载中</div></div>
+    </div>
     <div class="cm-card">
-      <h3>组件列表</h3>
-      <div class="cm-row">
-        <button type="button" class="cm-btn primary" id="cmCollectAll">采集全部（已启用）</button>
-        <button type="button" class="cm-btn" id="cmRefresh">刷新</button>
-        <span class="cm-hint" id="cmListHint"></span>
-        <button type="button" class="cm-btn small cm-go-config" id="cmGoConfig" title="打开访问配置：SSH / kubectl 与后台采集">访问配置 →</button>
-      </div>
-      <div class="cm-msg" id="cmMsg"></div>
-      <div class="cm-table-wrap">
-        <table class="cm-table" id="cmTable">
-          <thead><tr>
-            <th>组件</th><th>Pod 状态</th><th>内部状态</th><th>访问方式</th><th>最近采集</th><th>操作</th>
-          </tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
+      <h3>总览 <span class="cm-hint" id="cmListHint"></span><button type="button" class="cm-btn small" id="cmGoConfig" style="margin-left:auto" title="打开配置标签页">配置 →</button></h3>
+      <div id="cmOverviewAlerts"></div>
+      <div class="cm-ov-cards" id="cmOverviewCards"></div>
       <div class="cm-note" id="cmNotes"></div>
     </div>
   </div>
+
+  <div id="cmPanes"></div>
 
   <div class="df-pane" id="cmPaneConfig" role="tabpanel" aria-labelledby="cmTabConfig" hidden>
     <div class="cm-card">
@@ -190,7 +229,20 @@
         <span class="cm-hint" id="cmAccessHint"></span>
       </div>
       <div class="cm-msg" id="cmAccessMsg"></div>
-      <div class="cm-note">后台采集默认关闭。开启后只采集组件配置中勾选了「启用」的组件；命令可能包含数据库 / Redis 等凭据，配置保存在本机运行时数据文件中，请限制访问。kubectl / kubectl exec 的 SSH 主机、路径与 kubeconfig 必须是平台运行节点可连接的地址，命令在目标节点上执行。</div>
+      <div class="cm-note">后台采集默认关闭。开启后只采集组件配置中勾选了「启用」的组件；连接密码与命令模板保存在本机运行时数据文件中，请限制访问。kubectl / kubectl exec 的 SSH 主机、路径与 kubeconfig 必须是平台运行节点可连接的地址，命令在目标节点上执行。</div>
+    </div>
+    <div class="cm-card">
+      <h3>组件连接与采集配置</h3>
+      <p class="cm-desc">每个组件的连接参数单独配置。保存的密码不会在页面回显；留空表示保持原密码，勾选「清除已保存密码」才会清空。组件配置弹窗中的「填入当前方式默认命令」会把默认命令模板填回，模板里的 <code>{host}</code> / <code>{port}</code> / <code>{user}</code> / <code>{password}</code> / <code>{db}</code> / <code>{url}</code> / <code>{data_dir}</code> 会在采集时替换为这里的值。</p>
+      <div class="cm-table-wrap cm-config-wrap">
+        <table class="cm-table cm-config-table" id="cmConnTable">
+          <thead><tr>
+            <th>组件</th><th>访问方式</th><th>连接参数</th><th>采集命令</th><th>后台采集</th><th>操作</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="cm-note cm-config-notes" id="cmConfigNotes"></div>
     </div>
   </div>
 
@@ -198,7 +250,7 @@
 </div>
 
 <div class="modal-mask" id="cmConfigModal" hidden>
-  <div class="modal cm-modal" style="width:min(800px,96vw)">
+  <div class="modal cm-modal" style="width:min(860px,96vw)">
     <div class="modal-head">
       <h2 id="cmConfigTitle">配置组件</h2>
       <button type="button" class="x" id="cmConfigClose" aria-label="关闭">×</button>
@@ -213,16 +265,21 @@
       <div class="cm-grid3" style="margin-top:10px">
         <label class="cm-field"><span>SSH 用户（留空继承）</span><input type="text" id="cmCompUser" placeholder="留空继承"></label>
         <label class="cm-field"><span>SSH 端口（留空继承）</span><input type="number" id="cmCompPort" min="1" max="65535" placeholder="留空继承"></label>
-        <label class="cm-field"><span>采集节点通用提示</span><input type="text" value="kubectl / kubeconfig 使用访问配置" disabled></label>
+        <label class="cm-field"><span>kubectl / kubeconfig 来源</span><input type="text" value="使用「配置」标签页的访问配置" disabled></label>
       </div>
+
+      <div class="cm-row" style="margin-top:14px"><span class="cm-hint">组件连接参数（用于默认命令中的占位符；不适用于无需连接的组件）</span></div>
+      <div class="cm-grid3" id="cmConnFields"></div>
+      <label class="cm-check" id="cmClearPasswordWrap" hidden style="margin-top:8px"><input type="checkbox" id="cmClearPassword"> 清除已保存的密码</label>
+
       <div class="cm-grid3" id="cmPodFields" style="margin-top:10px">
         <label class="cm-field"><span>Namespace（留空自动）</span><input type="text" id="cmCompNamespace" placeholder="自动"></label>
         <label class="cm-field"><span>Pod（留空自动选择运行中 Pod）</span><input type="text" id="cmCompPod" placeholder="自动"></label>
         <label class="cm-field"><span>Container（可选）</span><input type="text" id="cmCompContainer" placeholder="单容器可留空"></label>
       </div>
       <div class="cm-field" style="margin-top:10px">
-        <span id="cmCommandLabel">状态命令</span>
-        <textarea id="cmCommand" rows="5" placeholder=""></textarea>
+        <span id="cmCommandLabel">采集命令</span>
+        <textarea id="cmCommand" rows="6" placeholder=""></textarea>
       </div>
       <div class="cm-row">
         <span class="cm-hint" id="cmCommandHint"></span>
@@ -241,7 +298,7 @@
 <div class="modal-mask" id="cmOutputModal" hidden>
   <div class="modal cm-modal" style="width:min(900px,96vw)">
     <div class="modal-head">
-      <h2 id="cmOutputTitle">状态命令输出</h2>
+      <h2 id="cmOutputTitle">采集输出</h2>
       <button type="button" class="x" id="cmOutputClose" aria-label="关闭">×</button>
     </div>
     <div class="cm-modal-body">
@@ -263,7 +320,7 @@
     <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
     <div class="nt-texts">
       <div class="nt-title" id="cmToastText">正在加载开源组件监控…</div>
-      <div class="nt-sub">正在读取 DeepFlow 组件 Pod 并执行配置的状态命令，请稍候…</div>
+      <div class="nt-sub">正在读取 DeepFlow 组件 Pod 并采集配置的状态命令，请稍候…</div>
     </div>
     <div class="nt-bar"><i></i></div>
   </div>
@@ -280,13 +337,14 @@
   const state = {
     envId: "", envs: [], data: null, editing: "", config: null,
     reqSeq: 0, outputText: "", loading: false, accessDirty: false,
-    configMode: "", configDefault: "", tab: "status",
+    configMode: "", configDefault: "", tab: "overview", tabSig: "",
   };
   const POD_TEXT = { ok: "正常", warn: "需关注", bad: "异常", unknown: "无法检查", na: "未发现" };
-  const MODE_SHORT = {
-    kubectl_exec: "kubectl exec", kubectl: "kubectl", ssh: "SSH",
+  const STATUS_TEXT = {
+    ok: "正常", warn: "需关注", bad: "异常", unknown: "未完整监控",
+    unmonitored: "未采集", info: "信息", na: "未采集",
   };
-  const TABS = ["status", "config"];
+  const MODE_SHORT = { kubectl_exec: "kubectl exec", kubectl: "kubectl", ssh: "SSH" };
 
   async function api(url, opts) {
     const r = await fetch(url, Object.assign({ cache: "no-store" }, opts || {}));
@@ -378,36 +436,175 @@
     }
     return fallback();
   }
-  // 清空当前环境的旧组件展示（KPI / 表格 / 提示），用于切环境与加载失败态。
-  function clearComponentView(reason, emptyText) {
-    $("cmKpis").innerHTML = '<div class="cm-kpi"><div class="k">当前环境</div><div class="v">—</div><div class="s">' +
-      esc(reason || "加载中…") + "</div></div>";
-    $("cmTable").querySelector("tbody").innerHTML =
-      '<tr><td colspan="6" class="cm-empty">' + esc(emptyText || "正在加载组件…") + "</td></tr>";
-    $("cmNotes").innerHTML = "";
-    $("cmListHint").textContent = "";
-    $("cmCollectAll").disabled = true;
-    $("cmAccessHint").textContent = "";
+  function statusLabel(st) {
+    return STATUS_TEXT[st] || st || "未知";
+  }
+  function statusChip(st, prefix) {
+    const s = STATUS_TEXT[st] ? st : "unknown";
+    return '<span class="cm-st ' + esc(s) + '"><i></i>' + esc((prefix || "") + statusLabel(s)) + "</span>";
   }
   function podBadge(st) {
     const s = POD_TEXT[st] ? st : "unknown";
-    return `<span class="cm-st ${s}"><i></i>${esc(POD_TEXT[s])}</span>`;
+    return '<span class="cm-st ' + esc(s) + '"><i></i>' + esc(POD_TEXT[s]) + "</span>";
   }
-  function resultSummary(r) {
-    if (!r) return '<span class="cm-st na"><i></i>未采集</span>';
-    const cls = r.ok ? "ok" : "bad";
-    return `<span class="cm-st ${cls}"><i></i>${r.ok ? "采集正常" : "采集失败"}</span>`;
+  function componentByKey(key) {
+    return ((state.data && state.data.components) || [])
+      .find((c) => c.key === key);
   }
-  function firstLine(text) {
-    const s = String(text || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean)[0] || "";
-    return s.length > 180 ? s.slice(0, 180) + "…" : s;
+  function tabKeyForComponent(key) {
+    return "c-" + key;
   }
-  function fillEnvOptions() {
-    const sel = $("cmEnvSel");
-    sel.innerHTML = state.envs.map((e) => (
-      '<option value="' + esc(e.id) + '">' + esc(e.name || e.id) + "</option>"
+  function tabLabel(name) {
+    if (name === "overview") return "总览";
+    if (name === "config") return "配置";
+    if (String(name).indexOf("c-") === 0) {
+      const c = componentByKey(String(name).slice(2));
+      return c ? (c.label || String(name).slice(2)) : String(name).slice(2);
+    }
+    return name;
+  }
+  function tabList() {
+    const comps = (state.data && state.data.components) || [];
+    return ["overview"].concat(comps.map((c) => tabKeyForComponent(c.key))).concat(["config"]);
+  }
+  function rawHash() {
+    return String(location.hash || "").replace(/^#/, "");
+  }
+  function tabFromHash() {
+    let raw = rawHash();
+    if (!raw) return "";
+    if (raw === "status") raw = "overview";
+    if (raw === "overview" || raw === "config") return raw;
+    if (raw.indexOf("c-") === 0) return raw;
+    return "";
+  }
+  function setHash(name) {
+    try {
+      if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
+    } catch (e) {}
+  }
+  function tabDomId(name) {
+    if (name === "overview") return "cmTabOverview";
+    if (name === "config") return "cmTabConfig";
+    return "cmTab-" + name;
+  }
+  function paneDomId(name) {
+    if (name === "overview") return "cmPaneOverview";
+    if (name === "config") return "cmPaneConfig";
+    return "cmPane-" + name;
+  }
+  function buildTabs(available) {
+    $("cmTabs").innerHTML = available.map((name) => (
+      '<button type="button" class="df-tab" id="' + esc(tabDomId(name)) +
+      '" data-cm-tab="' + esc(name) + '" role="tab" aria-selected="false" aria-controls="' +
+      esc(paneDomId(name)) + '" tabindex="-1">' + esc(tabLabel(name)) + "</button>"
     )).join("");
-    if (state.envId) sel.value = state.envId;
+  }
+  function ensureTabs() {
+    const available = tabList();
+    const hashTab = tabFromHash();
+    if (state.data) {
+      if (hashTab && available.indexOf(hashTab) >= 0) {
+        state.tab = hashTab;
+      } else if (hashTab && available.indexOf(hashTab) < 0) {
+        state.tab = "overview";
+        setHash("overview");
+      } else if (available.indexOf(state.tab) < 0) {
+        state.tab = "overview";
+      }
+      const raw = rawHash();
+      if (raw && raw !== "status" && !tabFromHash()) {
+        state.tab = "overview";
+        setHash("overview");
+      }
+    } else if (available.indexOf(state.tab) < 0) {
+      state.tab = "overview";
+    }
+    const sig = available.join("|");
+    if (sig !== state.tabSig) {
+      buildTabs(available);
+      state.tabSig = sig;
+    }
+  }
+  function applyTabVisibility() {
+    const t = state.tab;
+    $("cmPaneOverview").hidden = t !== "overview";
+    $("cmPaneConfig").hidden = t !== "config";
+    const panes = $("cmPanes").children;
+    for (let i = 0; i < panes.length; i++) {
+      const p = panes[i];
+      p.hidden = p.getAttribute("data-cm-pane") !== t;
+    }
+    document.querySelectorAll("#cmTabs .df-tab").forEach((b) => {
+      const on = b.dataset.cmTab === t;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+      b.tabIndex = on ? 0 : -1;
+    });
+  }
+  function selectTab(name, opts) {
+    opts = opts || {};
+    const available = tabList();
+    if (available.indexOf(name) < 0) name = "overview";
+    state.tab = name;
+    applyTabVisibility();
+    if (!opts.keepHash) setHash(name);
+    if (name === "config" && state.data && !state.accessDirty) renderAccess(state.data);
+  }
+  function syncTabFromHash() {
+    const raw = rawHash();
+    if (!raw) {
+      selectTab("overview", { keepHash: true });
+      return;
+    }
+    const t = tabFromHash();
+    if (t && tabList().indexOf(t) >= 0) selectTab(t, { keepHash: true });
+    else selectTab("overview");
+  }
+  function initTabs() {
+    const tabs = $("cmTabs");
+    tabs.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-cm-tab]");
+      if (b) selectTab(b.dataset.cmTab);
+    });
+    tabs.addEventListener("keydown", (e) => {
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].indexOf(e.key) < 0) return;
+      const btns = Array.from(tabs.querySelectorAll(".df-tab"));
+      if (!btns.length) return;
+      e.preventDefault();
+      let i = btns.indexOf(document.activeElement);
+      if (i < 0) i = Math.max(0, btns.findIndex((b) => b.dataset.cmTab === state.tab));
+      if (e.key === "ArrowLeft") i = (i - 1 + btns.length) % btns.length;
+      else if (e.key === "ArrowRight") i = (i + 1) % btns.length;
+      else if (e.key === "Home") i = 0;
+      else i = btns.length - 1;
+      btns[i].focus();
+      selectTab(btns[i].dataset.cmTab);
+    });
+    window.addEventListener("hashchange", syncTabFromHash);
+    ensureTabs();
+    applyTabVisibility();
+  }
+
+  // 清空当前环境的旧组件展示（KPI / 总览卡片 / 组件标签页 / 配置列表），
+  // 用于切环境与加载失败态。
+  function clearComponentView(reason, emptyText) {
+    $("cmKpis").innerHTML = '<div class="cm-kpi"><div class="k">当前环境</div><div class="v">—</div><div class="s">' +
+      esc(reason || "加载中…") + "</div></div>";
+    $("cmOverviewAlerts").innerHTML = "";
+    $("cmOverviewCards").innerHTML = '<div class="cm-empty">' +
+      esc(emptyText || "正在加载组件…") + "</div>";
+    $("cmPanes").innerHTML = "";
+    $("cmConnTable").querySelector("tbody").innerHTML =
+      '<tr><td colspan="6" class="cm-empty">' + esc(emptyText || "正在加载组件…") + "</td></tr>";
+    $("cmNotes").innerHTML = "";
+    $("cmConfigNotes").innerHTML = "";
+    $("cmListHint").textContent = "";
+    $("cmAccessHint").textContent = "";
+    $("cmCollectAll").disabled = true;
+    state.tabSig = "";
+    ensureTabs();
+    applyTabVisibility();
   }
   function renderKpis(d) {
     const k = d.kpis || {};
@@ -415,21 +612,197 @@
     const autoTxt = a.enabled ? "每 " + fmtDuration(a.interval_seconds) : "未开启";
     const autoSub = a.enabled
       ? "上次 " + fmtTime(a.last_auto_at) + (a.next_auto_at ? " · 下次 " + fmtTime(a.next_auto_at) : "")
-      : "在访问配置中开启";
+      : "在配置中开启";
     const scope = (d.management || {});
     const scopeTxt = ((scope.clusters || []).join(" / ") || "未识别") + " / " +
       ((scope.namespaces || []).join(" / ") || "未识别");
-    $("cmKpis").innerHTML = [
+    const cards = [
       { k: "组件", v: k.components || 0, s: "已配置 " + (k.configured || 0) + " · 启用后台 " + (k.enabled || 0) },
-      { k: "Pod 正常", v: k.pod_ok || 0, s: "Pod 异常 " + (k.pod_bad || 0) + " · 其他 " + (k.pod_unknown || 0) },
-      { k: "内部采集正常", v: k.internal_ok || 0, s: "退出码为 0", cls: "ok" },
-      { k: "内部采集失败", v: k.internal_bad || 0, s: "未采集 " + (k.internal_none || 0), cls: (k.internal_bad ? "bad" : "") },
-      { k: "后台采集", v: autoTxt, s: autoSub },
-    ].map((x) => '<div class="cm-kpi ' + (x.cls || "") + '"><div class="k">' + esc(x.k) +
-      '</div><div class="v" style="font-size:' + (typeof x.v === "string" ? "14px" : "25px") + '">' +
-      esc(x.v) + '</div><div class="s" title="' + esc(x.s) + '">' + esc(x.s) + "</div></div>").join("");
+      { k: "正常", v: k.ok || 0, s: "Pod 正常 " + (k.pod_ok || 0), cls: "ok" },
+      { k: "需关注", v: k.warn || 0, s: "含告警项或 Pod 需关注", cls: (k.warn ? "warn" : "") },
+      { k: "异常", v: k.bad || 0, s: "Pod 异常 " + (k.pod_bad || 0), cls: (k.bad ? "bad" : "") },
+      { k: "未完整监控", v: k.unknown || 0, s: "未采集内部指标 " + (k.unmonitored || 0), cls: "" },
+      { k: "后台采集", v: autoTxt, s: autoSub, cls: "" },
+    ];
+    $("cmKpis").innerHTML = cards.map((x) => (
+      '<div class="cm-kpi ' + (x.cls || "") + '"><div class="k">' + esc(x.k) +
+      '</div><div class="v" style="font-size:' + (typeof x.v === "string" ? "15px" : "25px") + '">' +
+      esc(x.v) + '</div><div class="s" title="' + esc(x.s) + '">' + esc(x.s) + "</div></div>"
+    )).join("");
     $("cmAccessHint").textContent = "管理范围：" + scopeTxt +
       "。SSH 执行主机 " + ((d.access || {}).ssh_host || "未配置") + "。";
+  }
+  function quickFacts(an) {
+    const items = [];
+    (an.groups || []).forEach((g) => (g.items || []).forEach((it) => items.push(it)));
+    const alarms = items.filter((it) => it.status === "bad" || it.status === "warn").slice(0, 3);
+    if (alarms.length) return alarms;
+    return items.filter((it) => it.status === "ok" || it.status === "info").slice(0, 3);
+  }
+  function componentCard(c) {
+    const st = c.overall_state || "unknown";
+    const an = c.analysis || {};
+    const internal = an.status || "unmonitored";
+    const summary = an.summary || c.pod_detail || "";
+    const result = c.result;
+    const time = result && result.at ? fmtTime(result.at) : "尚未采集";
+    const facts = quickFacts(an).map((it) => (
+      '<span class="' + esc(it.status || "info") + '">' + esc(it.label || "") + " " +
+      esc(it.value || "") + "</span>"
+    )).join("");
+    return '<button type="button" class="cm-ov-card" data-cm-open="' + esc(c.key) + '">' +
+      '<div class="cm-ov-head"><span class="cm-ov-name">' + esc(c.label || c.key) + "</span>" +
+      statusChip(st) + "</div>" +
+      '<div class="cm-ov-sum">' + esc(summary || "尚未采集") + "</div>" +
+      '<div class="cm-ov-facts">' + facts + "</div>" +
+      '<div class="cm-ov-foot"><span>' + statusChip(c.pod_state, "Pod ") +
+      " · " + statusChip(internal, "内部 ") + "</span>" +
+      '<span class="go">最近 ' + esc(time) + " · 详情 →</span></div></button>";
+  }
+  function renderOverview(d) {
+    renderKpis(d);
+    const alerts = d.alerts || [];
+    const el = $("cmOverviewAlerts");
+    if (alerts.length) {
+      const shown = alerts.slice(0, 20);
+      el.innerHTML = '<div class="cm-alert-list">' + shown.map((a) => (
+        '<div class="cm-alert-item">' + statusChip(a.level) +
+        '<span class="cm-alert-label">' + esc(a.label || "") + "</span>" +
+        '<span class="cm-alert-text">' + esc(a.text || "") + "</span>" +
+        '<button type="button" class="cm-btn small" data-cm-open="' + esc(a.key || "") + '">查看</button>' +
+        "</div>"
+      )).join("") + (alerts.length > shown.length
+        ? '<div class="cm-hint">还有 ' + (alerts.length - shown.length) + " 项，切换到对应组件标签页查看。</div>" : "") +
+        "</div>";
+    } else if ((d.kpis || {}).unknown) {
+      el.innerHTML = '<div class="cm-allok">' + statusChip("unknown") +
+        "<span>当前没有异常项，但仍有组件未采集内部指标，请到「配置」补齐连接参数。</span></div>";
+    } else {
+      el.innerHTML = '<div class="cm-allok">' + statusChip("ok") +
+        "<span>全部组件运行正常。</span></div>";
+    }
+    const comps = d.components || [];
+    $("cmOverviewCards").innerHTML = comps.length
+      ? comps.map(componentCard).join("")
+      : '<div class="cm-empty">没有组件</div>';
+    $("cmListHint").textContent = "最后更新 " + fmtTime(d.generated_at) +
+      ((d.dependency_errors || []).length ? " · DeepFlow 资源读取部分失败" : "");
+    $("cmCollectAll").disabled = !((d.kpis || {}).enabled);
+  }
+  function metricHtml(it) {
+    const st = it.status || "info";
+    const dot = (st === "info") ? "" : '<i class="' + esc(st) + '"></i>';
+    return '<div class="cm-metric ' + esc(st) + '">' +
+      '<div class="mk">' + dot + esc(it.label || "") + "</div>" +
+      '<div class="mv">' + esc(it.value == null ? "—" : it.value) + "</div>" +
+      (it.hint ? '<div class="mh">' + esc(it.hint) + "</div>" : "") + "</div>";
+  }
+  function groupsHtml(an) {
+    const groups = (an && an.groups) || [];
+    return groups.map((g) => {
+      const items = (g.items || []).filter(Boolean);
+      if (!items.length) return "";
+      return '<div class="cm-group"><h4>' + esc(g.label || "") + "</h4>" +
+        '<div class="cm-metrics">' + items.map(metricHtml).join("") + "</div></div>";
+    }).join("");
+  }
+  function componentPaneHtml(c) {
+    const an = c.analysis || {};
+    const result = c.result;
+    const status = an.status || "unmonitored";
+    const summary = an.summary || "";
+    const actions = '<div class="cm-flex-pair">' +
+      '<button type="button" class="cm-btn small primary" data-cm-collect="' + esc(c.key) + '">立即采集</button>' +
+      '<button type="button" class="cm-btn small" data-cm-config="' + esc(c.key) + '">配置</button>' +
+      (result ? '<button type="button" class="cm-btn small" data-cm-output="' + esc(c.key) + '">原始输出</button>' : "") +
+      "</div>";
+    const metaBits = [];
+    if (result) {
+      metaBits.push("最近采集 " + fmtTime(result.at));
+      metaBits.push("退出码 " + (result.exit_code == null ? "—" : result.exit_code));
+      metaBits.push("耗时 " + (result.elapsed_ms || 0) + " ms");
+      if (result.target) metaBits.push("目标 " + result.target);
+      if (result.source) metaBits.push(result.source === "auto" ? "后台采集" : "手动采集");
+    } else {
+      metaBits.push("尚未采集");
+    }
+    let body = groupsHtml(an);
+    if (!body) {
+      body = '<div class="cm-empty-box">尚未采集内部指标。请先在「配置」中确认该组件的连接参数，然后点击「立即采集」；默认命令会自动使用这些参数。</div>';
+    }
+    if (status === "unknown" && summary) {
+      body = '<div class="cm-comp-msg cm-msg warn">' + esc(summary) + "</div>" + body;
+    }
+    if (result && result.error && !result.ok) {
+      body += '<div class="cm-comp-error">' + esc(result.error) + "</div>";
+    }
+    return '<section class="df-pane" id="' + esc(paneDomId(tabKeyForComponent(c.key))) +
+      '" data-cm-pane="' + esc(tabKeyForComponent(c.key)) +
+      '" role="tabpanel" aria-labelledby="' + esc(tabDomId(tabKeyForComponent(c.key))) + '" hidden>' +
+      '<div class="cm-card">' +
+      '<div class="cm-comp-head"><div class="cm-comp-title">' +
+      "<h2>" + esc(c.label || c.key) + "</h2>" +
+      statusChip(status, "内部 ") + statusChip(c.pod_state, "Pod ") +
+      "</div>" + actions + "</div>" +
+      '<p class="cm-desc" style="margin-top:10px">' + esc(summary || "尚未采集") + "</p>" +
+      '<div class="cm-comp-meta">' + esc(metaBits.join(" · ")) + "</div>" +
+      body +
+      "</div></section>";
+  }
+  function renderComponentPanes(d) {
+    const comps = d.components || [];
+    $("cmPanes").innerHTML = comps.map(componentPaneHtml).join("");
+  }
+  function connSummary(c) {
+    const cfg = c.config || {};
+    const conn = cfg.conn || {};
+    const fields = cfg.conn_fields || [];
+    if (!fields.length) return "本地命令（无需连接参数）";
+    const parts = [];
+    if (conn.url) parts.push(conn.url);
+    else if (conn.host) parts.push(conn.host + (conn.port ? ":" + conn.port : ""));
+    if (conn.user) parts.push("用户 " + conn.user);
+    if (conn.password_set) parts.push("密码已保存");
+    if (conn.db) parts.push("DB " + conn.db);
+    if (conn.data_dir) parts.push("目录 " + conn.data_dir);
+    return parts.join(" · ") || "默认";
+  }
+  function renderConnTable(d) {
+    const comps = d.components || [];
+    const body = $("cmConnTable").querySelector("tbody");
+    if (!comps.length) {
+      body.innerHTML = '<tr><td colspan="6" class="cm-empty">没有组件</td></tr>';
+      return;
+    }
+    body.innerHTML = comps.map((c) => {
+      const cfg = c.config || {};
+      const mode = MODE_SHORT[cfg.mode] || cfg.mode || "—";
+      const cmd = cfg.command_is_default ? "默认命令" : "自定义命令";
+      return "<tr" + (c.overall_state === "bad" ? ' class="is-bad"' : "") + ">" +
+        '<td class="name">' + esc(c.label || c.key) +
+        '<div class="cm-subline">' + statusChip(c.pod_state, "Pod ") + "</div></td>" +
+        '<td>' + esc(mode) + "</td>" +
+        '<td class="wrap">' + esc(connSummary(c)) +
+        (cfg.conn && cfg.conn.password_set ? '<div class="cm-subline">密码已保存（不回显）</div>' : "") +
+        "</td>" +
+        '<td>' + esc(cmd) +
+        (cfg.command_display ? '<div class="cm-subline">' + esc(cfg.command_display.slice(0, 220) +
+          (cfg.command_display.length > 220 ? "…" : "")) + "</div>" : "") + "</td>" +
+        "<td>" + (cfg.enabled ? "启用" : "未启用") + "</td>" +
+        '<td><div class="cm-flex-pair">' +
+        '<button type="button" class="cm-btn small" data-cm-config="' + esc(c.key) + '">配置</button>' +
+        '<button type="button" class="cm-btn small" data-cm-collect="' + esc(c.key) + '">采集</button>' +
+        (c.result ? '<button type="button" class="cm-btn small" data-cm-output="' + esc(c.key) + '">输出</button>' : "") +
+        "</div></td></tr>";
+    }).join("");
+  }
+  function renderNotes(d) {
+    const notes = d.notes || [];
+    const html = notes.length
+      ? "<ul>" + notes.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>"
+      : "";
+    $("cmNotes").innerHTML = html;
+    $("cmConfigNotes").innerHTML = html;
   }
   function renderAccess(d) {
     const a = d.access || {};
@@ -442,66 +815,21 @@
     $("cmAutoEnabled").checked = !!a.auto_enabled;
     $("cmInterval").value = a.interval_seconds || 300;
   }
-  function accessSummary(item) {
-    const c = item.config || {};
-    const mode = MODE_SHORT[c.mode] || c.mode || "—";
-    let second = c.ssh_host || "";
-    if (c.mode === "kubectl_exec") {
-      second = (c.namespace || c.pod_auto_namespace || "?") + " / " +
-        (c.pod || c.pod_auto || "自动 Pod");
-      if (c.container) second += " · " + c.container;
-    } else if (c.mode === "kubectl") {
-      second = c.ssh_host || "执行节点";
-    }
-    return '<span class="cm-target">' + esc(mode + (second ? " · " + second : "")) +
-      (c.enabled ? " · 后台" : "") + "</span>";
-  }
-  function renderTable(d) {
-    const body = $("cmTable").querySelector("tbody");
-    const comps = d.components || [];
-    if (!comps.length) {
-      body.innerHTML = '<tr><td colspan="6" class="cm-empty">没有组件</td></tr>';
-    } else {
-      body.innerHTML = comps.map((c) => {
-        const podSub = c.key === "kubernetes"
-          ? "节点 " + ((c.nodes || {}).ready || 0) + "/" + ((c.nodes || {}).total || 0) +
-            " · Pod " + (c.pod_ok || 0) + "/" + (c.pod_total || 0)
-          : (c.pod_ok || 0) + "/" + (c.pod_total || 0) + " Pod";
-        const podDetail = c.pod_detail || c.detail || "";
-        const result = c.result;
-        const rTxt = result ? (firstLine(result.stdout) || firstLine(result.error) || "（无输出）") : "尚未采集";
-        const podBad = c.pod_state === "bad";
-        return "<tr" + (podBad ? ' class="is-bad"' : "") + ">" +
-          '<td class="name">' + esc(c.label) + '<div class="cm-subline">' +
-          esc(podSub) + "</div>" + (podDetail ? '<div class="cm-subline">' + esc(podDetail) + "</div>" : "") + "</td>" +
-          "<td>" + podBadge(c.pod_state) + (c.pod_bad ? '<div class="cm-subline">异常 ' + fmtInt(c.pod_bad) + " 个</div>" : "") + "</td>" +
-          "<td>" + resultSummary(result) +
-            '<div class="cm-subline">' + esc(rTxt) + "</div>" +
-            (result ? '<div class="cm-subline">退出码 ' + esc(result.exit_code == null ? "—" : result.exit_code) +
-              (result.error ? " · " + esc(result.error) : "") + "</div>" : "") + "</td>" +
-          "<td>" + accessSummary(c) +
-            (c.config && c.config.command ? '<div class="cm-subline">' + esc(c.config.command.slice(0, 140) + (c.config.command.length > 140 ? "…" : "")) + "</div>" : "") + "</td>" +
-          '<td class="dim">' + fmtTime(result && result.at) + "</td>" +
-          "<td>" + '<div class="cm-flex-pair">' +
-            '<button type="button" class="cm-btn small" data-cm-config="' + esc(c.key) + '">配置</button>' +
-            '<button type="button" class="cm-btn small" data-cm-collect="' + esc(c.key) + '">采集</button>' +
-            (result ? '<button type="button" class="cm-btn small" data-cm-output="' + esc(c.key) + '">输出</button>' : "") +
-          "</div></td></tr>";
-      }).join("");
-    }
-    $("cmNotes").innerHTML = ((d.notes || []).length)
-      ? "<ul>" + d.notes.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>"
-      : "";
-    $("cmListHint").textContent = "最后更新 " + fmtTime(d.generated_at) +
-      ((d.dependency_errors || []).length ? " · DeepFlow 资源读取部分失败" : "");
-    $("cmCollectAll").disabled = !(d.kpis && d.kpis.enabled);
-  }
   function render() {
     const d = state.data;
-    if (!d) return;
-    renderKpis(d);
+    if (!d) {
+      ensureTabs();
+      applyTabVisibility();
+      return;
+    }
+    ensureTabs();
+    renderOverview(d);
+    renderComponentPanes(d);
+    renderConnTable(d);
+    renderNotes(d);
     if (!state.accessDirty) renderAccess(d);
-    renderTable(d);
+    if (tabList().indexOf(state.tab) < 0) selectTab("overview", { keepHash: true });
+    applyTabVisibility();
   }
   async function load(force) {
     const seq = ++state.reqSeq;
@@ -523,7 +851,6 @@
       state.data = null;
       const msg = String((e && e.message) || e || "加载失败");
       clearComponentView("加载失败", "组件数据加载失败：" + msg);
-      $("cmListHint").textContent = "加载失败";
       setMsg("cmMsg", msg, "err");
     }
   }
@@ -573,10 +900,6 @@
       loading(false);
     }
   }
-  function componentByKey(key) {
-    return ((state.data && state.data.components) || [])
-      .find((c) => c.key === key);
-  }
   function fillModeOptions(item, selected) {
     const modes = (item.config && item.config.modes) || [];
     $("cmMode").innerHTML = modes.map((m) => (
@@ -589,15 +912,39 @@
     const exec = mode === "kubectl_exec";
     $("cmPodFields").hidden = !exec;
     $("cmCommandLabel").textContent = mode === "kubectl"
-      ? "kubectl 参数（例如 get nodes -o wide）"
+      ? "kubectl 参数（例如 get nodes -o json）"
       : (mode === "kubectl_exec"
         ? "Pod 内的 shell 命令（后端通过 kubectl exec ... -- sh -c 执行）"
         : "SSH 主机上的 shell 命令");
     $("cmCommandHint").textContent = mode === "kubectl"
-      ? "这里填写 kubectl 后面的参数，后端会先 SSH 到执行主机再调用 kubectl + kubeconfig。"
+      ? "这里填写 kubectl 后面的参数；后端会先 SSH 到执行主机再调用 kubectl + kubeconfig。连接参数只用于替代命令模板中的占位符。"
       : (mode === "kubectl_exec"
         ? "这里填写 Pod 内执行的命令；可留空 Pod 名，后端会从 DeepFlow 当前发现的运行中 Pod 自动选择。"
-        : "这里填写完整 shell 命令；不会自动进入 Pod，请自行写 ssh / mysql / redis-cli 等。");
+        : "这里填写完整 shell 命令；不会自动进入 Pod，请自行写 mysql / redis-cli 等（连接参数可在上方填写）。");
+  }
+  function renderConfigConnFields(item) {
+    const cfg = item.config || {};
+    const conn = cfg.conn || {};
+    const fields = cfg.conn_fields || [];
+    if (!fields.length) {
+      $("cmConnFields").innerHTML = '<div class="cm-hint">该组件通过本地命令 / kubectl 执行，无需额外连接参数。</div>';
+      $("cmClearPasswordWrap").hidden = true;
+      $("cmClearPassword").checked = false;
+      return;
+    }
+    $("cmConnFields").innerHTML = fields.map((f) => {
+      const isPw = f.type === "password";
+      const val = isPw ? "" : (conn[f.field] || "");
+      let ph = f.placeholder || "";
+      if (isPw) ph = conn.password_set ? "已保存（留空保持不变）" : "未设置";
+      return '<label class="cm-field"><span>' + esc(f.label) + "</span>" +
+        '<input type="' + (isPw ? "password" : "text") + '" data-cm-conn="' + esc(f.field) +
+        '" value="' + esc(val) + '" placeholder="' + esc(ph) +
+        '" autocomplete="off" /></label>';
+    }).join("");
+    const hasPw = fields.some((f) => f.type === "password");
+    $("cmClearPasswordWrap").hidden = !(hasPw && conn.password_set);
+    $("cmClearPassword").checked = false;
   }
   function openConfig(key) {
     const item = componentByKey(key);
@@ -628,7 +975,7 @@
         ? "自动：" + cfg.pod_auto_namespace : "自动";
     }
     $("cmCommand").value = cfg.command || "";
-    $("cmConfigMsg").textContent = "";
+    renderConfigConnFields(item);
     setMsg("cmConfigMsg", "");
     syncModeFields();
     $("cmConfigModal").hidden = false;
@@ -667,6 +1014,17 @@
         command: $("cmCommand").value,
         collect: !!andCollect,
       };
+      document.querySelectorAll("#cmConnFields [data-cm-conn]").forEach((el) => {
+        const f = el.getAttribute("data-cm-conn");
+        if (f === "password") {
+          if (el.value) body["conn_password"] = el.value;
+        } else {
+          body["conn_" + f] = el.value;
+        }
+      });
+      if (!$("cmClearPasswordWrap").hidden && $("cmClearPassword").checked) {
+        body.clear_password = true;
+      }
       const key = state.editing;
       const r = await postJSON("/api/component-monitor/save", body);
       state.data = r.view;
@@ -675,7 +1033,7 @@
         if (r.result && r.result.ok) {
           setMsg("cmMsg", "采集完成。", "ok");
           closeConfig();
-          if (r.result) showOutput(key, r.result);
+          showOutput(key, r.result);
         } else {
           setMsg("cmConfigMsg", (r.result && r.result.error) || "采集失败，请查看输出。", "err");
         }
@@ -694,11 +1052,14 @@
     const r = result || (item && item.result);
     if (!r) return;
     const label = (item && item.label) || key;
-    $("cmOutputTitle").textContent = "状态命令输出 · " + label;
+    const an = item && item.analysis;
+    $("cmOutputTitle").textContent = "采集输出 · " + label;
     $("cmOutputMeta").innerHTML =
-      "结果：<b>" + esc(r.ok ? "采集正常" : "采集失败") + "</b> · 退出码 " +
-      esc(r.exit_code == null ? "—" : r.exit_code) + " · 耗时 " + esc(r.elapsed_ms || 0) +
-      " ms · 时间 " + esc(fmtTime(r.at)) + "<br>访问方式：" + esc(r.mode_label || r.mode || "") +
+      "结果：<b>" + esc(r.ok ? "采集正常" : "采集失败") + "</b>" +
+      (an ? " · 分析：<b>" + esc(statusLabel(an.status)) + "</b>" : "") +
+      " · 退出码 " + esc(r.exit_code == null ? "—" : r.exit_code) +
+      " · 耗时 " + esc(r.elapsed_ms || 0) + " ms · 时间 " + esc(fmtTime(r.at)) +
+      "<br>访问方式：" + esc(r.mode_label || r.mode || "") +
       "<br>目标：" + esc(r.target || "—") +
       "<br>命令：" + esc(r.command || "") +
       (r.error ? "<br>错误：" + esc(r.error) : "");
@@ -713,58 +1074,21 @@
     state.outputText = "";
     setMsg("cmOutputMsg", "");
   }
-  function selectTab(name, opts) {
-    opts = opts || {};
-    if (!TABS.includes(name)) name = "status";
-    state.tab = name;
-    document.querySelectorAll("#cmTabs .df-tab").forEach((b) => {
-      const on = b.dataset.cmTab === name;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-selected", on ? "true" : "false");
-      b.tabIndex = on ? 0 : -1;
-    });
-    $("cmPaneStatus").hidden = name !== "status";
-    $("cmPaneConfig").hidden = name !== "config";
-    if (!opts.keepHash) {
-      try {
-        if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
-      } catch (e) {}
-    }
-    // 切到访问配置时，如果数据已加载且没有未保存编辑，确保字段与最新数据一致。
-    if (name === "config" && state.data && !state.accessDirty) renderAccess(state.data);
+  function fillEnvOptions() {
+    const sel = $("cmEnvSel");
+    sel.innerHTML = state.envs.map((e) => (
+      '<option value="' + esc(e.id) + '">' + esc(e.name || e.id) + "</option>"
+    )).join("");
+    if (state.envId) sel.value = state.envId;
   }
-  function syncTabFromHash() {
-    const raw = String(location.hash || "").replace(/^#/, "");
-    if (!raw) selectTab("status", { keepHash: true });
-    else if (TABS.includes(raw)) selectTab(raw, { keepHash: true });
-    else selectTab("status");
-  }
-  function initTabs() {
-    const tabs = $("cmTabs");
-    tabs.addEventListener("click", (e) => {
-      const b = e.target.closest("button[data-cm-tab]");
-      if (b) selectTab(b.dataset.cmTab);
-    });
-    tabs.addEventListener("keydown", (e) => {
-      if (["ArrowLeft", "ArrowRight", "Home", "End"].indexOf(e.key) < 0) return;
-      const btns = Array.from(tabs.querySelectorAll(".df-tab"));
-      if (!btns.length) return;
-      e.preventDefault();
-      let i = btns.indexOf(document.activeElement);
-      if (i < 0) i = Math.max(0, btns.findIndex((b) => b.dataset.cmTab === state.tab));
-      if (e.key === "ArrowLeft") i = (i - 1 + btns.length) % btns.length;
-      else if (e.key === "ArrowRight") i = (i + 1) % btns.length;
-      else if (e.key === "Home") i = 0;
-      else i = btns.length - 1;
-      btns[i].focus();
-      selectTab(btns[i].dataset.cmTab);
-    });
-    $("cmGoConfig").addEventListener("click", () => selectTab("config"));
-    window.addEventListener("hashchange", syncTabFromHash);
-    syncTabFromHash();
-  }
+
   async function init() {
     initTabs();
+    const initialTab = tabFromHash();
+    if (initialTab === "overview" || initialTab === "config") {
+      state.tab = initialTab;
+      applyTabVisibility();
+    }
     try {
       const j = await api("/api/envs");
       state.envs = j.envs || [];
@@ -807,15 +1131,30 @@
       load(true);
     });
     $("cmCollectAll").addEventListener("click", () => collect(null, ""));
-    $("cmTable").addEventListener("click", (e) => {
-      const b = e.target.closest("button[data-cm-config],button[data-cm-collect],button[data-cm-output]");
-      if (!b) return;
-      if (b.dataset.cmConfig) openConfig(b.dataset.cmConfig);
-      else if (b.dataset.cmCollect) {
-        const it = componentByKey(b.dataset.cmCollect);
-        collect([b.dataset.cmCollect], (it && it.label) || b.dataset.cmCollect);
+    $("cmGoConfig").addEventListener("click", () => selectTab("config"));
+    document.addEventListener("click", (e) => {
+      const open = e.target.closest("[data-cm-open]");
+      if (open) {
+        const key = open.getAttribute("data-cm-open");
+        if (key) selectTab(tabKeyForComponent(key));
+        return;
       }
-      else if (b.dataset.cmOutput) showOutput(b.dataset.cmOutput);
+      const cfgBtn = e.target.closest("[data-cm-config]");
+      if (cfgBtn) {
+        openConfig(cfgBtn.getAttribute("data-cm-config"));
+        return;
+      }
+      const collectBtn = e.target.closest("[data-cm-collect]");
+      if (collectBtn) {
+        const key = collectBtn.getAttribute("data-cm-collect");
+        const it = componentByKey(key);
+        collect([key], (it && it.label) || key);
+        return;
+      }
+      const outBtn = e.target.closest("[data-cm-output]");
+      if (outBtn) {
+        showOutput(outBtn.getAttribute("data-cm-output"));
+      }
     });
     $("cmMode").addEventListener("change", modeChanged);
     $("cmFillDefault").addEventListener("click", () => {

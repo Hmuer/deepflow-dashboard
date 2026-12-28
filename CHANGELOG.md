@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.353 (2026-12-28)
+- **开源组件监控改为「总览 + 每个组件一个标签页 + 配置」**：标签由组件发现结果动态生成（总览 / MySQL / Redis / ClickHouse / RabbitMQ / Grafana / Kube State Metrics / Kubernetes / 配置），支持 `#overview`、`#c-<组件>`、`#config` 直达；旧 `#status` 映射到总览，非法 hash 归一到 `#overview`。总览给出 6 张 KPI（组件 / 正常 / 需关注 / 异常 / 未完整监控 / 后台采集）、异常与关注项、可点击组件卡片；每个组件标签展示 Pod 与内部状态、运行状态 / 容量 / 高可用等分组、最近采集信息与「立即采集 / 配置 / 原始输出」。未采集内部指标的组件计入「未完整监控」而不是正常。
+- **连接参数与命令模板**：每个组件新增 host / port / user / password / db / url / data_dir 连接参数；配置弹窗按组件动态展示，配置页新增逐组件连接与采集配置表。密码只写不读（接口只返回 password_set，留空保留，勾选清除才清空），命令保存含 `{host}` 等占位符的模板，执行前替换；结果文件与界面中的命令先脱敏；MySQL 在 `kubectl exec` 下未填密码时仍回退 Pod 内 `$MYSQL_ROOT_PASSWORD`。旧默认命令自动升级到新的结构化默认命令（MySQL 的 SSH 模式不自动升级，需点「填入当前方式默认命令」确认）。
+- **结构化分析与 MySQL 容量 / 高可用**：默认命令改为可解析的 key/value 输出，后端新增 `_CM_ANALYZERS` 和 `_cm_analyze`，解析 MySQL（连接数 / 数据量 / 库容量 Top / 数据盘 / `SHOW REPLICA STATUS` 或 `SHOW SLAVE STATUS` 的 IO·SQL 线程 / 延迟 / 错误 / `SHOW REPLICAS` 或 `SHOW SLAVE HOSTS` 的主节点从节点数）、Redis（内存 / 连接 / 键 / 主从 / 持久化 / 驱逐 / 拒绝连接）、ClickHouse（容量 / 磁盘 / 表 Top / system.replicas 复制队列与延迟 / 只读副本）、RabbitMQ（队列 / 集群节点 / 告警）、Grafana、Kube State Metrics、Kubernetes、etcd、Elasticsearch；自定义命令无法识别时退回退出码与原始输出并标「未完整监控」。阈值固定：连接数 75%/90%、磁盘 80%/90%、MySQL 复制延迟 60s/300s、ClickHouse 复制队列 100/1000；单节点或未配置复制不算异常。
+- **接口 / 存储**：`GET /api/component-monitor` 的 components 增加 `analysis / overall_state / config.conn / conn_fields / command_display / command_is_default`，并返回 `overview / alerts`；原 access / save / collect 接口与登录守卫不变。访问配置、组件连接参数（含明文密码，文件 0600）、命令模板与最近结果保存在 `DATA_DIR/component_monitor.json`。
+- **测试 / 文档**：`tests/test_component_monitor.py` 新增连接参数校验、密码只写不读 / 脱敏、占位符解析、旧默认命令迁移、MySQL 容量与复制异常 / 主节点从节点 / 只读字段、Redis / ClickHouse / RabbitMQ / Kubernetes 分析、部分解析但命令失败仍标异常、外部实例无 Pod 仍可正常、总览聚合（共 19 项）；`tests/test_more_tabs_static.py` 更新为动态总览 / 组件 / 配置标签与连接配置表断言；`static/help-content.html`、`skills/SKILL.md` 同步新结构、分析口径、阈值与密码处理。Playwright 使用真实页面 + 模拟组件视图验证：9 个标签、总览卡片、MySQL 标签运行状态 / 容量 / 高可用、配置表与弹窗连接字段、`#c-redis` 直达、`#status` 兼容、非法 hash 归一、600px 无横向溢出、0 console error；另用临时 MySQL 8.4.8 / ClickHouse 24.8.14 / Redis 8.6.1 容器实际执行默认采集命令并解析（发现并修复 `@@uptime` / `@@threads_connected` / `system.replication_queue.queue_size` 在真实版本不可用的问题）。
+
 ## 0.352 (2026-12-28)
 - **ClickHouse 容量总览重新设计**：以一个大号「监控数据磁盘使用率」+ 三段容量构成条作为视觉中心；下方只保留「ClickHouse 数据总量 / 净增长 / TTL 覆盖」3 个指标；节点状态、未计入磁盘、风险数量用 chips 呈现，insights / 风险提示默认折叠到「诊断详情」，点击风险 chips 可展开。节点容量表与趋势、库表、分区弹窗口径不变。文档 / 静态回归断言同步。
 
