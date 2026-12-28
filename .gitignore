@@ -14,6 +14,8 @@ agent_install_known_hosts
 install_records/
 change_runs/
 inspection_runs/
+# 非 root 后台启动模式生成的 PID / 日志（*.log 已在上方忽略）
+deepflow-dashboard.pid
 data/
 *.log
 *.bak

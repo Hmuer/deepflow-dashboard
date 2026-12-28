@@ -1,6 +1,6 @@
 # DeepFlow Dashboard — 服务器部署记录（运维参考）
 
-> 更新：2026-12-27（0.344）。**源码以 Git `main` 与 [`skills/SKILL.md`](skills/SKILL.md) 为准**；本文件只记录当前生产机的部署事实与常用操作。安装、升级、回滚、备份与安全口径以 [`install_README.md`](install_README.md) 第 5、7、8 节与 `skills/SKILL.md` 为准，本文与二者冲突时以二者为准并及时修正本文。
+> 更新：2026-12-28（0.346）。**源码以 Git `main` 与 [`skills/SKILL.md`](skills/SKILL.md) 为准**；本文件只记录当前生产机的部署事实与常用操作。安装、升级、回滚、备份与安全口径以 [`install_README.md`](install_README.md) 第 5、7、8 节与 `skills/SKILL.md` 为准，本文与二者冲突时以二者为准并及时修正本文。
 >
 > 历史说明：2026-12-21 部署时曾写“后续修改以服务器上的版本为准（本地工作区只是当时的镜像）”，现已不是流程——现在先改 Git 仓库并提交 / 推送，再按 `install_README.md` 第 7 节部署到服务器；不要只改 `/opt/DeepFlow-dashboard` 造成仓库与线上分叉。
 
@@ -67,4 +67,5 @@ stat -c '%a %n' /opt/DeepFlow-dashboard /opt/DeepFlow-dashboard/settings.json \
 2. 升级生产机：按 `install_README.md` §7.1 先备份运行时数据、旧 tar、systemd unit 与反代配置；停服务；只替换代码文件（推荐，保留现有 unit / 反代）或显式 `HOST=127.0.0.1` 运行 `install.sh` 并核对 unit；启动。
 3. 验证：`/api/version`、页面登录、任务 / 记录数据、日志、文件权限与安全头（见上）。
 4. 注意：`server.py` 改后必须 restart；改 `static/*` 刷新页面即可（`Cache-Control: no-store`）；只改 `install.sh` / 文档无需重启服务，但需同步发布包。
+   - 0.346 起 `install.sh` 支持非 root 免 sudo 安装（默认 `$HOME/DeepFlow-dashboard`；有 `systemd --user` 且已开启 linger 时注册用户级服务，否则后台 PID / 日志运行）。生产机当前仍为 root 系统服务（`/opt/DeepFlow-dashboard`），两种安装不要在同一端口混用；客户现场 sudo 不可用时按 `install_README.md` §2.1 安装。
 5. 回滚：保留上一版安装包 / git 版本与升级前数据备份，按 `install_README.md` §7.3 停服务 → 恢复旧代码 / 旧包 → 恢复数据备份 → 启动验证。

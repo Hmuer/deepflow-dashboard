@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.346 (2026-12-28)
+- **Linux 非 root 安装**：`install.sh` 不再强制 root。普通用户直接 `bash install.sh`（不要加 `sudo`）即可安装，默认目录 `$HOME/DeepFlow-dashboard`；root 默认仍为 `/opt/DeepFlow-dashboard`。非 root 只能监听 ≥1024 端口，脚本会校验并给出明确提示；`sudo` 报「用户 xxx 无权以 root 的身份执行 ...」时可按 `install_README.md` §2.1 免 sudo 安装。
+- **非 root 服务托管**：能连接 `systemd --user` 且当前用户已开启 linger 时，写 `~/.config/systemd/user/${SERVICE_NAME}.service` 并 `systemctl --user enable --now`（`WantedBy=default.target`）；连接不到用户级 systemd 或未开启 linger（此时用户级服务会在注销时停止）时用 `nohup` 后台启动，PID / 日志写入 `APP_DIR/deepflow-dashboard.pid` / `deepflow-dashboard.log`，重跑会先校验 PID 对应进程再停旧 PID 启动，避免陈旧 PID 误杀无关进程。需要用户级服务常驻时先 `sudo loginctl enable-linger <user>` 再重跑脚本；root 仍注册系统级 `/etc/systemd/system/` 服务。
+- **安装参数校验 / 原地安装**：校验 `PORT`、`HOST`、`SERVICE_NAME` 与 unit 路径字符；`APP_DIR` 等于包目录时跳过复制（避免 `cp` 自己），模板生成不会覆盖已有配置；unit 的 `WorkingDirectory=` 保持无引号（systemd 不会去引号），`ExecStart=` / `Environment=` 加引号以支持带空格路径。
+- **文档 / 测试**：`install_README.md` 新增 §2.1 非 root 安装、§7.6 非 root 升级 / 备份 / 回滚 / 卸载；`README.md`、`DEPLOY.md`、`skills/SKILL.md`、`static/help-content.html` 同步；`.gitignore` 忽略 `deepflow-dashboard.pid`；新增 `tests/test_install_nonroot_static.py`，更新版本断言。验证：`bash -n install.sh`；`setpriv` 以 `nobody` 实跑后台模式（PID 存活、健康检查 200、重跑替换旧进程），`systemd-analyze verify` 校验 root / 用户级 unit（含含空格路径），root 模式用桩 `systemctl` 验证生成 unit；全量 unittest 通过。
+
 ## 0.345 (2026-12-27)
 - **异常事件维度提示**：每条异常事件新增 `dimension`（`business` / `service` / `instance` / `global`）与 `baseline`，页面在标题前显示「业务维度 / 服务维度 / 实例维度 / 全局维度」标签；业务 / 服务标签仍可点击下钻。
 - **聚合事件来源归因**：选中业务时业务汇总事件不再只隐藏到 `band_issues`，也进入异常事件列表，并附 `contributors`（相对事件基线增量的前 3 个来源，含占比与峰值）；业务事件主要来源为服务、服务事件主要来源为实例。最大来源占比不足 15% 时不输出，避免把分散流量硬指认成单一对象。

@@ -8,9 +8,9 @@ DeepFlow 业务健康 / 运营数据 / 运行环境观测平台（单文件 Pyth
 
 | 项目 | 要求 |
 |---|---|
-| 操作系统 | Linux（Debian/Ubuntu/CentOS 等），root 或 sudo |
+| 操作系统 | Linux（Debian/Ubuntu/CentOS 等）；root 或普通用户均可安装（非 root 免 sudo，见 §2.1） |
 | Python | **3.6+**（只用标准库，**无需 `pip install`**）；推荐 3.10+（3.6 / 3.7 官方已停止安全更新，仅用于兼容已有环境） |
-| 进程托管 | systemd（推荐，安装脚本会自动注册服务） |
+| 进程托管 | systemd（root 注册系统服务；非 root 注册用户级 `systemd --user`，不可用时后台运行，见 §2.1） |
 | 磁盘 | 可写安装目录（`settings.json` / `environments.json` / `sessions.json`、安装记录、巡检记录等运行时数据会写入） |
 | 出向网络 | ① 能访问客户 DeepFlow API（HTTPS，通常 443）；② 能访问 SMTP 服务器（465/587/25） |
 | 入向访问 | **默认只监听 `127.0.0.1:18573`（仅本机）**；内网直接访问需显式 `HOST=0.0.0.0`，并建议只对可信网段放行或使用 nginx 反代 + HTTPS |
@@ -22,6 +22,8 @@ DeepFlow 业务健康 / 运营数据 / 运行环境观测平台（单文件 Pyth
 > 如果一定要用 PNG，需要额外 `pip install pillow` 并安装 Noto CJK 字体；正常部署不需要。
 
 ## 2. 快速安装
+
+> 没有 sudo / `sudo` 提示「用户 xxx 无权以 root 的身份执行 ...」的普通用户，可直接免 sudo 安装，见 §2.1（默认装到 `~/DeepFlow-dashboard`）。
 
 ```bash
 tar xzf deepflow-dashboard.tar.gz
@@ -54,12 +56,12 @@ sudo PYTHON_BIN=/usr/bin/python3.10 bash install.sh
 `install.sh` 会：
 1. 复制 `server.py`、`report_render.py`、`VERSION`、`static/`（以及包内 `windows/`、文档等）到 `APP_DIR`（已有 `environments.json` / `settings.json` 不会被覆盖，便于升级）
 2. 首次安装时从 `*.example` 生成初始配置（已有不覆盖）；把 `APP_DIR` 设为 `0700`、`settings.json` / `environments.json` 设为 `0600`
-3. 写 `/etc/systemd/system/deepflow-dashboard.service` 并 `enable --now`
+3. 注册服务并启动：root 写 `/etc/systemd/system/deepflow-dashboard.service` 并 `enable --now`；非 root 写用户级服务或后台启动（见 §2.1）
 4. 提示默认登录**账号 `admin`**（初始密码见第 4.1 节 / 本文档，不再在安装输出里打印明文口令），并要求首次登录后立即修改密码；同时提示监听地址与后续配置位置
 
 > 升级时**不要**把 `install.sh` 当成“直接重跑即可”的命令：它会按 `HOST` 默认值重写 systemd unit。请先阅读第 7 节，先备份、停服务、再升级并核对 unit。
 
-安装后检查：
+安装后检查（root）：
 
 ```bash
 systemctl status deepflow-dashboard --no-pager
@@ -68,6 +70,48 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:18573/     # 期望 20
 cat /opt/DeepFlow-dashboard/VERSION                                  # 版本号
 stat -c '%a %n' /opt/DeepFlow-dashboard /opt/DeepFlow-dashboard/settings.json /opt/DeepFlow-dashboard/environments.json  # 期望 700 / 600 / 600
 ```
+
+### 2.1 非 root 安装（免 sudo）
+
+如果当前用户不在 sudoers 中（`sudo` 提示「用户 xxx 无权以 root 的身份执行 ...」，或 sudo 密码始终无法通过），或者只是不想用 root 运行，可以直接用普通用户安装：
+
+```bash
+tar xzf deepflow-dashboard.tar.gz
+cd deepflow-dashboard
+bash install.sh
+```
+
+> **不要加 `sudo`。** 脚本按当前用户自动选择模式；`sudo bash install.sh` 仍是 root 安装，目录 / 服务归 root，普通用户依旧不能直接管理。
+
+- **安装目录**：默认 `$HOME/DeepFlow-dashboard`，可用 `APP_DIR=/path bash install.sh` 指定（必须对当前用户可写）。若就在 `~/DeepFlow-dashboard` 解压并运行，脚本会跳过文件复制、原地安装。
+- **端口**：默认仍为 `18573`、监听 `127.0.0.1`。非 root 不能监听 1024 以下端口（脚本会直接报错）；可换端口，如 `PORT=18673 bash install.sh`。若同一台机器已有 root 安装占用 18573，请先停掉系统服务或换端口。
+- **服务方式**（自动选择）：
+  1. 能连接 `systemd --user` 且当前用户已开启 linger 时，注册用户级服务 `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/deepflow-dashboard.service`，并 `systemctl --user enable --now`（注销 / 重启后也能常驻）。
+  2. 否则（用户级 systemd 不可用，或未开启 linger——此时用户级服务会在注销时停止）自动 `nohup` 后台启动；PID 写 `APP_DIR/deepflow-dashboard.pid`，日志写 `APP_DIR/deepflow-dashboard.log`。后台模式不会随服务器重启自动拉起。
+- **开启用户级服务 / 常驻**：systemd 用户级服务默认在注销 / 服务器重启后停止。需要未登录 / 重启后也运行，由有权限的账号执行（通常需要 root）：
+  ```bash
+  sudo loginctl enable-linger "$USER"
+  ```
+  然后再重新运行 `bash install.sh`，脚本会自动注册用户级服务。**未开启 linger 时安装脚本会改用后台模式**，避免注销后服务被停止；没有 sudo 时只能保持登录会话，或使用后台模式（重启后需重新启动）。
+- **非 root 能做什么**：配置 DeepFlow 环境、查询数据、巡检 / 拨测 / 报表等页面功能都由服务进程完成，不需要 root；但**防火墙放行、nginx 反代、linger、系统级依赖安装**仍需要 root / sudo。监听 `HOST=0.0.0.0` 时请让管理员放行端口。
+- **不改系统目录**：非 root 安装不会写 `/etc/systemd/system/`，也不需要 `/opt/DeepFlow-dashboard` 的写权限；所有运行时数据都在 `APP_DIR`。
+
+安装后检查（非 root）：
+
+```bash
+# 用户级 systemd 模式
+systemctl --user status deepflow-dashboard --no-pager
+journalctl --user -u deepflow-dashboard -n 50 --no-pager
+
+# 后台模式（APP_DIR 按实际路径调整）
+PID=$(cat "$HOME/DeepFlow-dashboard/deepflow-dashboard.pid")
+kill -0 "$PID" && tail -n 50 "$HOME/DeepFlow-dashboard/deepflow-dashboard.log"
+
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:18573/   # 期望 200
+stat -c '%a %n' "$HOME/DeepFlow-dashboard" "$HOME/DeepFlow-dashboard/settings.json"   # 期望 700 / 600
+```
+
+升级 / 备份 / 回滚 / 卸载的非 root 差异见 §7.6。
 
 ## 3. 包内容
 
@@ -83,7 +127,7 @@ stat -c '%a %n' /opt/DeepFlow-dashboard /opt/DeepFlow-dashboard/settings.json /o
 | `skills/SKILL.md`、`AGENTS.md` | 开发交接与协作说明（运维也可参考其中的安全、接口与踩坑记录） |
 | `README.md` / `DEPLOY.md` | 历史正文与当前部署记录（部分历史内容已过时，以本文件与 `skills/SKILL.md` 为准） |
 
-运行时会在 `APP_DIR`（或 `DF_DATA_DIR` 指定的数据目录）自动生成：`sessions.json`（登录会话，7 天有效）、`environments.json`、`settings.json`、`ops_tools.json`、`probe.json`、`inspections.json`、`upgrade_compare.json`、`clickhouse_capacity.json`、`component_monitor.json`、`agent_packages/`、`install_records/`、`inspection_runs/`、`agent_install_known_hosts` 等（均不随安装包分发）。其中配置与记录类 JSON 文件含凭据 / 客户数据，写入后权限为 `0600`（服务启动时也会收紧已存在文件）；`agent_packages/` 中的安装包文件受 `APP_DIR` / 数据目录权限保护。升级前务必备份（见第 7 节）。
+运行时会在 `APP_DIR`（或 `DF_DATA_DIR` 指定的数据目录）自动生成：`sessions.json`（登录会话，7 天有效）、`environments.json`、`settings.json`、`ops_tools.json`、`probe.json`、`inspections.json`、`upgrade_compare.json`、`clickhouse_capacity.json`、`component_monitor.json`、`agent_packages/`、`install_records/`、`inspection_runs/`、`agent_install_known_hosts` 等（均不随安装包分发）。其中配置与记录类 JSON 文件含凭据 / 客户数据，写入后权限为 `0600`（服务启动时也会收紧已存在文件）；`agent_packages/` 中的安装包文件受 `APP_DIR` / 数据目录权限保护。非 root 的后台启动模式还会在 `APP_DIR` 生成 `deepflow-dashboard.pid` / `deepflow-dashboard.log`。升级前务必备份（见第 7 节）。
 
 ## 4. 首次配置
 
@@ -204,9 +248,23 @@ journalctl -u deepflow-dashboard -f
 
 修改 `settings.json` / `environments.json` 后需重启服务；页面里修改的配置（阈值、邮件、环境、登录密码等）即时生效并落盘。
 
+非 root 安装（见 §2.1）：
+
+```bash
+# 用户级 systemd 模式
+systemctl --user status deepflow-dashboard
+systemctl --user restart deepflow-dashboard
+journalctl --user -u deepflow-dashboard -f
+
+# 后台模式：停止后重新运行 install.sh 会先停旧 PID 再启动
+kill "$(cat "$HOME/DeepFlow-dashboard/deepflow-dashboard.pid")"
+```
+
 ## 7. 升级、回滚、备份与卸载
 
 > 0.344 起默认监听 `127.0.0.1`、安装目录 `0700`、敏感数据文件 `0600`。升级前请先备份；**不要**直接在生产环境重跑 `install.sh` 而不停服务、不备份 unit、不核对监听地址。
+
+> 非 root 安装的 `APP_DIR` 默认是 `$HOME/DeepFlow-dashboard`，用户级 unit 在 `${XDG_CONFIG_HOME:-~/.config}/systemd/user/deepflow-dashboard.service`，命令用 `systemctl --user` 且不需要 sudo；完整差异见 §7.6。下面 §7.1–§7.5 以 root 系统服务为例。
 
 ### 7.1 升级前备份（必做）
 
@@ -358,6 +416,25 @@ sudo rm -rf "$APP_DIR"
 
 若只是重装 / 升级并希望保留数据，不要执行 `rm -rf`；按 7.2 / 7.3 替换代码并保留 `APP_DIR` 中的运行时数据即可。
 
+### 7.6 非 root 安装的升级 / 回滚 / 卸载
+
+流程与 §7.1–§7.5 相同，差异如下：
+
+- **路径**：`APP_DIR=$HOME/DeepFlow-dashboard`；用户级 unit 为 `~/.config/systemd/user/deepflow-dashboard.service`（若设置了 `XDG_CONFIG_HOME` 则为 `$XDG_CONFIG_HOME/systemd/user/`）。
+- **服务命令**：`systemctl --user stop|start|restart|status deepflow-dashboard`、`journalctl --user -u deepflow-dashboard -n 50 --no-pager`；后台模式用 `kill "$(cat "$APP_DIR/deepflow-dashboard.pid")"` 停止。
+- **不要加 sudo**：备份 / 升级 / 回滚命令都不要用 sudo，否则文件可能变成 root 所有、普通用户之后无法改写。备份目录放在用户家目录，保持 `0700` 目录 / `0600` 文件。
+- **升级**：停服务 → 解压新包 → 只替换代码（推荐），或重新运行 `bash install.sh`（会重写用户级 unit，注意先备份）；启动后验证 `VERSION` / 登录后 `/api/version` / 页面与记录。与 root 安装一样，`install.sh` 的 `enable --now` **不会重启已运行的服务**，替换代码后必须 `systemctl --user restart deepflow-dashboard`；后台模式重新运行脚本会自动停旧 PID 并启动新进程。
+- **回滚**：停服务 → 恢复旧代码 / 旧 tar → 恢复升级前数据备份 → 启动验证；数据权限在 `$APP_DIR` 内同样为目录 `0700` / 敏感文件 `0600`。
+- **卸载**（先备份数据）：
+  ```bash
+  APP_DIR="$HOME/DeepFlow-dashboard"
+  systemctl --user disable --now deepflow-dashboard 2>/dev/null || true
+  rm -f ~/.config/systemd/user/deepflow-dashboard.service
+  systemctl --user daemon-reload 2>/dev/null || true
+  # 后台模式另需: kill "$(cat "$APP_DIR/deepflow-dashboard.pid")" 2>/dev/null || true
+  # 确认已备份后再删除: rm -rf "$APP_DIR"
+  ```
+
 ## 8. 安全与注意事项
 
 - **默认监听与暴露面**：`install.sh` 默认 `HOST=127.0.0.1`（仅本机）；直接对内网开放必须显式 `sudo HOST=0.0.0.0 PORT=18573 bash install.sh`，并建议 nginx 反代 + HTTPS + 防火墙只放行可信网段。CentOS 7 启用 firewalld 时可执行 `firewall-cmd --permanent --add-port=18573/tcp && firewall-cmd --reload`（端口按实际 `PORT` 调整）；Ubuntu ufw 可用 `ufw allow from <可信网段> to any port 18573 proto tcp`。
@@ -377,6 +454,7 @@ sudo rm -rf "$APP_DIR"
 - **内网隔离**：若内网不允许外网：请把 SMTP 指向客户内网邮件服务器，DeepFlow 地址也填内网地址。
 - **旧 PNG 渲染**：需要 Pillow + Noto CJK 字体（当前 HTML 报表不需要）。
 - **升级 / 回滚 / 卸载**：按第 7 节先备份、保留旧包、核对 unit / 反代；不要无准备直接重跑安装脚本或删除数据目录。
+- **非 root 安装**：服务以普通用户运行，只能监听 ≥1024 端口，默认装到 `$HOME/DeepFlow-dashboard`；防火墙放行、nginx 反代、`loginctl enable-linger` 仍需 root 或 sudo。用户级 unit 与 root 系统服务互不替代，不要在同一端口混用；后台模式（PID / 日志文件）无自动重启保护。
 
 ## 9. Windows 安装包
 

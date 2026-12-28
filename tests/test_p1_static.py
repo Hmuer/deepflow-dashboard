@@ -191,7 +191,7 @@ class P1DocsStaticTests(unittest.TestCase):
 
     def test_skill_version_and_security_backup_docs(self):
         for snippet in (
-            "当前 `0.345`", "v0.345", "HOST=127.0.0.1",
+            "当前 `0.346`", "v0.346", "HOST=127.0.0.1",
             "_LOGIN_MAX_FAILS = 8", "_JSON_BODY_MAX", "32MB",
             "CSRF", "_csrf_reason", "接收人", "recipient_mode",
             "备份", "回滚", "保留最近 3 个", "0600",
@@ -205,7 +205,7 @@ class P1DocsStaticTests(unittest.TestCase):
 
     def test_help_security_and_p1_behaviour(self):
         for snippet in (
-            "0.345", "登录限速", "CSRF", "Retry-After", "Secure",
+            "0.346", "登录限速", "CSRF", "Retry-After", "Secure",
             "发送给全部启用的接收人", "recipient_mode", "insLoadError",
             "备份", "回滚", "HOST", "首次登录后请立即修改",
         ):
