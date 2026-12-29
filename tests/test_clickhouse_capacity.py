@@ -11,6 +11,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
+from unittest import mock
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -202,6 +203,201 @@ def cfg_for(fakes, **extra):
 
 def save_cfg(fakes, **extra):
     return server._opt_ck_config_save(ENV, cfg_body(fakes, **extra))
+
+
+class ClickHouseClusterModeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="df-ck-cluster-")
+        self._old_ck_file = server._CK_FILE
+        self._old_ck_store = server._CK_STORE
+        self._old_cm_file = server._CM_FILE
+        self._old_cm_store = server._CM_STORE
+        server._CK_FILE = os.path.join(self.tmp, "clickhouse_capacity.json")
+        server._CK_STORE = None
+        server._CM_FILE = os.path.join(self.tmp, "component_monitor.json")
+        server._CM_STORE = {"envs": {}, "results": {}}
+
+    def tearDown(self):
+        server._CK_FILE = self._old_ck_file
+        server._CK_STORE = self._old_ck_store
+        server._CM_FILE = self._old_cm_file
+        server._CM_STORE = self._old_cm_store
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_cluster_sql_wrapper_and_query_route(self):
+        wrapped = server._ck_cluster_wrap_sql(
+            "SELECT count() FROM system.parts WHERE active FORMAT JSON",
+            "df_cluster", 2)
+        self.assertIn("FROM (SELECT * FROM cluster('df_cluster', system.parts) "
+                      "WHERE shardNum() = 2)", wrapped)
+        self.assertIn("FORMAT JSON", wrapped)
+        info = server._ck_cluster_wrap_sql(
+            "SELECT version() AS version, hostName() AS hostname, timezone() AS timezone FORMAT JSON",
+            "df_cluster", 1)
+        self.assertIn("FROM cluster('df_cluster', system.one) WHERE shardNum() = 1", info)
+        with self.assertRaises(server.ApiError):
+            server._ck_cluster_wrap_sql("SELECT 1", "df_cluster", 1)
+        seen = []
+
+        def fake_run(ctx, sql, params=None):
+            seen.append((sql, params))
+            return {"data": [{"n": "1"}]}
+
+        with mock.patch.object(server, "_ck_cluster_run", side_effect=fake_run):
+            j = server._ck_query(
+                {}, {"_ck_cluster": {"ctx": {"x": 1}, "cluster": "df_cluster", "shard": 2}},
+                "SELECT count() AS n FROM system.parts FORMAT JSON",
+                params={"database": "flow_log"})
+        self.assertEqual(j["data"][0]["n"], "1")
+        self.assertIn("cluster('df_cluster', system.parts)", seen[0][0])
+        self.assertEqual(seen[0][1], {"database": "flow_log"})
+
+    def test_cluster_config_mode_drops_connection_fields(self):
+        cfg = server._ck_config_from_body(ENV, {
+            "access_mode": "cluster", "include_system": True,
+            "schedule_enabled": False, "interval_minutes": 30,
+            "nodes": ["http://10.0.0.9:8123"], "username": "ignored",
+            "password": "ignored-secret",
+        })
+        self.assertEqual(cfg["access_mode"], "cluster")
+        self.assertTrue(cfg["include_system"])
+        self.assertEqual(cfg["interval_minutes"], 30)
+        self.assertNotIn("nodes", cfg)
+        self.assertNotIn("username", cfg)
+        self.assertNotIn("password", cfg)
+        pub = server._ck_public_config(cfg)
+        self.assertEqual(pub["access_mode"], "cluster")
+        self.assertNotIn("nodes", pub)
+        self.assertNotIn("password_set", pub)
+        self.assertNotIn("ignored-secret", json.dumps(pub, ensure_ascii=False))
+
+    def test_cluster_meta_discovers_shards(self):
+        rows = [
+            {"cluster": "df_cluster", "shard_num": 1, "replica_num": 2,
+             "host_name": "ck-0.svc", "host_address": "10.0.0.1", "port": 9000},
+            {"cluster": "df_cluster", "shard_num": 1, "replica_num": 1,
+             "host_name": "ck-0b.svc", "host_address": "10.0.0.2", "port": 9000},
+            {"cluster": "df_cluster", "shard_num": 2, "replica_num": 1,
+             "host_name": "ck-1.svc", "host_address": "10.0.0.3", "port": 9000},
+        ]
+        ctx = {"cfg": {"pod": "ck-0.svc"}, "conn": {"host": "127.0.0.1"}}
+        with mock.patch.object(server, "_ck_cluster_run", return_value={"data": rows}):
+            meta = server._ck_cluster_meta(ctx)
+        self.assertEqual(meta["cluster"], "df_cluster")
+        self.assertEqual([s["shard"] for s in meta["shards"]], [1, 2])
+        self.assertEqual(meta["shards"][0]["host_name"], "ck-0b.svc")
+        self.assertEqual(meta["shards"][0]["replica"], 1)
+
+    def test_cluster_collect_uses_cluster_shards(self):
+        calls = []
+
+        def fake_collect(node, cfg):
+            calls.append((node, cfg))
+            return {
+                "key": node["key"], "name": node["name"], "scheme": node["scheme"],
+                "host": node["host"], "port": node["port"], "ok": True,
+                "error": "", "version": "23.8", "hostname": "h",
+                "timezone": "UTC", "disks": [], "disk_error": "",
+                "tables": [], "tables_meta_error": "", "macros": {},
+                "cluster": None, "elapsed_ms": 1,
+            }
+
+        meta = {"cluster": "df_cluster", "shards": [
+            {"shard": 1, "replica": 1, "host_name": "ck-0.svc",
+             "host_address": "10.0.0.1", "port": 9000},
+            {"shard": 2, "replica": 1, "host_name": "ck-1.svc",
+             "host_address": "10.0.0.3", "port": 9000},
+        ]}
+        with mock.patch.object(server, "_ck_cluster_context", return_value={"mode": "ssh"}), \
+                mock.patch.object(server, "_ck_cluster_meta", return_value=meta), \
+                mock.patch.object(server, "_ck_collect_node", side_effect=fake_collect):
+            result = server._ck_collect_cluster(ENV, {"access_mode": "cluster"})
+        self.assertEqual(result["access_mode"], "cluster")
+        self.assertEqual(result["cluster"], "df_cluster")
+        self.assertEqual(result["node_count"], 2)
+        self.assertEqual([n["key"] for n in result["nodes"]],
+                         ["cluster:df_cluster:shard:1", "cluster:df_cluster:shard:2"])
+        self.assertEqual([c[1]["_ck_cluster"]["shard"] for c in calls], [1, 2])
+        self.assertEqual(result["nodes"][0]["cluster"]["shard_num"], 1)
+
+    def test_capacity_view_uses_component_connection(self):
+        server._cm_save_component(ENV, "clickhouse", {
+            "mode": "kubectl_exec", "namespace": "deepflow", "pod": "ck-0",
+            "conn_host": "127.0.0.1", "conn_port": "9000",
+            "conn_user": "reader", "conn_password": "secret",
+        })
+        server._opt_ck_config_save(ENV, {
+            "access_mode": "cluster", "schedule_enabled": False,
+            "interval_minutes": 60,
+        })
+        view = server._opt_ck_view(ENV)
+        self.assertTrue(view["configured"])
+        self.assertEqual(view["access_mode"], "cluster")
+        self.assertTrue(view["connection"]["configured"])
+        self.assertEqual(view["connection"]["mode"], "kubectl_exec")
+        self.assertEqual(view["connection"]["pod"], "ck-0")
+        self.assertEqual(view["config"]["access_mode"], "cluster")
+        self.assertNotIn("nodes", view["config"])
+        self.assertNotIn("secret", json.dumps(view, ensure_ascii=False))
+
+    def test_cluster_test_endpoint_uses_shards(self):
+        calls = []
+
+        def fake_test_node(node, cfg):
+            calls.append((node, cfg))
+            return {
+                "key": node["key"], "name": node["name"], "scheme": node["scheme"],
+                "host": node["host"], "port": node["port"], "ok": True,
+                "error": "", "version": "23.8", "hostname": "h",
+                "timezone": "UTC", "disk_total_bytes": 0,
+                "disk_free_bytes": 0, "disk_used_bytes": 0,
+                "disk_use_pct": None, "elapsed_ms": 1,
+            }
+
+        meta = {"cluster": "df_cluster", "shards": [
+            {"shard": 1, "replica": 1, "host_name": "ck-0.svc",
+             "host_address": "10.0.0.1", "port": 9000},
+            {"shard": 2, "replica": 1, "host_name": "ck-1.svc",
+             "host_address": "10.0.0.3", "port": 9000},
+        ]}
+        with mock.patch.object(server, "_ck_cluster_context", return_value={"mode": "ssh"}), \
+                mock.patch.object(server, "_ck_cluster_meta", return_value=meta), \
+                mock.patch.object(server, "_ck_test_node", side_effect=fake_test_node):
+            out = server._opt_ck_test(ENV, {"access_mode": "cluster"})
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["access_mode"], "cluster")
+        self.assertEqual(out["cluster"], "df_cluster")
+        self.assertEqual(len(out["nodes"]), 2)
+        self.assertEqual([c[1]["_ck_cluster"]["shard"] for c in calls], [1, 2])
+
+    def test_cluster_partitions_use_shards(self):
+        server._opt_ck_config_save(ENV, {
+            "access_mode": "cluster", "schedule_enabled": False,
+        })
+        meta = {"cluster": "df_cluster", "shards": [
+            {"shard": 1, "replica": 1, "host_name": "ck-0.svc",
+             "host_address": "10.0.0.1", "port": 9000},
+            {"shard": 2, "replica": 1, "host_name": "ck-1.svc",
+             "host_address": "10.0.0.3", "port": 9000},
+        ]}
+        seen = []
+
+        def fake_query(node, cfg, sql, params=None, timeout=None):
+            seen.append((node, cfg, sql, params))
+            return {"data": [{"partition": "20261229", "bytes": "100",
+                              "rows": "10", "parts": "1"}]}
+
+        with mock.patch.object(server, "_ck_cluster_context", return_value={"mode": "ssh"}), \
+                mock.patch.object(server, "_ck_cluster_meta", return_value=meta), \
+                mock.patch.object(server, "_ck_available_columns",
+                                  return_value={"parts": {"partition", "bytes_on_disk", "rows"}}), \
+                mock.patch.object(server, "_ck_query", side_effect=fake_query):
+            out = server._opt_ck_partitions(ENV, "flow_log", "l7_packet_local")
+        self.assertEqual(len(out["nodes"]), 2)
+        self.assertEqual(len(out["partitions"]), 1)
+        self.assertEqual(out["partitions"][0]["bytes"], 200)
+        self.assertEqual([p[1]["_ck_cluster"]["shard"] for p in seen], [1, 2])
+        self.assertEqual(seen[0][3], {"database": "flow_log", "table": "l7_packet_local"})
 
 
 class ClickHouseCapacityUnitTests(unittest.TestCase):

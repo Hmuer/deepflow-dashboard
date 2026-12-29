@@ -257,7 +257,7 @@
         <div class="ot-empty">正在加载 ClickHouse 容量数据…</div>
       </div>
       <div class="ot-card ck-empty" id="ckEmpty" hidden>
-        <div class="ot-empty" id="ckEmptyText">尚未配置 ClickHouse 节点。请填写用户名、密码并添加节点后保存，再点击「立即采集」。</div>
+        <div class="ot-empty" id="ckEmptyText">尚未采集。请先在开源组件监控中配置 ClickHouse 连接，再点击「立即采集」。</div>
         <div class="ck-empty-actions">
           <button type="button" class="ot-btn small" id="ckGoConfig">去采集配置</button>
         </div>
@@ -358,23 +358,12 @@
     <!-- ==================== 采集配置 ==================== -->
     <div class="df-pane" id="ckPaneConfig" data-ck-pane="config" role="tabpanel" aria-labelledby="ckTabConfig" hidden>
       <div class="ot-card" id="ckCfgCard">
-        <h3>ClickHouse 集群配置</h3>
-        <p class="ot-desc">一个 DeepFlow 集群可配置多个 ClickHouse 节点。平台分别查询每个节点的 <code>system.parts</code>、<code>system.tables</code>、<code>system.disks</code> 后按数据库 / 表汇总。适用于每个节点保存各自 server 写入数据的分片部署；若节点之间是副本关系，请只保留每个分片的一个节点，否则合计会重复计算。</p>
+        <h3>ClickHouse 容量分析设置</h3>
+        <p class="ot-desc">容量分析复用「开源组件监控 → ClickHouse」的连接：平台在一个 ClickHouse Pod 或 SSH 执行节点上运行 <code>clickhouse-client</code>，通过 <code>cluster()</code> 逐个分片查询并汇总，每个分片只取一个副本；不需要 HTTP 8123、NodePort、Ingress 或 Pod hostNetwork。ClickHouse 连接在开源组件监控中配置，这里只保存采集计划、历史保留和 system 库开关。</p>
+        <p class="ot-note" id="ckConnNote">连接来源：开源组件监控 → ClickHouse</p>
         <div class="ot-grid3 ck-conn-grid">
-          <label class="ot-field"><span>ClickHouse 用户名</span><input type="text" id="ckUser" placeholder="default" autocomplete="off"></label>
-          <label class="ot-field"><span>密码</span><input type="password" id="ckPass" placeholder="留空保持已保存密码" autocomplete="new-password"></label>
-          <div class="ck-check-col">
-            <label class="ot-check"><input type="checkbox" id="ckInsecure"> HTTPS 忽略证书校验（自签名证书）</label>
-            <label class="ot-check"><input type="checkbox" id="ckIncludeSystem"> 包含 system 库（查询日志等）</label>
-            <label class="ot-check" id="ckClearPassWrap" hidden><input type="checkbox" id="ckClearPass"> 清除已保存密码</label>
-          </div>
+          <label class="ot-check"><input type="checkbox" id="ckIncludeSystem"> 包含 system 库（查询日志等）</label>
         </div>
-        <div class="ck-node-head">
-          <span class="ot-label">ClickHouse 节点（IP / 主机名 + HTTP 端口）</span>
-          <button type="button" class="ot-btn small" id="ckAddNodeBtn">+ 添加节点</button>
-        </div>
-        <div class="ck-node-rows" id="ckNodes"></div>
-        <div class="ot-note">默认 HTTP 端口 <code>8123</code>、HTTPS 端口 <code>8443</code>；原生 TCP <code>9000</code> 端口不能直接使用。ClickHouse 在 k8s 中如只有 ClusterIP，请用 NodePort / Ingress / <code>kubectl port-forward</code> 暴露 HTTP 接口。密码只保存在平台本机运行时数据中，接口不回显；建议使用只读账号。</div>
         <details class="ck-adv">
           <summary>采集与历史设置</summary>
           <div class="ot-grid3" style="margin-top:8px">
@@ -404,8 +393,9 @@
               </div>
             </div>
           </div>
-          <div class="ot-note">定时采集由平台后台执行，支持按间隔、每天定时或每周指定星期定时（时间按服务器本地时区）；每个环境独立保存最近结果和容量快照；快照从首次采集开始积累，用于计算 24 小时 / 7 天净增长与剩余天数估算。</div>
+        <div class="ot-note">定时采集由平台后台执行，支持按间隔、每天定时或每周指定星期定时（时间按服务器本地时区）；每个环境独立保存最近结果和容量快照；快照从首次采集开始积累，用于计算 24 小时 / 7 天净增长与剩余天数估算。</div>
         </details>
+        <div class="ot-note">需要先配置开源组件监控的 ClickHouse 连接（连接管理 → ClickHouse，或开源组件监控页）。容量分析不再单独保存用户名 / 密码 / HTTP 节点，也不需要各节点开放 8123。</div>
         <div class="ot-row">
           <button type="button" class="ot-btn" id="ckSaveBtn">保存配置</button>
           <button type="button" class="ot-btn" id="ckTestBtn">测试连接</button>

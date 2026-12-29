@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.385 (2026-12-29)
+- **ClickHouse 容量分析复用组件监控连接**：移除连接管理中的「ClickHouse · 容量分析」独立节点 / 用户名 / 密码 / HTTPS 配置块，也移除容量页的连接表单；容量分析现在复用「开源组件监控 → ClickHouse」的连接（kubectl exec / SSH），密码只看 `component_monitor.json`。容量页只保留 `include_system`、定时采集、历史保留和结果快照。旧版 `clickhouse_capacity.json` 中的 HTTP 节点配置仍保留内部兼容读取，新配置不再写入连接凭据；下次保存 / 立即采集会以 cluster 模式覆盖。
+- **cluster() 分片查询**：通过 `system.clusters` 自动发现集群与分片（单个 cluster 或由入口 Pod / 连接主机匹配），在 `cluster()` 结果上用 `shardNum()` 过滤逐分片读取 `system.parts / system.tables / system.disks / system.columns / system.macros / system.clusters`；每个分片只取一个副本。组件监控连接方式需为 `kubectl_exec` 或 `ssh`；`kubectl_exec` 需要启用 Kubernetes 并发现 ClickHouse Pod。不再需要 HTTP 8123、NodePort、Ingress、port-forward 或 Pod hostNetwork；单个入口 Pod/SSH 节点即可读取全集群分片。结果节点键为 `cluster:<集群>:shard:N`，`cluster()` 已去重副本，不再生成副本重复计数警告。
+- **配置 / API / 页面**：`clickhouse_capacity.json` 的 `access_mode=cluster` 为默认；`_ck_public_config` 不再暴露 capacity 连接字段；`GET /api/ops-tools/clickhouse` 增加 `access_mode` / `connection`，`POST /save` 只接受采集设置；`/api/env-connections` 移除 `clickhouse_capacity` 视图与保存 section；`/test` 和 `/partitions` 同样按分片走组件连接。容量页新增连接来源提示 `#ckConnNote`，移除 `#ckUser/#ckPass/#ckInsecure/#ckNodes/#ckAddNodeBtn` 等控件；节点/测试结果中 cluster 方案显示为「分片」并展示集群分片主机。
+- **测试 / 文档**：新增 `tests/test_clickhouse_capacity.py` 7 项 cluster 用例（SQL 改写与路由、配置收口、分片发现、收集 / 测试 / 分区接口、视图复用组件连接），容量测试共 25 项；全量 356 项通过。`tests/test_env_connections.py` 更新连接 section 移除断言。更新帮助手册与 `skills/SKILL.md`；版本号 0.385。已在 Demo 的真实 ClickHouse 集群（`df_cluster`，2 分片）上用临时上下文验证 `cluster()` 逐分片查询成功。
+
 ## 0.384 (2026-12-29)
 - **写清 kubeconfig 默认**：连接管理、开源组件监控页、系统状态巡检页统一改为「kubeconfig 路径（留空=KUBECONFIG / ~/.kube/config）」，并补充说明：执行节点上的 kubectl 先读环境变量 `KUBECONFIG`，未设置则使用运行用户的 `~/.kube/config`（Windows 为 `%USERPROFILE%\.kube\config`）。仅文案与提示变更，解析/执行逻辑不变。
 - **测试 / 文档**：补充静态断言；全量 349 项通过。帮助手册与 `skills/SKILL.md` 同步；版本号 0.384。

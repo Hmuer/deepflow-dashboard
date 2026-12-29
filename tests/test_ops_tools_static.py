@@ -245,7 +245,7 @@ class OpsToolsStaticTests(unittest.TestCase):
             "capMysqlDbTable", "capMysqlSearch", "capMysqlDbFilter",
             'data-cap-sort-table="server"', 'data-cap-sort-table="ingesterQueues"',
             'data-cap-sort-table="mysqlTable"', "cap-sort-btn",
-            "ckNodes", "ckAddNodeBtn", "ckSaveBtn",
+            "ckConnNote", "ckSaveBtn",
             "ckTestBtn", "ckRunBtn", "ckHeroValue", "ckTrendWrap", "ckTable",
             "ckPartitionCard", "ckIncludeSystem", "ckSchedule", "ckInterval",
             "ckRetention", 'window.OPS_PAGE_TOOL = "storage"',

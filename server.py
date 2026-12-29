@@ -28262,7 +28262,7 @@ def _ck_parse_weekdays(raw):
 
 def _ck_default_config():
     return {
-        "username": "default", "password": "", "nodes": [], "insecure": False,
+        "access_mode": "cluster",
         "include_system": False, "schedule_enabled": True,
         "schedule_mode": "interval",
         "schedule_time": _CK_SCHEDULE_DEFAULT_TIME,
@@ -28274,22 +28274,9 @@ def _ck_default_config():
 
 def _ck_public_config(cfg):
     cfg = cfg if isinstance(cfg, dict) else {}
-    nodes = []
-    for n in cfg.get("nodes") or []:
-        if not isinstance(n, dict):
-            continue
-        nodes.append({
-            "key": n.get("key") or _ck_node_key(n.get("host"), n.get("port") or 8123),
-            "name": n.get("name") or n.get("host") or "",
-            "scheme": n.get("scheme") or "http",
-            "host": n.get("host") or "",
-            "port": int(n.get("port") or 8123),
-        })
-    return {
-        "username": cfg.get("username") or "default",
-        "password_set": bool(cfg.get("password")),
-        "nodes": nodes,
-        "insecure": bool(cfg.get("insecure")),
+    mode = _ck_config_mode(None, cfg)
+    out = {
+        "access_mode": mode,
         "include_system": bool(cfg.get("include_system")),
         "schedule_enabled": bool(cfg.get("schedule_enabled", True)),
         "schedule_mode": str(cfg.get("schedule_mode") or "interval"),
@@ -28299,29 +28286,50 @@ def _ck_public_config(cfg):
         "retention_days": int(cfg.get("retention_days") or _CK_RETENTION_DEFAULT),
         "updated_at": cfg.get("updated_at") or 0,
     }
+    if mode == "http":
+        nodes = []
+        for n in cfg.get("nodes") or []:
+            if not isinstance(n, dict):
+                continue
+            nodes.append({
+                "key": n.get("key") or _ck_node_key(n.get("host"), n.get("port") or 8123),
+                "name": n.get("name") or n.get("host") or "",
+                "scheme": n.get("scheme") or "http",
+                "host": n.get("host") or "",
+                "port": int(n.get("port") or 8123),
+            })
+        out.update({
+            "username": cfg.get("username") or "default",
+            "password_set": bool(cfg.get("password")),
+            "nodes": nodes,
+            "insecure": bool(cfg.get("insecure")),
+        })
+    return out
+
+
+def _ck_config_mode(body, existing):
+    body = body if isinstance(body, dict) else {}
+    existing = existing if isinstance(existing, dict) else {}
+    raw = str(body.get("access_mode") or "").strip().lower()
+    if raw:
+        if raw not in ("cluster", "http"):
+            raise ApiError("ClickHouse 容量采集模式只能是 cluster 或 http")
+        return raw
+    if any(k in body for k in ("nodes", "username", "password", "clear_password",
+                                "insecure", "scheme")):
+        return "http"
+    ex = str(existing.get("access_mode") or "").strip().lower()
+    if ex in ("cluster", "http"):
+        return ex
+    if existing.get("nodes"):
+        return "http"
+    return "cluster"
 
 
 def _ck_config_from_body(env, body, existing=None):
     body = body if isinstance(body, dict) else {}
     existing = existing if isinstance(existing, dict) else {}
-    if "username" in body:
-        username = _opt_text(body.get("username"), 128) or "default"
-    else:
-        username = _opt_text(existing.get("username"), 128) or "default"
-    if re.search(r"[\x00-\x1f\x7f]", username):
-        raise ApiError("ClickHouse 用户名包含非法字符")
-    password = existing.get("password") or ""
-    if "password" in body and body.get("password") is not None:
-        password = str(body.get("password") or "")[:512]
-    if _opt_as_bool(body.get("clear_password"), False):
-        password = ""
-    default_scheme = _ck_parse_node_scheme(body.get("scheme")) or None
-    nodes_raw = body.get("nodes") if "nodes" in body else existing.get("nodes")
-    nodes = _ck_parse_nodes(nodes_raw, default_scheme=default_scheme)
-    if not nodes:
-        raise ApiError("至少配置一个 ClickHouse 节点")
-    insecure = (_opt_as_bool(body.get("insecure"), bool(existing.get("insecure")))
-                if "insecure" in body else bool(existing.get("insecure")))
+    mode = _ck_config_mode(body, existing)
     include_system = (_opt_as_bool(body.get("include_system"), bool(existing.get("include_system")))
                       if "include_system" in body else bool(existing.get("include_system")))
     schedule_enabled = (_opt_as_bool(body.get("schedule_enabled"), bool(existing.get("schedule_enabled", True)))
@@ -28351,11 +28359,8 @@ def _ck_config_from_body(env, body, existing=None):
         raise ApiError("历史保留天数必须是数字")
     if retention < 1 or retention > 365:
         raise ApiError("历史保留天数必须在 1-365 天之间")
-    return {
-        "username": username,
-        "password": password,
-        "nodes": nodes,
-        "insecure": insecure,
+    out = {
+        "access_mode": mode,
         "include_system": include_system,
         "schedule_enabled": schedule_enabled,
         "schedule_mode": schedule_mode,
@@ -28365,6 +28370,32 @@ def _ck_config_from_body(env, body, existing=None):
         "retention_days": retention,
         "updated_at": existing.get("updated_at") or 0,
     }
+    if mode == "http":
+        if "username" in body:
+            username = _opt_text(body.get("username"), 128) or "default"
+        else:
+            username = _opt_text(existing.get("username"), 128) or "default"
+        if re.search(r"[\x00-\x1f\x7f]", username):
+            raise ApiError("ClickHouse 用户名包含非法字符")
+        password = existing.get("password") or ""
+        if "password" in body and body.get("password") is not None:
+            password = str(body.get("password") or "")[:512]
+        if _opt_as_bool(body.get("clear_password"), False):
+            password = ""
+        default_scheme = _ck_parse_node_scheme(body.get("scheme")) or None
+        nodes_raw = body.get("nodes") if "nodes" in body else existing.get("nodes")
+        nodes = _ck_parse_nodes(nodes_raw, default_scheme=default_scheme)
+        if not nodes:
+            raise ApiError("至少配置一个 ClickHouse 节点")
+        insecure = (_opt_as_bool(body.get("insecure"), bool(existing.get("insecure")))
+                    if "insecure" in body else bool(existing.get("insecure")))
+        out.update({
+            "username": username,
+            "password": password,
+            "nodes": nodes,
+            "insecure": insecure,
+        })
+    return out
 
 
 def _opt_ck_stored_config(env):
@@ -28373,6 +28404,30 @@ def _opt_ck_stored_config(env):
         store = _ck_store_ensure()
         cfg = (store.get("configs") or {}).get(eid)
         return _ck_copy(cfg) if isinstance(cfg, dict) else {}
+
+
+def _ck_component_source_view(env):
+    """容量分析复用来源：开源组件监控里的 ClickHouse 连接。"""
+    rec = _cm_env_record((env or {}).get("id"))
+    stored = ((rec.get("components") or {}).get("clickhouse")
+              if isinstance(rec.get("components"), dict) else {})
+    stored = stored if isinstance(stored, dict) else {}
+    conn = _cm_conn_values(stored, "clickhouse")
+    mode = str(stored.get("mode") or "")
+    return {
+        "source": "component_monitor",
+        "configured": bool(stored),
+        "ready": bool(stored) and mode in ("", "kubectl_exec", "ssh"),
+        "mode": mode,
+        "mode_label": _CM_MODE_LABELS.get(mode, "自动（跟随组件发现）") if mode else "自动（跟随组件发现）",
+        "namespace": str(stored.get("namespace") or ""),
+        "pod": str(stored.get("pod") or ""),
+        "container": str(stored.get("container") or ""),
+        "ssh_host": str(stored.get("ssh_host") or ""),
+        "ssh_user": str(stored.get("ssh_user") or ""),
+        "ssh_port": str(stored.get("ssh_port") or ""),
+        "conn": _cm_conn_public(conn),
+    }
 
 
 def _opt_ck_config_save(env, body):
@@ -28430,8 +28485,6 @@ def _env_connections_view(env):
     components = {}
     for key in _ENV_CONN_COMPONENTS:
         components[key] = _env_conn_component_view(key, stored_comps.get(key) or {})
-    ck_cfg = _opt_ck_stored_config(e)
-    ck_pub = _ck_public_config(ck_cfg)
     return {
         "env": {"id": e.get("id") or "", "name": e.get("name") or e.get("id") or ""},
         "ssh": {
@@ -28464,13 +28517,6 @@ def _env_connections_view(env):
             "password_set": bool(access.get("prom_password_set")),
             "token_set": bool(access.get("prom_token_set")),
             "metrics_source": str(access.get("metrics_source") or "command"),
-        },
-        "clickhouse_capacity": {
-            "configured": bool(ck_cfg.get("nodes")),
-            "username": str(ck_pub.get("username") or "default"),
-            "password_set": bool(ck_pub.get("password_set")),
-            "nodes": ck_pub.get("nodes") or [],
-            "insecure": bool(ck_pub.get("insecure")),
         },
     }
 
@@ -28542,16 +28588,6 @@ def _env_connections_save(env, body):
             raise ApiError("没有可保存的连接字段")
         _cm_save_component(env, key, fields)
         return _env_connections_view(env)
-    if section == "clickhouse_capacity":
-        cap = body.get("capacity") if isinstance(body.get("capacity"), dict) else {}
-        mapped = {}
-        for name in ("username", "password", "clear_password", "nodes", "insecure"):
-            if name in cap:
-                mapped[name] = cap.get(name)
-        if not mapped:
-            raise ApiError("没有可保存的 ClickHouse 容量连接字段")
-        _opt_ck_config_save(env, mapped)
-        return _env_connections_view(env)
     if section == "prometheus":
         prom = body.get("prometheus") if isinstance(body.get("prometheus"), dict) else {}
         mapped = {}
@@ -28606,8 +28642,185 @@ def _ck_error_text(body):
     return s
 
 
+_CK_EXEC_OUTPUT_LIMIT = 32 * 1024 * 1024
+
+
+def _ck_cluster_wrap_sql(sql, cluster, shard):
+    """把一条容量查询改为通过 cluster() 读取指定分片的一个副本。
+
+    只改 FROM system.<table>，保留原 SQL 的 WHERE / GROUP BY / FORMAT JSON。
+    无 FROM 的元信息查询（version/hostName/timezone）改为 cluster(system.one)。
+    """
+    sql = str(sql or "")
+    pat = re.compile(r"\bFROM\s+system\.([A-Za-z_][A-Za-z0-9_]*)", re.I)
+    wrapper = "FROM (SELECT * FROM cluster(%s, system.%%s) WHERE shardNum() = %d)" % (
+        _ck_sql_literal(str(cluster or "")), int(shard))
+    if pat.search(sql):
+        return pat.sub(
+            lambda m: wrapper % m.group(1), sql)
+    m = re.search(r"\bFORMAT\s+JSON\s*$", sql, re.I)
+    if m:
+        base = sql[:m.start()].rstrip()
+        return "%s FROM cluster(%s, system.one) WHERE shardNum() = %d FORMAT JSON" % (
+            base, _ck_sql_literal(str(cluster or "")), int(shard))
+    raise ApiError("无法转换 ClickHouse 容量查询：缺少 system 表或 FORMAT JSON")
+
+
+def _ck_cluster_context(env):
+    """复用开源组件监控的 ClickHouse 连接建立容量查询执行上下文。"""
+    try:
+        dep_snap, _ = build_env_dependencies(env)
+    except Exception as e:
+        raise ApiError("读取 DeepFlow ClickHouse 组件失败：%s" % str(e)[:300])
+    dep = {}
+    for c in (dep_snap or {}).get("components") or []:
+        if isinstance(c, dict) and c.get("key") == "clickhouse":
+            dep = c
+            break
+    rec = _cm_env_record((env or {}).get("id"))
+    stored = ((rec.get("components") or {}).get("clickhouse")
+              if isinstance(rec.get("components"), dict) else {})
+    stored = stored if isinstance(stored, dict) else {}
+    access = _cm_access_view(env)
+    cfg = _cm_component_effective(env, "clickhouse", dep, stored, access)
+    mode = cfg.get("mode")
+    if mode not in ("kubectl_exec", "ssh"):
+        raise ApiError(
+            "ClickHouse 容量分析通过 clickhouse-client + cluster() 查询，"
+            "组件监控的 ClickHouse 执行方式需为 kubectl exec 或 SSH；"
+            "当前为 %s" % (cfg.get("mode") or mode))
+    if mode == "kubectl_exec":
+        if not _inspection_kube_config(env).get("enabled"):
+            raise ApiError(
+                "ClickHouse 容量分析需要 Kubernetes 执行通道："
+                "请先在系统状态巡检或连接管理中启用 Kubernetes（kubectl）")
+        if not (cfg.get("pod") or cfg.get("pod_auto")):
+            raise ApiError("没有可用的 ClickHouse Pod；请确认 DeepFlow 能发现 ClickHouse 组件，或在连接管理中指定 Pod")
+    conn = _cm_conn_values(stored, "clickhouse")
+    return {
+        "env": env, "cfg": cfg, "stored": stored, "conn": conn,
+        "access": access, "dep": dep, "mode": mode,
+    }
+
+
+def _ck_cluster_cmd(ctx, sql, params=None):
+    conn = ctx.get("conn") or {}
+    host = str(conn.get("host") or "127.0.0.1")
+    port = str(conn.get("port") or "9000")
+    user = str(conn.get("user") or "default")
+    pw = str(conn.get("password") or "")
+    parts = [
+        "clickhouse-client",
+        "--host", shlex.quote(host),
+        "--port", shlex.quote(port),
+        "--user", shlex.quote(user),
+    ]
+    if pw:
+        parts += ["--password", shlex.quote(pw)]
+    for k, v in (params or {}).items():
+        parts.append("--param_%s=%s" % (str(k), shlex.quote(str(v))))
+    parts += ["--query", shlex.quote(str(sql or ""))]
+    return " ".join(parts)
+
+
+def _ck_cluster_run(ctx, sql, params=None):
+    command = _ck_cluster_cmd(ctx, sql, params=params)
+    exec_cfg = dict(ctx.get("cfg") or {})
+    exec_cfg["exec_command"] = command
+    exec_cfg["command"] = command
+    exec_cfg["command_display"] = "clickhouse-client --query <ClickHouse 容量分析 SQL>"
+    res = _cm_execute(
+        ctx.get("env"), "clickhouse", ctx.get("dep") or {}, exec_cfg,
+        ctx.get("access") or {}, "clickhouse_capacity",
+        max_stdout=_CK_EXEC_OUTPUT_LIMIT,
+        output_limit=_CK_EXEC_OUTPUT_LIMIT)
+    if not res.get("ok"):
+        err = res.get("error") or res.get("stderr") or res.get("stdout") or "查询失败"
+        raise ApiError("ClickHouse 查询失败：%s" % str(err)[:500])
+    raw = str(res.get("stdout") or "")
+    try:
+        data = json.loads(raw)
+    except Exception:
+        raise ApiError("ClickHouse 返回不是合法 JSON：%s" % raw[:200].replace("\n", " "))
+    if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+        raise ApiError("ClickHouse 返回格式异常")
+    return data
+
+
+def _ck_cluster_meta(ctx):
+    j = _ck_cluster_run(ctx, (
+        "SELECT cluster, shard_num, replica_num, host_name, host_address, port, is_local "
+        "FROM system.clusters ORDER BY cluster, shard_num, replica_num FORMAT JSON"))
+    rows = [r for r in (j.get("data") or []) if isinstance(r, dict)]
+    if not rows:
+        raise ApiError("ClickHouse 未配置集群（system.clusters 为空）；容量分析需要通过 cluster() 汇总分片")
+    names = []
+    for r in rows:
+        name = str(r.get("cluster") or "")
+        if name and name not in names:
+            names.append(name)
+    cluster = ""
+    if len(names) == 1:
+        cluster = names[0]
+    else:
+        pod = str((ctx.get("cfg") or {}).get("pod") or
+                  (ctx.get("cfg") or {}).get("pod_auto") or "").lower()
+        host = str((ctx.get("conn") or {}).get("host") or "").lower()
+        matches = set()
+        for r in rows:
+            hn = str(r.get("host_name") or "").lower()
+            ha = str(r.get("host_address") or "").lower()
+            if pod and (hn == pod or hn.startswith(pod + ".") or hn == pod + ".svc"):
+                matches.add(str(r.get("cluster") or ""))
+            if host and (ha == host or hn == host or hn.startswith(host + ".")):
+                matches.add(str(r.get("cluster") or ""))
+        matches = {x for x in matches if x}
+        if len(matches) == 1:
+            cluster = next(iter(matches))
+        else:
+            raise ApiError("发现多个 ClickHouse 集群（%s），无法自动确定入口 Pod/连接主机所属集群" %
+                           "、".join(names))
+    shard_rows = {}
+    for r in rows:
+        if str(r.get("cluster") or "") != cluster:
+            continue
+        try:
+            shard = int(r.get("shard_num"))
+        except Exception:
+            continue
+        shard_rows.setdefault(shard, []).append(r)
+    shards = []
+    for shard in sorted(shard_rows):
+        replicas = sorted(
+            shard_rows[shard],
+            key=lambda r: (_num_or_zero(r.get("replica_num")), str(r.get("host_name") or "")))
+        rep = replicas[0]
+        shards.append({
+            "shard": shard,
+            "replica": _num_or_zero(rep.get("replica_num")),
+            "host_name": str(rep.get("host_name") or rep.get("host_address") or ""),
+            "host_address": str(rep.get("host_address") or ""),
+            "port": _num_or_zero(rep.get("port")) or 9000,
+        })
+    if not shards:
+        raise ApiError("ClickHouse 集群 %s 没有可用分片" % cluster)
+    return {"cluster": cluster, "shards": shards, "rows": rows}
+
+
+def _num_or_zero(v):
+    try:
+        return int(float(v))
+    except Exception:
+        return 0
+
+
 def _ck_query(node, cfg, sql, params=None, timeout=None):
     """执行一条返回 FORMAT JSON 的 ClickHouse 只读查询。"""
+    cluster_spec = cfg.get("_ck_cluster") if isinstance(cfg, dict) else None
+    if isinstance(cluster_spec, dict) and cluster_spec.get("ctx"):
+        wrapped = _ck_cluster_wrap_sql(sql, cluster_spec.get("cluster"),
+                                       cluster_spec.get("shard"))
+        return _ck_cluster_run(cluster_spec["ctx"], wrapped, params=params)
     scheme = node.get("scheme") or "http"
     host = node.get("host") or ""
     port = int(node.get("port") or (8443 if scheme == "https" else 8123))
@@ -29290,10 +29503,65 @@ def _ck_collect_node(node, cfg):
     return out
 
 
+def _ck_cluster_runtime_cfg(cfg, ctx, cluster, shard):
+    rcfg = dict(cfg)
+    rcfg["_ck_cluster"] = {"ctx": ctx, "cluster": cluster, "shard": shard}
+    return rcfg
+
+
+def _ck_collect_cluster_via_cluster(env, cfg):
+    """0.385：通过开源组件监控的 ClickHouse 连接，在一个 Pod/SSH 节点上
+    用 cluster() 逐个分片查询；每个分片只取一个副本。
+    """
+    ctx = _ck_cluster_context(env)
+    meta = _ck_cluster_meta(ctx)
+    cluster = meta["cluster"]
+    shards = meta["shards"]
+
+    def one(shard):
+        node = {
+            "key": "cluster:%s:shard:%s" % (cluster, shard["shard"]),
+            "name": "shard %s" % shard["shard"],
+            "scheme": "cluster",
+            "host": shard.get("host_name") or shard.get("host_address") or "",
+            "port": int(shard.get("port") or 9000),
+        }
+        rcfg = _ck_cluster_runtime_cfg(cfg, ctx, cluster, shard["shard"])
+        try:
+            out = _ck_collect_node(node, rcfg)
+        except Exception as e:
+            out = {
+                "key": node["key"], "name": node["name"], "scheme": "cluster",
+                "host": node["host"], "port": node["port"],
+                "ok": False, "error": str(e)[:600], "version": "", "hostname": "",
+                "timezone": "", "disks": [], "disk_error": "", "tables": [],
+                "tables_meta_error": "", "macros": {}, "cluster": None,
+                "elapsed_ms": 0,
+            }
+        out["cluster"] = {
+            "cluster": cluster,
+            "shard_num": shard["shard"],
+            "replica_num": shard.get("replica") or 0,
+            "host_name": shard.get("host_name") or "",
+            "host_address": shard.get("host_address") or "",
+        }
+        return out
+
+    workers = min(8, max(1, len(shards)))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        results = list(ex.map(one, shards))
+    result = _ck_build_result(env, cfg, results)
+    result["access_mode"] = "cluster"
+    result["cluster"] = cluster
+    return result
+
+
 def _ck_collect_cluster(env, cfg):
+    # 新配置（access_mode=cluster）或未配置旧 nodes 时，复用组件监控连接；
+    # 旧版本已保存的 HTTP 节点配置保留兼容路径。
+    if cfg.get("access_mode") == "cluster" or not (cfg.get("nodes") or []):
+        return _ck_collect_cluster_via_cluster(env, cfg)
     nodes = cfg.get("nodes") or []
-    if not nodes:
-        raise ApiError("请先配置 ClickHouse 节点")
     results = [None] * len(nodes)
 
     def one(idx, node):
@@ -29581,10 +29849,13 @@ def _ck_build_result(env, cfg, node_results, now_ts=None):
     }
     # 警告
     warnings = []
+    use_cluster = (_ck_config_mode(None, cfg) == "cluster")
+    unit = "分片" if use_cluster else "节点"
     if ok_count == 0:
-        warnings.append("所有 ClickHouse 节点均查询失败，未获取到容量数据。")
+        warnings.append("所有 ClickHouse %s均查询失败，未获取到容量数据。" % unit)
     elif ok_count < total_nodes:
-        warnings.append("仅 %d/%d 个节点查询成功，合计为部分节点数据，容量可能被低估。" % (ok_count, total_nodes))
+        warnings.append("仅 %d/%d 个%s查询成功，合计为部分%s数据，容量可能被低估。" % (
+            ok_count, total_nodes, unit, unit))
     # 分片 / 副本
     shard_groups = {}
     for n in ok_nodes:
@@ -29592,12 +29863,12 @@ def _ck_build_result(env, cfg, node_results, now_ts=None):
             sk = "%s/%s" % (n.get("shard_cluster") or "", n.get("shard"))
             shard_groups.setdefault(sk, []).append(n)
     shard_dup = False
-    for sk, group in shard_groups.items():
+    for sk, group in ([] if use_cluster else shard_groups.items()):
         if len(group) > 1:
             shard_dup = True
             names = "、".join([str(x.get("name") or x.get("key")) for x in group])
             warnings.append("节点 %s 属于同一分片（%s），若它们是副本，按节点相加会重复计算；请只保留每个分片的一个节点。" % (names, sk))
-    if replicated_tables and not shard_dup:
+    if replicated_tables and not shard_dup and not use_cluster:
         warnings.append("检测到 %d 个 Replicated 引擎表；按当前节点全部相加。若配置的节点包含同一分片的多个副本，合计会重复计算，请只保留一个副本。" % len(replicated_tables))
     # 完全相同的节点数据（疑似副本）
     sigs = {}
@@ -29606,7 +29877,7 @@ def _ck_build_result(env, cfg, node_results, now_ts=None):
                           for t in (n.get("tables") or [])))
         if fp:
             sigs.setdefault(fp, []).append(n)
-    if not shard_dup:
+    if not shard_dup and not use_cluster:
         for fp, group in sigs.items():
             if len(group) > 1:
                 names = "、".join([str(x.get("name") or x.get("key")) for x in group])
@@ -29647,6 +29918,7 @@ def _ck_build_result(env, cfg, node_results, now_ts=None):
         "warnings": warnings,
         "errors": errors,
         "include_system": bool(cfg.get("include_system")),
+        "access_mode": "cluster" if use_cluster else "http",
         "node_count": total_nodes,
         "ok_node_count": ok_count,
     }
@@ -29783,12 +30055,31 @@ def _opt_ck_test(env, body):
     body = body if isinstance(body, dict) else {}
     existing = _opt_ck_stored_config(env)
     cfg = _ck_config_from_body(env, body, existing)
-    nodes = cfg.get("nodes") or []
-    results = [None] * len(nodes)
+    mode = _ck_config_mode(body, existing)
+    cluster_name = ""
+    if mode == "cluster":
+        ctx = _ck_cluster_context(env)
+        meta = _ck_cluster_meta(ctx)
+        cluster_name = meta["cluster"]
+        plan = []
+        for shard in meta["shards"]:
+            node = {
+                "key": "cluster:%s:shard:%s" % (meta["cluster"], shard["shard"]),
+                "name": "shard %s" % shard["shard"],
+                "scheme": "cluster",
+                "host": shard.get("host_name") or shard.get("host_address") or "",
+                "port": int(shard.get("port") or 9000),
+            }
+            plan.append((node, _ck_cluster_runtime_cfg(
+                cfg, ctx, meta["cluster"], shard["shard"])))
+    else:
+        plan = [(node, cfg) for node in (cfg.get("nodes") or [])]
+    results = [None] * len(plan)
 
-    def one(idx, node):
+    def one(idx, pair):
+        node, use_cfg = pair
         try:
-            results[idx] = _ck_test_node(node, cfg)
+            results[idx] = _ck_test_node(node, use_cfg)
         except Exception as e:
             results[idx] = {
                 "key": node.get("key"), "name": node.get("name"), "scheme": node.get("scheme"),
@@ -29798,14 +30089,16 @@ def _opt_ck_test(env, body):
                 "disk_use_pct": None, "elapsed_ms": 0,
             }
 
-    with ThreadPoolExecutor(max_workers=min(8, max(1, len(nodes)))) as ex:
-        list(ex.map(lambda pair: one(pair[0], pair[1]), list(enumerate(nodes))))
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(plan)))) as ex:
+        list(ex.map(lambda pair: one(pair[0], pair[1]), list(enumerate(plan))))
     ok_count = len([r for r in results if r.get("ok")])
     return {
         "ok": ok_count > 0,
         "nodes": results,
         "ok_count": ok_count,
         "node_count": len(results),
+        "access_mode": mode,
+        "cluster": cluster_name,
         "generated_at": _opt_now_ms(),
     }
 
@@ -30051,9 +30344,17 @@ def _opt_ck_view(env):
         snaps = _ck_copy((store.get("snapshots") or {}).get(eid) or [])
         meta = dict((store.get("meta") or {}).get(eid) or {})
     public_cfg = _ck_public_config(cfg)
+    mode = str(public_cfg.get("access_mode") or "cluster")
+    source = _ck_component_source_view(env)
+    if mode == "http":
+        configured = bool(cfg.get("nodes"))
+    else:
+        configured = bool(source.get("configured"))
     out = {
         "environment": {"id": env.get("id"), "name": env.get("name") or env.get("id")},
-        "configured": bool(cfg.get("nodes")),
+        "configured": configured,
+        "access_mode": mode,
+        "connection": source,
         "config": public_cfg,
         "latest": None,
         "history": {"points": [], "from": 0, "to": 0, "count": 0, "total_count": 0,
@@ -30076,11 +30377,15 @@ def _opt_ck_view(env):
     }
     if not out["configured"]:
         return out
-    node_keys = [n.get("key") for n in public_cfg["nodes"]]
+    if mode == "http":
+        node_keys = [n.get("key") for n in public_cfg.get("nodes") or []]
+    else:
+        node_keys = ([n.get("key") for n in (latest.get("nodes") or [])]
+                     if latest else [])
     matching = [s for s in snaps if list(s.get("node_keys") or []) == node_keys]
     if latest:
         _ck_refresh_result_disks(latest)
-        if list(latest.get("node_keys") or []) != node_keys:
+        if mode == "http" and list(latest.get("node_keys") or []) != node_keys:
             latest["config_stale"] = True
             latest["history_note"] = "节点配置与上次采集不一致，历史趋势未套用。"
             latest["growth"] = {"delta_24h": None, "delta_7d": None, "avg_daily": None,
@@ -30109,7 +30414,8 @@ def _opt_ck_view(env):
 
 def _opt_ck_partitions(env, database, table):
     cfg = _opt_ck_stored_config(env)
-    if not cfg or not cfg.get("nodes"):
+    mode = _ck_config_mode(None, cfg)
+    if mode == "http" and not (cfg or {}).get("nodes"):
         raise ApiError("请先保存 ClickHouse 节点配置")
     db = _opt_text(database, 256)
     tbl = _opt_text(table, 256)
@@ -30117,12 +30423,28 @@ def _opt_ck_partitions(env, database, table):
         raise ApiError("缺少数据库名或表名")
     if re.search(r"[\x00-\x1f\x7f]", db + tbl):
         raise ApiError("数据库名 / 表名包含非法字符")
-    nodes = cfg.get("nodes") or []
-    results = [None] * len(nodes)
+    plan = []
+    if mode == "cluster":
+        ctx = _ck_cluster_context(env)
+        meta = _ck_cluster_meta(ctx)
+        for shard in meta["shards"]:
+            node = {
+                "key": "cluster:%s:shard:%s" % (meta["cluster"], shard["shard"]),
+                "name": "shard %s" % shard["shard"],
+                "scheme": "cluster",
+                "host": shard.get("host_name") or shard.get("host_address") or "",
+                "port": int(shard.get("port") or 9000),
+            }
+            plan.append((node, _ck_cluster_runtime_cfg(
+                cfg, ctx, meta["cluster"], shard["shard"])))
+    else:
+        plan = [(node, cfg) for node in (cfg.get("nodes") or [])]
+    results = [None] * len(plan)
 
-    def one(idx, node):
+    def one(idx, pair):
+        node, use_cfg = pair
         try:
-            cols = _ck_available_columns(node, cfg)
+            cols = _ck_available_columns(node, use_cfg)
             pcols = cols.get("parts") or set()
             sel = ["partition", "sum(bytes_on_disk) AS bytes", "sum(rows) AS rows",
                    "count() AS parts"]
@@ -30141,7 +30463,7 @@ def _opt_ck_partitions(env, database, table):
             sql = ("SELECT %s FROM system.parts WHERE active = 1 AND database = {database:String} "
                    "AND table = {table:String} GROUP BY partition ORDER BY partition FORMAT JSON"
                    % ", ".join(sel))
-            j = _ck_query(node, cfg, sql, params={"database": db, "table": tbl})
+            j = _ck_query(node, use_cfg, sql, params={"database": db, "table": tbl})
             parts = []
             for r in j.get("data") or []:
                 prow = {
@@ -30184,8 +30506,8 @@ def _opt_ck_partitions(env, database, table):
                 "partitions": [],
             }
 
-    with ThreadPoolExecutor(max_workers=min(8, max(1, len(nodes)))) as ex:
-        list(ex.map(lambda pair: one(pair[0], pair[1]), list(enumerate(nodes))))
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(plan)))) as ex:
+        list(ex.map(lambda pair: one(pair[0], pair[1]), list(enumerate(plan))))
     merged = {}
     for nr in results:
         if not nr or not nr.get("ok"):
@@ -30303,10 +30625,15 @@ def _ck_scheduler_tick(now_ts=None):
         metas = _ck_copy(store.get("meta") or {})
     envs = {str(e.get("id")): e for e in (STORE.get("envs") or [])}
     for eid, cfg in configs.items():
-        if not isinstance(cfg, dict) or not cfg.get("schedule_enabled") or not cfg.get("nodes"):
+        if not isinstance(cfg, dict) or not cfg.get("schedule_enabled"):
             continue
         env = envs.get(str(eid))
         if not env:
+            continue
+        mode = _ck_config_mode(None, cfg)
+        if mode == "http" and not cfg.get("nodes"):
+            continue
+        if mode == "cluster" and not _ck_component_source_view(env).get("ready"):
             continue
         meta = metas.get(eid) or {}
         last = float(meta.get("last_attempt_at") or 0) / 1000.0
@@ -32471,7 +32798,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 has_fields = any(k in body for k in (
-                    "username", "password", "clear_password", "nodes", "scheme",
+                    "access_mode", "username", "password", "clear_password", "nodes", "scheme",
                     "insecure", "include_system", "schedule_enabled",
                     "schedule_mode", "schedule_time", "schedule_weekdays",
                     "interval_minutes", "retention_days"))
@@ -32480,7 +32807,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     cfg = _opt_ck_stored_config(env)
                     if not cfg:
-                        raise ApiError("请先配置 ClickHouse 节点")
+                        cfg = _ck_default_config()
                 result = _opt_ck_collect_and_store(env, cfg, trigger="manual")
                 self._send(200, json.dumps({"ok": bool(result.get("ok")),
                                             "result": result,

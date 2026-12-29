@@ -87,15 +87,10 @@ class EnvConnectionTests(unittest.TestCase):
             "mode": "ssh", "conn_host": "127.0.0.1", "conn_port": "9000",
             "conn_user": "default", "conn_password": "ck-secret", "conn_db": "default",
         })
-        server._opt_ck_config_save(env, {
-            "username": "reader", "password": "capacity-secret",
-            "nodes": ["http://10.0.0.2:8123"], "insecure": False,
-        })
-
         view = server._env_connections_view(env)
         blob = json.dumps(view, ensure_ascii=False)
         for secret in ("prom-secret", "prom-token", "mysql-secret",
-                       "redis-secret", "ck-secret", "capacity-secret"):
+                       "redis-secret", "ck-secret"):
             self.assertNotIn(secret, blob)
 
         self.assertEqual(view["env"]["id"], "demo")
@@ -109,8 +104,7 @@ class EnvConnectionTests(unittest.TestCase):
         self.assertTrue(view["components"]["clickhouse"]["conn"]["password_set"])
         self.assertTrue(view["prometheus"]["password_set"])
         self.assertTrue(view["prometheus"]["token_set"])
-        self.assertEqual(view["clickhouse_capacity"]["nodes"][0]["host"], "10.0.0.2")
-        self.assertTrue(view["clickhouse_capacity"]["password_set"])
+        self.assertNotIn("clickhouse_capacity", view)
         self.assertEqual([m["id"] for m in view["modes"]], list(server._CM_MODES))
 
     def test_ssh_save_updates_both_stores_and_blank_port_inherits_env(self):
@@ -182,38 +176,24 @@ class EnvConnectionTests(unittest.TestCase):
         self.assertEqual(server._cm_env_record("demo")["components"]["mysql"]["command"],
                          "custom-command")
 
-    def test_clickhouse_capacity_save_preserves_schedule_and_hides_password(self):
+    def test_clickhouse_capacity_connection_section_is_removed(self):
         env = self.env()
-        server._opt_ck_config_save(env, {
-            "username": "u0", "password": "p0",
-            "nodes": ["http://10.0.0.2:8123"],
-            "schedule_enabled": False, "schedule_mode": "weekly",
-            "schedule_time": "03:00", "schedule_weekdays": [1, 3],
-            "interval_minutes": 240, "retention_days": 30,
-            "include_system": True, "insecure": True,
+        server._cm_save_component(env, "clickhouse", {
+            "mode": "kubectl_exec", "namespace": "deepflow",
+            "pod": "clickhouse-0", "conn_user": "reader",
+            "conn_password": "component-secret", "conn_host": "127.0.0.1",
         })
-        view = server._env_connections_save(env, {
-            "section": "clickhouse_capacity",
-            "capacity": {
-                "username": "reader", "password": "capacity-new-secret",
-                "nodes": ["https://10.0.0.3:8443"], "insecure": False,
-            },
-        })
-        cfg = server._opt_ck_stored_config(env)
-        self.assertFalse(cfg["schedule_enabled"])
-        self.assertEqual(cfg["schedule_mode"], "weekly")
-        self.assertEqual(cfg["schedule_weekdays"], [1, 3])
-        self.assertEqual(cfg["schedule_time"], "03:00")
-        self.assertEqual(cfg["interval_minutes"], 240)
-        self.assertEqual(cfg["retention_days"], 30)
-        self.assertTrue(cfg["include_system"])
-        self.assertEqual(cfg["username"], "reader")
-        self.assertEqual(cfg["password"], "capacity-new-secret")
-        self.assertEqual(cfg["nodes"][0]["scheme"], "https")
-        self.assertEqual(cfg["nodes"][0]["host"], "10.0.0.3")
-        self.assertEqual(cfg["nodes"][0]["port"], 8443)
-        self.assertTrue(view["clickhouse_capacity"]["password_set"])
-        self.assertNotIn("capacity-new-secret", json.dumps(view, ensure_ascii=False))
+        src = server._ck_component_source_view(env)
+        self.assertTrue(src["configured"])
+        self.assertEqual(src["mode"], "kubectl_exec")
+        self.assertEqual(src["pod"], "clickhouse-0")
+        self.assertTrue(src["conn"]["password_set"])
+        self.assertNotIn("component-secret", json.dumps(src, ensure_ascii=False))
+        with self.assertRaises(server.ApiError):
+            server._env_connections_save(env, {
+                "section": "clickhouse_capacity",
+                "capacity": {"nodes": ["http://10.0.0.2:8123"]},
+            })
 
     def test_kube_and_prometheus_sections_validate_and_merge(self):
         env = self.env()
@@ -302,8 +282,8 @@ class EnvConnectionsStaticTests(unittest.TestCase):
             'data-econn-tab="mysql"', 'data-econn-tab="redis"',
             'data-econn-tab="clickhouse"', 'data-econn-tab="prometheus"',
             'id="ecMysqlForm"', 'id="ecRedisForm"', 'id="ecCkForm"',
-            'id="ecCkCapForm"', 'id="ecPromForm"',
-            'id="ecMysqlPass"', 'id="ecCkCapPass"', 'id="ecPromToken"',
+            'id="ecPromForm"',
+            'id="ecMysqlPass"', 'id="ecPromToken"',
             'id="ecSshComponentHost"', 'id="ecSshLegacyHint"',
             '<label>执行方式<select id="ecMysqlMode">',
             "远程执行主机（可选；留空=本机）",
@@ -327,15 +307,17 @@ class EnvConnectionsStaticTests(unittest.TestCase):
             "openEnvConnectionsFor", "populateConnEnvSelect",
             "ensureConnectionsLoaded", 'data-act="conn"',
             "/api/env-connections", "saveConn(",
-            "componentPayload(", "clickhouseCapacityPayload(",
+            "componentPayload(",
             "prometheusPayload(", "snapshotOtherFormFields(",
-            '$(prefix + "Clear")', "ecCkCapNodes",
+            '$(prefix + "Clear")',
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, self.js)
         self.assertNotIn("console.log", self.js)
         self.assertIn("component_ssh", self.js)
         self.assertNotIn("ecCmSshForm", self.js)
+        self.assertNotIn("clickhouseCapacityPayload", self.js)
+        self.assertNotIn("ecCkCapForm", self.html)
         self.assertNotIn("ecCmSshUser", self.js)
         self.assertNotIn("ecCmSshPort", self.js)
         # 组件监控页不再单独维护 SSH 用户名 / 端口，统一使用环境 SSH

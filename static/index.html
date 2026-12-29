@@ -594,24 +594,7 @@
           </form>
         </div>
 
-        <div class="econn-sub">
-          <h3>ClickHouse · 容量分析</h3>
-          <p class="modal-tip">Dashboard 直连各节点 HTTP 接口（默认 HTTP 8123 / HTTPS 8443），与组件监控的访问通道独立。采集计划、保留天数仍在容量分析 → ClickHouse 采集配置中设置。</p>
-          <p class="modal-tip econn-state" id="ecCkCapState"></p>
-          <form id="ecCkCapForm" autocomplete="off">
-            <label>节点（每行一个，例如 http://10.0.0.1:8123 或 https://10.0.0.2:8443）<textarea id="ecCkCapNodes" class="filter-textarea" rows="3" placeholder="http://127.0.0.1:8123"></textarea></label>
-            <div class="econn-row">
-              <label>用户名<input id="ecCkCapUser" maxlength="128" autocomplete="off"></label>
-              <label>密码<input id="ecCkCapPass" type="password" maxlength="500" autocomplete="new-password"></label>
-            </div>
-            <label class="econn-check"><input type="checkbox" id="ecCkCapClear"> 清除已保存密码</label>
-            <label class="econn-check"><input type="checkbox" id="ecCkCapInsecure"> 跳过 HTTPS 证书校验（仅测试环境使用）</label>
-            <div class="form-actions">
-              <span id="ecCkCapMsg" class="mono-msg"></span>
-              <button type="submit" id="ecCkCapSave" class="primary">保存容量分析 ClickHouse</button>
-            </div>
-          </form>
-        </div>
+        <p class="modal-tip">容量分析复用上面的 ClickHouse 连接，不再单独维护 HTTP 节点、用户名和密码。平台会在一个 ClickHouse Pod / SSH 执行节点上运行 clickhouse-client，通过 ClickHouse <code>cluster()</code> 汇总各分片；采样计划、保留天数与 system 库开关仍在容量分析 → ClickHouse 采集配置中设置。</p>
       </div>
 
       <div class="econn-pane" data-econn-pane="prometheus" hidden>

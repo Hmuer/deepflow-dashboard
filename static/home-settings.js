@@ -324,7 +324,7 @@
     $("envConnLoading").hidden = false;
     $("envConnLoading").textContent = "正在加载连接配置…";
     ["ecSshMsg", "ecKubeMsg", "ecMysqlMsg", "ecRedisMsg",
-      "ecCkMsg", "ecCkCapMsg", "ecPromMsg"].forEach((x) => connMsg(x, ""));
+      "ecCkMsg", "ecPromMsg"].forEach((x) => connMsg(x, ""));
     try {
       const r = await fetch("/api/env-connections?env=" + encodeURIComponent(state.connEnvId), { cache: "no-store" });
       const j = await r.json();
@@ -342,48 +342,6 @@
       $("envConnError").hidden = false;
       $("envConnError").textContent = "加载连接配置失败：" + ((e && e.message) || e);
     }
-  }
-  function ckNodeKey(host, port) {
-    let h = String(host || "").trim();
-    if (h.charAt(0) === "[" && h.charAt(h.length - 1) === "]") h = h.slice(1, -1);
-    return h + ":" + Number(port || 0);
-  }
-  function ckNodeLine(n) {
-    n = n || {};
-    let h = String(n.host || "");
-    if (h.indexOf(":") >= 0 && h.charAt(0) !== "[") h = "[" + h + "]";
-    return (n.scheme || "http") + "://" + h + ":" + (n.port || 8123);
-  }
-  function parseCkNodeLine(line) {
-    const s = String(line || "").trim();
-    if (!s) return null;
-    const explicit = /^(https?):\/\//i.test(s);
-    let u;
-    try { u = new URL(explicit ? s : "http://" + s); } catch (e) { throw new Error("节点格式无效：" + s); }
-    if (u.pathname && u.pathname !== "/") throw new Error("节点不需要带路径：" + s);
-    let host = u.hostname || "";
-    if (host.charAt(0) === "[" && host.charAt(host.length - 1) === "]") host = host.slice(1, -1);
-    if (!host) throw new Error("节点地址为空：" + s);
-    const scheme = explicit ? u.protocol.replace(":", "").toLowerCase() : "";
-    const pm = s.match(/^(?:https?:\/\/)?(?:\[[^\]]+\]|[^:\/]+):(\d+)\/?$/i);
-    const port = pm ? Number(pm[1]) : (scheme === "https" ? 8443 : 8123);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("节点端口无效：" + s);
-    return { scheme: scheme, host: host, port: port };
-  }
-  function ckNodesFromTextarea() {
-    const oldByKey = {};
-    const oldNodes = ((state.connView || {}).clickhouse_capacity || {}).nodes || [];
-    oldNodes.forEach((n) => { oldByKey[ckNodeKey(n.host, n.port)] = n.name || ""; });
-    const nodes = [];
-    String($("ecCkCapNodes").value || "").split(/\r?\n/).forEach((line) => {
-      const node = parseCkNodeLine(line);
-      if (!node) return;
-      const name = oldByKey[ckNodeKey(node.host, node.port)];
-      if (name) node.name = name;
-      nodes.push(node);
-    });
-    if (!nodes.length) throw new Error("至少填写一个 ClickHouse 节点");
-    return nodes;
   }
   function fillModeSelect(id, modes, current) {
     const sel = $(id);
@@ -472,17 +430,6 @@
     $("ecCkState").textContent = comps.clickhouse && comps.clickhouse.configured
       ? "当前状态：已保存连接配置（采集命令与刷新周期在开源组件监控页）"
       : "当前状态：未配置";
-    const cap = v.clickhouse_capacity || {};
-    setValue("ecCkCapUser", cap.username || "");
-    setValue("ecCkCapPass", "");
-    $("ecCkCapPass").placeholder = cap.password_set ? "已设置，留空保持原值" : "未设置";
-    $("ecCkCapClear").checked = false;
-    if ($("ecCkCapClear").parentElement) $("ecCkCapClear").parentElement.hidden = !cap.password_set;
-    $("ecCkCapNodes").value = (cap.nodes || []).map(ckNodeLine).join("\n");
-    $("ecCkCapInsecure").checked = !!cap.insecure;
-    $("ecCkCapState").textContent = cap.configured
-      ? "当前状态：已配置 " + (cap.nodes || []).length + " 个节点"
-      : "当前状态：未配置";
     const prom = v.prometheus || {};
     setValue("ecPromUrl", prom.url || "");
     setValue("ecPromUser", prom.user || "");
@@ -564,17 +511,6 @@
     if ($(prefix + "Clear").checked) p.clear_password = true;
     return p;
   }
-  function clickhouseCapacityPayload() {
-    const p = {
-      username: $("ecCkCapUser").value,
-      nodes: ckNodesFromTextarea(),
-      insecure: $("ecCkCapInsecure").checked,
-    };
-    const pass = $("ecCkCapPass").value;
-    if (pass) p.password = pass;
-    if ($("ecCkCapClear").checked) p.clear_password = true;
-    return p;
-  }
   function prometheusPayload() {
     const p = {
       prom_url: $("ecPromUrl").value.trim(),
@@ -639,14 +575,6 @@
     saveConn("component", {
       key: "clickhouse", component: componentPayload("ecCk"),
     }, "ecCkMsg", "ecCkSave", "组件监控 ClickHouse 连接已保存", "ecCkForm");
-  });
-  $("ecCkCapForm").addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    let cap;
-    try { cap = clickhouseCapacityPayload(); }
-    catch (e) { connMsg("ecCkCapMsg", "保存失败：" + e.message, "err-text"); return; }
-    saveConn("clickhouse_capacity", { capacity: cap },
-      "ecCkCapMsg", "ecCkCapSave", "容量分析 ClickHouse 连接已保存", "ecCkCapForm");
   });
   $("ecPromForm").addEventListener("submit", (ev) => {
     ev.preventDefault();

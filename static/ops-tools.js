@@ -3550,46 +3550,6 @@
   }
 
   // ----- config form -----
-  function ckNodeRowHtml(n) {
-    n = n || {};
-    const scheme = n.scheme === "https" ? "https" : "http";
-    const port = n.port || (scheme === "https" ? 8443 : 8123);
-    return '<div class="ck-node-row">' +
-      '<input type="text" class="ot-input ck-node-name" placeholder="名称（可选）" value="' + esc(n.name || "") + '">' +
-      '<select class="ot-select ck-node-scheme"><option value="http"' + (scheme === "http" ? " selected" : "") + '>HTTP</option><option value="https"' + (scheme === "https" ? " selected" : "") + '>HTTPS</option></select>' +
-      '<input type="text" class="ot-input ck-node-host" placeholder="10.0.0.1 / clickhouse-0" value="' + esc(n.host || "") + '">' +
-      '<input type="number" class="ot-input ck-node-port" min="1" max="65535" placeholder="' + (scheme === "https" ? "8443" : "8123") + '" value="' + esc(port) + '">' +
-      '<button type="button" class="ot-btn small danger" data-ck-remove title="移除节点">移除</button>' +
-      "</div>";
-  }
-  function renderCkNodesConfig(nodes) {
-    const box = $("ckNodes");
-    const list = (nodes && nodes.length) ? nodes : [null];
-    box.innerHTML = list.map(ckNodeRowHtml).join("");
-  }
-  function addCkNodeRow(n) {
-    const box = $("ckNodes");
-    box.insertAdjacentHTML("beforeend", ckNodeRowHtml(n));
-    const rows = box.querySelectorAll(".ck-node-row");
-    const last = rows[rows.length - 1];
-    if (last) {
-      const host = last.querySelector(".ck-node-host");
-      if (host) host.focus();
-    }
-  }
-  function ckNodesFromDom() {
-    const out = [];
-    document.querySelectorAll("#ckNodes .ck-node-row").forEach((row) => {
-      const host = (row.querySelector(".ck-node-host").value || "").trim();
-      if (!host) return;
-      const scheme = row.querySelector(".ck-node-scheme").value || "http";
-      const portRaw = (row.querySelector(".ck-node-port").value || "").trim();
-      const port = portRaw ? Number(portRaw) : (scheme === "https" ? 8443 : 8123);
-      const name = (row.querySelector(".ck-node-name").value || "").trim();
-      out.push({ name: name, scheme: scheme, host: host, port: port });
-    });
-    return out;
-  }
   function ckSelectedWeekdays() {
     const out = [];
     document.querySelectorAll("#ckWeekdays input[type=checkbox]:checked").forEach((el) => {
@@ -3623,17 +3583,13 @@
     if ($("ckWeekdaysWrap")) $("ckWeekdaysWrap").hidden = mode !== "weekly";
   }
   function ckBody() {
-    const nodes = ckNodesFromDom();
-    if (!nodes.length) throw new Error("请至少填写一个 ClickHouse 节点（IP / 主机名和端口）");
     const weekdays = ckSelectedWeekdays();
     if ($("ckScheduleMode").value === "weekly" && !weekdays.length) {
       throw new Error("每周定时采集至少选择一天");
     }
     const body = {
       env: state.envId,
-      username: ($("ckUser").value || "").trim() || "default",
-      nodes: nodes,
-      insecure: $("ckInsecure").checked,
+      access_mode: "cluster",
       include_system: $("ckIncludeSystem").checked,
       schedule_enabled: $("ckSchedule").checked,
       schedule_mode: $("ckScheduleMode").value,
@@ -3642,20 +3598,28 @@
       interval_minutes: Number($("ckInterval").value || 60),
       retention_days: Number($("ckRetention").value || 30),
     };
-    const pass = $("ckPass").value || "";
-    if (pass) body.password = pass;
-    if ($("ckClearPass").checked) body.clear_password = true;
     return body;
+  }
+  function ckConnSummary(view) {
+    const conn = (view && view.connection) || {};
+    if (!conn.configured) {
+      return "连接来源：开源组件监控 → ClickHouse（尚未配置，请先到开源组件监控页配置 ClickHouse 连接）";
+    }
+    const bits = [];
+    bits.push("执行方式 " + (conn.mode_label || "自动"));
+    if (conn.mode === "kubectl_exec" || !conn.mode) {
+      bits.push("Pod " + (conn.pod || "自动发现"));
+      if (conn.namespace) bits.push("Namespace " + conn.namespace);
+    } else if (conn.mode === "ssh") {
+      bits.push(conn.ssh_host ? ("SSH " + conn.ssh_host) : "本机执行");
+      if (conn.ssh_user) bits.push("用户 " + conn.ssh_user);
+    }
+    if (conn.conn && conn.conn.user) bits.push("ClickHouse 用户 " + conn.conn.user);
+    return "连接来源：开源组件监控 → ClickHouse · " + bits.join(" · ");
   }
   function renderCkConfig(view) {
     const c = (view && view.config) || {};
-    $("ckUser").value = c.username || "default";
-    $("ckPass").value = "";
-    $("ckPass").placeholder = c.password_set ? "已保存，留空保持不变" : "未保存密码（默认用户可留空）";
-    $("ckPass").disabled = false;
-    $("ckClearPass").checked = false;
-    $("ckClearPassWrap").hidden = !c.password_set;
-    $("ckInsecure").checked = !!c.insecure;
+    if ($("ckConnNote")) $("ckConnNote").textContent = ckConnSummary(view);
     $("ckIncludeSystem").checked = !!c.include_system;
     $("ckSchedule").checked = c.schedule_enabled !== false;
     $("ckScheduleMode").value = c.schedule_mode || "interval";
@@ -3667,10 +3631,10 @@
     $("ckInterval").value = c.interval_minutes || 60;
     $("ckRetention").value = c.retention_days || 30;
     syncCkScheduleMode();
-    renderCkNodesConfig(c.nodes || []);
     const meta = (view && view.meta) || {};
     const hints = [];
-    if ((c.nodes || []).length) hints.push("已配置 " + c.nodes.length + " 个节点");
+    hints.push(view.connection && view.connection.configured ? "连接：开源组件监控" : "ClickHouse 连接未配置");
+    if (view.latest && view.latest.cluster) hints.push("集群 " + view.latest.cluster);
     hints.push(ckScheduleSummary(c));
     if (meta.last_collect_at) hints.push("上次采集 " + fmtTime(meta.last_collect_at));
     $("ckHint").textContent = hints.join(" · ");
@@ -3779,7 +3743,7 @@
       if (resultEl) resultEl.hidden = true;
       if (emptyEl) {
         emptyEl.hidden = false;
-        $("ckEmptyText").textContent = "请先在页面顶部选择 DeepFlow 环境，再配置并采集 ClickHouse 节点。";
+        $("ckEmptyText").textContent = "请先在页面顶部选择 DeepFlow 环境，再采集 ClickHouse 容量。";
       }
       ckNotify("请先配置 DeepFlow 环境", "err");
       return;
@@ -3820,11 +3784,10 @@
       clearCkResultPanes();
       $("ckEmpty").hidden = false;
       if (!view.configured) {
-        $("ckEmptyText").textContent = "尚未配置 ClickHouse 节点。请填写用户名、密码并添加节点后保存，再点击「立即采集」。";
+        $("ckEmptyText").textContent = "尚未配置开源组件监控的 ClickHouse 连接。请先到「开源组件监控 → ClickHouse」或「连接管理 → ClickHouse」完成连接；容量分析会复用该连接。";
       } else {
-        const n = (view.config.nodes || []).length;
         const err = (view.meta && view.meta.last_error) ? "上次采集失败：" + view.meta.last_error : "";
-        $("ckEmptyText").textContent = "已配置 " + n + " 个 ClickHouse 节点，尚未采集。" + (err || "点击「立即采集」开始采集。");
+        $("ckEmptyText").textContent = "使用开源组件监控的 ClickHouse 连接，尚未采集。" + (err || "点击「立即采集」开始采集。");
       }
       return;
     }
@@ -4070,13 +4033,14 @@
     const merged = ckNum(summary.disk_merged_count);
     const excluded = ckNum(summary.disk_excluded_count);
     const systemIncluded = !!summary.system_included;
-    $("ckNodeMeta").textContent = "节点 " + (latest.ok_node_count || 0) + "/" + nodes.length +
+    const unit = view.access_mode === "cluster" ? "分片" : "节点";
+    $("ckNodeMeta").textContent = unit + " " + (latest.ok_node_count || 0) + "/" + nodes.length +
       (latest.partial ? " · 部分失败" : "") +
       (excluded ? " · 未计入 " + excluded + " 个磁盘" : "") +
       (merged ? " · 同文件系统去重 " + merged : "");
     const body = $("ckNodeTable").querySelector("tbody");
     if (!nodes.length) {
-      body.innerHTML = '<tr><td colspan="7" class="ot-empty">没有节点数据</td></tr>';
+      body.innerHTML = '<tr><td colspan="7" class="ot-empty">没有' + unit + '数据</td></tr>';
       return;
     }
     body.innerHTML = nodes.map((n) => {
@@ -4100,7 +4064,8 @@
       }).filter(Boolean).join("\n");
       return '<tr' + (ok ? "" : ' class="is-bad"') + ">" +
         '<td class="name"><b>' + esc(n.name || n.host || n.key) + '</b><div class="ck-sub">' +
-          esc((n.scheme || "http") + "://" + n.host + ":" + n.port) + "</div>" +
+          esc(n.scheme === "cluster" ? ("ClickHouse 分片 · " + (n.host || "")) :
+              ((n.scheme || "http") + "://" + n.host + ":" + n.port)) + "</div>" +
           (ok ? "" : '<div class="ck-node-err">' + esc(n.error || "查询失败") + "</div>") + "</td>" +
         "<td>" + (ok ? '<span class="ot-badge ot-up"><i class="ot-dot"></i>正常</span>' :
           '<span class="ot-badge ot-down"><i class="ot-dot"></i>失败</span>') + "</td>" +
@@ -4308,7 +4273,7 @@
       const r = await postJSON("/api/ops-tools/clickhouse/save", ckBody());
       state.ck = r.view || state.ck;
       renderCk();
-      setMsg("ckMsg", "ClickHouse 配置已保存。可切换到「容量总览」点击页面顶部「立即采集」。", "ok");
+      setMsg("ckMsg", "ClickHouse 采集设置已保存。可切换到「容量总览」点击页面顶部「立即采集」。", "ok");
     } catch (e) {
       setMsg("ckMsg", e.message, "err");
     } finally {
@@ -4328,7 +4293,8 @@
         '<div class="ck-test-item ' + (n.ok ? "is-ok" : "is-bad") + '">' +
         '<span class="ot-badge ' + (n.ok ? "ot-up" : "ot-down") + '"><i class="ot-dot"></i>' + (n.ok ? "连接成功" : "连接失败") + "</span>" +
         '<b>' + esc(n.name || n.host || n.key) + "</b>" +
-        '<span class="ck-sub">' + esc((n.scheme || "http") + "://" + n.host + ":" + n.port) + "</span>" +
+        '<span class="ck-sub">' + esc(n.scheme === "cluster" ? ("ClickHouse 分片 · " + (n.host || "")) :
+          ((n.scheme || "http") + "://" + n.host + ":" + n.port)) + "</span>" +
         (n.ok ? '<span class="ck-sub">版本 ' + esc(n.version || "?") + " · 主机 " + esc(n.hostname || "?") + " · 磁盘 " + esc(ckPct(n.disk_use_pct)) + " · " + esc(fmtInt(n.elapsed_ms)) + " ms</span>" :
           '<span class="ck-node-err">' + esc(n.error || "连接失败") + "</span>") +
         "</div>"
@@ -4340,12 +4306,12 @@
     setMsg("ckMsg", "");
     setCkRunMsg("");
     $("ckTestResult").hidden = true;
-    loading(true, "正在测试 ClickHouse 节点连接…");
+    loading(true, "正在测试 ClickHouse 集群连接…");
     try {
       const r = await postJSON("/api/ops-tools/clickhouse/test", ckBody());
-      renderCkTestResult(r, "连接测试结果：" + (r.ok_count || 0) + " / " + (r.node_count || 0) + " 个节点可用");
-      if (r.ok) setMsg("ckMsg", "连接测试完成：" + (r.ok_count || 0) + " / " + (r.node_count || 0) + " 个节点可用。", r.ok_count === r.node_count ? "ok" : "warn");
-      else setMsg("ckMsg", "所有 ClickHouse 节点连接失败，请检查地址、端口、HTTP 接口与账号密码。", "err");
+      renderCkTestResult(r, "连接测试结果：" + (r.ok_count || 0) + " / " + (r.node_count || 0) + " 个分片可用");
+      if (r.ok) setMsg("ckMsg", "连接测试完成：" + (r.ok_count || 0) + " / " + (r.node_count || 0) + " 个分片可用。", r.ok_count === r.node_count ? "ok" : "warn");
+      else setMsg("ckMsg", "所有 ClickHouse 分片连接失败，请检查组件监控的 ClickHouse 连接、K8s/SSH 执行通道和账号权限。", "err");
     } catch (e) {
       setMsg("ckMsg", e.message, "err");
     } finally {
@@ -4359,7 +4325,7 @@
     setMsg("ckMsg", "");
     setCkRunMsg("");
     $("ckTestResult").hidden = true;
-    loading(true, "正在采集 ClickHouse 集群容量（多节点并行查询）…");
+    loading(true, "正在采集 ClickHouse 集群容量（通过 cluster() 汇总分片）…");
     try {
       const r = await postJSON("/api/ops-tools/clickhouse/run", ckBody());
       if (r.view) {
@@ -4370,12 +4336,12 @@
       if (r.ok && r.view && r.view.latest && state.ckTab === "config") selectCkTab("overview");
       if (r.ok) {
         const partial = !!(r.result && r.result.partial);
-        ckNotify(partial ? "采集完成，但部分节点失败；合计为部分节点数据。" : "采集完成。", partial ? "warn" : "ok");
+        ckNotify(partial ? "采集完成，但部分分片失败；合计为部分分片数据。" : "采集完成。", partial ? "warn" : "ok");
       } else {
         const errs = (r.result && r.result.errors) || [];
-        const text = errs.length ? errs.map((e) => (e.host || e.key) + "：" + e.error).join("；") : "所有节点查询失败";
+        const text = errs.length ? errs.map((e) => (e.host || e.key) + "：" + e.error).join("；") : "所有分片查询失败";
         ckNotify("采集失败：" + text, "err");
-        if (r.result && r.result.nodes) renderCkTestResult({ nodes: r.result.nodes }, "本次采集节点结果");
+        if (r.result && r.result.nodes) renderCkTestResult({ nodes: r.result.nodes }, "本次采集分片结果");
         else renderCkTestResult({ nodes: [] });
       }
     } catch (e) {
@@ -4542,34 +4508,6 @@
     if (!state.ckTab) state.ckTab = ckTabFromHash() || "overview";
     selectCkTab(state.ckTab, { initial: true });
     if ($("ckGoConfig")) $("ckGoConfig").addEventListener("click", () => selectCkTab("config"));
-    $("ckAddNodeBtn").addEventListener("click", () => addCkNodeRow(null));
-    $("ckNodes").addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-ck-remove]");
-      if (!btn) return;
-      const row = btn.closest(".ck-node-row");
-      if (!row) return;
-      if (document.querySelectorAll("#ckNodes .ck-node-row").length <= 1) {
-        row.querySelector(".ck-node-host").value = "";
-        row.querySelector(".ck-node-name").value = "";
-        row.querySelector(".ck-node-port").value = row.querySelector(".ck-node-scheme").value === "https" ? 8443 : 8123;
-        return;
-      }
-      row.remove();
-    });
-    $("ckNodes").addEventListener("change", (e) => {
-      const sel = e.target.closest(".ck-node-scheme");
-      if (!sel) return;
-      const row = sel.closest(".ck-node-row");
-      const port = row.querySelector(".ck-node-port");
-      if (!port) return;
-      if (sel.value === "https" && String(port.value) === "8123") port.value = "8443";
-      else if (sel.value === "http" && String(port.value) === "8443") port.value = "8123";
-      port.placeholder = sel.value === "https" ? "8443" : "8123";
-    });
-    $("ckClearPass").addEventListener("change", () => {
-      $("ckPass").disabled = $("ckClearPass").checked;
-      if ($("ckClearPass").checked) $("ckPass").value = "";
-    });
     if ($("ckScheduleMode")) {
       $("ckScheduleMode").addEventListener("change", syncCkScheduleMode);
     }
