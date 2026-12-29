@@ -1203,16 +1203,14 @@
     </div>
     <div class="cm-card">
       <h3>SSH 直连与后台采集</h3>
-      <p class="cm-desc">SSH 模式组件使用这里的连接；kubectl 模式使用上面的 Kubernetes 配置。SSH 覆盖只影响 SSH 模式。</p>
-      <div class="cm-grid3">
-        <label class="cm-field"><span>SSH 直连主机</span><input type="text" id="cmSshHost" placeholder="DeepFlow 节点 / Kubernetes 节点 IP"></label>
-        <label class="cm-field"><span>SSH 用户名</span><input type="text" id="cmSshUser" placeholder="root"></label>
-        <label class="cm-field"><span>SSH 端口</span><input type="number" id="cmSshPort" min="1" max="65535" placeholder="22"></label>
+      <p class="cm-desc">SSH 模式组件使用这里的直连主机；用户名 / 端口统一使用环境 SSH（系统设置 → 连接管理），旧的独立 SSH 用户名 / 端口会在保存后清空；单个组件需要独立身份时，可在组件配置里设置 SSH 覆盖。kubectl 模式使用上面的 Kubernetes 配置。</p>
+      <div class="cm-row">
+        <label class="cm-field" style="max-width:420px"><span>SSH 直连主机</span><input type="text" id="cmSshHost" placeholder="DeepFlow 节点 / Kubernetes 节点 IP"></label>
       </div>
       <div class="cm-row">
         <label class="cm-check"><input type="checkbox" id="cmAutoEnabled"> 启用后台自动采集（总开关）</label>
         <label class="cm-field" style="max-width:160px"><span>默认刷新间隔（秒）</span><input type="number" id="cmInterval" min="30" max="86400" step="30" value="60"></label>
-        <button type="button" class="cm-btn primary" id="cmAccessSave">保存 SSH 与后台采集</button>
+        <button type="button" class="cm-btn primary" id="cmAccessSave">保存 SSH 主机与后台采集</button>
         <span class="cm-hint" id="cmAccessHint"></span>
       </div>
       <div class="cm-msg" id="cmAccessMsg"></div>
@@ -2460,8 +2458,6 @@
   function renderAccess(d) {
     const a = d.access || {};
     $("cmSshHost").value = a.ssh_host || "";
-    $("cmSshUser").value = a.ssh_user || "";
-    $("cmSshPort").value = a.ssh_port || 22;
     $("cmAutoEnabled").checked = !!a.auto_enabled;
     $("cmInterval").value = a.interval_seconds || 60;
     $("cmMetricSource").value = a.metrics_source || "command";
@@ -2557,8 +2553,8 @@
       const r = await postJSON("/api/component-monitor/access", {
         env: state.envId,
         ssh_host: $("cmSshHost").value,
-        ssh_user: $("cmSshUser").value,
-        ssh_port: Number($("cmSshPort").value || 22),
+        ssh_user: "",
+        ssh_port: "",
         auto_enabled: $("cmAutoEnabled").checked,
         interval_seconds: Number($("cmInterval").value || 60),
         metrics_source: $("cmMetricSource").value,
@@ -2977,7 +2973,7 @@
     });
     $("cmKubeSave").addEventListener("click", saveKube);
     $("cmKubeTestBtn").addEventListener("click", testKube);
-    ["cmSshHost", "cmSshUser", "cmSshPort", "cmAutoEnabled", "cmInterval",
+    ["cmSshHost", "cmAutoEnabled", "cmInterval",
      "cmMetricSource",
      "cmPromUrl", "cmPromUser", "cmPromPassword", "cmPromToken",
      "cmPromVerify", "cmPromClearPassword", "cmPromClearToken"].forEach((id) => {

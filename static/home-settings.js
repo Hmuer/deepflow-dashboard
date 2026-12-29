@@ -323,7 +323,7 @@
     $("envConnError").hidden = true;
     $("envConnLoading").hidden = false;
     $("envConnLoading").textContent = "正在加载连接配置…";
-    ["ecSshMsg", "ecCmSshMsg", "ecKubeMsg", "ecMysqlMsg", "ecRedisMsg",
+    ["ecSshMsg", "ecKubeMsg", "ecMysqlMsg", "ecRedisMsg",
       "ecCkMsg", "ecCkCapMsg", "ecPromMsg"].forEach((x) => connMsg(x, ""));
     try {
       const r = await fetch("/api/env-connections?env=" + encodeURIComponent(state.connEnvId), { cache: "no-store" });
@@ -436,15 +436,24 @@
     setValue("ecSshPort", ssh.port || "");
     setValue("ecSshHosts", ssh.hosts || "");
     const cs = ssh.component || {};
-    setValue("ecCmSshHost", cs.host || "");
-    setValue("ecCmSshUser", cs.user || "");
-    setValue("ecCmSshPort", cs.port || "");
-    setPlaceholder("ecCmSshHost", cs.default_host ? "继承：" + cs.default_host : "留空继承环境");
-    setPlaceholder("ecCmSshUser", "继承：" + (cs.default_user || "root"));
-    setPlaceholder("ecCmSshPort", "继承：" + (cs.default_port || 22));
-    $("ecCmSshHint").textContent = "留空继承服务器 SSH 或 Kubernetes 执行节点" +
-      (cs.default_host ? "（当前默认 " + cs.default_host + "）" : "") +
-      "。SSH 方式采集组件时使用；kubectl / kubectl exec 不使用这里的覆盖。";
+    setValue("ecSshComponentHost", cs.host || "");
+    setPlaceholder("ecSshComponentHost",
+      cs.default_host ? "继承：" + cs.default_host : "留空继承 Kubernetes 执行节点或额外主机");
+    const legacyUser = cs.user && String(cs.user) !== String(ssh.user || "");
+    const legacyPort = cs.port && String(cs.port) !== String(ssh.port || "");
+    const legacyHint = $("ecSshLegacyHint");
+    if (legacyHint) {
+      legacyHint.hidden = !(legacyUser || legacyPort);
+      if (legacyUser || legacyPort) {
+        const bits = [];
+        if (legacyUser) bits.push("用户 " + cs.user);
+        if (legacyPort) bits.push("端口 " + cs.port);
+        legacyHint.textContent = "组件监控当前另用独立 SSH " + bits.join(" / ") +
+          "（旧配置）；保存后会统一为上面的用户名和端口。某个组件仍需不同身份时，请在该组件的 SSH 覆盖中设置。";
+      } else {
+        legacyHint.textContent = "";
+      }
+    }
     const kube = v.kube || {};
     $("ecKubeEnabled").checked = !!kube.enabled;
     setValue("ecKubeHost", kube.host || "");
@@ -590,20 +599,19 @@
   });
   $("ecSshForm").addEventListener("submit", (ev) => {
     ev.preventDefault();
-    saveConn("ssh", { ssh: {
-      enabled: $("ecSshEnabled").checked,
-      user: $("ecSshUser").value,
-      port: $("ecSshPort").value,
-      hosts: $("ecSshHosts").value,
-    } }, "ecSshMsg", "ecSshSave", "服务器 SSH 已保存", "ecSshForm");
-  });
-  $("ecCmSshForm").addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    saveConn("ssh", { component_ssh: {
-      host: $("ecCmSshHost").value,
-      user: $("ecCmSshUser").value,
-      port: $("ecCmSshPort").value,
-    } }, "ecCmSshMsg", "ecCmSshSave", "组件监控 SSH 已保存", "ecCmSshForm");
+    saveConn("ssh", {
+      ssh: {
+        enabled: $("ecSshEnabled").checked,
+        user: $("ecSshUser").value,
+        port: $("ecSshPort").value,
+        hosts: $("ecSshHosts").value,
+      },
+      component_ssh: {
+        host: $("ecSshComponentHost").value,
+        user: "",
+        port: "",
+      },
+    }, "ecSshMsg", "ecSshSave", "SSH 配置已保存", "ecSshForm");
   });
   $("ecKubeForm").addEventListener("submit", (ev) => {
     ev.preventDefault();

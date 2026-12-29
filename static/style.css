@@ -1355,6 +1355,7 @@ body.env-guide-open { overflow: hidden; }
 .econn-sub h3 { margin-top: 12px; }
 .econn-sub form { margin-bottom: 0; }
 .econn-state { color: var(--dim); }
+.econn-warn { color: var(--amber); }
 .econn-pane textarea { margin-top: 5px; }
 @media (max-width: 760px) {
   .env-item { flex-wrap: wrap; }

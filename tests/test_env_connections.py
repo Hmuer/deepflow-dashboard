@@ -282,6 +282,7 @@ class EnvConnectionsStaticTests(unittest.TestCase):
 
         cls.html = read("static/index.html")
         cls.js = read("static/home-settings.js")
+        cls.cm = read("static/component-monitor.html")
         cls.css = read("static/style.css")
         cls.server = read("server.py")
 
@@ -296,6 +297,7 @@ class EnvConnectionsStaticTests(unittest.TestCase):
             'id="ecMysqlForm"', 'id="ecRedisForm"', 'id="ecCkForm"',
             'id="ecCkCapForm"', 'id="ecPromForm"',
             'id="ecMysqlPass"', 'id="ecCkCapPass"', 'id="ecPromToken"',
+            'id="ecSshComponentHost"', 'id="ecSshLegacyHint"',
             "「连接管理」标签页",
         ):
             with self.subTest(needle=needle):
@@ -306,6 +308,8 @@ class EnvConnectionsStaticTests(unittest.TestCase):
         self.assertLess(self.html.index('data-tab="conn"'),
                         self.html.index('data-tab="theme"'))
         self.assertNotIn('id="envConnModal"', self.html)
+        self.assertNotIn('id="ecCmSshForm"', self.html)
+        self.assertNotIn('id="ecCmSshHost"', self.html)
 
     def test_connection_js_uses_unified_api_and_keeps_feature_config_separate(self):
         for needle in (
@@ -319,6 +323,16 @@ class EnvConnectionsStaticTests(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertIn(needle, self.js)
         self.assertNotIn("console.log", self.js)
+        self.assertIn("component_ssh", self.js)
+        self.assertNotIn("ecCmSshForm", self.js)
+        self.assertNotIn("ecCmSshUser", self.js)
+        self.assertNotIn("ecCmSshPort", self.js)
+        # 组件监控页不再单独维护 SSH 用户名 / 端口，统一使用环境 SSH
+        self.assertIn('id="cmSshHost"', self.cm)
+        self.assertNotIn('id="cmSshUser"', self.cm)
+        self.assertNotIn('id="cmSshPort"', self.cm)
+        self.assertIn('ssh_user: ""', self.cm)
+        self.assertIn('ssh_port: ""', self.cm)
 
     def test_unified_connection_api_routes_and_helpers_exist(self):
         for needle in (

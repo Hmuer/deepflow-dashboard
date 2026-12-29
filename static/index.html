@@ -444,7 +444,7 @@
 
     <div id="envConnBody" hidden>
       <div class="econn-pane" data-econn-pane="ssh">
-        <h3>服务器 SSH（系统巡检 / kubectl 执行）</h3>
+        <h3>SSH（巡检 / kubectl / 组件监控共用）</h3>
         <form id="ecSshForm" autocomplete="off">
           <label class="econn-check"><input type="checkbox" id="ecSshEnabled"> 启用服务器 SSH 巡检</label>
           <div class="econn-row">
@@ -452,24 +452,12 @@
             <label class="econn-narrow">端口<input id="ecSshPort" type="number" min="1" max="65535"></label>
           </div>
           <label>额外主机（空格 / 逗号 / 分号分隔，可留空）<input id="ecSshHosts" maxlength="2000" autocomplete="off"></label>
-          <p class="modal-tip">使用部署机上的本机 SSH 密钥免密登录，不在页面保存 SSH 密码。kubectl / kubectl exec 也复用这里的 SSH 用户和端口。</p>
+          <label>组件监控执行主机（可选）<input id="ecSshComponentHost" maxlength="253" autocomplete="off"></label>
+          <p class="modal-tip" id="ecSshHint">用户名 / 端口是环境内统一的一套 SSH 身份，用于服务器巡检、kubectl 执行和组件监控的 SSH 方式；组件监控执行主机留空时继承 Kubernetes 执行节点或额外主机。单个组件需要不同主机 / 账号时，在对应组件页签的 SSH 覆盖里设置。使用部署机本机 SSH 密钥免密登录，不保存 SSH 密码。</p>
+          <p class="modal-tip econn-warn" id="ecSshLegacyHint" hidden></p>
           <div class="form-actions">
             <span id="ecSshMsg" class="mono-msg"></span>
-            <button type="submit" id="ecSshSave" class="primary">保存服务器 SSH</button>
-          </div>
-        </form>
-
-        <h3>组件监控 SSH 直连（可选）</h3>
-        <form id="ecCmSshForm" autocomplete="off">
-          <div class="econn-row">
-            <label>直连主机<input id="ecCmSshHost" maxlength="253" autocomplete="off"></label>
-            <label>用户名<input id="ecCmSshUser" maxlength="64" autocomplete="off"></label>
-            <label class="econn-narrow">端口<input id="ecCmSshPort" type="number" min="1" max="65535"></label>
-          </div>
-          <p class="modal-tip" id="ecCmSshHint">留空继承服务器 SSH 或 Kubernetes 执行节点。SSH 方式采集组件时使用；kubectl / kubectl exec 不使用这里的覆盖。</p>
-          <div class="form-actions">
-            <span id="ecCmSshMsg" class="mono-msg"></span>
-            <button type="submit" id="ecCmSshSave" class="primary">保存组件监控 SSH</button>
+            <button type="submit" id="ecSshSave" class="primary">保存 SSH</button>
           </div>
         </form>
       </div>
