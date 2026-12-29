@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.390 (2026-12-29)
+- **开源组件监控总览布局重做**：放弃 0.376–0.388 的卡片网格（3+2 / 2+2+1），改为**每个组件一个全宽列表模块**，由上到下排列；模块内左侧为组件名称 / 摘要 / 整体状态，中间为 4 项当前指标，右侧为 Pod / 内部状态、最近采样时间与详情入口。宽屏单行排布，中屏（≤1199px）头部与状态在首行、4 项指标换到第二行，窄屏（≤759px）纵向堆叠、指标 2×2。
+- **异常提示收进组件模块**：移除模块外的总览告警列表 `#cmOverviewAlerts` 及其 DOM / CSS；后端 `alerts` 按 `key` 分组后直接渲染进对应组件模块的 `.cm-comp-alerts` 区域（显示级别、组件名与异常文本），不再在组件模块外出现异常条目；模块仍整行可点击进入组件标签页。
+- **测试 / 文档**：更新 `tests/test_component_metrics_static.py` 断言全宽列表模块、模块内告警与旧网格 / 外部告警列表已移除；全量 360 项测试通过；帮助手册与 `skills/SKILL.md` 同步；版本号 0.390。Playwright 验证 1440 / 1280 / 1200 / 1100 / 1024 / 900 / 760 / 600px 无溢出、指标值 / 摘要无截断、异常只出现在模块内、0 console error。
+
 ## 0.389 (2026-12-29)
 - **systemd 无 HOME 时 kubectl 默认 kubeconfig 失效修复**：服务启动时若当前运行用户未设置 `HOME`（systemd unit 不自动注入），使用 `/etc/passwd` 中该用户的主目录补全 `HOME`。这修复了 Demo 工作台 root 服务下 `kubeconfig 路径` 留空时 kubectl 退到 `localhost:8080`、导致 MySQL 容量分析和 ClickHouse 容量分析同时报 `The connection to the server localhost:8080 was refused` 的问题；`/root/.kube/config` 现在可通过默认路径被读取，其他本地子进程（SSH 密钥等）也获得正确 HOME。
 - **错误提示**：`_cm_execute` 对 kubectl / kubectl_exec 的 `localhost:8080` 错误追加可操作提示，说明需要在连接管理 → Kubernetes 填 kubeconfig 绝对路径或保证 KUBECONFIG / ~/.kube/config 存在。

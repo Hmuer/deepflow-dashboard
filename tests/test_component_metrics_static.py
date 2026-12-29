@@ -78,10 +78,12 @@ class ComponentMetricsStaticTests(unittest.TestCase):
             ".cm-comp-card {", ".cm-km {", "background: var(--panel);",
             "font-family: var(--mono);", "border-radius: 50%",
             "--cm-chart-1", "grid-column: 1 / -1",
-            '[data-count="5"]', "dataset.count", "grid-template-columns: repeat(6",
-            '.cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(4) { grid-column: 2 / span 2; }',
-            '.cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(5) { grid-column: 2 / span 2; }',
-            "grid-template-columns: repeat(4, minmax(0, 1fr))",
+            ".cm-ov-cards { display: flex; flex-direction: column; gap: 8px; }",
+            "grid-template-columns: minmax(240px, 320px) minmax(0, 1fr) auto;",
+            ".cm-comp-alerts {", ".cm-comp-alert-label", ".cm-comp-alert-text",
+            "@media (max-width: 1199px)", "@media (max-width: 759px)",
+            "function componentCard(c, alerts)", "alertMap",
+            "componentCard(c, alertMap[c.key] || [])",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, self.page)
@@ -92,8 +94,14 @@ class ComponentMetricsStaticTests(unittest.TestCase):
         self.assertNotIn("radial-gradient(", self.page)
         self.assertNotIn("--cm-radius:", self.page)
         self.assertNotIn("font-family: var(--sans);", self.page)
-        # 5 组件所有卡片等宽、指标统一 2x2；不再让第 4/5 张卡加宽或改 4 列指标。
-        self.assertNotIn(".cm-comp-card:nth-child(4) .cm-kms", self.page)
+        # 0.389：总览改为每个组件一个全宽列表模块；异常提示只出现在模块内部，
+        # 不再有模块外的总览告警列表，也不再使用 5 组件网格 / data-count 排布。
+        self.assertNotIn("cmOverviewAlerts", self.page)
+        self.assertNotIn(".cm-alert-list", self.page)
+        self.assertNotIn(".cm-alert-item", self.page)
+        self.assertNotIn('[data-count="5"]', self.page)
+        self.assertNotIn("dataset.count", self.page)
+        self.assertNotIn("grid-template-columns: repeat(6", self.page)
         # 总览现在由紧凑状态条 + 每个组件 4 个关键指标卡片组成；
         # 旧单行列表、旧健康 Hero、旧 KPI 卡片与旧上下文条均已退出。
         self.assertNotIn('id="cmContext"', self.page)

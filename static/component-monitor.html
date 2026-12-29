@@ -91,12 +91,6 @@
   .cm-flex-pair { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
   .cm-modal .form-actions { margin-top: 12px; }
 
-  .cm-alert-list { display: grid; gap: 6px; margin-bottom: 12px; }
-  .cm-alert-item { display: flex; align-items: flex-start; gap: 8px; border: 1px solid var(--line); background: var(--panel2); padding: 8px 10px; font-family: var(--mono); font-size: 10.5px; line-height: 1.6; color: var(--muted); }
-  .cm-alert-item .cm-alert-label { color: var(--text); flex: none; }
-  .cm-alert-item .cm-alert-text { flex: 1; min-width: 0; word-break: break-word; }
-  .cm-alert-item .cm-btn.small { flex: none; }
-
   .cm-comp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
   .cm-comp-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
   .cm-comp-title h2 { margin: 0; font-size: 18px; letter-spacing: .03em; }
@@ -333,18 +327,15 @@
   }
   .cm-section-title::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
   .cm-section-meta { font-family: var(--mono); font-size: 10px; color: var(--dim); }
-  .cm-ov-cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-    gap: 10px;
-    align-items: stretch;
-  }
+  .cm-ov-cards { display: flex; flex-direction: column; gap: 8px; }
   .cm-comp-card {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    display: grid;
+    grid-template-columns: minmax(240px, 320px) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px 18px;
+    width: 100%;
     min-width: 0;
-    padding: 11px 12px 10px;
+    padding: 11px 14px;
     border: 1px solid var(--line);
     background: var(--panel);
     color: var(--text);
@@ -357,7 +348,7 @@
   .cm-comp-card:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
   .cm-comp-card.warn { box-shadow: inset 3px 0 0 var(--amber); }
   .cm-comp-card.bad { box-shadow: inset 3px 0 0 var(--red); }
-  .cm-comp-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .cm-comp-card-head { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
   .cm-comp-card .cm-glyph { width: 28px; height: 28px; font-size: 10px; }
   .cm-comp-card-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   .cm-comp-card-name {
@@ -380,19 +371,51 @@
     white-space: nowrap;
   }
   .cm-comp-card-head > .cm-st { flex: none; }
-  .cm-comp-card .cm-kms { flex: 1; align-content: start; }
+  .cm-comp-card .cm-kms {
+    grid-column: 2;
+    grid-row: 1;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    min-width: 0;
+  }
   .cm-comp-card-foot {
+    grid-column: 3;
+    grid-row: 1;
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     flex-wrap: wrap;
-    gap: 5px 8px;
-    margin-top: auto;
+    gap: 4px 8px;
     min-width: 0;
+    max-width: 260px;
   }
   .cm-card-states { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
   .cm-card-mode { color: var(--amber); font-family: var(--mono); font-size: 9px; white-space: nowrap; }
-  .cm-card-time { margin-left: auto; color: var(--dim); font-family: var(--mono); font-size: 9px; white-space: nowrap; }
+  .cm-card-time { color: var(--dim); font-family: var(--mono); font-size: 9px; white-space: nowrap; }
   .cm-card-go { color: var(--accent); font-family: var(--mono); font-size: 9.5px; white-space: nowrap; }
+  .cm-comp-alerts {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--line);
+    text-align: left;
+  }
+  .cm-comp-alert {
+    display: flex;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 6px;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 10px;
+    line-height: 1.6;
+  }
+  .cm-comp-alert-label { flex: none; color: var(--text); font-weight: 500; }
+  .cm-comp-alert-text { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
   .cm-kms {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -472,23 +495,6 @@
   .cm-glyph.warn, .cm-glyph.unknown, .cm-glyph.unmonitored { color: var(--amber); }
   .cm-glyph.bad { color: var(--red); }
   .cm-glyph.is-sm { width: 24px; height: 24px; font-size: 9.5px; }
-  .cm-alert-list { display: grid; gap: 6px; margin: 0 0 12px; }
-  .cm-alert-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    padding: 7px 9px;
-    border: 1px solid var(--line);
-    background: var(--panel2);
-    font-family: var(--mono);
-    font-size: 10px;
-    line-height: 1.6;
-    color: var(--muted);
-  }
-  .cm-alert-label { color: var(--text); font-weight: 500; flex: none; }
-  .cm-alert-text { flex: 1; min-width: 240px; overflow-wrap: anywhere; }
-  .cm-alert-item .cm-btn.small { margin-left: auto; }
   .cm-notes-panel { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
   .cm-notes-panel > summary,
   .cm-analysis-title {
@@ -617,10 +623,8 @@
     .cm-opsbar { grid-template-columns: 1fr; gap: 10px; padding: 12px 14px 15px; }
     .cm-ops-side { grid-column: auto; }
     .cm-ops-stats { gap: 10px; }
-    .cm-ov-cards { grid-template-columns: 1fr; }
     .cm-section-head { align-items: center; }
     .cm-comp-name-row h2 { font-size: 17px; }
-    .cm-alert-text { min-width: 0; }
   }
   @media (max-width: 520px) {
     .cm-toolbar-inline span { display: none; }
@@ -631,23 +635,20 @@
     .cm-kms.is-detail .cm-km-value { font-size: 22px; }
     .cm-comp-card { padding: 10px 11px; }
   }
-  /* 5 个组件（去掉 Grafana / KSM 后的默认组合）：所有卡片等宽、指标统一 2x2；
-     宽屏 3+2 居中，中屏 2+2+1 居中，窄屏单列，避免第二行宽卡与首行卡片不一致。 */
-  .cm-ov-cards[data-count="5"] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .cm-ov-cards[data-count="5"] .cm-comp-card { grid-column: span 2; }
-  .cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(4) { grid-column: 2 / span 2; }
-  .cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(5) { grid-column: 4 / span 2; }
-  @media (max-width: 1099px) {
-    .cm-ov-cards[data-count="5"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    .cm-ov-cards[data-count="5"] .cm-comp-card { grid-column: span 2; }
-    .cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(4) { grid-column: span 2; }
-    .cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(5) { grid-column: 2 / span 2; }
+  /* 组件列表：每个组件一个全宽模块，异常提示位于模块内部；中屏 / 窄屏逐级换行。 */
+  @media (max-width: 1199px) {
+    .cm-comp-card { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 14px; }
+    .cm-comp-card-head { grid-column: 1; grid-row: 1; }
+    .cm-comp-card-foot { grid-column: 2; grid-row: 1; max-width: none; }
+    .cm-comp-card .cm-kms { grid-column: 1 / -1; grid-row: 2; }
+    .cm-comp-alerts { grid-column: 1 / -1; grid-row: 3; }
   }
   @media (max-width: 759px) {
-    .cm-ov-cards[data-count="5"] { grid-template-columns: 1fr; }
-    .cm-ov-cards[data-count="5"] .cm-comp-card,
-    .cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(4),
-    .cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(5) { grid-column: auto; }
+    .cm-comp-card { grid-template-columns: 1fr; gap: 8px; padding: 10px 11px; }
+    .cm-comp-card-head { grid-column: 1; grid-row: 1; }
+    .cm-comp-card .cm-kms { grid-column: 1; grid-row: 2; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cm-comp-card-foot { grid-column: 1; grid-row: 3; justify-content: flex-start; }
+    .cm-comp-alerts { grid-column: 1; grid-row: 4; }
   }
 </style>
 </head>
@@ -721,7 +722,6 @@
       </div>
       <button type="button" class="cm-btn small" id="cmGoConfig" title="打开配置标签页">配置</button>
     </div>
-    <div id="cmOverviewAlerts"></div>
     <div class="cm-ov-cards" id="cmOverviewCards"></div>
     <details class="cm-notes-panel">
       <summary>指标口径与配置说明</summary>
@@ -1287,7 +1287,6 @@
       '<div class="cm-ops-copy"><div class="cm-ops-title">' +
       esc(reason || "加载中…") + '</div><div class="cm-ops-sub">' +
       esc(emptyText || "正在读取组件状态") + "</div></div></div></div>";
-    $("cmOverviewAlerts").innerHTML = "";
     $("cmOverviewCards").innerHTML = '<div class="cm-empty">' +
       esc(emptyText || "正在加载组件…") + "</div>";
     $("cmPanes").innerHTML = "";
@@ -1430,7 +1429,7 @@
     return keyMetricsHtml(hasKm ? kms : fallbackKeyMetrics(c),
       { detail: !!detail, fallback: !hasKm });
   }
-  function componentCard(c) {
+  function componentCard(c, alerts) {
     const st = c.overall_state || "unknown";
     const an = c.analysis || {};
     const internal = an.status || "unmonitored";
@@ -1445,6 +1444,13 @@
     const modeTag = (c.key === "kube-state-metrics" && cfg.enabled === false) ? ""
       : (cfg.enabled === false ? "未启用采集"
         : (cfg.auto_refresh === false ? "仅手动" : ""));
+    const alertHtml = (alerts || []).length
+      ? '<span class="cm-comp-alerts">' + alerts.map((a) => (
+        '<span class="cm-comp-alert">' + statusChip(a.level) +
+        '<span class="cm-comp-alert-label">' + esc(a.label || "") + "</span>" +
+        '<span class="cm-comp-alert-text">' + esc(a.text || "") + "</span></span>"
+      )).join("") + "</span>"
+      : "";
     return '<button type="button" class="cm-comp-card ' + esc(st) + '" data-cm-open="' + esc(c.key) + '">' +
       '<span class="cm-comp-card-head">' + glyphHtml(c) +
       '<span class="cm-comp-card-id"><span class="cm-comp-card-name">' +
@@ -1455,31 +1461,22 @@
       statusChip(c.pod_state, "Pod ") + statusChip(internal, "内部 ") + "</span>" +
       (modeTag ? '<span class="cm-card-mode">' + esc(modeTag) + "</span>" : "") +
       '<span class="cm-card-time">最近 ' + esc(time) + "</span>" +
-      '<span class="cm-card-go" aria-hidden="true">详情 ›</span></span></button>';
+      '<span class="cm-card-go" aria-hidden="true">详情 ›</span></span>' +
+      alertHtml + "</button>";
   }
   function renderOverview(d) {
     renderKpis(d);
     const alerts = d.alerts || [];
-    const el = $("cmOverviewAlerts");
-    if (alerts.length) {
-      const shown = alerts.slice(0, 20);
-      el.innerHTML = '<div class="cm-alert-list">' + shown.map((a) => (
-        '<div class="cm-alert-item">' + statusChip(a.level) +
-        '<span class="cm-alert-label">' + esc(a.label || "") + "</span>" +
-        '<span class="cm-alert-text">' + esc(a.text || "") + "</span>" +
-        '<button type="button" class="cm-btn small" data-cm-open="' + esc(a.key || "") + '">查看</button>' +
-        "</div>"
-      )).join("") + (alerts.length > shown.length
-        ? '<div class="cm-hint">还有 ' + (alerts.length - shown.length) + " 项，切换到对应组件标签页查看。</div>" : "") +
-        "</div>";
-    } else {
-      el.innerHTML = "";
-    }
+    const alertMap = {};
+    alerts.forEach((a) => {
+      const key = a.key || "";
+      if (!key) return;
+      (alertMap[key] = alertMap[key] || []).push(a);
+    });
     const comps = d.components || [];
     $("cmOverviewCards").innerHTML = comps.length
-      ? comps.map(componentCard).join("")
+      ? comps.map((c) => componentCard(c, alertMap[c.key] || [])).join("")
       : '<div class="cm-empty">没有组件</div>';
-    $("cmOverviewCards").dataset.count = String(comps.length);
     $("cmListHint").textContent = "最后更新 " + fmtTime(d.generated_at) +
       ((d.dependency_errors || []).length ? " · DeepFlow 资源读取部分失败" : "");
     $("cmCollectAll").disabled = !((d.kpis || {}).enabled);
