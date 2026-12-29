@@ -348,8 +348,7 @@ def _inspection_kube_config(env):
         "enabled": bool(e.get("kubeEnabled")),
         "host": str(e.get("kubeHost") or "").strip(),
         "kubectl": str(e.get("kubectlPath") or "kubectl").strip() or "kubectl",
-        "kubeconfig": str(e.get("kubeconfigPath") or "/root/.kube/config").strip()
-                      or "/root/.kube/config",
+        "kubeconfig": str(e.get("kubeconfigPath") or "").strip(),
         "context": str(e.get("kubeContext") or "").strip(),
     }
 
@@ -755,6 +754,31 @@ def _inspection_ssh_exec(host, user, port, command, timeout=15, max_stdout=4000)
                 "elapsed_ms": int((time.time() - t0) * 1000)}
 
 
+def _local_exec(command, timeout=15, max_stdout=4000):
+    """在 Dashboard 进程所在节点执行命令（组件监控 / K8s 本机模式）。"""
+    t0 = time.time()
+    try:
+        p = subprocess.run(
+            command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            universal_newlines=True, encoding="utf-8", errors="replace",
+            timeout=timeout)
+        out = p.stdout or ""
+        return {"ok": p.returncode == 0, "exit_code": p.returncode,
+                "stdout": out[:max_stdout],
+                "truncated": len(out) > max_stdout,
+                "stderr": (p.stderr or "")[:1500],
+                "elapsed_ms": int((time.time() - t0) * 1000)}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "exit_code": None, "stdout": "",
+                "truncated": False,
+                "stderr": "超过 %s 秒未返回" % timeout,
+                "elapsed_ms": int((time.time() - t0) * 1000)}
+    except Exception as e:
+        return {"ok": False, "exit_code": None, "stdout": "",
+                "truncated": False, "stderr": str(e)[:800],
+                "elapsed_ms": int((time.time() - t0) * 1000)}
+
+
 def _inspection_ssh_hosts(env, out):
     cfg = _inspection_ssh_config(env)
     candidates = []
@@ -968,15 +992,16 @@ def _inspection_kube_command(kube, args):
 
 
 def _inspection_kube_label(kube):
-    text = "DeepFlow 集群（执行节点 %s" % (kube.get("host") or "-")
+    text = "DeepFlow 集群（执行节点 %s" % (kube.get("host") or "本机")
     if kube.get("context"):
         text += "，context %s" % kube.get("context")
     return text + "）"
 
 
 def _inspection_kube_test(kube, ssh_user, ssh_port):
-    """在巡检设置中验证执行节点 SSH / kubectl / kubeconfig 权限。"""
+    """验证执行节点（本机或 SSH）/ kubectl / kubeconfig 权限。"""
     steps = []
+    host = str((kube or {}).get("host") or "").strip()
     items = [
         ("kubectl 可用性", _inspection_kubectl_only(kube, ["version", "--client"]), 15),
         ("kubeconfig 读取 / 节点查询权限",
@@ -987,8 +1012,11 @@ def _inspection_kube_test(kube, ssh_user, ssh_port):
                                           "--request-timeout=20s"]), 35),
     ]
     for name, cmd, timeout in items:
-        res = _inspection_ssh_exec(kube.get("host") or "", ssh_user, ssh_port,
-                                   cmd, timeout=timeout, max_stdout=4000)
+        if host:
+            res = _inspection_ssh_exec(host, ssh_user, ssh_port, cmd,
+                                       timeout=timeout, max_stdout=4000)
+        else:
+            res = _local_exec(cmd, timeout=timeout, max_stdout=4000)
         steps.append({
             "name": name, "ok": bool(res.get("ok")),
             "exit_code": res.get("exit_code"),
@@ -1007,7 +1035,7 @@ def _inspection_kube_cmd_error(prefix, res):
     return {
         "state": "unknown",
         "detail": "%s：%s。" % (prefix, msg[:400]),
-        "action": "在「巡检设置」中检查执行节点、kubectl、kubeconfig、节点 SSH 免密；可用「测试 kubeconfig」确认权限。",
+        "action": "在「巡检设置」中检查执行节点（留空则在本机执行）、kubectl、kubeconfig；远程执行节点还需 SSH 免密；可用「测试 kubeconfig」确认权限。",
         "total": 0, "ready": 0, "not_ready": [],
         "abnormal": [],
     }
@@ -1162,7 +1190,7 @@ def _run_kube_inspection(env, kube=None):
     def fail(reason):
         base["reason"] = reason
         text = "DeepFlow 集群 kubectl 巡检失败：%s。" % reason
-        action = "在「巡检设置」中检查执行节点、kubectl、kubeconfig、节点 SSH 免密；可用「测试 kubeconfig」确认权限。"
+        action = "在「巡检设置」中检查执行节点（留空则在本机执行）、kubectl、kubeconfig；远程执行节点还需 SSH 免密；可用「测试 kubeconfig」确认权限。"
         base["nodes"] = {
             "state": "unknown", "detail": text, "action": action,
             "total": 0, "ready": 0, "not_ready": [],
@@ -1176,30 +1204,33 @@ def _run_kube_inspection(env, kube=None):
         base["reason"] = "未启用 DeepFlow 集群 kubectl 巡检"
         return base
     host = cfg.get("host") or ""
-    if not re.match(r"^[A-Za-z0-9._:-]{1,253}$", host):
-        return fail("执行节点为空或格式无效")
-    if not str(cfg.get("kubeconfig") or "").startswith("/") or cfg.get("kubeconfig") == "/":
+    kubeconfig = str(cfg.get("kubeconfig") or "")
+    if host and not re.match(r"^[A-Za-z0-9._:-]{1,253}$", host):
+        return fail("执行节点格式无效")
+    if kubeconfig and (not kubeconfig.startswith("/") or kubeconfig == "/"):
         return fail("kubeconfig 必须是执行节点上的绝对路径")
-    if not shutil.which("ssh"):
-        return fail("运行环境未安装 ssh 客户端")
-    if not re.match(r"^[A-Za-z0-9._-]{1,64}$", ssh.get("user") or ""):
-        return fail("SSH 用户名格式无效")
+    if host:
+        if not shutil.which("ssh"):
+            return fail("运行环境未安装 ssh 客户端")
+        if not re.match(r"^[A-Za-z0-9._-]{1,64}$", ssh.get("user") or ""):
+            return fail("SSH 用户名格式无效")
     base["attempted"] = True
-    probe = _inspection_ssh_exec(host, ssh["user"], ssh["port"], "true", timeout=8)
-    if not probe.get("ok"):
-        return fail("SSH 连接失败：" + (
-            probe.get("stderr") or "无法连接").strip()[:200])
-    node_res = _inspection_ssh_exec(
-        host, ssh["user"], ssh["port"],
-        _inspection_kube_command(cfg, [
-            "get", "nodes", "-o", "json", "--request-timeout=20s"]),
-        timeout=35, max_stdout=2 * 1024 * 1024)
+    def run_kube(args, timeout, max_stdout):
+        cmd = _inspection_kube_command(cfg, args)
+        if host:
+            return _inspection_ssh_exec(host, ssh["user"], ssh["port"], cmd,
+                                        timeout=timeout, max_stdout=max_stdout)
+        return _local_exec(cmd, timeout=timeout, max_stdout=max_stdout)
+    if host:
+        probe = _inspection_ssh_exec(host, ssh["user"], ssh["port"], "true", timeout=8)
+        if not probe.get("ok"):
+            return fail("SSH 连接失败：" + (
+                probe.get("stderr") or "无法连接").strip()[:200])
+    node_res = run_kube([
+        "get", "nodes", "-o", "json", "--request-timeout=20s"], 35, 2 * 1024 * 1024)
     base["nodes"] = _inspection_kube_nodes_result(node_res, cfg)
-    pod_res = _inspection_ssh_exec(
-        host, ssh["user"], ssh["port"],
-        _inspection_kube_command(cfg, [
-            "get", "pods", "-A", "-o", "json", "--request-timeout=30s"]),
-        timeout=50, max_stdout=16 * 1024 * 1024)
+    pod_res = run_kube([
+        "get", "pods", "-A", "-o", "json", "--request-timeout=30s"], 50, 16 * 1024 * 1024)
     base["pods"] = _inspection_kube_pods_result(pod_res, cfg)
     return base
 
@@ -1467,7 +1498,7 @@ def public_env(e):
         "kubeEnabled": bool(e.get("kubeEnabled")),
         "kubeHost": e.get("kubeHost") or "",
         "kubectlPath": e.get("kubectlPath") or "kubectl",
-        "kubeconfigPath": e.get("kubeconfigPath") or "/root/.kube/config",
+        "kubeconfigPath": e.get("kubeconfigPath") or "",
         "kubeContext": e.get("kubeContext") or "",
     }
 
@@ -1514,8 +1545,7 @@ def _kube_env_fields(b, cur=None, require=False):
     enabled = bool(get("kubeEnabled", False))
     host = str(get("kubeHost", "") or "").strip()
     kubectl = str(get("kubectlPath", "kubectl") or "kubectl").strip() or "kubectl"
-    kubeconfig = str(get("kubeconfigPath", "/root/.kube/config")
-                     or "/root/.kube/config").strip() or "/root/.kube/config"
+    kubeconfig = str(get("kubeconfigPath", "") or "").strip()
     context = str(get("kubeContext", "") or "").strip()
     if (len(host) > 253 or len(kubectl) > 500
             or len(kubeconfig) > 500 or len(context) > 200):
@@ -1524,15 +1554,12 @@ def _kube_env_fields(b, cur=None, require=False):
         return None, "kube 执行节点格式无效"
     if any("\n" in x or "\r" in x for x in (host, kubectl, kubeconfig, context)):
         return None, "kubeconfig 配置不能包含换行"
-    if require or enabled:
-        if not host:
-            return None, "启用 kubectl 巡检需要填写执行节点"
-        if not kubeconfig.startswith("/"):
-            return None, "kubeconfig 路径必须是执行节点上的绝对路径"
-        if kubeconfig == "/":
-            return None, "kubeconfig 路径无效"
-    elif not kubeconfig.startswith("/"):
+    # 执行节点留空 = 在 Dashboard 所在节点本机执行（无需 SSH）。
+    # kubeconfig 留空 = 使用 kubectl 默认解析（KUBECONFIG / ~/.kube/config）。
+    if kubeconfig and not kubeconfig.startswith("/"):
         return None, "kubeconfig 路径必须是执行节点上的绝对路径"
+    if kubeconfig == "/":
+        return None, "kubeconfig 路径无效"
     return {
         "kubeEnabled": enabled,
         "kubeHost": host,
@@ -9709,13 +9736,12 @@ def _cm_kube_pod_phases(env):
     资源清单里已完成 / 已删除 Pod 仍按“非运行”计入异常的问题。
 
     返回 {(namespace, name): {"phase", "created_ms", "restarts"}}；未启用 kube、
-    无权限或执行失败时返回 {}。结果按环境 + 执行节点 + kubeconfig + context
+    无权限或执行失败时返回 {}。执行节点留空时在本机执行；结果按环境 + 执行节点 + kubeconfig + context
     缓存 45 秒。restarts 同时供纯命令指标采样使用（容器重启次数）。
     """
     kube = _inspection_kube_config(env)
-    if not kube.get("enabled") or not kube.get("host"):
+    if not kube.get("enabled"):
         return {}
-    ssh = _inspection_ssh_config(env)
     key = (str(env.get("id") or ""), kube.get("host"), kube.get("kubeconfig"),
            kube.get("context"))
     now = time.time()
@@ -9734,11 +9760,15 @@ def _cm_kube_pod_phases(env):
     ]
     out = {}
     try:
-        res = _inspection_ssh_exec(
-            kube.get("host"), ssh.get("user") or "root",
-            _cm_as_int(ssh.get("port"), 22, 1, 65535),
-            _inspection_kube_command(kube, args), timeout=6,
-            max_stdout=2 * 1024 * 1024)
+        cmd = _inspection_kube_command(kube, args)
+        if kube.get("host"):
+            ssh = _inspection_ssh_config(env)
+            res = _inspection_ssh_exec(
+                kube.get("host"), ssh.get("user") or "root",
+                _cm_as_int(ssh.get("port"), 22, 1, 65535),
+                cmd, timeout=6, max_stdout=2 * 1024 * 1024)
+        else:
+            res = _local_exec(cmd, timeout=6, max_stdout=2 * 1024 * 1024)
         if res.get("ok") and not res.get("truncated"):
             for line in str(res.get("stdout") or "").splitlines():
                 parts = line.strip().split("|")
@@ -10206,10 +10236,11 @@ def _cm_execute(env, key, dep, cfg, access, source,
         if not command.strip():
             raise ApiError("未配置状态命令")
         kube = None
-        if mode in ("kubectl", "kubectl_exec"):
+        use_kube = mode in ("kubectl", "kubectl_exec")
+        if use_kube:
             # 与系统状态巡检共用同一份 DeepFlow 集群 kubeconfig：执行节点、
-            # kubectl、kubeconfig、context 来自环境设置，SSH 身份复用系统
-            # 状态巡检的服务器登录配置；组件级 SSH 覆盖只影响 SSH 模式。
+            # kubectl、kubeconfig、context 来自环境设置。执行节点留空时在
+            # Dashboard 本机执行，无需 SSH；填写时 SSH 身份复用服务器登录配置。
             kube = _inspection_kube_config(env)
             if not kube.get("enabled"):
                 raise ApiError(
@@ -10219,17 +10250,13 @@ def _cm_execute(env, key, dep, cfg, access, source,
             host = _cm_txt(kube.get("host"), 253)
             user = _cm_txt(kube_ssh.get("user"), 64) or "root"
             port = _cm_as_int(kube_ssh.get("port"), 22, 1, 65535)
-            if not host:
-                raise ApiError(
-                    "未配置 Kubernetes 执行节点（请在「Kubernetes 配置」中填写，"
-                    "与系统状态巡检共用）")
-        if not host:
-            raise ApiError("未配置 SSH 直连主机（页面「SSH 直连」或组件级 SSH 主机）")
-        if not re.match(r"^[A-Za-z0-9._:\-\[\]]{1,253}$", host):
-            raise ApiError("执行主机格式无效：%s" % host)
-        if not re.match(r"^[A-Za-z0-9._-]{1,64}$", user):
-            raise ApiError("SSH 用户名格式无效：%s" % user)
-        if mode in ("kubectl", "kubectl_exec"):
+        # host 留空 = 本机执行（不建立 SSH）。
+        if host:
+            if not re.match(r"^[A-Za-z0-9._:\-\[\]]{1,253}$", host):
+                raise ApiError("执行主机格式无效：%s" % host)
+            if not re.match(r"^[A-Za-z0-9._-]{1,64}$", user):
+                raise ApiError("SSH 用户名格式无效：%s" % user)
+        if use_kube:
             if mode == "kubectl":
                 try:
                     args = shlex.split(command)
@@ -10240,7 +10267,7 @@ def _cm_execute(env, key, dep, cfg, access, source,
                 if not args:
                     raise ApiError("kubectl 模式需要 kubectl 参数，例如 get nodes -o wide")
                 remote_cmd = _inspection_kube_command(kube, args)
-                result["target"] = "kubectl @%s: %s" % (host, " ".join(args))
+                result["target"] = "kubectl @%s: %s" % (host or "本机", " ".join(args))
             else:
                 pod = (cfg or {}).get("pod") or (cfg or {}).get("pod_auto") or ""
                 namespace = (cfg or {}).get("namespace") or ""
@@ -10254,15 +10281,19 @@ def _cm_execute(env, key, dep, cfg, access, source,
                     args += ["-c", container]
                 args += ["--", "sh", "-c", command]
                 remote_cmd = _inspection_kube_command(kube, args)
-                result["target"] = "%s/%s @ %s" % (namespace, pod, host)
+                result["target"] = "%s/%s @ %s" % (namespace, pod, host or "本机")
                 if container:
                     result["target"] += "（容器 %s）" % container
         else:
             remote_cmd = command
-            result["target"] = "SSH %s" % host
-        res = _inspection_ssh_exec(
-            host, user, port, remote_cmd, timeout=_CM_TIMEOUT,
-            max_stdout=max_stdout)
+            result["target"] = ("SSH %s" % host) if host else "本机"
+        if host:
+            res = _inspection_ssh_exec(
+                host, user, port, remote_cmd, timeout=_CM_TIMEOUT,
+                max_stdout=max_stdout)
+        else:
+            res = _local_exec(remote_cmd, timeout=_CM_TIMEOUT,
+                              max_stdout=max_stdout)
         result["elapsed_ms"] = res.get("elapsed_ms") or 0
         result["exit_code"] = res.get("exit_code")
         result["ok"] = bool(res.get("ok")) and res.get("exit_code") == 0
@@ -12027,11 +12058,9 @@ def _cm_env_record(env_id):
 
 def _cm_access_defaults(env):
     ssh = _inspection_ssh_config(env)
-    host = _cm_txt(env.get("kubeHost"), 253)
-    if not host and ssh.get("extra_hosts"):
-        host = ssh["extra_hosts"][0]
     return {
-        "ssh_host": host, "ssh_user": ssh.get("user") or "root",
+        # 执行主机留空 = 在 Dashboard 本机执行，不需要 SSH。
+        "ssh_host": "", "ssh_user": ssh.get("user") or "root",
         "ssh_port": ssh.get("port") or 22,
         "auto_enabled": True, "interval_seconds": _CM_DEFAULT_INTERVAL,
         "prom_url": "", "prom_user": "", "prom_verify_tls": True,
@@ -14280,12 +14309,15 @@ def _cm_history_rows(env_id, key, range_seconds):
 
 
 def _cm_kube_exec(env, args, timeout=15, max_stdout=4 * 1024 * 1024):
-    """在共享 kubeconfig 执行节点上执行 kubectl 参数，返回 SSH 结果字典。"""
+    """执行 kubectl 参数：执行节点留空时在本机执行，否则 SSH 到该节点。"""
     kube = _inspection_kube_config(env)
-    if not kube.get("enabled") or not kube.get("host"):
+    if not kube.get("enabled"):
         return {"ok": False, "error": "未启用 DeepFlow 集群 kubectl 配置", "stdout": ""}
-    ssh = _inspection_ssh_config(env)
     try:
+        if not kube.get("host"):
+            return _local_exec(_inspection_kube_command(kube, args),
+                               timeout=timeout, max_stdout=max_stdout)
+        ssh = _inspection_ssh_config(env)
         return _inspection_ssh_exec(
             kube.get("host"), ssh.get("user") or "root",
             _cm_as_int(ssh.get("port"), 22, 1, 65535),
@@ -14352,7 +14384,7 @@ def _cm_collect_kube_metrics(env, dep_snap=None):
     if access.get("metrics_source") != "command":
         return
     kube = _inspection_kube_config(env)
-    if not kube.get("enabled") or not kube.get("host"):
+    if not kube.get("enabled"):
         return
     env_id = str(env.get("id") or "")
     components = {}
@@ -28369,7 +28401,7 @@ def _env_connections_view(env):
             "enabled": bool(e.get("kubeEnabled")),
             "host": str(e.get("kubeHost") or ""),
             "kubectl": str(e.get("kubectlPath") or "kubectl"),
-            "kubeconfig": str(e.get("kubeconfigPath") or "/root/.kube/config"),
+            "kubeconfig": str(e.get("kubeconfigPath") or ""),
             "context": str(e.get("kubeContext") or ""),
         },
         "modes": [{"id": m, "label": _CM_MODE_LABELS.get(m, m)} for m in _CM_MODES],
@@ -31943,16 +31975,19 @@ class Handler(BaseHTTPRequestHandler):
             if err:
                 self._send(400, json.dumps({"ok": False, "error": err}, ensure_ascii=False))
                 return
-            ssh_fields, ssh_err = _ssh_env_fields(body, env)
-            if ssh_err:
-                self._send(400, json.dumps({"ok": False, "error": ssh_err}, ensure_ascii=False))
-                return
-            if not shutil.which("ssh"):
-                self._send(200, json.dumps({"ok": False, "error": "运行环境未安装 ssh 客户端", "steps": []}, ensure_ascii=False))
-                return
             kube = _inspection_kube_config({**env, **fields})
-            result = _inspection_kube_test(kube, ssh_fields["sshUser"],
-                                           ssh_fields["sshPort"])
+            ssh_user, ssh_port = "", ""
+            if kube.get("host"):
+                ssh_fields, ssh_err = _ssh_env_fields(body, env)
+                if ssh_err:
+                    self._send(400, json.dumps({"ok": False, "error": ssh_err}, ensure_ascii=False))
+                    return
+                if not shutil.which("ssh"):
+                    self._send(200, json.dumps({"ok": False, "error": "运行环境未安装 ssh 客户端", "steps": []}, ensure_ascii=False))
+                    return
+                ssh_user = ssh_fields["sshUser"]
+                ssh_port = ssh_fields["sshPort"]
+            result = _inspection_kube_test(kube, ssh_user, ssh_port)
             self._send(200, json.dumps(result, ensure_ascii=False))
             return
 

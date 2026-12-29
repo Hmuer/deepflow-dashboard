@@ -95,7 +95,8 @@ class ComponentMonitorTests(unittest.TestCase):
         self.assertEqual(by_key["kubernetes"]["config"]["mode"], "kubectl")
         self.assertIn("get nodes -o", by_key["kubernetes"]["config"]["command"])
         self.assertIn("jsonpath=", by_key["kubernetes"]["config"]["command"])
-        self.assertEqual(view["access"]["ssh_host"], "10.0.0.10")
+        # 0.381 起默认本机执行，不再隐式回退到 kubeHost
+        self.assertEqual(view["access"]["ssh_host"], "")
 
     def test_access_save_and_component_save_merge_overrides(self):
         server._cm_save_access(ENV, {

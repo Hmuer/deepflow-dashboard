@@ -437,8 +437,7 @@
     setValue("ecSshHosts", ssh.hosts || "");
     const cs = ssh.component || {};
     setValue("ecSshComponentHost", cs.host || "");
-    setPlaceholder("ecSshComponentHost",
-      cs.default_host ? "继承：" + cs.default_host : "留空继承 Kubernetes 执行节点或额外主机");
+    setPlaceholder("ecSshComponentHost", "留空=本机执行（无需 SSH）");
     const legacyUser = cs.user && String(cs.user) !== String(ssh.user || "");
     const legacyPort = cs.port && String(cs.port) !== String(ssh.port || "");
     const legacyHint = $("ecSshLegacyHint");
@@ -458,7 +457,7 @@
     $("ecKubeEnabled").checked = !!kube.enabled;
     setValue("ecKubeHost", kube.host || "");
     setValue("ecKubectlPath", kube.kubectl || "kubectl");
-    setValue("ecKubeconfigPath", kube.kubeconfig || "/root/.kube/config");
+    setValue("ecKubeconfigPath", kube.kubeconfig || "");
     setValue("ecKubeContext", kube.context || "");
     const comps = v.components || {};
     fillComponent("ecMysql", comps.mysql, v);

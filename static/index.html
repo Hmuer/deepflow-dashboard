@@ -452,8 +452,8 @@
             <label class="econn-narrow">端口<input id="ecSshPort" type="number" min="1" max="65535"></label>
           </div>
           <label>额外主机（空格 / 逗号 / 分号分隔，可留空）<input id="ecSshHosts" maxlength="2000" autocomplete="off"></label>
-          <label>组件监控执行主机（可选）<input id="ecSshComponentHost" maxlength="253" autocomplete="off"></label>
-          <p class="modal-tip" id="ecSshHint">用户名 / 端口是环境内统一的一套 SSH 身份，用于服务器巡检、kubectl 执行和组件监控的 SSH 方式；组件监控执行主机留空时继承 Kubernetes 执行节点或额外主机。单个组件需要不同主机 / 账号时，在对应组件页签的 SSH 覆盖里设置。使用部署机本机 SSH 密钥免密登录，不保存 SSH 密码。</p>
+          <label>组件监控执行主机（可选；留空=本机执行）<input id="ecSshComponentHost" maxlength="253" autocomplete="off"></label>
+          <p class="modal-tip" id="ecSshHint">用户名 / 端口是环境内统一的一套 SSH 身份，用于服务器巡检、远程 kubectl 执行和远程组件监控；组件监控执行主机留空时在程序运行所在节点本机执行，不需要 SSH。填写后通过上面的 SSH 用户 / 端口登录该主机；单个组件需要不同主机 / 账号时，在对应组件页签的 SSH 覆盖里设置。SSH 使用部署机本机密钥免密登录，不保存 SSH 密码。</p>
           <p class="modal-tip econn-warn" id="ecSshLegacyHint" hidden></p>
           <div class="form-actions">
             <span id="ecSshMsg" class="mono-msg"></span>
@@ -467,14 +467,14 @@
         <form id="ecKubeForm" autocomplete="off">
           <label class="econn-check"><input type="checkbox" id="ecKubeEnabled"> 启用 DeepFlow 集群 kubectl</label>
           <div class="econn-row">
-            <label>执行节点<input id="ecKubeHost" maxlength="253" autocomplete="off"></label>
+            <label>执行节点（留空=本机执行）<input id="ecKubeHost" maxlength="253" placeholder="留空在本机执行" autocomplete="off"></label>
             <label class="econn-narrow">kubectl 路径<input id="ecKubectlPath" maxlength="500" autocomplete="off"></label>
           </div>
           <div class="econn-row">
-            <label>kubeconfig 路径<input id="ecKubeconfigPath" maxlength="500" autocomplete="off"></label>
+            <label>kubeconfig 路径（留空使用默认）<input id="ecKubeconfigPath" maxlength="500" placeholder="留空使用 kubectl 默认" autocomplete="off"></label>
             <label>Context（可选）<input id="ecKubeContext" maxlength="200" autocomplete="off"></label>
           </div>
-          <p class="modal-tip">执行节点通过服务器 SSH 用户 / 端口登录；kubeconfig 只保存执行节点上的路径，不上传内容或私钥。</p>
+          <p class="modal-tip">执行节点留空时在程序运行所在节点本机执行，无需 SSH，使用本机 kubectl 与 kubeconfig；填写后通过服务器 SSH 用户 / 端口登录该节点。kubeconfig 路径留空时使用 kubectl 默认配置，不保存内容或私钥。</p>
           <div class="form-actions">
             <span id="ecKubeMsg" class="mono-msg"></span>
             <button type="submit" id="ecKubeSave" class="primary">保存 Kubernetes</button>

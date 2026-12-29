@@ -229,11 +229,18 @@ class EnvConnectionTests(unittest.TestCase):
         self.assertEqual(env["kubeHost"], "10.0.0.99")
         self.assertEqual(env["kubeconfigPath"], "/tmp/kubeconfig")
         self.assertEqual(view["kube"]["context"], "ctx")
+        view_local = server._env_connections_save(env, {
+            "section": "kube",
+            "kube": {"enabled": True, "host": "", "kubeconfig": ""},
+        })
+        self.assertEqual(env["kubeHost"], "")
+        self.assertEqual(env["kubeconfigPath"], "")
+        self.assertEqual(view_local["kube"]["host"], "")
+        self.assertEqual(view_local["kube"]["kubeconfig"], "")
         with self.assertRaises(server.ApiError):
             server._env_connections_save(env, {
-                "section": "kube", "kube": {"enabled": True, "host": ""},
+                "section": "kube", "kube": {"kubeconfig": "relative/path"},
             })
-        self.assertEqual(env["kubeHost"], "10.0.0.99")
 
         server._cm_save_access(env, {"ssh_host": "10.0.0.11"})
         view2 = server._env_connections_save(env, {

@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.381 (2026-12-29)
+- **默认本机执行**：组件监控执行主机留空时在 Dashboard 进程所在节点直接执行，无需 SSH；Kubernetes 执行节点留空时直接使用本机 `kubectl`，`kubeconfig` 路径留空时使用 `kubectl` 默认配置（`KUBECONFIG` / `~/.kube/config`）。填写执行节点后才通过 SSH 执行。`0.381` 起组件监控 access 的 `ssh_host` 默认不再回退到 kubeHost / 额外主机。
+- **后端本地执行路径**：新增 `_local_exec`；组件监控命令、组件监控 kubectl 采样、Pod phase 校正、K8s 指标采集、巡检 K8s 检查与 `/api/env-inspection/kube/test` 在执行节点为空时走本机；`_kube_env_fields` 允许 `kubeHost` 与 `kubeconfigPath` 为空，非空 kubeconfig 仍校验绝对路径；`public_env` / 连接视图的 kubeconfig 默认值改为空。
+- **页面**：连接管理的组件监控执行主机、K8s 执行节点与 kubeconfig 提示改为「留空=本机执行 / 留空使用默认」；开源组件监控页、系统状态巡检页同步。旧的独立 SSH 用户名 / 端口与显式保存的远程主机 / kubeconfig 路径保留，不会被自动清空。
+- **测试 / 文档 / 部署**：新增 `tests/test_local_execution.py` 6 项（K8s 字段允许本机、access 默认本机、SSH/kubectl 模式本机执行、本机 K8s 测试与巡检、`_cm_kube_exec` 本机）；全量 348 项通过。更新帮助手册与 `skills/SKILL.md`；版本号 0.381。Playwright 验证本机/远程字段提示与页面无 console error。
+
 ## 0.380 (2026-12-29)
 - **SSH 合并为一套身份**：连接管理的 SSH 页签不再分「服务器 SSH」和「组件监控 SSH 直连」两套用户名 / 端口，合并成一个表单：环境用户名 / 端口用于服务器巡检、kubectl 执行和组件监控 SSH 方式；额外保留「组件监控执行主机（可选）」，留空继承 Kubernetes 执行节点或额外主机。旧的组件监控独立 SSH 用户名 / 端口如果与环境不同，页面会显示提示，保存后统一为环境身份；单个组件仍可在对应组件页签的 SSH 覆盖中设置独立主机 / 账号。
 - **组件监控页同步收口**：开源组件监控配置页的 SSH 区域去掉用户名 / 端口输入，只保留 SSH 直连主机与后台采集开关；保存时会清空旧的独立 SSH 用户名 / 端口，统一使用环境 SSH。后端继续兼容旧字段，组件级 SSH 覆盖不变。
