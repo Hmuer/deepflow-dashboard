@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.386 (2026-12-29)
+- **功能页连接表单收口**：开源组件监控页移除 Kubernetes / Prometheus / 组件监控远程执行主机的重复编辑表单，改为只读摘要 +「去连接管理修改」链接；保留 K8s、Prometheus 的「测试当前已保存连接」按钮。MySQL / Redis / ClickHouse 配置弹窗隐藏执行方式、Namespace / Pod / Container、SSH override 与连接参数，只读展示并跳转连接管理，仅保留采集命令、启用状态、自动刷新 / 刷新间隔；RabbitMQ / Kafka / ZooKeeper 等其他组件仍可编辑连接参数。
+- **系统状态巡检页**：移除 SSH（启用 / 用户 / 端口 / 额外主机）和 DeepFlow 集群 kubeconfig 的重复编辑字段，改为只读摘要 + 连接管理链接；保留 kubeconfig 测试。保存巡检设置只提交定时、巡检命令和巡检项，不再提交 SSH / Kubernetes 连接。
+- **首页深链**：新增 `/?settings=conn&env=<环境id>&conn=<ssh|kube|mysql|redis|clickhouse|prometheus>`，直接打开系统设置「连接管理」并选中环境 / 标签页；各功能页链接自动带上当前环境。组件保存与后台采集保存只提交 feature 字段（命令 / 启用 / 刷新 / 指标来源 / 自动采集），服务端合并保留现有连接字段；测试接口使用已保存连接。
+- **测试 / 文档**：`tests/test_env_connections.py` 增至 11 项（新增功能页只读摘要与移除断言），`tests/test_component_monitor.py` 38 项（新增局部保存保留连接字段），全量 358 项通过。帮助手册与 `skills/SKILL.md` 同步；版本号 0.386。Playwright 验证组件监控 / 巡检只读摘要、MySQL 弹窗隐藏连接字段、RabbitMQ 弹窗保留字段、首页深链与 0 console error。
+
 ## 0.385 (2026-12-29)
 - **ClickHouse 容量分析复用组件监控连接**：移除连接管理中的「ClickHouse · 容量分析」独立节点 / 用户名 / 密码 / HTTPS 配置块，也移除容量页的连接表单；容量分析现在复用「开源组件监控 → ClickHouse」的连接（kubectl exec / SSH），密码只看 `component_monitor.json`。容量页只保留 `include_system`、定时采集、历史保留和结果快照。旧版 `clickhouse_capacity.json` 中的 HTTP 节点配置仍保留内部兼容读取，新配置不再写入连接凭据；下次保存 / 立即采集会以 cluster 模式覆盖。
 - **cluster() 分片查询**：通过 `system.clusters` 自动发现集群与分片（单个 cluster 或由入口 Pod / 连接主机匹配），在 `cluster()` 结果上用 `shardNum()` 过滤逐分片读取 `system.parts / system.tables / system.disks / system.columns / system.macros / system.clusters`；每个分片只取一个副本。组件监控连接方式需为 `kubectl_exec` 或 `ssh`；`kubectl_exec` 需要启用 Kubernetes 并发现 ClickHouse Pod。不再需要 HTTP 8123、NodePort、Ingress、port-forward 或 Pod hostNetwork；单个入口 Pod/SSH 节点即可读取全集群分片。结果节点键为 `cluster:<集群>:shard:N`，`cluster()` 已去重副本，不再生成副本重复计数警告。

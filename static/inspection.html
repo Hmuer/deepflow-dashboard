@@ -489,7 +489,7 @@
         <h3>巡检设置</h3>
         <span class="ev-fold-meta" id="insSettingsSummary">按当前环境保存</span>
       </div>
-      <div class="desc">定时巡检是全局配置，对所有环境生效；服务器命令巡检、DeepFlow 集群 kubeconfig 与巡检项执行设置按当前环境保存。服务器登录建议提前配置免密 SSH（不保存密码 / 私钥）。</div>
+      <div class="desc">定时巡检是全局配置，对所有环境生效；服务器命令巡检、DeepFlow 集群 kubeconfig 与巡检项执行设置按当前环境保存。SSH / Kubernetes 连接在「系统设置 → 连接管理」统一维护；本页只读显示并保留巡检命令、巡检项与定时计划。</div>
       <p class="ev-modal-env">当前环境：<b id="insEnvLabel">-</b></p>
       <form id="inspectionForm" autocomplete="off">
         <div class="ev-set-scroll">
@@ -565,17 +565,15 @@
         <div class="ev-set-pane" id="setServerPane" role="tabpanel" aria-labelledby="setTabServer" hidden>
         <div class="ev-settings-lead">
           <h3>服务器命令巡检 <span class="ev-scope-tag">当前环境</span></h3>
-          <p class="ev-settings-desc">通过免密 SSH 登录 DeepFlow 上报的 server 主机执行巡检命令；需提前在运行 Dashboard 的机器上配置当前运行用户的免密 SSH（BatchMode，不保存密码 / 私钥）。未配置或连接失败会跳过，不影响 Web API 巡检。</p>
-        </div>
-        <div class="ev-field-grid ev-grid-3">
-          <label class="ev-field ev-check"><input id="sshEnabled" type="checkbox"><span>启用服务器命令巡检</span></label>
-          <label class="ev-field"><span>SSH 用户</span><input id="sshUser" placeholder="root"></label>
-          <label class="ev-field"><span>端口</span><input id="sshPort" type="number" min="1" max="65535" placeholder="22"></label>
+          <p class="ev-settings-desc">SSH 登录身份和启用状态在「系统设置 → 连接管理 → SSH」统一维护：用户名 / 端口 / 额外主机均由该页保存，使用部署机本机密钥免密登录（不保存密码 / 私钥）。本页只读显示当前连接，下面维护巡检命令；未启用或连接失败会跳过，不影响 Web API 巡检。</p>
         </div>
         <div class="ev-field-grid ev-grid-1">
-          <label class="ev-field"><span>额外主机（可选，逗号或换行分隔；默认使用 DeepFlow 上报的 server 主机）</span><input id="sshHosts" placeholder="10.0.0.1,10.0.0.2"></label>
+          <p class="ev-settings-note" id="insSshSummary">正在读取当前 SSH 连接…</p>
         </div>
-        <p class="ev-settings-note">免密 SSH 要求：在运行 Dashboard 的机器上，用当前运行用户执行 <code>ssh root@目标IP true</code> 能直接成功（BatchMode，不需要输入密码）。未配置免密时页面会显示跳过原因；不保存密码 / 私钥。默认巡检目标为 controller / data node 的 server 主机。</p>
+        <div class="ev-row">
+          <a id="insSshConnLink" class="ev-logout-btn" style="text-decoration:none;display:inline-flex;align-items:center" href="/?settings=conn&amp;conn=ssh">去连接管理修改 SSH / 服务器巡检开关</a>
+        </div>
+        <p class="ev-settings-note">免密 SSH 要求：在运行 Dashboard 的机器上，用当前运行用户执行 <code>ssh root@目标IP true</code> 能直接成功（BatchMode，不需要输入密码）。默认巡检目标为 controller / data node 的 server 主机。</p>
         <h4 class="ev-settings-subtitle">巡检命令（所有环境）</h4>
         <div class="ev-field-grid ev-grid-1">
           <label class="ev-field"><span>每行一条，格式：<code>名称 | 命令</code>；命令退出码 0 视为通过，非 0 视为失败。默认命令覆盖时间同步 / 根分区 / 系统负载 / DeepFlow 服务 / 内核版本；MySQL 备份等按现场命令补充。单检查项的节点 / 目录 / 命令可在「巡检项执行」中单独设置。</span>
@@ -586,24 +584,15 @@
         <div class="ev-set-pane" id="setKubePane" role="tabpanel" aria-labelledby="setTabKube" hidden>
         <div class="ev-settings-lead">
           <h3>DeepFlow 集群 kubeconfig <span class="ev-scope-tag">当前环境</span></h3>
-          <p class="ev-settings-desc">启用后，巡检清单的「K8S集群状态」「所有POD状态」使用 kubectl 查询 DeepFlow Server 所在集群；不再使用 Web API 返回的全部容器集群。执行节点留空时在 Dashboard 本机执行（无需 SSH），使用本机 kubectl 与 kubeconfig；填写执行节点后通过当前环境 SSH 用户 / 端口登录，需要提前配置免密 SSH。其他检查仍通过 DeepFlow Web API 巡检；未启用时这两项保持 Web API 巡检。</p>
+          <p class="ev-settings-desc">Kubernetes 连接在「系统设置 → 连接管理 → Kubernetes」统一维护；本页只读显示并测试当前已保存配置。执行节点留空时在 Dashboard 本机执行（无需 SSH），使用本机 kubectl 与 kubeconfig；填写执行节点后通过当前环境 SSH 用户 / 端口登录，需要提前配置免密 SSH。启用后，巡检清单的「K8S集群状态」「所有POD状态」使用 kubectl 查询 DeepFlow Server 所在集群；未启用时保持 Web API 巡检。</p>
         </div>
-        <div class="ev-field-grid ev-grid-3">
-          <label class="ev-field ev-check"><input id="insKubeEnabled" type="checkbox"><span>启用 DeepFlow 集群 kubectl 巡检</span></label>
-          <label class="ev-field ev-span-2"><span>远程执行节点（可选；留空=本机）</span><input id="insKubeHost" placeholder="例如 10.1.21.70，留空本机"></label>
-        </div>
-        <div class="ev-field-grid">
-          <label class="ev-field"><span>kubectl 路径</span><input id="insKubectlPath" placeholder="kubectl 或 /usr/local/bin/kubectl"></label>
-          <label class="ev-field"><span>kubeconfig 路径（留空=KUBECONFIG / ~/.kube/config）</span><input id="insKubeconfigPath" placeholder="留空使用 KUBECONFIG 或 ~/.kube/config"></label>
-        </div>
-        <div class="ev-field-grid ev-grid-1">
-          <label class="ev-field"><span>Context（可选；kubeconfig 有多个 context 时填写）</span><input id="insKubeContext" placeholder="留空使用当前 context"></label>
-        </div>
+        <p class="ev-settings-note" id="insKubeSummary">正在读取当前 Kubernetes 连接…</p>
         <div class="ev-row">
+          <a id="insKubeConnLink" class="ev-logout-btn" style="text-decoration:none;display:inline-flex;align-items:center" href="/?settings=conn&amp;conn=kube">去连接管理修改 Kubernetes 配置</a>
           <button type="button" id="insKubeTestBtn" class="ev-logout-btn">测试 kubeconfig</button>
           <span id="insKubeMsg" class="ev-kube-msg"></span>
         </div>
-        <p class="ev-settings-note">执行节点留空时 kubectl / kubeconfig 在本机解析；填写后在执行节点上解析。kubeconfig 路径留空时，执行节点上的 kubectl 先读 KUBECONFIG，未设置则用运行用户的 ~/.kube/config（Windows 为 %USERPROFILE%\\.kube\\config）；不保存 kubeconfig 内容 / 密码 / 私钥。</p>
+        <p class="ev-settings-note">测试使用当前已保存的 Kubernetes 配置；执行节点、kubectl、kubeconfig 和 Context 请在「连接管理」中修改。kubeconfig 路径留空时，执行节点上的 kubectl 先读 KUBECONFIG，未设置则用运行用户的 ~/.kube/config（Windows 为 %USERPROFILE%\\.kube\\config）；不保存 kubeconfig 内容 / 密码 / 私钥。</p>
         </div>
         <div class="ev-set-pane" id="setChecksPane" role="tabpanel" aria-labelledby="setTabChecks" hidden>
         <div class="ev-settings-lead">
@@ -649,6 +638,13 @@
     latestRun: null, history: [], selectedId: "", insToken: 0,
     insRun: null, insRunId: "", insFilter: "", insQuery: "", groupOpen: {},
     insTab: "result", settingsTab: "schedule", historyTotal: 0 };
+  function connLink(tab) {
+    const q = new URLSearchParams();
+    q.set("settings", "conn");
+    if (state.envId) q.set("env", state.envId);
+    if (tab) q.set("conn", tab);
+    return "/?" + q.toString();
+  }
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   const fmt = (n, d) => (n == null ? "--" : (d == null ? Number(n).toLocaleString("en-US") : Number(n).toFixed(d)));
   const pad2 = (n) => String(n).padStart(2, "0");
@@ -1462,16 +1458,7 @@
       const r = await fetch("/api/env-inspection/kube/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          env: state.envId,
-          kubeEnabled: $("insKubeEnabled").checked,
-          kubeHost: $("insKubeHost").value.trim(),
-          kubectlPath: $("insKubectlPath").value.trim(),
-          kubeconfigPath: $("insKubeconfigPath").value.trim(),
-          kubeContext: $("insKubeContext").value.trim(),
-          sshUser: $("sshUser").value.trim(),
-          sshPort: $("sshPort").value,
-        }),
+        body: JSON.stringify({ env: state.envId }),
       });
       const d = await r.json();
       if (d.error) throw new Error(d.error);
@@ -1496,6 +1483,33 @@
       btn.disabled = false;
       btn.textContent = oldText;
     }
+  }
+  function renderConnectionSummaries() {
+    const ssh = state.ssh || {};
+    const sshBits = [
+      ssh.enabled ? "已启用服务器命令巡检" : "未启用服务器命令巡检",
+      "用户 " + (ssh.user || "root"),
+      "端口 " + (ssh.port || 22),
+    ];
+    const extra = Array.isArray(ssh.extra_hosts) ? ssh.extra_hosts : [];
+    if (extra.length) sshBits.push("额外主机 " + extra.join("、"));
+    if ($("insSshSummary")) {
+      $("insSshSummary").textContent = "当前环境 SSH（只读，连接管理中维护）：" + sshBits.join(" · ");
+    }
+    if ($("insSshConnLink")) $("insSshConnLink").href = connLink("ssh");
+    const kube = state.kube || {};
+    const kubeBits = [
+      kube.enabled ? "已启用 kubectl 巡检" : "未启用 kubectl 巡检",
+      "执行节点 " + (kube.host || "本机"),
+      "kubectl " + (kube.kubectl || "kubectl"),
+      "kubeconfig " + (kube.kubeconfig || "KUBECONFIG / ~/.kube/config"),
+    ];
+    if (kube.context) kubeBits.push("Context " + kube.context);
+    if (kube.host) kubeBits.push("SSH " + (ssh.user || "root") + "@" + (ssh.port || 22));
+    if ($("insKubeSummary")) {
+      $("insKubeSummary").textContent = "当前 Kubernetes 连接（只读，连接管理中维护）：" + kubeBits.join(" · ");
+    }
+    if ($("insKubeConnLink")) $("insKubeConnLink").href = connLink("kube");
   }
   function setSettingsTab(name) {
     const tabs = ["schedule", "server", "kube", "checks"];
@@ -1529,16 +1543,8 @@
         state.checkItems = [];
         populateScheduleFields();
         $("sshCommands").value = (state.insConfig.ssh_commands || []).map((c) => `${c.name} | ${c.command}`).join("\n");
-        $("sshEnabled").checked = false;
-        $("sshUser").value = "root";
-        $("sshPort").value = 22;
-        $("sshHosts").value = "";
-        $("insKubeEnabled").checked = false;
-        $("insKubeHost").value = "";
-        $("insKubectlPath").value = "kubectl";
-        $("insKubeconfigPath").value = "";
-        $("insKubeContext").value = "";
         $("insEnvLabel").textContent = "未配置环境";
+        renderConnectionSummaries();
         renderHostOptions();
         renderCheckSettings();
       } catch (e) {
@@ -1562,20 +1568,12 @@
       state.checkItems = d.check_items || [];
       if (d.run) state.latestRun = d.run;
       populateScheduleFields();
-      $("sshEnabled").checked = !!state.ssh.enabled;
-      $("sshUser").value = state.ssh.user || "root";
-      $("sshPort").value = state.ssh.port || 22;
-      $("sshHosts").value = (state.ssh.extra_hosts || []).join(",");
       $("sshCommands").value = (state.insConfig.ssh_commands || []).map((c) => `${c.name} | ${c.command}`).join("\n");
-      $("insKubeEnabled").checked = !!state.kube.enabled;
-      $("insKubeHost").value = state.kube.host || "";
-      $("insKubectlPath").value = state.kube.kubectl || "kubectl";
-      $("insKubeconfigPath").value = state.kube.kubeconfig || "";
-      $("insKubeContext").value = state.kube.context || "";
       $("insKubeMsg").textContent = "";
       $("insKubeMsg").className = "ev-kube-msg";
       const e = (state.envs || []).find((x) => x.id === state.envId);
       $("insEnvLabel").textContent = e ? e.name : (state.envId || "-");
+      renderConnectionSummaries();
       renderHostOptions();
       renderCheckSettings();
     } catch (e) {
@@ -1623,31 +1621,6 @@
         $("insCfgMsg").textContent = "已保存巡检设置";
         return;
       }
-      errTab = "server";
-      const sshBody = {
-        env: state.envId,
-        sshEnabled: $("sshEnabled").checked,
-        sshUser: $("sshUser").value.trim(),
-        sshPort: $("sshPort").value,
-        sshHosts: $("sshHosts").value.trim(),
-      };
-      r = await fetch("/api/env-inspection/ssh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sshBody) });
-      d = await r.json();
-      if (!d.ok) throw new Error(d.error || "服务器登录配置保存失败");
-      state.ssh = d.ssh || state.ssh;
-      errTab = "kube";
-      const kubeBody = {
-        env: state.envId,
-        kubeEnabled: $("insKubeEnabled").checked,
-        kubeHost: $("insKubeHost").value.trim(),
-        kubectlPath: $("insKubectlPath").value.trim(),
-        kubeconfigPath: $("insKubeconfigPath").value.trim(),
-        kubeContext: $("insKubeContext").value.trim(),
-      };
-      r = await fetch("/api/env-inspection/kube", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(kubeBody) });
-      d = await r.json();
-      if (!d.ok) throw new Error(d.error || "kubeconfig 配置保存失败");
-      state.kube = d.kube || state.kube;
       errTab = "checks";
       r = await fetch("/api/env-inspection/checks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ env: state.envId, check_settings: checks.settings }) });
       d = await r.json();

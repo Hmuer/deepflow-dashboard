@@ -23,8 +23,7 @@ class ComponentMetricsStaticTests(unittest.TestCase):
     def test_page_has_grafana_style_panel_ui(self):
         for snippet in (
             'id="cmRangeSel"', 'id="cmRefreshSel"',
-            'id="cmPromUrl"', 'id="cmPromUser"', 'id="cmPromPassword"',
-            'id="cmPromToken"', 'id="cmPromVerify"', 'id="cmPromSave"',
+            'id="cmPromSummary"', 'id="cmPromConnLink"', 'id="cmPromSave"',
             'id="cmPromTest"', 'id="cmPromMsg"', "data-cm-metrics",
             "function paintMetrics", "function loadMetrics",
             "function chartSvg", "function bindChart", "function chartGeometry",
@@ -41,7 +40,7 @@ class ComponentMetricsStaticTests(unittest.TestCase):
             "Kubernetes / Views / Global",
             "Redis Dashboard（763）", "RabbitMQ-Overview（10991）",
             "MySQL Overview（7362）",
-            "clear_prom_password", "clear_prom_token",
+            "settings=conn", "connLink(",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, self.page)

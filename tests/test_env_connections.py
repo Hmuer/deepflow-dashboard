@@ -270,6 +270,7 @@ class EnvConnectionsStaticTests(unittest.TestCase):
         cls.html = read("static/index.html")
         cls.js = read("static/home-settings.js")
         cls.cm = read("static/component-monitor.html")
+        cls.insp = read("static/inspection.html")
         cls.css = read("static/style.css")
         cls.server = read("server.py")
 
@@ -310,6 +311,7 @@ class EnvConnectionsStaticTests(unittest.TestCase):
             "componentPayload(",
             "prometheusPayload(", "snapshotOtherFormFields(",
             '$(prefix + "Clear")',
+            "openUrlDeepLink", "connShowTab(tab)",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, self.js)
@@ -320,12 +322,26 @@ class EnvConnectionsStaticTests(unittest.TestCase):
         self.assertNotIn("ecCkCapForm", self.html)
         self.assertNotIn("ecCmSshUser", self.js)
         self.assertNotIn("ecCmSshPort", self.js)
-        # 组件监控页不再单独维护 SSH 用户名 / 端口，统一使用环境 SSH
-        self.assertIn('id="cmSshHost"', self.cm)
+        # 组件监控页的连接表单已收口，只读摘要 + 跳转连接管理
+        self.assertIn('id="cmAccessConnLink"', self.cm)
+        self.assertIn("settings=conn", self.cm)
+        self.assertIn('id="cmCentralConnNote"', self.cm)
+        self.assertNotIn('id="cmSshHost"', self.cm)
         self.assertNotIn('id="cmSshUser"', self.cm)
         self.assertNotIn('id="cmSshPort"', self.cm)
-        self.assertIn('ssh_user: ""', self.cm)
-        self.assertIn('ssh_port: ""', self.cm)
+
+    def test_feature_pages_use_readonly_connection_summaries_and_central_links(self):
+        for needle in ("insSshSummary", "insSshConnLink", "insKubeSummary",
+                       "insKubeConnLink", "insKubeTestBtn", "settings=conn"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.insp)
+        for gone in ("sshEnabled", "sshUser", "sshPort", "sshHosts",
+                     "insKubeEnabled", "insKubeHost", "insKubectlPath",
+                     "insKubeconfigPath", "insKubeContext"):
+            with self.subTest(gone=gone):
+                self.assertNotIn('id="%s"' % gone, self.insp)
+        self.assertIn("function openUrlDeepLink", self.js)
+        self.assertIn('params.get("settings") !== "conn"', self.js)
 
     def test_unified_connection_api_routes_and_helpers_exist(self):
         for needle in (

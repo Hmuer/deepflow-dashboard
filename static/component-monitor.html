@@ -26,7 +26,7 @@
   .cm-brand .brand-home { display: inline-flex; align-items: center; text-decoration: none; cursor: pointer; }
   .cm-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .cm-ctl select { background: var(--panel); color: var(--text); border: 1px solid var(--line2); height: 30px; padding: 0 8px; font-family: var(--mono); font-size: 12px; }
-  .cm-btn { background: transparent; color: var(--text); border: 1px solid var(--line2); min-height: 30px; padding: 0 11px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; }
+  .cm-btn { background: transparent; color: var(--text); border: 1px solid var(--line2); min-height: 30px; padding: 0 11px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; text-decoration: none; }
   .cm-btn:hover { border-color: var(--accent); color: var(--accent); }
   .cm-btn:disabled { opacity: .45; cursor: default; }
   .cm-btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
@@ -1143,24 +1143,15 @@
 
   <div class="df-pane" id="cmPaneConfig" role="tabpanel" aria-labelledby="cmTabConfig" hidden>
     <div class="cm-card">
-      <h3>Kubernetes 配置（与系统状态巡检共用）</h3>
-      <p class="cm-desc">与系统状态巡检共用同一份 kubeconfig。远程执行节点留空时在 Dashboard 本机执行（无需 SSH），使用本机 kubectl / kubeconfig；填写后复用巡检的 SSH 身份。关闭后 kubectl 采集不可用，组件执行主机与后台采集不受影响。</p>
-      <div class="cm-grid3">
-        <label class="cm-check" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="cmKubeEnabled"> 启用 DeepFlow 集群 kubectl（巡检与组件监控共用）</label>
-        <label class="cm-field"><span>远程执行节点（可选；留空=本机）</span><input type="text" id="cmKubeHost" placeholder="例如 10.1.21.70，留空本机"></label>
-        <label class="cm-field"><span>kubectl 路径</span><input type="text" id="cmKubectlPath" placeholder="kubectl 或 /usr/local/bin/kubectl"></label>
-      </div>
-      <div class="cm-grid3" style="margin-top:10px">
-        <label class="cm-field"><span>kubeconfig 路径（留空=KUBECONFIG / ~/.kube/config）</span><input type="text" id="cmKubeconfigPath" placeholder="留空使用 KUBECONFIG 或 ~/.kube/config"></label>
-        <label class="cm-field"><span>Context（可选；kubeconfig 有多个 context 时填写）</span><input type="text" id="cmKubeContext" placeholder="留空使用当前 context"></label>
-        <label class="cm-field"><span>SSH 用户 / 端口（远程执行节点使用）</span><input type="text" id="cmKubeSshHint" disabled></label>
-      </div>
+      <h3>Kubernetes 配置（只读）</h3>
+      <p class="cm-desc">与系统状态巡检共用同一份 kubeconfig。连接配置在「系统设置 → 连接管理 → Kubernetes」统一维护；本页只读显示，用于组件监控的 kubectl / kubectl exec 执行。关闭后 kubectl 采集不可用，组件执行主机与后台采集不受影响。</p>
+      <div class="cm-note" id="cmKubeSummary"></div>
       <div class="cm-row">
-        <button type="button" class="cm-btn primary" id="cmKubeSave">保存 Kubernetes 配置</button>
+        <a id="cmKubeConnLink" class="cm-btn small" href="/?settings=conn&amp;conn=kube">去连接管理修改</a>
         <button type="button" class="cm-btn" id="cmKubeTestBtn">测试 kubeconfig</button>
         <span class="cm-msg" id="cmKubeMsg" role="status" aria-live="polite"></span>
       </div>
-      <div class="cm-note">远程执行节点留空时本机需有 kubectl 和可用的 kubeconfig；填写后需要 SSH 免密，kubeconfig 路径在该节点上解析。路径留空时，执行节点上的 kubectl 先读 KUBECONFIG，未设置则用运行用户的 ~/.kube/config（Windows 为 %USERPROFILE%\\.kube\\config）。远程 SSH 用户 / 端口在系统状态巡检设置或系统设置 → 连接管理中维护；本页只读显示，不单独保存。</div>
+      <div class="cm-note">测试使用当前已保存的 Kubernetes 配置；如需修改执行节点、kubectl、kubeconfig 或 Context，请点击「去连接管理修改」。</div>
     </div>
     <div class="cm-card">
       <h3>指标来源（默认命令采集；Prometheus 可选）</h3>
@@ -1174,43 +1165,34 @@
         </label>
         <span class="cm-hint cm-source-hint" id="cmMetricSourceHint"></span>
       </div>
-      <div id="cmPromFields" hidden>
-        <div class="cm-grid3" style="margin-top:10px">
-          <label class="cm-field"><span>Prometheus 地址</span><input type="text" id="cmPromUrl" placeholder="http://127.0.0.1:9090"></label>
-          <label class="cm-field"><span>用户名（可选）</span><input type="text" id="cmPromUser" placeholder="Basic Auth 用户名"></label>
-          <label class="cm-field"><span>密码（只写不读）</span><input type="password" id="cmPromPassword" placeholder="" autocomplete="off"></label>
-        </div>
-        <div class="cm-grid3" style="margin-top:10px">
-          <label class="cm-field"><span>Bearer Token（可选，优先于 Basic Auth）</span><input type="password" id="cmPromToken" placeholder="" autocomplete="off"></label>
-          <label class="cm-check" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="cmPromVerify" checked> 校验 TLS 证书</label>
-          <span class="cm-hint" id="cmPromCredHint"></span>
-        </div>
+      <div id="cmPromFields">
+        <div class="cm-note" id="cmPromSummary"></div>
         <div class="cm-row">
-          <button type="button" class="cm-btn" id="cmPromTest">测试连接</button>
-          <label class="cm-check"><input type="checkbox" id="cmPromClearPassword"> 清除已保存密码</label>
-          <label class="cm-check"><input type="checkbox" id="cmPromClearToken"> 清除已保存 Token</label>
+          <a id="cmPromConnLink" class="cm-btn small" href="/?settings=conn&amp;conn=prometheus">去连接管理修改</a>
+          <button type="button" class="cm-btn" id="cmPromTest">测试当前连接</button>
         </div>
       </div>
       <div class="cm-row">
         <button type="button" class="cm-btn primary" id="cmPromSave">保存指标来源</button>
       </div>
       <div class="cm-msg" id="cmPromMsg" role="status" aria-live="polite"></div>
-      <div class="cm-note">命令采集模式需要启用 Kubernetes（kubectl）并开启后台采集（默认 60 秒），由 kubelet summary 与 kubectl get 采样节点 / Pod 资源；不访问 Prometheus。Prometheus 字段只在切换到 Prometheus 模式时显示和使用；未配置或不可达不影响命令采集。密码 / Token 只保存在本机运行时数据文件中，接口不回显。</div>
+      <div class="cm-note">命令采集模式需要启用 Kubernetes（kubectl）并开启后台采集（默认 60 秒），由 kubelet summary 与 kubectl get 采样节点 / Pod 资源；不访问 Prometheus。Prometheus 连接（地址、用户名、密码 / Token、TLS）在「系统设置 → 连接管理 → Prometheus」维护，本页只读显示并测试当前已保存连接；未配置或不可达不影响命令采集。</div>
       <details class="cm-notes-panel">
         <summary>Grafana 官方模板</summary>
         <div class="cm-note">选择 Prometheus 且检测到对应 exporter 指标时自动显示：Kubernetes / Views / Global（15757）、MySQL Overview（7362）、Redis Dashboard（763）、RabbitMQ-Overview（10991）。未安装 exporter 时不会伪造 0。Grafana 与 Kube State Metrics 已不再纳入监控。</div>
       </details>
     </div>
     <div class="cm-card">
-      <h3>组件监控远程执行主机与后台采集</h3>
-      <p class="cm-desc">执行主机留空时在 Dashboard 本机执行（无需 SSH）；填写后通过环境 SSH 身份远程执行。用户名 / 端口统一使用环境 SSH（系统设置 → 连接管理），旧的独立 SSH 用户名 / 端口会在保存后清空；单个组件需要独立主机 / 身份时，可在组件配置里设置远程执行主机覆盖。kubectl 模式使用上面的 Kubernetes 配置。</p>
+      <h3>组件监控后台采集</h3>
+      <p class="cm-desc">组件监控远程执行主机统一在「系统设置 → 连接管理 → SSH」维护；本页只配置后台自动采集。远程执行主机与 SSH 身份由连接管理保存，单个组件需要独立主机 / 身份时仍可在组件配置里设置覆盖。</p>
       <div class="cm-row">
-        <label class="cm-field" style="max-width:420px"><span>组件监控远程执行主机（可选；留空=本机）</span><input type="text" id="cmSshHost" placeholder="留空在本机执行，无需 SSH"></label>
+        <a id="cmAccessConnLink" class="cm-btn small" href="/?settings=conn&amp;conn=ssh">去连接管理修改远端执行主机</a>
+        <span class="cm-hint" id="cmAccessConnSummary"></span>
       </div>
       <div class="cm-row">
         <label class="cm-check"><input type="checkbox" id="cmAutoEnabled"> 启用后台自动采集（总开关）</label>
         <label class="cm-field" style="max-width:160px"><span>默认刷新间隔（秒）</span><input type="number" id="cmInterval" min="30" max="86400" step="30" value="60"></label>
-        <button type="button" class="cm-btn primary" id="cmAccessSave">保存 SSH 主机与后台采集</button>
+        <button type="button" class="cm-btn primary" id="cmAccessSave">保存后台采集设置</button>
         <span class="cm-hint" id="cmAccessHint"></span>
       </div>
       <div class="cm-msg" id="cmAccessMsg"></div>
@@ -1218,7 +1200,7 @@
     </div>
     <div class="cm-card">
       <h3>组件连接与采集配置</h3>
-      <p class="cm-desc">每个组件独立保存连接参数、采集命令与自动刷新。密码只写不读；默认命令会自动升级，自定义命令保持不变。模板占位符会在采集时替换为当前连接参数。</p>
+      <p class="cm-desc">每个组件独立保存采集命令、启用状态与自动刷新。MySQL / Redis / ClickHouse 的连接参数由「系统设置 → 连接管理」统一维护，配置弹窗中只读展示；其他组件仍在本页弹窗维护连接参数。密码只写不读；默认命令会自动升级，自定义命令保持不变。模板占位符会在采集时替换为当前连接参数。</p>
       <div class="cm-table-wrap cm-config-wrap">
         <table class="cm-table cm-config-table" id="cmConnTable">
           <thead><tr>
@@ -1246,22 +1228,23 @@
     <div class="cm-modal-body">
       <div class="cm-modal-meta" id="cmConfigMeta"></div>
       <div class="cm-grid3">
-        <label class="cm-field"><span>执行方式</span><select id="cmMode"></select></label>
+        <label class="cm-field" id="cmModeField"><span>执行方式</span><select id="cmMode"></select></label>
         <label class="cm-check" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="cmEnabled"> 启用采集</label>
-        <label class="cm-field"><span>远程执行主机（仅 Shell 模式；留空继承）</span><input type="text" id="cmCompHost" placeholder="留空使用组件监控远程执行主机（默认本机）"></label>
+        <label class="cm-field" id="cmCompHostField"><span>远程执行主机（仅 Shell 模式；留空继承）</span><input type="text" id="cmCompHost" placeholder="留空使用组件监控远程执行主机（默认本机）"></label>
       </div>
+      <div class="cm-note" id="cmCentralConnNote" hidden></div>
       <div class="cm-row">
         <label class="cm-check"><input type="checkbox" id="cmCompAutoRefresh" checked> 自动刷新</label>
         <label class="cm-field" style="max-width:160px"><span>刷新间隔（秒）</span><input type="number" id="cmCompInterval" min="30" max="86400" step="30" value="60"></label>
         <span class="cm-hint">默认开启、60 秒；关闭后仅手动采集（需同时启用采集）。</span>
       </div>
-      <div class="cm-grid3" style="margin-top:10px">
+      <div class="cm-grid3" id="cmSshOverrideRow" style="margin-top:10px">
         <label class="cm-field"><span>远程 SSH 用户（仅 Shell 模式，留空继承）</span><input type="text" id="cmCompUser" placeholder="留空继承"></label>
         <label class="cm-field"><span>远程 SSH 端口（仅 Shell 模式，留空继承）</span><input type="number" id="cmCompPort" min="1" max="65535" placeholder="留空继承"></label>
         <label class="cm-field"><span>kubectl / kubeconfig 来源</span><input type="text" value="使用「Kubernetes 配置」（与系统状态巡检共用）" disabled></label>
       </div>
 
-      <div class="cm-row" style="margin-top:14px"><span class="cm-hint">组件连接参数（用于默认命令中的占位符；不适用于无需连接的组件）</span></div>
+      <div class="cm-row" id="cmConnParamsHint" style="margin-top:14px"><span class="cm-hint">组件连接参数（用于默认命令中的占位符；不适用于无需连接的组件）</span></div>
       <div class="cm-grid3" id="cmConnFields"></div>
       <label class="cm-check" id="cmClearPasswordWrap" hidden style="margin-top:8px"><input type="checkbox" id="cmClearPassword"> 清除已保存的密码</label>
 
@@ -1330,7 +1313,7 @@
   const state = {
     envId: "", envs: [], data: null, editing: "", config: null,
     reqSeq: 0, outputText: "", loading: false, accessDirty: false,
-    kubeDirty: false,
+    kubeDirty: false, configCentral: false,
     configMode: "", configDefault: "", tab: "overview", tabSig: "",
     rangeSec: 3600, refreshSec: 60, pollTimer: null,
     metrics: null, metricsKey: "", metricsRange: 0, metricsEnv: "",
@@ -1343,6 +1326,14 @@
     unmonitored: "未采集", info: "信息", na: "未采集",
   };
   const MODE_SHORT = { kubectl_exec: "kubectl exec", kubectl: "kubectl", ssh: "SSH" };
+  const CENTRAL_CONN_KEYS = { mysql: 1, redis: 1, clickhouse: 1 };
+  function connLink(tab) {
+    const q = new URLSearchParams();
+    q.set("settings", "conn");
+    if (state.envId) q.set("env", state.envId);
+    if (tab) q.set("conn", tab);
+    return "/?" + q.toString();
+  }
 
   async function api(url, opts) {
     const r = await fetch(url, Object.assign({ cache: "no-store" }, opts || {}));
@@ -2457,47 +2448,40 @@
   }
   function renderAccess(d) {
     const a = d.access || {};
-    $("cmSshHost").value = a.ssh_host || "";
     $("cmAutoEnabled").checked = !!a.auto_enabled;
     $("cmInterval").value = a.interval_seconds || 60;
     $("cmMetricSource").value = a.metrics_source || "command";
+    const promBits = [];
+    if (a.prom_url) promBits.push("地址 " + a.prom_url);
+    if (a.prom_user) promBits.push("用户 " + a.prom_user);
+    const creds = [a.prom_password_set ? "密码" : "", a.prom_token_set ? "Token" : ""].filter(Boolean);
+    promBits.push(creds.length ? creds.join(" / ") + " 已保存" : "未保存凭据");
+    $("cmPromSummary").textContent = "当前 Prometheus 连接（只读）：" +
+      (a.prom_url ? promBits.join(" · ") : "未配置地址");
+    $("cmPromConnLink").href = connLink("prometheus");
+    $("cmAccessConnSummary").textContent = "当前组件监控远程执行主机：" + (a.ssh_host || "本机");
+    $("cmAccessConnLink").href = connLink("ssh");
     syncMetricSourceFields();
-    $("cmPromUrl").value = a.prom_url || "";
-    $("cmPromUser").value = a.prom_user || "";
-    $("cmPromPassword").value = "";
-    $("cmPromToken").value = "";
-    $("cmPromPassword").placeholder = a.prom_password_set
-      ? "已保存（不回显）" : "未设置";
-    $("cmPromToken").placeholder = a.prom_token_set
-      ? "已保存（不回显）" : "未设置";
-    $("cmPromVerify").checked = a.prom_verify_tls !== false;
-    $("cmPromClearPassword").checked = false;
-    $("cmPromClearToken").checked = false;
-    $("cmPromCredHint").textContent = (a.prom_password_set || a.prom_token_set)
-      ? "已保存凭据：" + [
-        a.prom_password_set ? "密码" : "",
-        a.prom_token_set ? "Token" : "",
-      ].filter(Boolean).join(" / ") + "（不回显）"
-      : "未保存凭据";
   }
   function syncMetricSourceFields() {
     const src = $("cmMetricSource").value || "command";
-    $("cmPromFields").hidden = src !== "prometheus";
     $("cmMetricSourceHint").textContent = src === "prometheus"
-      ? "Prometheus 模式：Kubernetes / 容器资源使用 Prometheus；需填写下方地址。"
+      ? "Prometheus 模式：Kubernetes / 容器资源使用 Prometheus；连接在连接管理中维护。"
       : "命令采集：kubelet summary + kubectl get + 组件命令历史；不访问 Prometheus。";
   }
   function renderKube(d) {
     const k = d.kube || {};
     const ssh = d.env_ssh || {};
-    $("cmKubeEnabled").checked = !!k.enabled;
-    $("cmKubeHost").value = k.host || "";
-    $("cmKubectlPath").value = k.kubectl || "kubectl";
-    $("cmKubeconfigPath").value = k.kubeconfig || "";
-    $("cmKubeContext").value = k.context || "";
-    $("cmKubeSshHint").value = k.host
-      ? ((ssh.user || "root") + "@" + (ssh.port || 22))
-      : "本机执行（无需 SSH）";
+    const bits = [
+      k.enabled ? "已启用" : "未启用",
+      "执行节点 " + (k.host || "本机"),
+      "kubectl " + (k.kubectl || "kubectl"),
+      "kubeconfig " + (k.kubeconfig || "KUBECONFIG / ~/.kube/config"),
+    ];
+    if (k.context) bits.push("Context " + k.context);
+    if (k.host) bits.push("SSH " + (ssh.user || "root") + "@" + (ssh.port || 22));
+    $("cmKubeSummary").textContent = "当前 Kubernetes 配置（只读）：" + bits.join(" · ");
+    $("cmKubeConnLink").href = connLink("kube");
   }
   function render() {
     const d = state.data;
@@ -2548,25 +2532,15 @@
     opts = opts || {};
     const btn = opts.button || $("cmAccessSave");
     const msgId = opts.msg || "cmAccessMsg";
-    const okText = opts.okText || "组件监控远程执行主机与后台采集配置已保存。";
+    const okText = opts.okText || "后台采集配置已保存。";
     btn.disabled = true;
     setMsg(msgId, "");
     try {
       const r = await postJSON("/api/component-monitor/access", {
         env: state.envId,
-        ssh_host: $("cmSshHost").value,
-        ssh_user: "",
-        ssh_port: "",
         auto_enabled: $("cmAutoEnabled").checked,
         interval_seconds: Number($("cmInterval").value || 60),
         metrics_source: $("cmMetricSource").value,
-        prom_url: $("cmPromUrl").value,
-        prom_user: $("cmPromUser").value,
-        prom_password: $("cmPromPassword").value,
-        prom_token: $("cmPromToken").value,
-        prom_verify_tls: $("cmPromVerify").checked,
-        clear_prom_password: $("cmPromClearPassword").checked,
-        clear_prom_token: $("cmPromClearToken").checked,
       });
       state.data = r.view;
       state.accessDirty = false;
@@ -2592,15 +2566,10 @@
   async function testProm() {
     const btn = $("cmPromTest");
     btn.disabled = true;
-    setMsg("cmPromMsg", "正在测试 Prometheus 连接…", "");
+    setMsg("cmPromMsg", "正在测试已保存的 Prometheus 连接…", "");
     try {
       const r = await postJSON("/api/component-monitor/prometheus/test", {
         env: state.envId,
-        prom_url: $("cmPromUrl").value,
-        prom_user: $("cmPromUser").value,
-        prom_password: $("cmPromPassword").value,
-        prom_token: $("cmPromToken").value,
-        prom_verify_tls: $("cmPromVerify").checked,
       });
       if (r.ok) {
         setMsg("cmPromMsg", "连接成功" +
@@ -2614,42 +2583,12 @@
       btn.disabled = false;
     }
   }
-  async function saveKube() {
-    const btn = $("cmKubeSave");
-    btn.disabled = true;
-    setMsg("cmKubeMsg", "");
-    try {
-      const r = await postJSON("/api/env-inspection/kube", {
-        env: state.envId,
-        kubeEnabled: $("cmKubeEnabled").checked,
-        kubeHost: $("cmKubeHost").value.trim(),
-        kubectlPath: $("cmKubectlPath").value.trim(),
-        kubeconfigPath: $("cmKubeconfigPath").value.trim(),
-        kubeContext: $("cmKubeContext").value.trim(),
-      });
-      state.kubeDirty = false;
-      if (state.data) state.data.kube = r.kube || state.data.kube || {};
-      render();
-      setMsg("cmKubeMsg", "Kubernetes 配置已保存（与系统状态巡检共用）。", "ok");
-    } catch (e) {
-      setMsg("cmKubeMsg", e.message, "err");
-    } finally {
-      btn.disabled = false;
-    }
-  }
   async function testKube() {
     const btn = $("cmKubeTestBtn");
     btn.disabled = true;
-    setMsg("cmKubeMsg", "正在测试 kubectl / kubeconfig（本机或 SSH 执行节点）…", "warn");
+    setMsg("cmKubeMsg", "正在测试已保存的 kubectl / kubeconfig…", "warn");
     try {
-      const r = await postJSON("/api/env-inspection/kube/test", {
-        env: state.envId,
-        kubeEnabled: $("cmKubeEnabled").checked,
-        kubeHost: $("cmKubeHost").value.trim(),
-        kubectlPath: $("cmKubectlPath").value.trim(),
-        kubeconfigPath: $("cmKubeconfigPath").value.trim(),
-        kubeContext: $("cmKubeContext").value.trim(),
-      });
+      const r = await postJSON("/api/env-inspection/kube/test", { env: state.envId });
       const steps = Array.isArray(r.steps) ? r.steps : [];
       const failed = steps.filter((s) => !s.ok);
       if (r.ok) {
@@ -2700,7 +2639,8 @@
   function syncModeFields() {
     const mode = $("cmMode").value;
     const exec = mode === "kubectl_exec";
-    $("cmPodFields").hidden = !exec;
+    const central = !!state.configCentral;
+    $("cmPodFields").hidden = central || !exec;
     $("cmCommandLabel").textContent = mode === "kubectl"
       ? "kubectl 参数（例如 get nodes -o json）"
       : (mode === "kubectl_exec"
@@ -2710,7 +2650,8 @@
       ? "这里填写 kubectl 后面的参数；远程执行节点 / kubectl / kubeconfig / context 来自「Kubernetes 配置」（与系统状态巡检共用）。远程执行节点留空时在本机执行，填写后复用巡检 SSH 身份。"
       : (mode === "kubectl_exec"
         ? "这里填写 Pod 内执行的命令；可留空 Pod 名，后端会从 DeepFlow 当前发现的运行中 Pod 自动选择。远程执行节点与 kubeconfig 来自「Kubernetes 配置」（与系统状态巡检共用）；远程执行节点留空时在本机执行。"
-        : "这里填写完整 shell 命令；不会自动进入 Pod，请自行写 mysql / redis-cli 等。Shell 模式默认在本机执行（无需 SSH）；远程执行主机 / 用户 / 端口使用上方组件监控远程执行主机与环境 SSH，组件级覆盖可单独指定。");
+        : "这里填写完整 shell 命令；不会自动进入 Pod，请自行写 mysql / redis-cli 等。Shell 模式默认在本机执行（无需 SSH）；远程执行主机 / 用户 / 端口使用上方组件监控远程执行主机与环境 SSH，组件级覆盖可单独指定。") +
+      (central ? " 连接配置由「系统设置 → 连接管理」统一维护。" : "");
   }
   function renderConfigConnFields(item) {
     const cfg = item.config || {};
@@ -2741,6 +2682,8 @@
     if (!item) return;
     const cfg = item.config || {};
     const kube = (state.data && state.data.kube) || {};
+    const central = !!CENTRAL_CONN_KEYS[key];
+    state.configCentral = central;
     state.editing = key;
     $("cmConfigTitle").textContent = "配置 · " + (item.label || key);
     const pods = (item.pods || []).map((p) => p.name).filter(Boolean);
@@ -2770,7 +2713,39 @@
         ? "自动：" + cfg.pod_auto_namespace : "自动";
     }
     $("cmCommand").value = cfg.command || "";
-    renderConfigConnFields(item);
+    // 连接配置已经统一到连接管理；MySQL / Redis / ClickHouse 的弹窗只保留
+    // 采集命令、启用状态和自动刷新，其余连接字段只读展示并给出跳转。
+    const toggle = (id, show) => {
+      const el = $(id);
+      if (el) el.hidden = !show;
+    };
+    toggle("cmModeField", !central);
+    toggle("cmCompHostField", !central);
+    toggle("cmSshOverrideRow", !central);
+    toggle("cmConnParamsHint", !central);
+    toggle("cmConnFields", !central);
+    toggle("cmPodFields", !central);
+    toggle("cmClearPasswordWrap", false);
+    toggle("cmCentralConnNote", central);
+    if (central) {
+      const modeTxt = MODE_SHORT[cfg.mode] || cfg.mode_label || cfg.mode || "自动";
+      const bits = ["执行方式：" + modeTxt];
+      if (cfg.mode === "kubectl_exec") {
+        bits.push("Pod：" + (cfg.pod_override || cfg.pod_auto || "自动") +
+          (cfg.namespace || cfg.pod_auto_namespace
+            ? "（" + (cfg.namespace || cfg.pod_auto_namespace) + "）" : ""));
+      } else if (cfg.mode === "ssh") {
+        bits.push("远程执行主机：" + (cfg.ssh_host || "本机"));
+      }
+      bits.push("连接：" + connSummary(item));
+      $("cmCentralConnNote").innerHTML =
+        "<b>连接配置由「系统设置 → 连接管理」统一维护（只读）</b>。" +
+        esc(bits.join(" · ")) +
+        '。 <a href="' + esc(connLink(key)) + '">去连接管理修改</a>';
+      $("cmConnFields").innerHTML = "";
+    } else {
+      renderConfigConnFields(item);
+    }
     setMsg("cmConfigMsg", "");
     syncModeFields();
     $("cmConfigModal").hidden = false;
@@ -2796,31 +2771,34 @@
     btn.disabled = true;
     setMsg("cmConfigMsg", "");
     try {
+      const central = !!CENTRAL_CONN_KEYS[state.editing];
       const body = {
         env: state.envId, key: state.editing,
-        mode: $("cmMode").value,
         enabled: $("cmEnabled").checked,
         auto_refresh: $("cmCompAutoRefresh").checked,
         refresh_interval: Number($("cmCompInterval").value || 60),
-        ssh_host: $("cmCompHost").value,
-        ssh_user: $("cmCompUser").value,
-        ssh_port: $("cmCompPort").value,
-        namespace: $("cmCompNamespace").value,
-        pod: $("cmCompPod").value,
-        container: $("cmCompContainer").value,
         command: $("cmCommand").value,
         collect: !!andCollect,
       };
-      document.querySelectorAll("#cmConnFields [data-cm-conn]").forEach((el) => {
-        const f = el.getAttribute("data-cm-conn");
-        if (f === "password") {
-          if (el.value) body["conn_password"] = el.value;
-        } else {
-          body["conn_" + f] = el.value;
+      if (!central) {
+        body.mode = $("cmMode").value;
+        body.ssh_host = $("cmCompHost").value;
+        body.ssh_user = $("cmCompUser").value;
+        body.ssh_port = $("cmCompPort").value;
+        body.namespace = $("cmCompNamespace").value;
+        body.pod = $("cmCompPod").value;
+        body.container = $("cmCompContainer").value;
+        document.querySelectorAll("#cmConnFields [data-cm-conn]").forEach((el) => {
+          const f = el.getAttribute("data-cm-conn");
+          if (f === "password") {
+            if (el.value) body["conn_password"] = el.value;
+          } else {
+            body["conn_" + f] = el.value;
+          }
+        });
+        if (!$("cmClearPasswordWrap").hidden && $("cmClearPassword").checked) {
+          body.clear_password = true;
         }
-      });
-      if (!$("cmClearPasswordWrap").hidden && $("cmClearPassword").checked) {
-        body.clear_password = true;
       }
       const key = state.editing;
       const r = await postJSON("/api/component-monitor/save", body);
@@ -2973,21 +2951,12 @@
       try { localStorage.setItem("cm_refresh", String(state.refreshSec)); } catch (e) {}
       schedulePoll();
     });
-    $("cmKubeSave").addEventListener("click", saveKube);
     $("cmKubeTestBtn").addEventListener("click", testKube);
-    ["cmSshHost", "cmAutoEnabled", "cmInterval",
-     "cmMetricSource",
-     "cmPromUrl", "cmPromUser", "cmPromPassword", "cmPromToken",
-     "cmPromVerify", "cmPromClearPassword", "cmPromClearToken"].forEach((id) => {
+    ["cmAutoEnabled", "cmInterval", "cmMetricSource"].forEach((id) => {
       $(id).addEventListener("input", () => { state.accessDirty = true; });
       $(id).addEventListener("change", () => { state.accessDirty = true; });
     });
     $("cmMetricSource").addEventListener("change", syncMetricSourceFields);
-    ["cmKubeEnabled", "cmKubeHost", "cmKubectlPath", "cmKubeconfigPath",
-     "cmKubeContext"].forEach((id) => {
-      $(id).addEventListener("input", () => { state.kubeDirty = true; });
-      $(id).addEventListener("change", () => { state.kubeDirty = true; });
-    });
     $("cmRefresh").addEventListener("click", () => {
       setMsg("cmMsg", "");
       load(true);

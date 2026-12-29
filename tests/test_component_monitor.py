@@ -118,6 +118,41 @@ class ComponentMonitorTests(unittest.TestCase):
         self.assertTrue(mysql["config"]["configured"])
         self.assertEqual(mysql["config"]["ssh_host"], "10.0.0.11")
 
+    def test_partial_saves_preserve_connection_fields(self):
+        server._cm_save_access(ENV, {
+            "ssh_host": "10.0.0.11",
+            "prom_url": "http://prom:9090", "prom_user": "reader",
+            "prom_password": "prom-secret", "prom_token": "prom-token",
+        })
+        server._cm_save_component(ENV, "mysql", {
+            "mode": "kubectl_exec", "namespace": "deepflow", "pod": "mysql-0",
+            "conn_host": "10.0.0.5", "conn_user": "root",
+            "conn_password": "mysql-secret",
+        })
+        # 功能页只提交后台采集 / 采集命令时，连接字段由服务端保留。
+        server._cm_save_access(ENV, {
+            "auto_enabled": True, "interval_seconds": 90,
+            "metrics_source": "prometheus",
+        })
+        server._cm_save_component(ENV, "mysql", {
+            "enabled": True, "auto_refresh": True, "refresh_interval": 90,
+            "command": "mysql -e 'select 1'",
+        })
+        view = server._cm_view(ENV)
+        self.assertEqual(view["access"]["ssh_host"], "10.0.0.11")
+        self.assertEqual(view["access"]["prom_url"], "http://prom:9090")
+        self.assertTrue(view["access"]["prom_password_set"])
+        self.assertTrue(view["access"]["prom_token_set"])
+        mysql = [c for c in view["components"] if c["key"] == "mysql"][0]
+        self.assertEqual(mysql["config"]["mode"], "kubectl_exec")
+        self.assertEqual(mysql["config"]["namespace"], "deepflow")
+        self.assertEqual(mysql["config"]["pod"], "mysql-0")
+        self.assertEqual(mysql["config"]["conn"]["host"], "10.0.0.5")
+        self.assertEqual(mysql["config"]["conn"]["user"], "root")
+        self.assertTrue(mysql["config"]["conn"]["password_set"])
+        self.assertEqual(mysql["config"]["command"], "mysql -e 'select 1'")
+        self.assertEqual(mysql["config"]["refresh_interval"], 90)
+
     def test_kubectl_exec_builds_remote_command_and_stores_result(self):
         server._cm_save_component(ENV, "mysql", {
             "mode": "kubectl_exec", "enabled": True,

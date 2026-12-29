@@ -830,8 +830,21 @@
     }, 80);
   }
   window.DFHomeSettings = { openEnvSetup };
-  try {
-    if (new URLSearchParams(location.search).get("setup") === "env") setTimeout(openEnvSetup, 0);
-  } catch (e) {}
+  function openUrlDeepLink() {
+    let params;
+    try { params = new URLSearchParams(location.search); } catch (e) { return; }
+    if (params.get("setup") === "env") {
+      setTimeout(openEnvSetup, 0);
+      return;
+    }
+    if (params.get("settings") !== "conn") return;
+    const env = params.get("env") || "";
+    const tab = params.get("conn") || "ssh";
+    openHome(true);
+    state.connEnvId = env;
+    showTab("conn");
+    connShowTab(tab);
+  }
+  try { openUrlDeepLink(); } catch (e) {}
 
 })();
