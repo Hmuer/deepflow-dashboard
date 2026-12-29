@@ -12014,7 +12014,7 @@ def _cm_analyze(key, result, cfg):
 
 
 def _cm_store_load():
-    data = {"version": 1, "envs": {}, "results": {}}
+    data = {"version": 1, "envs": {}, "results": {}, "migrations": {}}
     try:
         with open(_CM_FILE, "r", encoding="utf-8") as f:
             raw = json.load(f)
@@ -12023,6 +12023,8 @@ def _cm_store_load():
                 data["envs"] = raw.get("envs") or {}
             if isinstance(raw.get("results"), dict):
                 data["results"] = raw.get("results") or {}
+            if isinstance(raw.get("migrations"), dict):
+                data["migrations"] = raw.get("migrations") or {}
     except Exception:
         pass
     return data
@@ -12033,6 +12035,7 @@ def _cm_store_save_locked():
     payload = {
         "version": 1, "envs": _CM_STORE.get("envs") or {},
         "results": _CM_STORE.get("results") or {},
+        "migrations": _CM_STORE.get("migrations") or {},
         "updated_at": int(time.time() * 1000),
     }
     with open(tmp, "w", encoding="utf-8") as f:
@@ -12048,6 +12051,54 @@ def _cm_store_save():
             _cm_store_save_locked()
         except Exception:
             pass
+
+
+def _cm_migrate_legacy_ssh_host():
+    """0.382：把旧版本自动保存的全局组件监控 SSH 执行主机迁移到
+    当前使用 SSH 的组件覆盖中，然后清空 access 的旧字段。
+
+    只执行一次（migrations.ssh_host_local）；之后用户再次显式设置的
+    全局执行主机不会在下一次重启时被清空。
+    """
+    with _CM_LOCK:
+        migrations = _CM_STORE.setdefault("migrations", {})
+        if migrations.get("ssh_host_local"):
+            return 0
+        moved = 0
+        envs = _CM_STORE.get("envs") or {}
+        for rec in envs.values():
+            if not isinstance(rec, dict):
+                continue
+            access = rec.get("access")
+            if not isinstance(access, dict):
+                continue
+            host = str(access.get("ssh_host") or "").strip()
+            user = str(access.get("ssh_user") or "").strip()
+            port = access.get("ssh_port")
+            if not host and not user and port in (None, ""):
+                continue
+            comps = rec.get("components")
+            if isinstance(comps, dict):
+                for comp in comps.values():
+                    if not isinstance(comp, dict):
+                        continue
+                    mode = str(comp.get("mode") or "")
+                    if mode in ("kubectl", "kubectl_exec"):
+                        continue
+                    if host and not comp.get("ssh_host"):
+                        comp["ssh_host"] = host
+                        moved += 1
+                    if user and not comp.get("ssh_user"):
+                        comp["ssh_user"] = user
+                    if port not in (None, "") and not comp.get("ssh_port"):
+                        comp["ssh_port"] = port
+            access["ssh_host"] = ""
+            access["ssh_user"] = ""
+            access["ssh_port"] = None
+            rec["updated_at"] = int(time.time() * 1000)
+        migrations["ssh_host_local"] = True
+        _cm_store_save_locked()
+        return moved
 
 
 def _cm_env_record(env_id):
@@ -32846,6 +32897,12 @@ _harden_data_perms()
 
 
 if __name__ == "__main__":
+    try:
+        _cm_moved = _cm_migrate_legacy_ssh_host()
+        if _cm_moved:
+            print("Component monitor: migrated legacy SSH host to %d component override(s)." % _cm_moved)
+    except Exception as _cm_mig_err:
+        print("Warning: component monitor SSH host migration skipped: %s" % _cm_mig_err)
     try:
         _httpd = _build_http_server((HOST, PORT), Handler)
     except OSError as _e:

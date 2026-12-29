@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.382 (2026-12-29)
+- **迁移旧版组件监控全局 SSH 执行主机**：首次启动时把 `component_monitor.json` 中旧版本自动保存的 `access.ssh_host / ssh_user / ssh_port` 迁移到当前使用 SSH 模式（含 mode 为空）的组件覆盖里，然后清空全局字段；已有组件级覆盖保持不变。迁移只执行一次（记录在 `component_monitor.json` 的 `migrations.ssh_host_local`），之后用户显式设置的全局执行主机不会再被重启覆盖。
+- **效果**：SSH 页签的「组件监控执行主机」对历史环境默认显示为空 = 本机执行，不再残留旧版自动继承的 `kubeHost`；原有 SSH 组件通过组件覆盖保留远程执行。线上 Demo 当前组件均为 `kubectl_exec`，没有生成组件级覆盖，SSH 主机清空未改变其 K8s 采集路径。K8s 执行节点 / kubeconfig 路径没有组件级对应字段，本次不自动清空。
+- **测试 / 文档**：`tests/test_local_execution.py` 增至 7 项（新增迁移用例、一次性标记与二次不覆盖）；全量 349 项通过。更新帮助手册与 `skills/SKILL.md`；版本号 0.382。
+
 ## 0.381 (2026-12-29)
 - **默认本机执行**：组件监控执行主机留空时在 Dashboard 进程所在节点直接执行，无需 SSH；Kubernetes 执行节点留空时直接使用本机 `kubectl`，`kubeconfig` 路径留空时使用 `kubectl` 默认配置（`KUBECONFIG` / `~/.kube/config`）。填写执行节点后才通过 SSH 执行。`0.381` 起组件监控 access 的 `ssh_host` 默认不再回退到 kubeHost / 额外主机。
 - **后端本地执行路径**：新增 `_local_exec`；组件监控命令、组件监控 kubectl 采样、Pod phase 校正、K8s 指标采集、巡检 K8s 检查与 `/api/env-inspection/kube/test` 在执行节点为空时走本机；`_kube_env_fields` 允许 `kubeHost` 与 `kubeconfigPath` 为空，非空 kubeconfig 仍校验绝对路径；`public_env` / 连接视图的 kubeconfig 默认值改为空。

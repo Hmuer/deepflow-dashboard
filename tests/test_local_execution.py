@@ -135,5 +135,70 @@ class LocalExecutionTests(unittest.TestCase):
         self.assertIn("kubectl get nodes -o name", local_exec.call_args[0][0])
 
 
+class LegacySSHHostMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="df-cm-migrate-")
+        self._old_file = server._CM_FILE
+        self._old_store = server._CM_STORE
+        server._CM_FILE = os.path.join(self.tmp, "component_monitor.json")
+        server._CM_STORE = {
+            "version": 1,
+            "envs": {
+                "demo": {
+                    "access": {
+                        "ssh_host": "10.0.0.12", "ssh_user": "ops",
+                        "ssh_port": 2222, "auto_enabled": False,
+                        "interval_seconds": 60,
+                    },
+                    "components": {
+                        "redis": {"mode": "ssh", "ssh_host": "",
+                                  "ssh_user": "", "ssh_port": None},
+                        "mysql": {"mode": "kubectl_exec", "ssh_host": ""},
+                        "clickhouse": {"mode": "", "ssh_host": ""},
+                        "rabbitmq": {"mode": "ssh", "ssh_host": "10.9.9.9",
+                                     "ssh_user": "keep"},
+                    },
+                },
+                "empty": {
+                    "access": {"ssh_host": "", "ssh_user": "", "ssh_port": None},
+                    "components": {},
+                },
+            },
+            "results": {},
+            "migrations": {},
+        }
+
+    def tearDown(self):
+        server._CM_FILE = self._old_file
+        server._CM_STORE = self._old_store
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_migrates_legacy_host_and_marks_once(self):
+        moved = server._cm_migrate_legacy_ssh_host()
+        self.assertEqual(moved, 2)
+        rec = server._CM_STORE["envs"]["demo"]
+        access = rec["access"]
+        self.assertEqual(access["ssh_host"], "")
+        self.assertEqual(access["ssh_user"], "")
+        self.assertIsNone(access["ssh_port"])
+        comps = rec["components"]
+        self.assertEqual(comps["redis"]["ssh_host"], "10.0.0.12")
+        self.assertEqual(comps["redis"]["ssh_user"], "ops")
+        self.assertEqual(comps["redis"]["ssh_port"], 2222)
+        self.assertEqual(comps["clickhouse"]["ssh_host"], "10.0.0.12")
+        self.assertEqual(comps["mysql"].get("ssh_host", ""), "")
+        self.assertEqual(comps["rabbitmq"]["ssh_host"], "10.9.9.9")
+        self.assertEqual(comps["rabbitmq"]["ssh_user"], "keep")
+        self.assertTrue(server._CM_STORE["migrations"]["ssh_host_local"])
+        with open(server._CM_FILE, encoding="utf-8") as fh:
+            on_disk = json.load(fh)
+        self.assertTrue(on_disk["migrations"]["ssh_host_local"])
+
+        # An explicitly set host after the one-time migration is left alone.
+        access["ssh_host"] = "10.0.0.99"
+        server._cm_migrate_legacy_ssh_host()
+        self.assertEqual(access["ssh_host"], "10.0.0.99")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
