@@ -79,6 +79,9 @@ class ComponentMetricsStaticTests(unittest.TestCase):
             "font-family: var(--mono);", "border-radius: 50%",
             "--cm-chart-1", "grid-column: 1 / -1",
             '[data-count="5"]', "dataset.count", "grid-template-columns: repeat(6",
+            '.cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(4) { grid-column: 2 / span 2; }',
+            '.cm-ov-cards[data-count="5"] .cm-comp-card:nth-child(5) { grid-column: 2 / span 2; }',
+            "grid-template-columns: repeat(4, minmax(0, 1fr))",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, self.page)
@@ -89,6 +92,8 @@ class ComponentMetricsStaticTests(unittest.TestCase):
         self.assertNotIn("radial-gradient(", self.page)
         self.assertNotIn("--cm-radius:", self.page)
         self.assertNotIn("font-family: var(--sans);", self.page)
+        # 5 组件所有卡片等宽、指标统一 2x2；不再让第 4/5 张卡加宽或改 4 列指标。
+        self.assertNotIn(".cm-comp-card:nth-child(4) .cm-kms", self.page)
         # 总览现在由紧凑状态条 + 每个组件 4 个关键指标卡片组成；
         # 旧单行列表、旧健康 Hero、旧 KPI 卡片与旧上下文条均已退出。
         self.assertNotIn('id="cmContext"', self.page)
