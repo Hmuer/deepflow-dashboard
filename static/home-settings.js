@@ -388,7 +388,7 @@
   function fillModeSelect(id, modes, current) {
     const sel = $(id);
     if (!sel) return;
-    sel.innerHTML = '<option value="">自动（跟随组件发现）</option>' +
+    sel.innerHTML = '<option value="">自动（跟随组件发现：Pod → kubectl exec，否则 Shell）</option>' +
       (modes || []).map((m) => '<option value="' + esc(m.id) + '">' + esc(m.label || m.id) + "</option>").join("");
     const v = current || "";
     sel.value = v;

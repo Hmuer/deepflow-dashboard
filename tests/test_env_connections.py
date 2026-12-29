@@ -305,6 +305,9 @@ class EnvConnectionsStaticTests(unittest.TestCase):
             'id="ecCkCapForm"', 'id="ecPromForm"',
             'id="ecMysqlPass"', 'id="ecCkCapPass"', 'id="ecPromToken"',
             'id="ecSshComponentHost"', 'id="ecSshLegacyHint"',
+            '<label>执行方式<select id="ecMysqlMode">',
+            "远程执行主机（可选；留空=本机）",
+            "远程执行节点（可选；留空=本机）",
             "「连接管理」标签页",
         ):
             with self.subTest(needle=needle):

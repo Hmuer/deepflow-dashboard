@@ -47,7 +47,7 @@ class OpsToolsStaticTests(unittest.TestCase):
         page = read_static("component-monitor.html")
         for text in (
             "开源组件监控", "cmKpis", "cmConfigModal", "cmOutputModal",
-            "/api/component-monitor", "kubectl exec", "SSH 模式",
+            "/api/component-monitor", "kubectl exec", "Shell 模式",
         ):
             with self.subTest(text=text):
                 self.assertIn(text, page)

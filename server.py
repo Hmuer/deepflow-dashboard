@@ -10497,9 +10497,9 @@ _CM_OUTPUT_LIMIT = 40000
 _CM_TIMEOUT = 45
 _CM_MODES = ("kubectl_exec", "kubectl", "ssh")
 _CM_MODE_LABELS = {
-    "kubectl_exec": "kubectl exec（SSH 到执行节点，进入 Pod 执行命令）",
-    "kubectl": "kubectl（SSH 到执行节点，执行 kubectl 参数）",
-    "ssh": "SSH 命令行（在目标主机执行完整 shell 命令）",
+    "kubectl_exec": "kubectl exec（本机或远程 K8s 执行节点，进入 Pod）",
+    "kubectl": "kubectl（本机或远程 K8s 执行节点，执行参数）",
+    "ssh": "Shell 命令（本机执行；填写远程执行主机时通过 SSH）",
 }
 # 组件页面分析口径（固定阈值，避免每个环境再维护一套；超过阈值仅提示，
 # 不改动组件本身）。容量 / 连接数为常见经验值。

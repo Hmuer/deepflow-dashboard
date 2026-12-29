@@ -325,7 +325,7 @@
           </div>
           <span class="home-tile-cta" aria-hidden="true">→</span>
         </a>
-        <a class="home-tile" href="/component-monitor.html" title="开源组件监控：监控 DeepFlow 使用的 MySQL / Redis / ClickHouse / Kubernetes 等组件 Pod 状态；页面配置 SSH / kubectl 访问方式和命令，采集组件内部运行状态。">
+        <a class="home-tile" href="/component-monitor.html" title="开源组件监控：监控 DeepFlow 使用的 MySQL / Redis / ClickHouse / Kubernetes 等组件 Pod 状态；页面配置本机 / SSH / kubectl 执行方式和命令，采集组件内部运行状态。">
           <span class="home-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M7 9h3M7 12h7"/></svg></span>
           <div class="home-tile-body">
             <h4>开源组件监控</h4>
@@ -425,7 +425,7 @@
 
     <div class="tab-pane" data-pane="conn" hidden>
     <h3>连接管理</h3>
-    <p class="modal-tip">选择环境后统一维护 SSH / Kubernetes / MySQL / Redis / ClickHouse / Prometheus 的连接与访问方式。采集命令、刷新周期、阈值、巡检项和定时计划仍在各功能页设置；密码 / Token 只写不读，留空保持原值。</p>
+    <p class="modal-tip">选择环境后统一维护 SSH / Kubernetes / MySQL / Redis / ClickHouse / Prometheus 的连接与执行方式。采集命令、刷新周期、阈值、巡检项和定时计划仍在各功能页设置；密码 / Token 只写不读，留空保持原值。</p>
     <div class="econn-env-picker">
       <label>选择环境<select id="envConnEnv"></select></label>
       <span class="modal-tip">只切换本页签的配置对象，不会切换全站当前环境。</span>
@@ -452,8 +452,8 @@
             <label class="econn-narrow">端口<input id="ecSshPort" type="number" min="1" max="65535"></label>
           </div>
           <label>额外主机（空格 / 逗号 / 分号分隔，可留空）<input id="ecSshHosts" maxlength="2000" autocomplete="off"></label>
-          <label>组件监控执行主机（可选；留空=本机执行）<input id="ecSshComponentHost" maxlength="253" autocomplete="off"></label>
-          <p class="modal-tip" id="ecSshHint">用户名 / 端口是环境内统一的一套 SSH 身份，用于服务器巡检、远程 kubectl 执行和远程组件监控；组件监控执行主机留空时在程序运行所在节点本机执行，不需要 SSH。填写后通过上面的 SSH 用户 / 端口登录该主机；单个组件需要不同主机 / 账号时，在对应组件页签的 SSH 覆盖里设置。SSH 使用部署机本机密钥免密登录，不保存 SSH 密码。</p>
+          <label>组件监控远程执行主机（可选；留空=本机）<input id="ecSshComponentHost" maxlength="253" autocomplete="off"></label>
+          <p class="modal-tip" id="ecSshHint">用户名 / 端口是环境内统一的一套 SSH 身份，用于服务器巡检、远程 kubectl 执行和远程组件监控；组件监控远程执行主机留空时在程序运行所在节点本机执行，不需要 SSH。填写后通过上面的 SSH 用户 / 端口登录该主机；单个组件需要不同主机 / 账号时，在对应组件页签的远程执行主机覆盖里设置。SSH 使用部署机本机密钥免密登录，不保存 SSH 密码。</p>
           <p class="modal-tip econn-warn" id="ecSshLegacyHint" hidden></p>
           <div class="form-actions">
             <span id="ecSshMsg" class="mono-msg"></span>
@@ -467,14 +467,14 @@
         <form id="ecKubeForm" autocomplete="off">
           <label class="econn-check"><input type="checkbox" id="ecKubeEnabled"> 启用 DeepFlow 集群 kubectl</label>
           <div class="econn-row">
-            <label>执行节点（留空=本机执行）<input id="ecKubeHost" maxlength="253" placeholder="留空在本机执行" autocomplete="off"></label>
+            <label>远程执行节点（可选；留空=本机）<input id="ecKubeHost" maxlength="253" placeholder="留空在本机执行" autocomplete="off"></label>
             <label class="econn-narrow">kubectl 路径<input id="ecKubectlPath" maxlength="500" autocomplete="off"></label>
           </div>
           <div class="econn-row">
             <label>kubeconfig 路径（留空使用默认）<input id="ecKubeconfigPath" maxlength="500" placeholder="留空使用 kubectl 默认" autocomplete="off"></label>
             <label>Context（可选）<input id="ecKubeContext" maxlength="200" autocomplete="off"></label>
           </div>
-          <p class="modal-tip">执行节点留空时在程序运行所在节点本机执行，无需 SSH，使用本机 kubectl 与 kubeconfig；填写后通过服务器 SSH 用户 / 端口登录该节点。kubeconfig 路径留空时使用 kubectl 默认配置，不保存内容或私钥。</p>
+          <p class="modal-tip">远程执行节点留空时在程序运行所在节点本机执行，无需 SSH，使用本机 kubectl 与 kubeconfig；填写后通过服务器 SSH 用户 / 端口登录该节点。kubeconfig 路径留空时使用 kubectl 默认配置，不保存内容或私钥。</p>
           <div class="form-actions">
             <span id="ecKubeMsg" class="mono-msg"></span>
             <button type="submit" id="ecKubeSave" class="primary">保存 Kubernetes</button>
@@ -487,7 +487,7 @@
         <p class="modal-tip">开源组件监控与 MySQL 容量分析共用；采集命令、启用状态、刷新周期仍在开源组件监控页设置。</p>
         <p class="modal-tip econn-state" id="ecMysqlState"></p>
         <form id="ecMysqlForm" autocomplete="off">
-          <label>访问方式<select id="ecMysqlMode"></select></label>
+          <label>执行方式<select id="ecMysqlMode"></select></label>
           <div id="ecMysqlKubectlFields">
             <div class="econn-row">
               <label>Namespace<input id="ecMysqlNs" maxlength="253" autocomplete="off"></label>
@@ -497,9 +497,9 @@
           </div>
           <div id="ecMysqlSshFields">
             <div class="econn-row">
-              <label>SSH 覆盖主机（可选）<input id="ecMysqlSshHost" maxlength="253" autocomplete="off"></label>
-              <label>SSH 用户<input id="ecMysqlSshUser" maxlength="64" autocomplete="off"></label>
-              <label class="econn-narrow">SSH 端口<input id="ecMysqlSshPort" type="number" min="1" max="65535"></label>
+              <label>远程执行主机（可选；留空=本机）<input id="ecMysqlSshHost" maxlength="253" autocomplete="off"></label>
+              <label>远程 SSH 用户<input id="ecMysqlSshUser" maxlength="64" autocomplete="off"></label>
+              <label class="econn-narrow">远程 SSH 端口<input id="ecMysqlSshPort" type="number" min="1" max="65535"></label>
             </div>
           </div>
           <div class="econn-row">
@@ -524,7 +524,7 @@
         <p class="modal-tip">开源组件监控使用；后续系统状态巡检复用同一份连接。采集命令、启用状态、刷新周期仍在开源组件监控页设置。</p>
         <p class="modal-tip econn-state" id="ecRedisState"></p>
         <form id="ecRedisForm" autocomplete="off">
-          <label>访问方式<select id="ecRedisMode"></select></label>
+          <label>执行方式<select id="ecRedisMode"></select></label>
           <div id="ecRedisKubectlFields">
             <div class="econn-row">
               <label>Namespace<input id="ecRedisNs" maxlength="253" autocomplete="off"></label>
@@ -534,9 +534,9 @@
           </div>
           <div id="ecRedisSshFields">
             <div class="econn-row">
-              <label>SSH 覆盖主机（可选）<input id="ecRedisSshHost" maxlength="253" autocomplete="off"></label>
-              <label>SSH 用户<input id="ecRedisSshUser" maxlength="64" autocomplete="off"></label>
-              <label class="econn-narrow">SSH 端口<input id="ecRedisSshPort" type="number" min="1" max="65535"></label>
+              <label>远程执行主机（可选；留空=本机）<input id="ecRedisSshHost" maxlength="253" autocomplete="off"></label>
+              <label>远程 SSH 用户<input id="ecRedisSshUser" maxlength="64" autocomplete="off"></label>
+              <label class="econn-narrow">远程 SSH 端口<input id="ecRedisSshPort" type="number" min="1" max="65535"></label>
             </div>
           </div>
           <div class="econn-row">
@@ -562,7 +562,7 @@
           <p class="modal-tip">通过 SSH / kubectl exec 执行 clickhouse-client；采集命令、启用状态、刷新周期仍在开源组件监控页设置。</p>
           <p class="modal-tip econn-state" id="ecCkState"></p>
           <form id="ecCkForm" autocomplete="off">
-            <label>访问方式<select id="ecCkMode"></select></label>
+            <label>执行方式<select id="ecCkMode"></select></label>
             <div id="ecCkKubectlFields">
               <div class="econn-row">
                 <label>Namespace<input id="ecCkNs" maxlength="253" autocomplete="off"></label>
@@ -572,9 +572,9 @@
             </div>
             <div id="ecCkSshFields">
               <div class="econn-row">
-                <label>SSH 覆盖主机（可选）<input id="ecCkSshHost" maxlength="253" autocomplete="off"></label>
-                <label>SSH 用户<input id="ecCkSshUser" maxlength="64" autocomplete="off"></label>
-                <label class="econn-narrow">SSH 端口<input id="ecCkSshPort" type="number" min="1" max="65535"></label>
+                <label>远程执行主机（可选；留空=本机）<input id="ecCkSshHost" maxlength="253" autocomplete="off"></label>
+                <label>远程 SSH 用户<input id="ecCkSshUser" maxlength="64" autocomplete="off"></label>
+                <label class="econn-narrow">远程 SSH 端口<input id="ecCkSshPort" type="number" min="1" max="65535"></label>
               </div>
             </div>
             <div class="econn-row">

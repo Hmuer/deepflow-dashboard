@@ -1144,10 +1144,10 @@
   <div class="df-pane" id="cmPaneConfig" role="tabpanel" aria-labelledby="cmTabConfig" hidden>
     <div class="cm-card">
       <h3>Kubernetes 配置（与系统状态巡检共用）</h3>
-      <p class="cm-desc">与系统状态巡检共用同一份 kubeconfig。执行节点留空时在 Dashboard 本机执行（无需 SSH），使用本机 kubectl / kubeconfig；填写后复用巡检的 SSH 身份。关闭后 kubectl 采集不可用，组件执行主机与后台采集不受影响。</p>
+      <p class="cm-desc">与系统状态巡检共用同一份 kubeconfig。远程执行节点留空时在 Dashboard 本机执行（无需 SSH），使用本机 kubectl / kubeconfig；填写后复用巡检的 SSH 身份。关闭后 kubectl 采集不可用，组件执行主机与后台采集不受影响。</p>
       <div class="cm-grid3">
         <label class="cm-check" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="cmKubeEnabled"> 启用 DeepFlow 集群 kubectl（巡检与组件监控共用）</label>
-        <label class="cm-field"><span>执行节点（留空=本机执行；填写后复用巡检 SSH）</span><input type="text" id="cmKubeHost" placeholder="例如 10.1.21.70，留空本机"></label>
+        <label class="cm-field"><span>远程执行节点（可选；留空=本机）</span><input type="text" id="cmKubeHost" placeholder="例如 10.1.21.70，留空本机"></label>
         <label class="cm-field"><span>kubectl 路径</span><input type="text" id="cmKubectlPath" placeholder="kubectl 或 /usr/local/bin/kubectl"></label>
       </div>
       <div class="cm-grid3" style="margin-top:10px">
@@ -1160,7 +1160,7 @@
         <button type="button" class="cm-btn" id="cmKubeTestBtn">测试 kubeconfig</button>
         <span class="cm-msg" id="cmKubeMsg" role="status" aria-live="polite"></span>
       </div>
-      <div class="cm-note">执行节点留空时本机需有 kubectl 和可用的 kubeconfig；填写执行节点后需要 SSH 免密，kubeconfig 路径在该节点上解析。SSH 用户 / 端口在系统状态巡检设置或系统设置 → 连接管理中维护；本页只读显示，不单独保存。</div>
+      <div class="cm-note">远程执行节点留空时本机需有 kubectl 和可用的 kubeconfig；填写后需要 SSH 免密，kubeconfig 路径在该节点上解析。远程 SSH 用户 / 端口在系统状态巡检设置或系统设置 → 连接管理中维护；本页只读显示，不单独保存。</div>
     </div>
     <div class="cm-card">
       <h3>指标来源（默认命令采集；Prometheus 可选）</h3>
@@ -1202,10 +1202,10 @@
       </details>
     </div>
     <div class="cm-card">
-      <h3>组件监控执行主机与后台采集</h3>
-      <p class="cm-desc">执行主机留空时在 Dashboard 本机执行（无需 SSH）；填写后通过环境 SSH 身份远程执行。用户名 / 端口统一使用环境 SSH（系统设置 → 连接管理），旧的独立 SSH 用户名 / 端口会在保存后清空；单个组件需要独立主机 / 身份时，可在组件配置里设置 SSH 覆盖。kubectl 模式使用上面的 Kubernetes 配置。</p>
+      <h3>组件监控远程执行主机与后台采集</h3>
+      <p class="cm-desc">执行主机留空时在 Dashboard 本机执行（无需 SSH）；填写后通过环境 SSH 身份远程执行。用户名 / 端口统一使用环境 SSH（系统设置 → 连接管理），旧的独立 SSH 用户名 / 端口会在保存后清空；单个组件需要独立主机 / 身份时，可在组件配置里设置远程执行主机覆盖。kubectl 模式使用上面的 Kubernetes 配置。</p>
       <div class="cm-row">
-        <label class="cm-field" style="max-width:420px"><span>组件监控执行主机（留空=本机执行）</span><input type="text" id="cmSshHost" placeholder="留空在本机执行，无需 SSH"></label>
+        <label class="cm-field" style="max-width:420px"><span>组件监控远程执行主机（可选；留空=本机）</span><input type="text" id="cmSshHost" placeholder="留空在本机执行，无需 SSH"></label>
       </div>
       <div class="cm-row">
         <label class="cm-check"><input type="checkbox" id="cmAutoEnabled"> 启用后台自动采集（总开关）</label>
@@ -1222,7 +1222,7 @@
       <div class="cm-table-wrap cm-config-wrap">
         <table class="cm-table cm-config-table" id="cmConnTable">
           <thead><tr>
-            <th>组件</th><th>访问方式</th><th>连接参数</th><th>采集命令</th><th>自动刷新</th><th>操作</th>
+            <th>组件</th><th>执行方式</th><th>连接参数</th><th>采集命令</th><th>自动刷新</th><th>操作</th>
           </tr></thead>
           <tbody></tbody>
         </table>
@@ -1246,9 +1246,9 @@
     <div class="cm-modal-body">
       <div class="cm-modal-meta" id="cmConfigMeta"></div>
       <div class="cm-grid3">
-        <label class="cm-field"><span>访问方式</span><select id="cmMode"></select></label>
+        <label class="cm-field"><span>执行方式</span><select id="cmMode"></select></label>
         <label class="cm-check" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="cmEnabled"> 启用采集</label>
-        <label class="cm-field"><span>SSH 主机（仅 SSH 模式，留空继承）</span><input type="text" id="cmCompHost" placeholder="留空使用组件监控执行主机（默认本机）"></label>
+        <label class="cm-field"><span>远程执行主机（仅 Shell 模式；留空继承）</span><input type="text" id="cmCompHost" placeholder="留空使用组件监控远程执行主机（默认本机）"></label>
       </div>
       <div class="cm-row">
         <label class="cm-check"><input type="checkbox" id="cmCompAutoRefresh" checked> 自动刷新</label>
@@ -1256,8 +1256,8 @@
         <span class="cm-hint">默认开启、60 秒；关闭后仅手动采集（需同时启用采集）。</span>
       </div>
       <div class="cm-grid3" style="margin-top:10px">
-        <label class="cm-field"><span>SSH 用户（仅 SSH 模式，留空继承）</span><input type="text" id="cmCompUser" placeholder="留空继承"></label>
-        <label class="cm-field"><span>SSH 端口（仅 SSH 模式，留空继承）</span><input type="number" id="cmCompPort" min="1" max="65535" placeholder="留空继承"></label>
+        <label class="cm-field"><span>远程 SSH 用户（仅 Shell 模式，留空继承）</span><input type="text" id="cmCompUser" placeholder="留空继承"></label>
+        <label class="cm-field"><span>远程 SSH 端口（仅 Shell 模式，留空继承）</span><input type="number" id="cmCompPort" min="1" max="65535" placeholder="留空继承"></label>
         <label class="cm-field"><span>kubectl / kubeconfig 来源</span><input type="text" value="使用「Kubernetes 配置」（与系统状态巡检共用）" disabled></label>
       </div>
 
@@ -1779,7 +1779,7 @@
       '<div class="cm-ops-bar" aria-hidden="true">' + barSegments + "</div>" +
       "</div>";
     $("cmAccessHint").textContent = "管理范围：" + scopeTxt +
-      "。组件监控执行主机 " + (acc.ssh_host || "本机") + "。";
+      "。组件监控远程执行主机 " + (acc.ssh_host || "本机") + "。";
   }
   function quickFacts(an) {
     const items = [];
@@ -2548,7 +2548,7 @@
     opts = opts || {};
     const btn = opts.button || $("cmAccessSave");
     const msgId = opts.msg || "cmAccessMsg";
-    const okText = opts.okText || "组件监控执行主机与后台采集配置已保存。";
+    const okText = opts.okText || "组件监控远程执行主机与后台采集配置已保存。";
     btn.disabled = true;
     setMsg(msgId, "");
     try {
@@ -2707,10 +2707,10 @@
         ? "Pod 内的 shell 命令（后端通过 kubectl exec ... -- sh -c 执行）"
         : "SSH 主机上的 shell 命令");
     $("cmCommandHint").textContent = mode === "kubectl"
-      ? "这里填写 kubectl 后面的参数；执行节点 / kubectl / kubeconfig / context 来自「Kubernetes 配置」（与系统状态巡检共用）。执行节点留空时在本机执行，填写后复用巡检 SSH 身份。"
+      ? "这里填写 kubectl 后面的参数；远程执行节点 / kubectl / kubeconfig / context 来自「Kubernetes 配置」（与系统状态巡检共用）。远程执行节点留空时在本机执行，填写后复用巡检 SSH 身份。"
       : (mode === "kubectl_exec"
-        ? "这里填写 Pod 内执行的命令；可留空 Pod 名，后端会从 DeepFlow 当前发现的运行中 Pod 自动选择。执行节点与 kubeconfig 来自「Kubernetes 配置」（与系统状态巡检共用）；执行节点留空时在本机执行。"
-        : "这里填写完整 shell 命令；不会自动进入 Pod，请自行写 mysql / redis-cli 等。SSH 模式默认在本机执行（无需 SSH）；执行主机 / 用户 / 端口使用上方组件监控执行主机与环境 SSH，组件级覆盖可单独指定。");
+        ? "这里填写 Pod 内执行的命令；可留空 Pod 名，后端会从 DeepFlow 当前发现的运行中 Pod 自动选择。远程执行节点与 kubeconfig 来自「Kubernetes 配置」（与系统状态巡检共用）；远程执行节点留空时在本机执行。"
+        : "这里填写完整 shell 命令；不会自动进入 Pod，请自行写 mysql / redis-cli 等。Shell 模式默认在本机执行（无需 SSH）；远程执行主机 / 用户 / 端口使用上方组件监控远程执行主机与环境 SSH，组件级覆盖可单独指定。");
   }
   function renderConfigConnFields(item) {
     const cfg = item.config || {};
@@ -2858,7 +2858,7 @@
       (an ? " · 分析：<b>" + esc(statusLabel(an.status)) + "</b>" : "") +
       " · 退出码 " + esc(r.exit_code == null ? "—" : r.exit_code) +
       " · 耗时 " + esc(r.elapsed_ms || 0) + " ms · 时间 " + esc(fmtTime(r.at)) +
-      "<br>访问方式：" + esc(r.mode_label || r.mode || "") +
+      "<br>执行方式：" + esc(r.mode_label || r.mode || "") +
       "<br>目标：" + esc(r.target || "—") +
       "<br>命令：" + esc(r.command || "") +
       (r.error ? "<br>错误：" + esc(r.error) : "");
@@ -3029,7 +3029,7 @@
       if (!item) return;
       const def = ((item.default_commands || {})[$("cmMode").value]) || "";
       $("cmCommand").value = def;
-      setMsg("cmConfigMsg", def ? "已填入当前访问方式的默认命令。" : "当前访问方式没有默认命令，请手动填写。", def ? "ok" : "warn");
+      setMsg("cmConfigMsg", def ? "已填入当前执行方式的默认命令。" : "当前执行方式没有默认命令，请手动填写。", def ? "ok" : "warn");
     });
     $("cmConfigSave").addEventListener("click", () => saveComponent(false));
     $("cmConfigSaveCollect").addEventListener("click", () => saveComponent(true));

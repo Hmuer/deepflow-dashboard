@@ -49,6 +49,8 @@ class LocalExecutionTests(unittest.TestCase):
         }
         defaults = server._cm_access_defaults(env)
         self.assertEqual(defaults["ssh_host"], "")
+        for mode in ("kubectl_exec", "kubectl", "ssh"):
+            self.assertIn("本机", server._CM_MODE_LABELS[mode])
 
     def test_cm_execute_ssh_mode_defaults_to_local(self):
         env = {"id": "demo", "kubeEnabled": False}

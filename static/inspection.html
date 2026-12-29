@@ -590,7 +590,7 @@
         </div>
         <div class="ev-field-grid ev-grid-3">
           <label class="ev-field ev-check"><input id="insKubeEnabled" type="checkbox"><span>启用 DeepFlow 集群 kubectl 巡检</span></label>
-          <label class="ev-field ev-span-2"><span>执行节点（留空=本机执行；填写后复用当前环境 SSH 用户 / 端口）</span><input id="insKubeHost" placeholder="例如 10.1.21.70，留空本机"></label>
+          <label class="ev-field ev-span-2"><span>远程执行节点（可选；留空=本机）</span><input id="insKubeHost" placeholder="例如 10.1.21.70，留空本机"></label>
         </div>
         <div class="ev-field-grid">
           <label class="ev-field"><span>kubectl 路径</span><input id="insKubectlPath" placeholder="kubectl 或 /usr/local/bin/kubectl"></label>
@@ -729,7 +729,7 @@
   const INS_METHOD_TITLE = {
     api: "检查方式：通过 DeepFlow HTTP API 查询",
     ssh: "检查方式：通过服务器命令巡检（免密 SSH）",
-    kubectl: "检查方式：使用 kubectl 和 kubeconfig 查询 DeepFlow 集群（执行节点留空时本机执行，否则通过 SSH）",
+    kubectl: "检查方式：使用 kubectl 和 kubeconfig 查询 DeepFlow 集群（远程执行节点留空时本机执行，否则通过 SSH）",
     manual: "检查方式：平台不自动采集，需人工确认",
     local: "检查方式：来自本地环境配置",
     "api+local": "旧版本记录：授权信息通过 Web API 查询，维保到期日来自本地环境配置",
