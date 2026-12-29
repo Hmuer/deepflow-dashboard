@@ -308,6 +308,7 @@ class EnvConnectionsStaticTests(unittest.TestCase):
             '<label>执行方式<select id="ecMysqlMode">',
             "远程执行主机（可选；留空=本机）",
             "远程执行节点（可选；留空=本机）",
+            "kubeconfig 路径（留空=KUBECONFIG / ~/.kube/config）",
             "「连接管理」标签页",
         ):
             with self.subTest(needle=needle):

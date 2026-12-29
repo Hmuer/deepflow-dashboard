@@ -1151,7 +1151,7 @@
         <label class="cm-field"><span>kubectl 路径</span><input type="text" id="cmKubectlPath" placeholder="kubectl 或 /usr/local/bin/kubectl"></label>
       </div>
       <div class="cm-grid3" style="margin-top:10px">
-        <label class="cm-field"><span>kubeconfig 路径（留空使用本机默认）</span><input type="text" id="cmKubeconfigPath" placeholder="留空使用 kubectl 默认"></label>
+        <label class="cm-field"><span>kubeconfig 路径（留空=KUBECONFIG / ~/.kube/config）</span><input type="text" id="cmKubeconfigPath" placeholder="留空使用 KUBECONFIG 或 ~/.kube/config"></label>
         <label class="cm-field"><span>Context（可选；kubeconfig 有多个 context 时填写）</span><input type="text" id="cmKubeContext" placeholder="留空使用当前 context"></label>
         <label class="cm-field"><span>SSH 用户 / 端口（远程执行节点使用）</span><input type="text" id="cmKubeSshHint" disabled></label>
       </div>
@@ -1160,7 +1160,7 @@
         <button type="button" class="cm-btn" id="cmKubeTestBtn">测试 kubeconfig</button>
         <span class="cm-msg" id="cmKubeMsg" role="status" aria-live="polite"></span>
       </div>
-      <div class="cm-note">远程执行节点留空时本机需有 kubectl 和可用的 kubeconfig；填写后需要 SSH 免密，kubeconfig 路径在该节点上解析。远程 SSH 用户 / 端口在系统状态巡检设置或系统设置 → 连接管理中维护；本页只读显示，不单独保存。</div>
+      <div class="cm-note">远程执行节点留空时本机需有 kubectl 和可用的 kubeconfig；填写后需要 SSH 免密，kubeconfig 路径在该节点上解析。路径留空时，执行节点上的 kubectl 先读 KUBECONFIG，未设置则用运行用户的 ~/.kube/config（Windows 为 %USERPROFILE%\\.kube\\config）。远程 SSH 用户 / 端口在系统状态巡检设置或系统设置 → 连接管理中维护；本页只读显示，不单独保存。</div>
     </div>
     <div class="cm-card">
       <h3>指标来源（默认命令采集；Prometheus 可选）</h3>

@@ -471,10 +471,10 @@
             <label class="econn-narrow">kubectl 路径<input id="ecKubectlPath" maxlength="500" autocomplete="off"></label>
           </div>
           <div class="econn-row">
-            <label>kubeconfig 路径（留空使用默认）<input id="ecKubeconfigPath" maxlength="500" placeholder="留空使用 kubectl 默认" autocomplete="off"></label>
+            <label>kubeconfig 路径（留空=KUBECONFIG / ~/.kube/config）<input id="ecKubeconfigPath" maxlength="500" placeholder="留空使用 KUBECONFIG 或 ~/.kube/config" autocomplete="off"></label>
             <label>Context（可选）<input id="ecKubeContext" maxlength="200" autocomplete="off"></label>
           </div>
-          <p class="modal-tip">远程执行节点留空时在程序运行所在节点本机执行，无需 SSH，使用本机 kubectl 与 kubeconfig；填写后通过服务器 SSH 用户 / 端口登录该节点。kubeconfig 路径留空时使用 kubectl 默认配置，不保存内容或私钥。</p>
+          <p class="modal-tip">远程执行节点留空时在程序运行所在节点本机执行，无需 SSH，使用本机 kubectl 与 kubeconfig；填写后通过服务器 SSH 用户 / 端口登录该节点。kubeconfig 留空时，执行节点上的 kubectl 先读环境变量 KUBECONFIG，未设置则用运行用户的 ~/.kube/config（Windows 为 %USERPROFILE%\\.kube\\config）；不保存内容或私钥。</p>
           <div class="form-actions">
             <span id="ecKubeMsg" class="mono-msg"></span>
             <button type="submit" id="ecKubeSave" class="primary">保存 Kubernetes</button>

@@ -594,7 +594,7 @@
         </div>
         <div class="ev-field-grid">
           <label class="ev-field"><span>kubectl 路径</span><input id="insKubectlPath" placeholder="kubectl 或 /usr/local/bin/kubectl"></label>
-          <label class="ev-field"><span>kubeconfig 路径（留空使用本机默认）</span><input id="insKubeconfigPath" placeholder="留空使用 kubectl 默认"></label>
+          <label class="ev-field"><span>kubeconfig 路径（留空=KUBECONFIG / ~/.kube/config）</span><input id="insKubeconfigPath" placeholder="留空使用 KUBECONFIG 或 ~/.kube/config"></label>
         </div>
         <div class="ev-field-grid ev-grid-1">
           <label class="ev-field"><span>Context（可选；kubeconfig 有多个 context 时填写）</span><input id="insKubeContext" placeholder="留空使用当前 context"></label>
@@ -603,7 +603,7 @@
           <button type="button" id="insKubeTestBtn" class="ev-logout-btn">测试 kubeconfig</button>
           <span id="insKubeMsg" class="ev-kube-msg"></span>
         </div>
-        <p class="ev-settings-note">执行节点留空时 kubectl / kubeconfig 在本机解析；填写后在执行节点上解析。kubeconfig 路径留空时使用 kubectl 默认配置；不保存 kubeconfig 内容 / 密码 / 私钥。</p>
+        <p class="ev-settings-note">执行节点留空时 kubectl / kubeconfig 在本机解析；填写后在执行节点上解析。kubeconfig 路径留空时，执行节点上的 kubectl 先读 KUBECONFIG，未设置则用运行用户的 ~/.kube/config（Windows 为 %USERPROFILE%\\.kube\\config）；不保存 kubeconfig 内容 / 密码 / 私钥。</p>
         </div>
         <div class="ev-set-pane" id="setChecksPane" role="tabpanel" aria-labelledby="setTabChecks" hidden>
         <div class="ev-settings-lead">
