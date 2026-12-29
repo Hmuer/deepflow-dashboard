@@ -61,9 +61,9 @@ class ComponentMetricsStaticTests(unittest.TestCase):
         # 600px 下单列，不保留 12 列固定宽度
         self.assertIn("grid-column: 1 / -1", self.page)
 
-    def test_page_has_redesigned_console_layout(self):
+    def test_page_has_unified_console_layout(self):
         for snippet in (
-            '<style id="cm-redesign">', 'class="cm-opsbar',
+            '<style id="cm-unified">', 'class="cm-opsbar',
             'class="cm-comp-card', 'class="cm-kms', 'class="cm-km',
             'class="cm-glyph', 'class="cm-km-spark', 'class="cm-ops-dot',
             'class="cm-tab-dot', 'class="cm-meta-item"',
@@ -74,12 +74,21 @@ class ComponentMetricsStaticTests(unittest.TestCase):
             "function sparkGeometry", "key_metrics_updated_at",
             "function sparklineSvg", "cm-stat-spark", "cm-detail-kms",
             "cm-chart-axis", "analysisOpen", "cm-badge",
-            "prefers-reduced-motion", "backdrop-filter: blur(16px)",
+            ".cm-tabbar .df-tab", ".cm-opsbar.ok { box-shadow: inset 3px 0 0 var(--green); }",
+            ".cm-comp-card {", ".cm-km {", "background: var(--panel);",
+            "font-family: var(--mono);", "border-radius: 50%",
             "--cm-chart-1", "grid-column: 1 / -1",
             '[data-count="5"]', "dataset.count", "grid-template-columns: repeat(6",
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, self.page)
+        # 0.387 起移除 0.373 的独立圆角皮肤，回归全站方正工业风；
+        # 保留紧凑状态条、每组件 4 项当前指标卡片和组件标签功能。
+        self.assertNotIn('<style id="cm-redesign">', self.page)
+        self.assertNotIn("backdrop-filter", self.page)
+        self.assertNotIn("radial-gradient(", self.page)
+        self.assertNotIn("--cm-radius:", self.page)
+        self.assertNotIn("font-family: var(--sans);", self.page)
         # 总览现在由紧凑状态条 + 每个组件 4 个关键指标卡片组成；
         # 旧单行列表、旧健康 Hero、旧 KPI 卡片与旧上下文条均已退出。
         self.assertNotIn('id="cmContext"', self.page)

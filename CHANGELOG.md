@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.387 (2026-12-29)
+- **开源组件监控 UI 回归平台统一风格**：移除 0.373 引入的 `<style id="cm-redesign">` 独立圆角皮肤，替换为 `<style id="cm-unified">` 并复用既有 `.cm-*` 基础样式：直角 1px 细线卡片、等宽标签 / 元信息、共享 `.df-tabbar` 标签栏与方形 `.cm-btn` 按钮，去除圆角 9–16px、毛玻璃 sticky 标签栏、渐变背景、发光状态点和 sans 覆盖；页面标题、页脚、配置表、弹窗与其他功能页保持一致。
+- **保留功能与当前布局**：总览紧凑状态条、每组件 4 项当前指标卡片（5 组件 3+2 排布）、告警列表、组件标签页（当前指标 + Grafana 风格图表 + 采集状态与容量）、配置页只读连接摘要与组件配置弹窗全部保留；组件页 / 配置页 / 弹窗转为方正风格，图表配色改用主题变量。
+- **测试 / 文档**：更新 `tests/test_component_metrics_static.py`，断言 `<style id="cm-unified">` 与直角样式存在，且 `cm-redesign` / `backdrop-filter` / `radial-gradient` / `--cm-radius` / `--sans` 覆盖已移除；全量 358 项测试通过。帮助手册与 `skills/SKILL.md` 同步；版本号 0.387。Playwright 验证 1440 / 600px、明暗主题、总览 / 组件页 / 配置页、指标面板、无控制台错误与无整页横向溢出。
+
 ## 0.386 (2026-12-29)
 - **功能页连接表单收口**：开源组件监控页移除 Kubernetes / Prometheus / 组件监控远程执行主机的重复编辑表单，改为只读摘要 +「去连接管理修改」链接；保留 K8s、Prometheus 的「测试当前已保存连接」按钮。MySQL / Redis / ClickHouse 配置弹窗隐藏执行方式、Namespace / Pod / Container、SSH override 与连接参数，只读展示并跳转连接管理，仅保留采集命令、启用状态、自动刷新 / 刷新间隔；RabbitMQ / Kafka / ZooKeeper 等其他组件仍可编辑连接参数。
 - **系统状态巡检页**：移除 SSH（启用 / 用户 / 端口 / 额外主机）和 DeepFlow 集群 kubeconfig 的重复编辑字段，改为只读摘要 + 连接管理链接；保留 kubeconfig 测试。保存巡检设置只提交定时、巡检命令和巡检项，不再提交 SSH / Kubernetes 连接。
