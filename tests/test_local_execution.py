@@ -91,6 +91,40 @@ class LocalExecutionTests(unittest.TestCase):
         self.assertIn("kubectl -n deepflow exec mysql-0 -- sh -c", cmd)
         self.assertNotIn("--kubeconfig", cmd)
 
+    def test_service_missing_home_is_filled_for_subprocesses(self):
+        if os.name == "nt":
+            self.skipTest("HOME fallback is Unix-only")
+        with mock.patch.dict(os.environ, {"HOME": ""}, clear=False):
+            home = server._ensure_service_home()
+            self.assertTrue(home)
+            self.assertEqual(os.environ.get("HOME"), home)
+            result = server._local_exec('printf %s "$HOME"')
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["stdout"], home)
+
+    def test_kubectl_missing_kubeconfig_gets_actionable_hint(self):
+        env = {
+            "id": "demo", "kubeEnabled": True, "kubeHost": "",
+            "kubectlPath": "kubectl", "kubeconfigPath": "", "kubeContext": "",
+        }
+        cfg = {
+            "mode": "kubectl_exec", "command": "SELECT 1",
+            "exec_command": "SELECT 1", "command_display": "SELECT 1",
+            "namespace": "deepflow", "pod": "mysql-0",
+        }
+        fake = {
+            "ok": False, "exit_code": 1, "stdout": "",
+            "stderr": "The connection to the server localhost:8080 was refused - "
+                      "did you specify the right host or port?\n",
+            "elapsed_ms": 3, "truncated": False,
+        }
+        with mock.patch.object(server, "_local_exec", return_value=fake):
+            result = server._cm_execute(env, "mysql", {}, cfg, {}, "manual")
+        self.assertFalse(result["ok"])
+        self.assertIn("localhost:8080", result["error"])
+        self.assertIn("kubeconfig", result["error"])
+        self.assertIn("连接管理", result["error"])
+
     def test_kube_test_and_inspection_run_locally(self):
         kube = {
             "enabled": True, "host": "", "kubectl": "kubectl",

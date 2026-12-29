@@ -40,6 +40,27 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 
 
+def _ensure_service_home():
+    """补齐 systemd 服务缺失的 HOME。
+
+    kubectl 的默认 kubeconfig 是 $HOME/.kube/config；systemd unit 不自动
+    注入 HOME，root 服务也会因此解析到相对路径 .kube/config。
+    """
+    if os.name == "nt" or os.environ.get("HOME"):
+        return os.environ.get("HOME", "")
+    try:
+        import pwd
+        home = pwd.getpwuid(os.getuid()).pw_dir or ""
+    except Exception:
+        home = ""
+    if home:
+        os.environ["HOME"] = home
+    return home
+
+
+_ensure_service_home()
+
+
 class ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
     # Python 3.6 兼容：标准库从 3.7 才提供同名类；该定义与 3.7+ 的实现等价。
     daemon_threads = True
@@ -777,6 +798,16 @@ def _local_exec(command, timeout=15, max_stdout=4000):
         return {"ok": False, "exit_code": None, "stdout": "",
                 "truncated": False, "stderr": str(e)[:800],
                 "elapsed_ms": int((time.time() - t0) * 1000)}
+
+
+def _kubectl_missing_config_hint(text):
+    """kubectl 找不到可用 kubeconfig 时，把 localhost:8080 补成可操作提示。"""
+    s = str(text or "").lower()
+    if "localhost:8080" not in s:
+        return ""
+    return ("。kubectl 没有读取到 kubeconfig（退回到 localhost:8080）；"
+            "请在「连接管理 → Kubernetes」填写执行节点上的 kubeconfig 绝对路径"
+            "（例如 /root/.kube/config），或确保运行用户存在 KUBECONFIG / ~/.kube/config。")
 
 
 def _inspection_ssh_hosts(env, out):
@@ -10312,6 +10343,10 @@ def _cm_execute(env, key, dep, cfg, access, source,
         result["error"] = str(e)[:1000]
     except Exception as e:
         result["error"] = str(e)[:1000]
+    if not result["ok"] and mode in ("kubectl", "kubectl_exec"):
+        hint = _kubectl_missing_config_hint(result.get("error"))
+        if hint and hint not in (result.get("error") or ""):
+            result["error"] = ((result.get("error") or "") + hint)[:1600]
     if not result["elapsed_ms"]:
         result["elapsed_ms"] = int((time.time() - t0) * 1000)
     return result

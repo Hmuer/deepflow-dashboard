@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.389 (2026-12-29)
+- **systemd 无 HOME 时 kubectl 默认 kubeconfig 失效修复**：服务启动时若当前运行用户未设置 `HOME`（systemd unit 不自动注入），使用 `/etc/passwd` 中该用户的主目录补全 `HOME`。这修复了 Demo 工作台 root 服务下 `kubeconfig 路径` 留空时 kubectl 退到 `localhost:8080`、导致 MySQL 容量分析和 ClickHouse 容量分析同时报 `The connection to the server localhost:8080 was refused` 的问题；`/root/.kube/config` 现在可通过默认路径被读取，其他本地子进程（SSH 密钥等）也获得正确 HOME。
+- **错误提示**：`_cm_execute` 对 kubectl / kubectl_exec 的 `localhost:8080` 错误追加可操作提示，说明需要在连接管理 → Kubernetes 填 kubeconfig 绝对路径或保证 KUBECONFIG / ~/.kube/config 存在。
+- **测试 / 文档**：新增 HOME 补全与错误提示测试各 1 项，`tests/test_local_execution.py` 增至 9 项；全量 360 项通过。帮助手册与 `skills/SKILL.md` 同步；版本号 0.389。
+
 ## 0.388 (2026-12-29)
 - **开源组件监控总览卡片重排**：0.387 中 5 个组件仍沿用 3+2 宽卡方案（首行 3 张、第二行 2 张约 1.5 倍宽且指标 4 列横排），导致两行卡片宽度、指标密度和卡片高度不一致。0.388 改为所有卡片等宽、每卡指标统一 2×2：≥1100px 为 3+2 且第二行两张居中，760–1099px 为 2+2+1 且最后一张居中，<760px 单列；`data-count=5` 下不再出现宽卡或 4 列指标。1440 / 1280 / 1100 / 1024 / 900 / 760 / 600px 下卡片等宽、无指标值 / 摘要截断。
 - **验证 / 文档**：更新 `tests/test_component_metrics_static.py` 断言 5 组件等宽居中排布、卡片不再使用宽卡规则、第二行不再使用 4 列指标；全量 358 项测试通过；帮助手册与 `skills/SKILL.md` 同步；版本号 0.388。Playwright 验证宽屏 / 中屏 / 窄屏与明暗主题排布、0 console error、无整页横向溢出。
