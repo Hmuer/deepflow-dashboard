@@ -2,7 +2,10 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
-  const state = { envs: [], envId: "", editingEnvId: null, rcpts: [], editingRcptId: null, service: null };
+  const state = {
+    envs: [], envId: "", editingEnvId: null, rcpts: [], editingRcptId: null, service: null,
+    connEnvId: "", connView: null, connTab: "ssh", connSeq: 0,
+  };
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // --------------------------------------------------------------- modal
@@ -88,6 +91,7 @@
         </div>
         <div class="et"></div>
         <button data-act="edit">编辑</button>
+        <button data-act="conn" title="配置 SSH / Kubernetes / MySQL / Redis / ClickHouse / Prometheus 连接">连接</button>
         <button data-act="use">使用</button>
         <button data-act="test">测试</button>
         <button data-act="del" class="danger">删除</button>
@@ -142,6 +146,8 @@
     const et = item.querySelector(".et");
     if (b.dataset.act === "edit") {
       startEditEnv(id);
+    } else if (b.dataset.act === "conn") {
+      openEnvConnections(id);
     } else if (b.dataset.act === "use") {
       try {
         const j = await (await fetch("/api/active", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -205,6 +211,385 @@
         } catch (err) { fmsg("已保存，但连接测试失败：" + err.message, true); }
       }
     } catch (err) { fmsg("保存失败：" + err.message, true); }
+  });
+
+  // --------------------------------------------------------------- env connections
+  const CONN_TABS = ["ssh", "kube", "mysql", "redis", "clickhouse", "prometheus"];
+  function connMsg(id, text, cls) {
+    const m = $(id);
+    if (!m) return;
+    m.textContent = text || "";
+    m.className = "mono-msg" + (cls ? " " + cls : "");
+  }
+  function connShowTab(name) {
+    if (CONN_TABS.indexOf(name) < 0) name = "ssh";
+    document.querySelectorAll("#envConnTabs button[data-econn-tab]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.econnTab === name);
+    });
+    document.querySelectorAll("#envConnModal [data-econn-pane]").forEach((p) => {
+      p.hidden = p.dataset.econnPane !== name;
+    });
+    state.connTab = name;
+  }
+  function setValue(id, value) {
+    const el = $(id);
+    if (el) el.value = value == null ? "" : value;
+  }
+  function setPlaceholder(id, text) {
+    const el = $(id);
+    if (el) el.placeholder = text || "";
+  }
+  function openEnvConnections(id) {
+    const e = (state.envs || []).find((x) => x.id === id);
+    if (!e) return;
+    state.connEnvId = id;
+    state.connView = null;
+    $("envConnTitle").textContent = "连接配置 · " + (e.name || e.id);
+    $("envConnModal").hidden = false;
+    $("envConnError").hidden = true;
+    $("envConnError").textContent = "";
+    $("envConnBody").hidden = true;
+    $("envConnLoading").hidden = false;
+    $("envConnLoading").textContent = "正在加载连接配置…";
+    ["ecSshMsg", "ecCmSshMsg", "ecKubeMsg", "ecMysqlMsg", "ecRedisMsg",
+      "ecCkMsg", "ecCkCapMsg", "ecPromMsg"].forEach((x) => connMsg(x, ""));
+    connShowTab("ssh");
+    loadEnvConnections();
+  }
+  function closeEnvConnections() {
+    $("envConnModal").hidden = true;
+    state.connEnvId = "";
+    state.connView = null;
+    state.connSeq = (state.connSeq || 0) + 1;
+  }
+  async function loadEnvConnections() {
+    const seq = (state.connSeq = (state.connSeq || 0) + 1);
+    try {
+      const r = await fetch("/api/env-connections?env=" + encodeURIComponent(state.connEnvId), { cache: "no-store" });
+      const j = await r.json();
+      if (seq !== state.connSeq) return;
+      if (!r.ok || j.error) throw new Error(j.error || ("加载失败 " + r.status));
+      state.connView = j;
+      renderEnvConnections(j);
+      $("envConnLoading").hidden = true;
+      $("envConnBody").hidden = false;
+      $("envConnError").hidden = true;
+    } catch (e) {
+      if (seq !== state.connSeq) return;
+      $("envConnLoading").hidden = true;
+      $("envConnBody").hidden = true;
+      $("envConnError").hidden = false;
+      $("envConnError").textContent = "加载连接配置失败：" + ((e && e.message) || e);
+    }
+  }
+  function ckNodeKey(host, port) {
+    let h = String(host || "").trim();
+    if (h.charAt(0) === "[" && h.charAt(h.length - 1) === "]") h = h.slice(1, -1);
+    return h + ":" + Number(port || 0);
+  }
+  function ckNodeLine(n) {
+    n = n || {};
+    let h = String(n.host || "");
+    if (h.indexOf(":") >= 0 && h.charAt(0) !== "[") h = "[" + h + "]";
+    return (n.scheme || "http") + "://" + h + ":" + (n.port || 8123);
+  }
+  function parseCkNodeLine(line) {
+    const s = String(line || "").trim();
+    if (!s) return null;
+    const explicit = /^(https?):\/\//i.test(s);
+    let u;
+    try { u = new URL(explicit ? s : "http://" + s); } catch (e) { throw new Error("节点格式无效：" + s); }
+    if (u.pathname && u.pathname !== "/") throw new Error("节点不需要带路径：" + s);
+    let host = u.hostname || "";
+    if (host.charAt(0) === "[" && host.charAt(host.length - 1) === "]") host = host.slice(1, -1);
+    if (!host) throw new Error("节点地址为空：" + s);
+    const scheme = explicit ? u.protocol.replace(":", "").toLowerCase() : "";
+    const pm = s.match(/^(?:https?:\/\/)?(?:\[[^\]]+\]|[^:\/]+):(\d+)\/?$/i);
+    const port = pm ? Number(pm[1]) : (scheme === "https" ? 8443 : 8123);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("节点端口无效：" + s);
+    return { scheme: scheme, host: host, port: port };
+  }
+  function ckNodesFromTextarea() {
+    const oldByKey = {};
+    const oldNodes = ((state.connView || {}).clickhouse_capacity || {}).nodes || [];
+    oldNodes.forEach((n) => { oldByKey[ckNodeKey(n.host, n.port)] = n.name || ""; });
+    const nodes = [];
+    String($("ecCkCapNodes").value || "").split(/\r?\n/).forEach((line) => {
+      const node = parseCkNodeLine(line);
+      if (!node) return;
+      const name = oldByKey[ckNodeKey(node.host, node.port)];
+      if (name) node.name = name;
+      nodes.push(node);
+    });
+    if (!nodes.length) throw new Error("至少填写一个 ClickHouse 节点");
+    return nodes;
+  }
+  function fillModeSelect(id, modes, current) {
+    const sel = $(id);
+    if (!sel) return;
+    sel.innerHTML = '<option value="">自动（跟随组件发现）</option>' +
+      (modes || []).map((m) => '<option value="' + esc(m.id) + '">' + esc(m.label || m.id) + "</option>").join("");
+    const v = current || "";
+    sel.value = v;
+    if (sel.value !== v) sel.value = "";
+  }
+  function syncComponentMode(prefix) {
+    const sel = $(prefix + "Mode");
+    const mode = sel ? sel.value : "";
+    const kubectl = $(prefix + "KubectlFields");
+    const ssh = $(prefix + "SshFields");
+    if (kubectl) kubectl.hidden = mode !== "kubectl_exec";
+    if (ssh) ssh.hidden = mode !== "ssh";
+  }
+  function fillComponent(prefix, comp, view) {
+    comp = comp || {};
+    fillModeSelect(prefix + "Mode", view.modes || [], comp.mode || "");
+    setValue(prefix + "Ns", comp.namespace || "");
+    setValue(prefix + "Pod", comp.pod || "");
+    setValue(prefix + "Container", comp.container || "");
+    setValue(prefix + "SshHost", comp.ssh_host || "");
+    setValue(prefix + "SshUser", comp.ssh_user || "");
+    setValue(prefix + "SshPort", comp.ssh_port || "");
+    const conn = comp.conn || {};
+    setValue(prefix + "Host", conn.host || "");
+    setValue(prefix + "Port", conn.port || "");
+    setValue(prefix + "User", conn.user || "");
+    setValue(prefix + "Pass", "");
+    const pass = $(prefix + "Pass");
+    if (pass) pass.placeholder = conn.password_set ? "已设置，留空保持原值" : "未设置";
+    const clear = $(prefix + "Clear");
+    if (clear) {
+      clear.checked = false;
+      if (clear.parentElement) clear.parentElement.hidden = !conn.password_set;
+    }
+    if (prefix === "ecMysql") setValue("ecMysqlDataDir", conn.data_dir || "");
+    if (prefix === "ecRedis") setValue("ecRedisDb", conn.db || "");
+    if (prefix === "ecCk") setValue("ecCkDb", conn.db || "");
+    syncComponentMode(prefix);
+  }
+  function renderEnvConnections(v) {
+    state.connView = v;
+    const ssh = v.ssh || {};
+    $("ecSshEnabled").checked = !!ssh.enabled;
+    setValue("ecSshUser", ssh.user || "");
+    setValue("ecSshPort", ssh.port || "");
+    setValue("ecSshHosts", ssh.hosts || "");
+    const cs = ssh.component || {};
+    setValue("ecCmSshHost", cs.host || "");
+    setValue("ecCmSshUser", cs.user || "");
+    setValue("ecCmSshPort", cs.port || "");
+    setPlaceholder("ecCmSshHost", cs.default_host ? "继承：" + cs.default_host : "留空继承环境");
+    setPlaceholder("ecCmSshUser", "继承：" + (cs.default_user || "root"));
+    setPlaceholder("ecCmSshPort", "继承：" + (cs.default_port || 22));
+    $("ecCmSshHint").textContent = "留空继承服务器 SSH 或 Kubernetes 执行节点" +
+      (cs.default_host ? "（当前默认 " + cs.default_host + "）" : "") +
+      "。SSH 方式采集组件时使用；kubectl / kubectl exec 不使用这里的覆盖。";
+    const kube = v.kube || {};
+    $("ecKubeEnabled").checked = !!kube.enabled;
+    setValue("ecKubeHost", kube.host || "");
+    setValue("ecKubectlPath", kube.kubectl || "kubectl");
+    setValue("ecKubeconfigPath", kube.kubeconfig || "/root/.kube/config");
+    setValue("ecKubeContext", kube.context || "");
+    const comps = v.components || {};
+    fillComponent("ecMysql", comps.mysql, v);
+    fillComponent("ecRedis", comps.redis, v);
+    fillComponent("ecCk", comps.clickhouse, v);
+    $("ecMysqlState").textContent = comps.mysql && comps.mysql.configured
+      ? "当前状态：已保存连接配置（采集命令与刷新周期在开源组件监控页）"
+      : "当前状态：未配置";
+    $("ecRedisState").textContent = comps.redis && comps.redis.configured
+      ? "当前状态：已保存连接配置（采集命令与刷新周期在开源组件监控页）"
+      : "当前状态：未配置";
+    $("ecCkState").textContent = comps.clickhouse && comps.clickhouse.configured
+      ? "当前状态：已保存连接配置（采集命令与刷新周期在开源组件监控页）"
+      : "当前状态：未配置";
+    const cap = v.clickhouse_capacity || {};
+    setValue("ecCkCapUser", cap.username || "");
+    setValue("ecCkCapPass", "");
+    $("ecCkCapPass").placeholder = cap.password_set ? "已设置，留空保持原值" : "未设置";
+    $("ecCkCapClear").checked = false;
+    if ($("ecCkCapClear").parentElement) $("ecCkCapClear").parentElement.hidden = !cap.password_set;
+    $("ecCkCapNodes").value = (cap.nodes || []).map(ckNodeLine).join("\n");
+    $("ecCkCapInsecure").checked = !!cap.insecure;
+    $("ecCkCapState").textContent = cap.configured
+      ? "当前状态：已配置 " + (cap.nodes || []).length + " 个节点"
+      : "当前状态：未配置";
+    const prom = v.prometheus || {};
+    setValue("ecPromUrl", prom.url || "");
+    setValue("ecPromUser", prom.user || "");
+    setValue("ecPromPass", "");
+    setValue("ecPromToken", "");
+    $("ecPromPass").placeholder = prom.password_set ? "已设置，留空保持原值" : "未设置";
+    $("ecPromToken").placeholder = prom.token_set ? "已设置，留空保持原值" : "未设置";
+    $("ecPromVerify").checked = prom.verify_tls !== false;
+    $("ecPromClearPass").checked = false;
+    $("ecPromClearToken").checked = false;
+    if ($("ecPromClearPass").parentElement) $("ecPromClearPass").parentElement.hidden = !prom.password_set;
+    if ($("ecPromClearToken").parentElement) $("ecPromClearToken").parentElement.hidden = !prom.token_set;
+    $("ecPromSource").textContent = "当前指标来源：" +
+      (prom.metrics_source === "prometheus" ? "Prometheus" : "命令采集") +
+      "（在开源组件监控配置页切换）";
+  }
+  function snapshotOtherFormFields(exceptFormId) {
+    const snap = {};
+    const except = exceptFormId ? $(exceptFormId) : null;
+    document.querySelectorAll("#envConnBody input, #envConnBody select, #envConnBody textarea").forEach((el) => {
+      if (!el.id || (except && except.contains(el))) return;
+      snap[el.id] = { value: el.value, checked: el.checked };
+    });
+    return snap;
+  }
+  function restoreFormFields(snap) {
+    Object.keys(snap || {}).forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      if (el.type === "checkbox") el.checked = snap[id].checked;
+      else el.value = snap[id].value;
+    });
+  }
+  async function saveConn(section, payload, msgId, btnId, okText, formId) {
+    const btn = $(btnId);
+    if (btn) btn.disabled = true;
+    connMsg(msgId, "保存中…", "");
+    const snap = snapshotOtherFormFields(formId);
+    try {
+      const j = await postJson("/api/env-connections",
+        Object.assign({ env: state.connEnvId, section: section }, payload));
+      if (j.view) {
+        renderEnvConnections(j.view);
+        restoreFormFields(snap);
+        syncComponentMode("ecMysql");
+        syncComponentMode("ecRedis");
+        syncComponentMode("ecCk");
+      }
+      connMsg(msgId, okText, "ok-text");
+    } catch (e) {
+      connMsg(msgId, "保存失败：" + ((e && e.message) || e), "err-text");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+  function componentPayload(prefix) {
+    const mode = $(prefix + "Mode").value;
+    const p = {
+      mode: mode,
+      conn_host: $(prefix + "Host").value,
+      conn_port: $(prefix + "Port").value,
+      conn_user: $(prefix + "User").value,
+    };
+    if (prefix === "ecMysql") p.conn_data_dir = $("ecMysqlDataDir").value;
+    if (prefix === "ecRedis") p.conn_db = $("ecRedisDb").value;
+    if (prefix === "ecCk") p.conn_db = $("ecCkDb").value;
+    if (mode === "kubectl_exec") {
+      p.namespace = $(prefix + "Ns").value;
+      p.pod = $(prefix + "Pod").value;
+      p.container = $(prefix + "Container").value;
+    }
+    if (mode === "ssh") {
+      p.ssh_host = $(prefix + "SshHost").value;
+      p.ssh_user = $(prefix + "SshUser").value;
+      p.ssh_port = $(prefix + "SshPort").value;
+    }
+    const pass = $(prefix + "Pass").value;
+    if (pass) p.conn_password = pass;
+    if ($(prefix + "Clear").checked) p.clear_password = true;
+    return p;
+  }
+  function clickhouseCapacityPayload() {
+    const p = {
+      username: $("ecCkCapUser").value,
+      nodes: ckNodesFromTextarea(),
+      insecure: $("ecCkCapInsecure").checked,
+    };
+    const pass = $("ecCkCapPass").value;
+    if (pass) p.password = pass;
+    if ($("ecCkCapClear").checked) p.clear_password = true;
+    return p;
+  }
+  function prometheusPayload() {
+    const p = {
+      prom_url: $("ecPromUrl").value.trim(),
+      prom_user: $("ecPromUser").value.trim(),
+      prom_verify_tls: $("ecPromVerify").checked,
+    };
+    if ($("ecPromPass").value) p.prom_password = $("ecPromPass").value;
+    if ($("ecPromToken").value) p.prom_token = $("ecPromToken").value;
+    if ($("ecPromClearPass").checked) p.clear_prom_password = true;
+    if ($("ecPromClearToken").checked) p.clear_prom_token = true;
+    return p;
+  }
+  $("envConnTabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-econn-tab]");
+    if (b) connShowTab(b.dataset.econnTab);
+  });
+  $("envConnClose").addEventListener("click", closeEnvConnections);
+  $("envConnCancel").addEventListener("click", closeEnvConnections);
+  $("envConnModal").addEventListener("click", (e) => {
+    if (e.target === $("envConnModal")) closeEnvConnections();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("envConnModal").hidden) closeEnvConnections();
+  });
+  $("ecSshForm").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    saveConn("ssh", { ssh: {
+      enabled: $("ecSshEnabled").checked,
+      user: $("ecSshUser").value,
+      port: $("ecSshPort").value,
+      hosts: $("ecSshHosts").value,
+    } }, "ecSshMsg", "ecSshSave", "服务器 SSH 已保存", "ecSshForm");
+  });
+  $("ecCmSshForm").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    saveConn("ssh", { component_ssh: {
+      host: $("ecCmSshHost").value,
+      user: $("ecCmSshUser").value,
+      port: $("ecCmSshPort").value,
+    } }, "ecCmSshMsg", "ecCmSshSave", "组件监控 SSH 已保存", "ecCmSshForm");
+  });
+  $("ecKubeForm").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    saveConn("kube", { kube: {
+      enabled: $("ecKubeEnabled").checked,
+      host: $("ecKubeHost").value,
+      kubectl: $("ecKubectlPath").value,
+      kubeconfig: $("ecKubeconfigPath").value,
+      context: $("ecKubeContext").value,
+    } }, "ecKubeMsg", "ecKubeSave", "Kubernetes 配置已保存", "ecKubeForm");
+  });
+  $("ecMysqlForm").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    saveConn("component", {
+      key: "mysql", component: componentPayload("ecMysql"),
+    }, "ecMysqlMsg", "ecMysqlSave", "MySQL 连接已保存", "ecMysqlForm");
+  });
+  $("ecRedisForm").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    saveConn("component", {
+      key: "redis", component: componentPayload("ecRedis"),
+    }, "ecRedisMsg", "ecRedisSave", "Redis 连接已保存", "ecRedisForm");
+  });
+  $("ecCkForm").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    saveConn("component", {
+      key: "clickhouse", component: componentPayload("ecCk"),
+    }, "ecCkMsg", "ecCkSave", "组件监控 ClickHouse 连接已保存", "ecCkForm");
+  });
+  $("ecCkCapForm").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    let cap;
+    try { cap = clickhouseCapacityPayload(); }
+    catch (e) { connMsg("ecCkCapMsg", "保存失败：" + e.message, "err-text"); return; }
+    saveConn("clickhouse_capacity", { capacity: cap },
+      "ecCkCapMsg", "ecCkCapSave", "容量分析 ClickHouse 连接已保存", "ecCkCapForm");
+  });
+  $("ecPromForm").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    saveConn("prometheus", { prometheus: prometheusPayload() },
+      "ecPromMsg", "ecPromSave", "Prometheus 连接已保存", "ecPromForm");
+  });
+  ["ecMysql", "ecRedis", "ecCk"].forEach((prefix) => {
+    $(prefix + "Mode").addEventListener("change", () => syncComponentMode(prefix));
   });
 
   // --------------------------------------------------------------- alert push

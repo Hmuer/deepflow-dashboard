@@ -12049,11 +12049,17 @@ def _cm_access_cleaned(env, body, existing=None):
             out[key] = _cm_txt(body.get(key), maxlen)
         else:
             out[key] = _cm_txt(existing.get(key, defaults.get(key)), maxlen)
+    # 端口留空表示继承环境 / Kubernetes 执行节点端口（0.378）。
     if "ssh_port" in body:
-        out["ssh_port"] = _cm_as_int(body.get("ssh_port"), defaults["ssh_port"], 1, 65535)
+        raw_port = body.get("ssh_port")
+        out["ssh_port"] = (None if raw_port in (None, "") else
+                           _cm_as_int(raw_port, defaults["ssh_port"], 1, 65535))
+    elif "ssh_port" in existing:
+        raw_port = existing.get("ssh_port")
+        out["ssh_port"] = (None if raw_port in (None, "") else
+                           _cm_as_int(raw_port, defaults["ssh_port"], 1, 65535))
     else:
-        out["ssh_port"] = _cm_as_int(existing.get("ssh_port", defaults["ssh_port"]),
-                                    defaults["ssh_port"], 1, 65535)
+        out["ssh_port"] = defaults["ssh_port"]
     if "auto_enabled" in body:
         out["auto_enabled"] = _cm_bool(body.get("auto_enabled"), False)
     else:
@@ -12123,6 +12129,8 @@ def _cm_access_view(env):
         out["ssh_host"] = defaults.get("ssh_host") or ""
     if not out.get("ssh_user"):
         out["ssh_user"] = defaults.get("ssh_user") or "root"
+    if not out.get("ssh_port"):
+        out["ssh_port"] = defaults.get("ssh_port") or 22
     out["auto_enabled"] = _cm_bool(out.get("auto_enabled"), True)
     out["interval_seconds"] = _cm_as_int(
         out.get("interval_seconds"), _CM_DEFAULT_INTERVAL,
@@ -28298,6 +28306,183 @@ def _opt_ck_config_save(env, body):
     return cfg
 
 
+# ---------------------------------------------------------------------------
+# 环境连接统一入口（0.378）
+# 只统一配置入口，不改变各功能的采集 / 巡检规则；密码仍然只写不读。
+# ---------------------------------------------------------------------------
+_ENV_CONN_COMPONENTS = ("mysql", "redis", "clickhouse")
+_ENV_CONN_COMPONENT_FIELDS = (
+    "mode", "namespace", "pod", "container", "ssh_host", "ssh_user", "ssh_port",
+    "conn_host", "conn_port", "conn_user", "conn_db", "conn_data_dir",
+)
+
+
+def _env_conn_txt(value):
+    return "" if value in (None, "") else str(value)
+
+
+def _env_conn_component_view(key, raw):
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "key": key,
+        "configured": bool(raw),
+        "mode": str(raw.get("mode") or ""),
+        "namespace": str(raw.get("namespace") or ""),
+        "pod": str(raw.get("pod") or ""),
+        "container": str(raw.get("container") or ""),
+        "ssh_host": str(raw.get("ssh_host") or ""),
+        "ssh_user": str(raw.get("ssh_user") or ""),
+        "ssh_port": _env_conn_txt(raw.get("ssh_port")),
+        "conn": _cm_conn_public(_cm_conn_values(raw, key)),
+    }
+
+
+def _env_connections_view(env):
+    e = env if isinstance(env, dict) else {}
+    rec = _cm_env_record(e.get("id"))
+    raw_access = rec.get("access") if isinstance(rec.get("access"), dict) else {}
+    access = _cm_access_view(e)
+    defaults = _cm_access_defaults(e)
+    stored_comps = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+    components = {}
+    for key in _ENV_CONN_COMPONENTS:
+        components[key] = _env_conn_component_view(key, stored_comps.get(key) or {})
+    ck_cfg = _opt_ck_stored_config(e)
+    ck_pub = _ck_public_config(ck_cfg)
+    return {
+        "env": {"id": e.get("id") or "", "name": e.get("name") or e.get("id") or ""},
+        "ssh": {
+            "enabled": bool(e.get("sshEnabled")),
+            "user": str(e.get("sshUser") or "root"),
+            "port": str(e.get("sshPort") or "22"),
+            "hosts": str(e.get("sshHosts") or ""),
+            "component": {
+                "host": str(raw_access.get("ssh_host") or ""),
+                "user": str(raw_access.get("ssh_user") or ""),
+                "port": _env_conn_txt(raw_access.get("ssh_port")),
+                "default_host": str(defaults.get("ssh_host") or ""),
+                "default_user": str(defaults.get("ssh_user") or "root"),
+                "default_port": int(defaults.get("ssh_port") or 22),
+            },
+        },
+        "kube": {
+            "enabled": bool(e.get("kubeEnabled")),
+            "host": str(e.get("kubeHost") or ""),
+            "kubectl": str(e.get("kubectlPath") or "kubectl"),
+            "kubeconfig": str(e.get("kubeconfigPath") or "/root/.kube/config"),
+            "context": str(e.get("kubeContext") or ""),
+        },
+        "modes": [{"id": m, "label": _CM_MODE_LABELS.get(m, m)} for m in _CM_MODES],
+        "components": components,
+        "prometheus": {
+            "url": str(access.get("prom_url") or ""),
+            "user": str(access.get("prom_user") or ""),
+            "verify_tls": bool(access.get("prom_verify_tls", True)),
+            "password_set": bool(access.get("prom_password_set")),
+            "token_set": bool(access.get("prom_token_set")),
+            "metrics_source": str(access.get("metrics_source") or "command"),
+        },
+        "clickhouse_capacity": {
+            "configured": bool(ck_cfg.get("nodes")),
+            "username": str(ck_pub.get("username") or "default"),
+            "password_set": bool(ck_pub.get("password_set")),
+            "nodes": ck_pub.get("nodes") or [],
+            "insecure": bool(ck_pub.get("insecure")),
+        },
+    }
+
+
+def _env_conn_component_fields(body):
+    body = body if isinstance(body, dict) else {}
+    fields = {}
+    for name in _ENV_CONN_COMPONENT_FIELDS:
+        if name in body:
+            fields[name] = body.get(name)
+    if body.get("conn_password") not in (None, ""):
+        fields["conn_password"] = str(body.get("conn_password"))[:500]
+    if _cm_bool(body.get("clear_password"), False):
+        fields["clear_password"] = True
+    return fields
+
+
+def _env_connections_save(env, body):
+    body = body if isinstance(body, dict) else {}
+    section = str(body.get("section") or "").strip()
+    if section == "ssh":
+        env_ssh = body.get("ssh") if isinstance(body.get("ssh"), dict) else {}
+        comp_ssh = body.get("component_ssh") if isinstance(body.get("component_ssh"), dict) else {}
+        mapped = {}
+        for src, dst in (("enabled", "sshEnabled"), ("user", "sshUser"),
+                         ("port", "sshPort"), ("hosts", "sshHosts")):
+            if src in env_ssh:
+                mapped[dst] = env_ssh.get(src)
+        fields, err = _ssh_env_fields(mapped, env)
+        if err:
+            raise ApiError(err)
+        comp_body = {}
+        if "host" in comp_ssh:
+            comp_body["ssh_host"] = comp_ssh.get("host")
+        if "user" in comp_ssh:
+            comp_body["ssh_user"] = comp_ssh.get("user")
+        if "port" in comp_ssh:
+            comp_body["ssh_port"] = comp_ssh.get("port")
+        if comp_body:
+            rec = _cm_env_record(env.get("id"))
+            existing = rec.get("access") if isinstance(rec.get("access"), dict) else {}
+            _cm_access_cleaned(env, comp_body, existing)
+        env.update(fields)
+        save_store(STORE)
+        if comp_body:
+            _cm_save_access(env, comp_body)
+        return _env_connections_view(env)
+    if section == "kube":
+        kube = body.get("kube") if isinstance(body.get("kube"), dict) else {}
+        mapped = {}
+        for src, dst in (("enabled", "kubeEnabled"), ("host", "kubeHost"),
+                         ("kubectl", "kubectlPath"), ("kubeconfig", "kubeconfigPath"),
+                         ("context", "kubeContext")):
+            if src in kube:
+                mapped[dst] = kube.get(src)
+        fields, err = _kube_env_fields(mapped, env)
+        if err:
+            raise ApiError(err)
+        env.update(fields)
+        save_store(STORE)
+        return _env_connections_view(env)
+    if section == "component":
+        key = str(body.get("key") or "").strip()
+        if key not in _ENV_CONN_COMPONENTS:
+            raise ApiError("不支持的组件")
+        comp = body.get("component") if isinstance(body.get("component"), dict) else {}
+        fields = _env_conn_component_fields(comp)
+        if not fields:
+            raise ApiError("没有可保存的连接字段")
+        _cm_save_component(env, key, fields)
+        return _env_connections_view(env)
+    if section == "clickhouse_capacity":
+        cap = body.get("capacity") if isinstance(body.get("capacity"), dict) else {}
+        mapped = {}
+        for name in ("username", "password", "clear_password", "nodes", "insecure"):
+            if name in cap:
+                mapped[name] = cap.get(name)
+        if not mapped:
+            raise ApiError("没有可保存的 ClickHouse 容量连接字段")
+        _opt_ck_config_save(env, mapped)
+        return _env_connections_view(env)
+    if section == "prometheus":
+        prom = body.get("prometheus") if isinstance(body.get("prometheus"), dict) else {}
+        mapped = {}
+        for name in ("prom_url", "prom_user", "prom_password", "prom_token",
+                     "prom_verify_tls", "clear_prom_password", "clear_prom_token"):
+            if name in prom:
+                mapped[name] = prom.get(name)
+        if not mapped:
+            raise ApiError("没有可保存的 Prometheus 连接字段")
+        _cm_save_access(env, mapped)
+        return _env_connections_view(env)
+    raise ApiError("未知的连接配置类型")
+
+
 # ---------- ClickHouse HTTP 查询 ----------
 def _ck_url_host(host):
     h = str(host or "").strip()
@@ -30852,6 +31037,17 @@ class Handler(BaseHTTPRequestHandler):
                 "active": STORE.get("active")}, ensure_ascii=False))
             return
 
+        if path == "/api/env-connections":
+            env = find_env(qs.get("env", [None])[0])
+            if not env:
+                self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                self._send(200, json.dumps(_env_connections_view(env), ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
+            return
+
         if path == "/api/ops-tools/npb/export":
             env = find_env(qs.get("env", [None])[0])
             if not env:
@@ -32459,6 +32655,21 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send(200, json.dumps({"ok": True, "envs": [public_env(e) for e in STORE["envs"]],
                                             "active": STORE.get("active")}, ensure_ascii=False))
+            return
+
+        if path == "/api/env-connections":
+            env = find_env(str((body or {}).get("env") or ""))
+            if not env:
+                self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
+                return
+            try:
+                self._send(200, json.dumps({"ok": True,
+                                            "view": _env_connections_save(env, body)},
+                                           ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             return
 
         if path.startswith("/api/envs/") and path.endswith("/test"):

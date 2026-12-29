@@ -381,6 +381,7 @@
     <h3>环境管理</h3>
     <p class="modal-tip">服务器会保存这些连接信息到本地 <code>environments.json</code>；密码/Key 不会回显到页面。</p>
     <p class="modal-tip">V6 / V7 均支持多组织。使用 API Key 认证时，一个 Key 只对应一个组织，多组织请添加多个环境并在页面顶部切换；用户名密码登录一般无需按组织拆分。</p>
+    <p class="modal-tip">保存环境后，点环境行的「连接」统一配置 SSH / Kubernetes / MySQL / Redis / ClickHouse / Prometheus；连接会在对应功能中直接生效，采集命令、刷新周期、巡检项和定时计划仍在各功能页。</p>
     <div class="env-list" id="envList"></div>
 
     <h3 id="envFormTitle">添加环境</h3>
@@ -520,6 +521,239 @@
     </div>
   </div>
 </div>
+
+<div class="modal-mask" id="envConnModal" hidden>
+  <div class="modal env-conn-modal" role="dialog" aria-modal="true" aria-labelledby="envConnTitle">
+    <div class="modal-head">
+      <h2 id="envConnTitle">连接配置</h2>
+      <button type="button" class="x" id="envConnClose" aria-label="关闭">×</button>
+    </div>
+    <p class="modal-tip">这里统一维护 SSH / Kubernetes / MySQL / Redis / ClickHouse / Prometheus 的连接与访问方式。采集命令、刷新周期、阈值、巡检项和定时计划仍在各功能页设置；密码 / Token 只写不读，留空保持原值。</p>
+    <div class="settings-tabs" id="envConnTabs" role="tablist" aria-label="连接类型">
+      <button type="button" class="active" data-econn-tab="ssh" role="tab">SSH</button>
+      <button type="button" data-econn-tab="kube" role="tab">Kubernetes</button>
+      <button type="button" data-econn-tab="mysql" role="tab">MySQL</button>
+      <button type="button" data-econn-tab="redis" role="tab">Redis</button>
+      <button type="button" data-econn-tab="clickhouse" role="tab">ClickHouse</button>
+      <button type="button" data-econn-tab="prometheus" role="tab">Prometheus</button>
+    </div>
+
+    <div id="envConnLoading" class="econn-loading">正在加载连接配置…</div>
+    <div id="envConnError" class="econn-error" role="alert" hidden></div>
+
+    <div id="envConnBody" hidden>
+      <div class="econn-pane" data-econn-pane="ssh">
+        <h3>服务器 SSH（系统巡检 / kubectl 执行）</h3>
+        <form id="ecSshForm" autocomplete="off">
+          <label class="econn-check"><input type="checkbox" id="ecSshEnabled"> 启用服务器 SSH 巡检</label>
+          <div class="econn-row">
+            <label>用户名<input id="ecSshUser" maxlength="64" autocomplete="off"></label>
+            <label class="econn-narrow">端口<input id="ecSshPort" type="number" min="1" max="65535"></label>
+          </div>
+          <label>额外主机（空格 / 逗号 / 分号分隔，可留空）<input id="ecSshHosts" maxlength="2000" autocomplete="off"></label>
+          <p class="modal-tip">使用部署机上的本机 SSH 密钥免密登录，不在页面保存 SSH 密码。kubectl / kubectl exec 也复用这里的 SSH 用户和端口。</p>
+          <div class="form-actions">
+            <span id="ecSshMsg" class="mono-msg"></span>
+            <button type="submit" id="ecSshSave" class="primary">保存服务器 SSH</button>
+          </div>
+        </form>
+
+        <h3>组件监控 SSH 直连（可选）</h3>
+        <form id="ecCmSshForm" autocomplete="off">
+          <div class="econn-row">
+            <label>直连主机<input id="ecCmSshHost" maxlength="253" autocomplete="off"></label>
+            <label>用户名<input id="ecCmSshUser" maxlength="64" autocomplete="off"></label>
+            <label class="econn-narrow">端口<input id="ecCmSshPort" type="number" min="1" max="65535"></label>
+          </div>
+          <p class="modal-tip" id="ecCmSshHint">留空继承服务器 SSH 或 Kubernetes 执行节点。SSH 方式采集组件时使用；kubectl / kubectl exec 不使用这里的覆盖。</p>
+          <div class="form-actions">
+            <span id="ecCmSshMsg" class="mono-msg"></span>
+            <button type="submit" id="ecCmSshSave" class="primary">保存组件监控 SSH</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="econn-pane" data-econn-pane="kube" hidden>
+        <h3>Kubernetes（系统巡检 / 组件监控共用）</h3>
+        <form id="ecKubeForm" autocomplete="off">
+          <label class="econn-check"><input type="checkbox" id="ecKubeEnabled"> 启用 DeepFlow 集群 kubectl</label>
+          <div class="econn-row">
+            <label>执行节点<input id="ecKubeHost" maxlength="253" autocomplete="off"></label>
+            <label class="econn-narrow">kubectl 路径<input id="ecKubectlPath" maxlength="500" autocomplete="off"></label>
+          </div>
+          <div class="econn-row">
+            <label>kubeconfig 路径<input id="ecKubeconfigPath" maxlength="500" autocomplete="off"></label>
+            <label>Context（可选）<input id="ecKubeContext" maxlength="200" autocomplete="off"></label>
+          </div>
+          <p class="modal-tip">执行节点通过服务器 SSH 用户 / 端口登录；kubeconfig 只保存执行节点上的路径，不上传内容或私钥。</p>
+          <div class="form-actions">
+            <span id="ecKubeMsg" class="mono-msg"></span>
+            <button type="submit" id="ecKubeSave" class="primary">保存 Kubernetes</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="econn-pane" data-econn-pane="mysql" hidden>
+        <h3>MySQL</h3>
+        <p class="modal-tip">开源组件监控与 MySQL 容量分析共用；采集命令、启用状态、刷新周期仍在开源组件监控页设置。</p>
+        <p class="modal-tip econn-state" id="ecMysqlState"></p>
+        <form id="ecMysqlForm" autocomplete="off">
+          <label>访问方式<select id="ecMysqlMode"></select></label>
+          <div id="ecMysqlKubectlFields">
+            <div class="econn-row">
+              <label>Namespace<input id="ecMysqlNs" maxlength="253" autocomplete="off"></label>
+              <label>Pod（留空自动选择）<input id="ecMysqlPod" maxlength="253" autocomplete="off"></label>
+              <label>Container（可选）<input id="ecMysqlContainer" maxlength="253" autocomplete="off"></label>
+            </div>
+          </div>
+          <div id="ecMysqlSshFields">
+            <div class="econn-row">
+              <label>SSH 覆盖主机（可选）<input id="ecMysqlSshHost" maxlength="253" autocomplete="off"></label>
+              <label>SSH 用户<input id="ecMysqlSshUser" maxlength="64" autocomplete="off"></label>
+              <label class="econn-narrow">SSH 端口<input id="ecMysqlSshPort" type="number" min="1" max="65535"></label>
+            </div>
+          </div>
+          <div class="econn-row">
+            <label>组件地址<input id="ecMysqlHost" maxlength="253" autocomplete="off"></label>
+            <label class="econn-narrow">端口<input id="ecMysqlPort" maxlength="8" autocomplete="off"></label>
+            <label>用户名<input id="ecMysqlUser" maxlength="128" autocomplete="off"></label>
+          </div>
+          <div class="econn-row">
+            <label>密码<input id="ecMysqlPass" type="password" maxlength="500" autocomplete="new-password"></label>
+            <label>数据目录<input id="ecMysqlDataDir" maxlength="500" placeholder="/var/lib/mysql" autocomplete="off"></label>
+          </div>
+          <label class="econn-check"><input type="checkbox" id="ecMysqlClear"> 清除已保存密码</label>
+          <div class="form-actions">
+            <span id="ecMysqlMsg" class="mono-msg"></span>
+            <button type="submit" id="ecMysqlSave" class="primary">保存 MySQL 连接</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="econn-pane" data-econn-pane="redis" hidden>
+        <h3>Redis</h3>
+        <p class="modal-tip">开源组件监控使用；后续系统状态巡检复用同一份连接。采集命令、启用状态、刷新周期仍在开源组件监控页设置。</p>
+        <p class="modal-tip econn-state" id="ecRedisState"></p>
+        <form id="ecRedisForm" autocomplete="off">
+          <label>访问方式<select id="ecRedisMode"></select></label>
+          <div id="ecRedisKubectlFields">
+            <div class="econn-row">
+              <label>Namespace<input id="ecRedisNs" maxlength="253" autocomplete="off"></label>
+              <label>Pod（留空自动选择）<input id="ecRedisPod" maxlength="253" autocomplete="off"></label>
+              <label>Container（可选）<input id="ecRedisContainer" maxlength="253" autocomplete="off"></label>
+            </div>
+          </div>
+          <div id="ecRedisSshFields">
+            <div class="econn-row">
+              <label>SSH 覆盖主机（可选）<input id="ecRedisSshHost" maxlength="253" autocomplete="off"></label>
+              <label>SSH 用户<input id="ecRedisSshUser" maxlength="64" autocomplete="off"></label>
+              <label class="econn-narrow">SSH 端口<input id="ecRedisSshPort" type="number" min="1" max="65535"></label>
+            </div>
+          </div>
+          <div class="econn-row">
+            <label>组件地址<input id="ecRedisHost" maxlength="253" autocomplete="off"></label>
+            <label class="econn-narrow">端口<input id="ecRedisPort" maxlength="8" autocomplete="off"></label>
+            <label>用户名<input id="ecRedisUser" maxlength="128" autocomplete="off"></label>
+          </div>
+          <div class="econn-row">
+            <label>密码<input id="ecRedisPass" type="password" maxlength="500" autocomplete="new-password"></label>
+            <label>数据库 / DB<input id="ecRedisDb" maxlength="128" autocomplete="off"></label>
+          </div>
+          <label class="econn-check"><input type="checkbox" id="ecRedisClear"> 清除已保存密码</label>
+          <div class="form-actions">
+            <span id="ecRedisMsg" class="mono-msg"></span>
+            <button type="submit" id="ecRedisSave" class="primary">保存 Redis 连接</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="econn-pane" data-econn-pane="clickhouse" hidden>
+        <div class="econn-sub">
+          <h3>ClickHouse · 开源组件监控</h3>
+          <p class="modal-tip">通过 SSH / kubectl exec 执行 clickhouse-client；采集命令、启用状态、刷新周期仍在开源组件监控页设置。</p>
+          <p class="modal-tip econn-state" id="ecCkState"></p>
+          <form id="ecCkForm" autocomplete="off">
+            <label>访问方式<select id="ecCkMode"></select></label>
+            <div id="ecCkKubectlFields">
+              <div class="econn-row">
+                <label>Namespace<input id="ecCkNs" maxlength="253" autocomplete="off"></label>
+                <label>Pod（留空自动选择）<input id="ecCkPod" maxlength="253" autocomplete="off"></label>
+                <label>Container（可选）<input id="ecCkContainer" maxlength="253" autocomplete="off"></label>
+              </div>
+            </div>
+            <div id="ecCkSshFields">
+              <div class="econn-row">
+                <label>SSH 覆盖主机（可选）<input id="ecCkSshHost" maxlength="253" autocomplete="off"></label>
+                <label>SSH 用户<input id="ecCkSshUser" maxlength="64" autocomplete="off"></label>
+                <label class="econn-narrow">SSH 端口<input id="ecCkSshPort" type="number" min="1" max="65535"></label>
+              </div>
+            </div>
+            <div class="econn-row">
+              <label>组件地址<input id="ecCkHost" maxlength="253" autocomplete="off"></label>
+              <label class="econn-narrow">端口<input id="ecCkPort" maxlength="8" autocomplete="off"></label>
+              <label>用户名<input id="ecCkUser" maxlength="128" autocomplete="off"></label>
+            </div>
+            <div class="econn-row">
+              <label>密码<input id="ecCkPass" type="password" maxlength="500" autocomplete="new-password"></label>
+              <label>数据库 / DB<input id="ecCkDb" maxlength="128" autocomplete="off"></label>
+            </div>
+            <label class="econn-check"><input type="checkbox" id="ecCkClear"> 清除已保存密码</label>
+            <div class="form-actions">
+              <span id="ecCkMsg" class="mono-msg"></span>
+              <button type="submit" id="ecCkSave" class="primary">保存组件监控 ClickHouse</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="econn-sub">
+          <h3>ClickHouse · 容量分析</h3>
+          <p class="modal-tip">Dashboard 直连各节点 HTTP 接口（默认 HTTP 8123 / HTTPS 8443），与组件监控的访问通道独立。采集计划、保留天数仍在容量分析 → ClickHouse 采集配置中设置。</p>
+          <p class="modal-tip econn-state" id="ecCkCapState"></p>
+          <form id="ecCkCapForm" autocomplete="off">
+            <label>节点（每行一个，例如 http://10.0.0.1:8123 或 https://10.0.0.2:8443）<textarea id="ecCkCapNodes" class="filter-textarea" rows="3" placeholder="http://127.0.0.1:8123"></textarea></label>
+            <div class="econn-row">
+              <label>用户名<input id="ecCkCapUser" maxlength="128" autocomplete="off"></label>
+              <label>密码<input id="ecCkCapPass" type="password" maxlength="500" autocomplete="new-password"></label>
+            </div>
+            <label class="econn-check"><input type="checkbox" id="ecCkCapClear"> 清除已保存密码</label>
+            <label class="econn-check"><input type="checkbox" id="ecCkCapInsecure"> 跳过 HTTPS 证书校验（仅测试环境使用）</label>
+            <div class="form-actions">
+              <span id="ecCkCapMsg" class="mono-msg"></span>
+              <button type="submit" id="ecCkCapSave" class="primary">保存容量分析 ClickHouse</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div class="econn-pane" data-econn-pane="prometheus" hidden>
+        <h3>Prometheus 指标源（可选）</h3>
+        <p class="modal-tip">用于开源组件监控的 Prometheus 面板与容器资源指标；指标来源开关仍在开源组件监控配置页切换。</p>
+        <p class="modal-tip econn-state" id="ecPromSource"></p>
+        <form id="ecPromForm" autocomplete="off">
+          <label>Prometheus 地址<input id="ecPromUrl" maxlength="500" placeholder="http://127.0.0.1:9090" autocomplete="off"></label>
+          <div class="econn-row">
+            <label>用户名（可选）<input id="ecPromUser" maxlength="128" autocomplete="off"></label>
+            <label>密码（可选）<input id="ecPromPass" type="password" maxlength="1000" autocomplete="new-password"></label>
+          </div>
+          <label class="econn-check"><input type="checkbox" id="ecPromClearPass"> 清除已保存密码</label>
+          <label>Bearer Token（可选）<input id="ecPromToken" type="password" maxlength="1000" autocomplete="new-password"></label>
+          <label class="econn-check"><input type="checkbox" id="ecPromClearToken"> 清除已保存 Token</label>
+          <label class="econn-check"><input type="checkbox" id="ecPromVerify" checked> 校验 HTTPS 证书</label>
+          <div class="form-actions">
+            <span id="ecPromMsg" class="mono-msg"></span>
+            <button type="submit" id="ecPromSave" class="primary">保存 Prometheus</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="form-actions home-modal-foot">
+      <span class="modal-tip">连接配置独立保存，不影响环境本身的 DeepFlow 地址与认证。</span>
+      <button type="button" id="envConnCancel" class="ghost">关闭</button>
+    </div>
+  </div>
+</div>
+
 <script src="/static/home-settings.js"></script>
 <script src="/static/help.js"></script>
 <script src="/static/logout.js"></script>

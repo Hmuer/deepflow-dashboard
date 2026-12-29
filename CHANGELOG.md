@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.378 (2026-12-29)
+- **首页环境管理新增统一连接入口**：环境列表每行新增「连接」按钮，打开 `#envConnModal`，按 SSH / Kubernetes / MySQL / Redis / ClickHouse / Prometheus 六个页签集中维护连接与访问方式；添加环境仍保持原有流程，保存后可选配置。连接配置不搬动各功能行为：采集命令、启用状态、刷新周期、阈值、巡检项、定时计划与结果仍在开源组件监控 / 容量分析 / 系统状态巡检页。
+- **连接统一读取与保存**：新增 `GET /api/env-connections?env=` 汇总 environments.json（SSH / Kube）、component_monitor.json（组件监控 access / MySQL / Redis / ClickHouse / Prometheus）与 clickhouse_capacity.json（ClickHouse 容量直连）的现有配置，**不暴露密码 / Token**（只返回 `password_set` / `token_set`）；新增 `POST /api/env-connections`，按 `section=ssh|kube|component|clickhouse_capacity|prometheus` 保存。SSH 页签同时编辑服务器 SSH 与组件监控 SSH 直连；MySQL / Redis / ClickHouse 页签编辑访问方式、Pod / Namespace / SSH 覆盖和连接参数；ClickHouse 另含容量分析直连节点；Prometheus 页签编辑地址 / 账号 / Token。统一入口保存只允许连接字段，不会覆盖 command / enabled / auto_refresh / refresh_interval 等功能配置。
+- **SSH 端口继承与密钥处理**：组件监控 access 的 `ssh_port` 支持显式留空存 `None`，读取时回退环境 SSH 端口；SSH 直连仍使用本机密钥免密登录，不保存 SSH 密码。密码 / Token 只写不读，留空保持原值，勾选清除才清空；保存后保留其他页签未保存的输入，密码输入框清空。
+- **测试 / 文档 / 部署**：新增 `tests/test_env_connections.py` 10 项（视图聚合与密钥不泄漏、SSH 双存储与端口继承、组件保存保留功能字段、ClickHouse 容量保存保留计划、Kube / Prometheus 校验合并、非法 section / 组件、静态 UI / API / 样式断言）；全量 342 项测试通过；`node --check static/home-settings.js`、首页 HTML 解析通过。更新 `skills/SKILL.md`（§3.17）、帮助手册与版本号。Playwright 在临时数据上验证登录 → 系统设置 → 环境管理 → 连接：六页签、SSH / ClickHouse 页面、MySQL 保存回读、无控制台错误，390px 无横向溢出。
+
 ## 0.377 (2026-12-29)
 - **「ClickHouse 容量分析」更名为「容量分析」**：首页卡片、feature-nav、landing、帮助手册、页面标题 / 面包屑 / 页脚统一为「容量分析」；仍使用 `/ops-storage.html` 与 `window.OPS_PAGE_TOOL="storage"`，旧链接不变。页面顶部新增三类分析模式：**Server 容量分析**、**ClickHouse 容量分析**、**MySQL 容量分析**；默认保持 ClickHouse 模式（原三标签页与交互不变），`#server` / `#mysql` 可直达。
 - **新增 Server 容量分析**：基于现有监控指标（`deepflow_server_monitor` / `monitor_disk` / `ingester_queue` / `server_queue` / `decoder` / `ckwriter` / `unmarshaller` / `recviver` / `querier_querier_count` / `ingester_pool` / `agent_monitor`）聚合最近 1 小时 / 6 小时 / 24 小时 / 7 天的进程 CPU、load/核、内存 RSS、主机可用内存、磁盘、Ingester / Server 队列与数据管道，输出瓶颈判断（需处理 / 需关注 / 接近阈值 / 正常）和扩容 / 处理建议。队列按全量返回，页面默认 Top 20 且支持数字列头排序；CPU 峰值、load 峰值、磁盘接近阈值、overwritten、查询延迟与解码 / 写入 / 接收错误均有明确阈值与依据。接口 `GET /api/ops-tools/capacity/server?env=&minutes=`。
