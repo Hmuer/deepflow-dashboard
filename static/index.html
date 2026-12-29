@@ -358,6 +358,7 @@
     </div>
     <div class="settings-tabs" id="homeSettingsTabs">
       <button type="button" class="active" data-tab="env">环境管理</button>
+      <button type="button" data-tab="conn">连接管理</button>
       <button type="button" data-tab="theme">页面颜色</button>
       <button type="button" data-tab="alert">邮件推送</button>
       <button type="button" data-tab="password">登录密码</button>
@@ -381,7 +382,7 @@
     <h3>环境管理</h3>
     <p class="modal-tip">服务器会保存这些连接信息到本地 <code>environments.json</code>；密码/Key 不会回显到页面。</p>
     <p class="modal-tip">V6 / V7 均支持多组织。使用 API Key 认证时，一个 Key 只对应一个组织，多组织请添加多个环境并在页面顶部切换；用户名密码登录一般无需按组织拆分。</p>
-    <p class="modal-tip">保存环境后，点环境行的「连接」统一配置 SSH / Kubernetes / MySQL / Redis / ClickHouse / Prometheus；连接会在对应功能中直接生效，采集命令、刷新周期、巡检项和定时计划仍在各功能页。</p>
+    <p class="modal-tip">保存环境后，可在「连接管理」标签页选择环境统一配置 SSH / Kubernetes / MySQL / Redis / ClickHouse / Prometheus，也可点环境行的「连接」直接跳到该环境；连接会在对应功能中直接生效，采集命令、刷新周期、巡检项和定时计划仍在各功能页。</p>
     <div class="env-list" id="envList"></div>
 
     <h3 id="envFormTitle">添加环境</h3>
@@ -422,114 +423,14 @@
     </form>
     </div>
 
-    <div class="tab-pane" data-pane="alert" hidden>
-    <h3>发送邮件服务器配置</h3>
-    <p class="modal-tip">用于发送告警通知邮件的 SMTP 服务器；密码不会回显到页面（留空表示不修改）。QQ 企业邮箱示例：smtp.exmail.qq.com / 465 / SSL/TLS，用户名填完整邮箱地址，密码填邮箱「授权码」（需先在邮箱设置中开启 SMTP 服务）。</p>
-    <form id="smtpForm" autocomplete="off">
-      <div class="row2">
-        <label class="grow">SMTP 服务器<input id="sHost" placeholder="smtp.example.com"></label>
-        <label style="width:110px">端口<input id="sPort" type="number" min="1" max="65535" value="465"></label>
-        <label>加密方式
-          <select id="sSecurity">
-            <option value="ssl">SSL/TLS</option>
-            <option value="starttls">STARTTLS</option>
-            <option value="none">无</option>
-          </select>
-        </label>
-      </div>
-      <div class="row2">
-        <label>用户名<input id="sUser" placeholder="通常为完整邮箱地址（如 name@yunshan.net）"></label>
-        <label>密码<input id="sPass" type="password" placeholder="SMTP 密码 / 授权码"></label>
-      </div>
-      <div class="row2">
-        <label>发件人邮箱<input id="sFrom" placeholder="alert@example.com"></label>
-        <label>发件人名称<input id="sFromName" placeholder="DeepFlow 告警"></label>
-      </div>
-      <div class="row1"><label>邮件主题前缀<input id="sSubject" placeholder="[DeepFlow 告警]"></label></div>
-      <div class="form-actions">
-        <span id="smtpMsg" class="mono-msg"></span>
-        <button type="button" id="smtpTest" class="ghost">测试 SMTP</button>
-        <button type="submit" id="smtpSave" class="primary">保存邮件服务器</button>
-      </div>
-    </form>
-
-    <h3 style="margin-top:18px">接收人列表</h3>
-    <p class="modal-tip">可以添加、编辑、删除接收人；未勾选「启用」的接收人不会收到告警邮件。</p>
-    <div class="env-list" id="rcptList"></div>
-    <form id="rcptForm" autocomplete="off">
-      <div class="row3">
-        <label>姓名<input id="rName" placeholder="张三"></label>
-        <label class="grow">邮箱<input id="rEmail" type="email" placeholder="ops@example.com" required></label>
-        <label style="width:80px">启用<input id="rEnabled" type="checkbox" checked></label>
-      </div>
-      <div class="form-actions">
-        <span id="rcptMsg" class="mono-msg"></span>
-        <button type="button" id="rcptCancel" class="ghost" hidden>取消编辑</button>
-        <button type="submit" id="rcptSave" class="primary">添加接收人</button>
-      </div>
-    </form>
+    <div class="tab-pane" data-pane="conn" hidden>
+    <h3>连接管理</h3>
+    <p class="modal-tip">选择环境后统一维护 SSH / Kubernetes / MySQL / Redis / ClickHouse / Prometheus 的连接与访问方式。采集命令、刷新周期、阈值、巡检项和定时计划仍在各功能页设置；密码 / Token 只写不读，留空保持原值。</p>
+    <div class="econn-env-picker">
+      <label>选择环境<select id="envConnEnv"></select></label>
+      <span class="modal-tip">只切换本页签的配置对象，不会切换全站当前环境。</span>
     </div>
-
-    <div class="tab-pane" data-pane="password" hidden>
-    <h3>修改登录密码</h3>
-    <p class="modal-tip">当前登录账号：admin（保存在 settings.json 的 auth 字段）。修改成功后其他已登录会话会失效，当前会话保持登录。</p>
-    <form id="pwdForm" autocomplete="off">
-      <div class="row2">
-        <label>原密码<input id="pwdOld" type="password" autocomplete="current-password"></label>
-        <label>新密码<input id="pwdNew" type="password" autocomplete="new-password" placeholder="至少 6 位"></label>
-      </div>
-      <div class="row1"><label>确认新密码<input id="pwdNew2" type="password" autocomplete="new-password"></label></div>
-      <div class="form-actions">
-        <span id="pwdMsg" class="mono-msg"></span>
-        <button type="submit" id="pwdSave" class="primary">修改密码</button>
-      </div>
-    </form>
-    </div>
-
-    <div class="tab-pane" data-pane="service" hidden>
-    <h3>Windows 服务</h3>
-    <p class="modal-tip">当前页面由本机服务提供。停止服务会立即断开此页面；重新启动请使用系统托盘中的 DeepFlow 图标或 Windows「服务管理器」。服务管理仅允许本机访问。</p>
-    <div class="svc-box">
-      <div class="svc-row"><span class="svc-k">服务名</span><b>DeepFlowDashboard</b></div>
-      <div class="svc-row"><span class="svc-k">状态</span><b id="svcStatus">—</b></div>
-      <div class="svc-row"><span class="svc-k">监听地址</span><b id="svcAddr">—</b></div>
-      <div class="svc-row"><span class="svc-k">数据目录</span><b id="svcData">—</b></div>
-    </div>
-    <div class="form-actions">
-      <span id="svcMsg" class="mono-msg"></span>
-      <button type="button" id="svcRestartBtn" class="ghost">重启服务</button>
-      <button type="button" id="svcStopBtn" class="ghost" style="border-color:var(--red);color:var(--red)">停止服务</button>
-    </div>
-
-    <h3 style="margin-top:18px">修改监听端口</h3>
-    <p class="modal-tip">保存后服务会重启并切换到新端口，当前页面随之断开，请使用新地址重新打开；若新端口启动失败会自动回滚旧端口。</p>
-    <form id="svcPortForm" autocomplete="off">
-      <div class="row2">
-        <label style="width:160px">新端口<input id="svcPortInput" type="number" min="1" max="65535"></label>
-        <label>监听地址<input id="svcHost" disabled></label>
-      </div>
-      <div class="form-actions">
-        <span id="svcPortMsg" class="mono-msg"></span>
-        <button type="submit" id="svcPortSave" class="primary">保存并重启</button>
-      </div>
-    </form>
-    </div>
-
-    <div class="form-actions home-modal-foot">
-      <span class="modal-tip">修改在点击对应「保存」后生效</span>
-      <button type="button" id="homeCancelBtn" class="ghost">取消</button>
-    </div>
-  </div>
-</div>
-
-<div class="modal-mask" id="envConnModal" hidden>
-  <div class="modal env-conn-modal" role="dialog" aria-modal="true" aria-labelledby="envConnTitle">
-    <div class="modal-head">
-      <h2 id="envConnTitle">连接配置</h2>
-      <button type="button" class="x" id="envConnClose" aria-label="关闭">×</button>
-    </div>
-    <p class="modal-tip">这里统一维护 SSH / Kubernetes / MySQL / Redis / ClickHouse / Prometheus 的连接与访问方式。采集命令、刷新周期、阈值、巡检项和定时计划仍在各功能页设置；密码 / Token 只写不读，留空保持原值。</p>
-    <div class="settings-tabs" id="envConnTabs" role="tablist" aria-label="连接类型">
+    <div class="settings-tabs econn-subtabs" id="envConnTabs" role="tablist" aria-label="连接类型">
       <button type="button" class="active" data-econn-tab="ssh" role="tab">SSH</button>
       <button type="button" data-econn-tab="kube" role="tab">Kubernetes</button>
       <button type="button" data-econn-tab="mysql" role="tab">MySQL</button>
@@ -746,10 +647,104 @@
         </form>
       </div>
     </div>
+    </div>
+
+    <div class="tab-pane" data-pane="alert" hidden>
+    <h3>发送邮件服务器配置</h3>
+    <p class="modal-tip">用于发送告警通知邮件的 SMTP 服务器；密码不会回显到页面（留空表示不修改）。QQ 企业邮箱示例：smtp.exmail.qq.com / 465 / SSL/TLS，用户名填完整邮箱地址，密码填邮箱「授权码」（需先在邮箱设置中开启 SMTP 服务）。</p>
+    <form id="smtpForm" autocomplete="off">
+      <div class="row2">
+        <label class="grow">SMTP 服务器<input id="sHost" placeholder="smtp.example.com"></label>
+        <label style="width:110px">端口<input id="sPort" type="number" min="1" max="65535" value="465"></label>
+        <label>加密方式
+          <select id="sSecurity">
+            <option value="ssl">SSL/TLS</option>
+            <option value="starttls">STARTTLS</option>
+            <option value="none">无</option>
+          </select>
+        </label>
+      </div>
+      <div class="row2">
+        <label>用户名<input id="sUser" placeholder="通常为完整邮箱地址（如 name@yunshan.net）"></label>
+        <label>密码<input id="sPass" type="password" placeholder="SMTP 密码 / 授权码"></label>
+      </div>
+      <div class="row2">
+        <label>发件人邮箱<input id="sFrom" placeholder="alert@example.com"></label>
+        <label>发件人名称<input id="sFromName" placeholder="DeepFlow 告警"></label>
+      </div>
+      <div class="row1"><label>邮件主题前缀<input id="sSubject" placeholder="[DeepFlow 告警]"></label></div>
+      <div class="form-actions">
+        <span id="smtpMsg" class="mono-msg"></span>
+        <button type="button" id="smtpTest" class="ghost">测试 SMTP</button>
+        <button type="submit" id="smtpSave" class="primary">保存邮件服务器</button>
+      </div>
+    </form>
+
+    <h3 style="margin-top:18px">接收人列表</h3>
+    <p class="modal-tip">可以添加、编辑、删除接收人；未勾选「启用」的接收人不会收到告警邮件。</p>
+    <div class="env-list" id="rcptList"></div>
+    <form id="rcptForm" autocomplete="off">
+      <div class="row3">
+        <label>姓名<input id="rName" placeholder="张三"></label>
+        <label class="grow">邮箱<input id="rEmail" type="email" placeholder="ops@example.com" required></label>
+        <label style="width:80px">启用<input id="rEnabled" type="checkbox" checked></label>
+      </div>
+      <div class="form-actions">
+        <span id="rcptMsg" class="mono-msg"></span>
+        <button type="button" id="rcptCancel" class="ghost" hidden>取消编辑</button>
+        <button type="submit" id="rcptSave" class="primary">添加接收人</button>
+      </div>
+    </form>
+    </div>
+
+    <div class="tab-pane" data-pane="password" hidden>
+    <h3>修改登录密码</h3>
+    <p class="modal-tip">当前登录账号：admin（保存在 settings.json 的 auth 字段）。修改成功后其他已登录会话会失效，当前会话保持登录。</p>
+    <form id="pwdForm" autocomplete="off">
+      <div class="row2">
+        <label>原密码<input id="pwdOld" type="password" autocomplete="current-password"></label>
+        <label>新密码<input id="pwdNew" type="password" autocomplete="new-password" placeholder="至少 6 位"></label>
+      </div>
+      <div class="row1"><label>确认新密码<input id="pwdNew2" type="password" autocomplete="new-password"></label></div>
+      <div class="form-actions">
+        <span id="pwdMsg" class="mono-msg"></span>
+        <button type="submit" id="pwdSave" class="primary">修改密码</button>
+      </div>
+    </form>
+    </div>
+
+    <div class="tab-pane" data-pane="service" hidden>
+    <h3>Windows 服务</h3>
+    <p class="modal-tip">当前页面由本机服务提供。停止服务会立即断开此页面；重新启动请使用系统托盘中的 DeepFlow 图标或 Windows「服务管理器」。服务管理仅允许本机访问。</p>
+    <div class="svc-box">
+      <div class="svc-row"><span class="svc-k">服务名</span><b>DeepFlowDashboard</b></div>
+      <div class="svc-row"><span class="svc-k">状态</span><b id="svcStatus">—</b></div>
+      <div class="svc-row"><span class="svc-k">监听地址</span><b id="svcAddr">—</b></div>
+      <div class="svc-row"><span class="svc-k">数据目录</span><b id="svcData">—</b></div>
+    </div>
+    <div class="form-actions">
+      <span id="svcMsg" class="mono-msg"></span>
+      <button type="button" id="svcRestartBtn" class="ghost">重启服务</button>
+      <button type="button" id="svcStopBtn" class="ghost" style="border-color:var(--red);color:var(--red)">停止服务</button>
+    </div>
+
+    <h3 style="margin-top:18px">修改监听端口</h3>
+    <p class="modal-tip">保存后服务会重启并切换到新端口，当前页面随之断开，请使用新地址重新打开；若新端口启动失败会自动回滚旧端口。</p>
+    <form id="svcPortForm" autocomplete="off">
+      <div class="row2">
+        <label style="width:160px">新端口<input id="svcPortInput" type="number" min="1" max="65535"></label>
+        <label>监听地址<input id="svcHost" disabled></label>
+      </div>
+      <div class="form-actions">
+        <span id="svcPortMsg" class="mono-msg"></span>
+        <button type="submit" id="svcPortSave" class="primary">保存并重启</button>
+      </div>
+    </form>
+    </div>
 
     <div class="form-actions home-modal-foot">
-      <span class="modal-tip">连接配置独立保存，不影响环境本身的 DeepFlow 地址与认证。</span>
-      <button type="button" id="envConnCancel" class="ghost">关闭</button>
+      <span class="modal-tip">修改在点击对应「保存」后生效</span>
+      <button type="button" id="homeCancelBtn" class="ghost">取消</button>
     </div>
   </div>
 </div>

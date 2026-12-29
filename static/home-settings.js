@@ -5,6 +5,7 @@
   const state = {
     envs: [], envId: "", editingEnvId: null, rcpts: [], editingRcptId: null, service: null,
     connEnvId: "", connView: null, connTab: "ssh", connSeq: 0,
+    envsLoaded: false, connTabActive: false,
   };
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -12,15 +13,25 @@
   function showTab(name) {
     document.querySelectorAll("#homeSettingsTabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
     document.querySelectorAll("#homeModal .tab-pane").forEach((p) => { p.hidden = p.dataset.pane !== name; });
+    const modal = document.querySelector("#homeModal .modal");
+    if (modal) modal.classList.toggle("conn-wide", name === "conn");
+    state.connTabActive = name === "conn";
+    if (name === "conn") ensureConnectionsLoaded();
   }
   function openHome(show) {
     $("homeModal").hidden = !show;
     if (show) {
+      state.connEnvId = "";
+      state.connView = null;
+      state.connSeq = (state.connSeq || 0) + 1;
       showTab("env");
       syncThemeRadios();
       loadEnvsForModal();
       loadAlertPush();
       loadServiceStatus();
+    } else {
+      state.connSeq = (state.connSeq || 0) + 1;
+      state.connTabActive = false;
     }
   }
   $("homeSetBtn").addEventListener("click", () => openHome(true));
@@ -68,6 +79,7 @@
   }
   async function loadEnvsForModal() {
     let loaded = false;
+    state.envsLoaded = false;
     try {
       const j = await (await fetch("/api/envs", { cache: "no-store" })).json();
       state.envs = j.envs || [];
@@ -78,7 +90,9 @@
       state.envId = cur;
       loaded = true;
     } catch (e) { state.envs = []; }
+    state.envsLoaded = true;
     renderEnvList();
+    populateConnEnvSelect();
     if (loaded) notifyEnvsChanged();
   }
   function renderEnvList() {
@@ -147,7 +161,7 @@
     if (b.dataset.act === "edit") {
       startEditEnv(id);
     } else if (b.dataset.act === "conn") {
-      openEnvConnections(id);
+      openEnvConnectionsFor(id);
     } else if (b.dataset.act === "use") {
       try {
         const j = await (await fetch("/api/active", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -203,6 +217,7 @@
       let tid = body.id;
       if (!tid && j.envs && j.envs.length) tid = j.envs[j.envs.length - 1].id;
       renderEnvList(); resetEnvForm();
+      populateConnEnvSelect();
       fmsg("已保存", false);
       if (tid) {
         try {
@@ -226,7 +241,7 @@
     document.querySelectorAll("#envConnTabs button[data-econn-tab]").forEach((b) => {
       b.classList.toggle("active", b.dataset.econnTab === name);
     });
-    document.querySelectorAll("#envConnModal [data-econn-pane]").forEach((p) => {
+    document.querySelectorAll("#envConnBody [data-econn-pane]").forEach((p) => {
       p.hidden = p.dataset.econnPane !== name;
     });
     state.connTab = name;
@@ -239,31 +254,77 @@
     const el = $(id);
     if (el) el.placeholder = text || "";
   }
-  function openEnvConnections(id) {
-    const e = (state.envs || []).find((x) => x.id === id);
-    if (!e) return;
-    state.connEnvId = id;
+  function showConnEmpty(text) {
     state.connView = null;
-    $("envConnTitle").textContent = "连接配置 · " + (e.name || e.id);
-    $("envConnModal").hidden = false;
-    $("envConnError").hidden = true;
-    $("envConnError").textContent = "";
     $("envConnBody").hidden = true;
+    $("envConnError").hidden = true;
+    $("envConnLoading").hidden = false;
+    $("envConnLoading").textContent = text;
+  }
+  function populateConnEnvSelect(preferredId) {
+    const sel = $("envConnEnv");
+    if (!sel) return;
+    const envs = state.envs || [];
+    if (!envs.length) {
+      sel.innerHTML = '<option value="">未配置环境</option>';
+      sel.disabled = true;
+      state.connEnvId = "";
+      state.connView = null;
+      if (state.connTabActive) {
+        showConnEmpty(state.envsLoaded ? "还没有配置环境，请先在环境管理中添加环境。" : "正在加载环境列表…");
+      }
+      return;
+    }
+    sel.disabled = false;
+    sel.innerHTML = envs.map((e) => (
+      '<option value="' + esc(e.id) + '">' + esc(e.name || e.id) + "</option>"
+    )).join("");
+    let want = preferredId || state.connEnvId || state.envId || "";
+    if (!envs.some((e) => String(e.id) === String(want))) {
+      want = (state.envId && envs.some((e) => String(e.id) === String(state.envId)))
+        ? state.envId : envs[0].id;
+    }
+    state.connEnvId = String(want);
+    sel.value = state.connEnvId;
+    if (state.connTabActive) ensureConnectionsLoaded();
+  }
+  function ensureConnectionsLoaded() {
+    if (!state.envsLoaded) {
+      showConnEmpty("正在加载环境列表…");
+      return;
+    }
+    if (!(state.envs || []).length) {
+      showConnEmpty("还没有配置环境，请先在环境管理中添加环境。");
+      return;
+    }
+    if (!state.connEnvId) {
+      populateConnEnvSelect();
+      return;
+    }
+    if (!state.connView || !state.connView.env ||
+        String(state.connView.env.id) !== String(state.connEnvId)) {
+      loadEnvConnections();
+    }
+  }
+  function openEnvConnectionsFor(id) {
+    state.connEnvId = id;
+    if (state.envsLoaded) populateConnEnvSelect(id);
+    showTab("conn");
+  }
+  async function loadEnvConnections() {
+    if (!state.connEnvId) {
+      showConnEmpty(state.envsLoaded ? "还没有配置环境，请先在环境管理中添加环境。"
+        : "正在加载环境列表…");
+      return;
+    }
+    const seq = (state.connSeq = (state.connSeq || 0) + 1);
+    state.connView = null;
+    $("envConnBody").hidden = true;
+    $("envConnError").hidden = true;
     $("envConnLoading").hidden = false;
     $("envConnLoading").textContent = "正在加载连接配置…";
     ["ecSshMsg", "ecCmSshMsg", "ecKubeMsg", "ecMysqlMsg", "ecRedisMsg",
       "ecCkMsg", "ecCkCapMsg", "ecPromMsg"].forEach((x) => connMsg(x, ""));
-    connShowTab("ssh");
-    loadEnvConnections();
-  }
-  function closeEnvConnections() {
-    $("envConnModal").hidden = true;
-    state.connEnvId = "";
-    state.connView = null;
-    state.connSeq = (state.connSeq || 0) + 1;
-  }
-  async function loadEnvConnections() {
-    const seq = (state.connSeq = (state.connSeq || 0) + 1);
     try {
       const r = await fetch("/api/env-connections?env=" + encodeURIComponent(state.connEnvId), { cache: "no-store" });
       const j = await r.json();
@@ -522,13 +583,10 @@
     const b = e.target.closest("button[data-econn-tab]");
     if (b) connShowTab(b.dataset.econnTab);
   });
-  $("envConnClose").addEventListener("click", closeEnvConnections);
-  $("envConnCancel").addEventListener("click", closeEnvConnections);
-  $("envConnModal").addEventListener("click", (e) => {
-    if (e.target === $("envConnModal")) closeEnvConnections();
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("envConnModal").hidden) closeEnvConnections();
+  $("envConnEnv").addEventListener("change", () => {
+    state.connEnvId = $("envConnEnv").value;
+    state.connView = null;
+    loadEnvConnections();
   });
   $("ecSshForm").addEventListener("submit", (ev) => {
     ev.preventDefault();

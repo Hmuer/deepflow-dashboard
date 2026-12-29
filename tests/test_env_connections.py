@@ -285,23 +285,32 @@ class EnvConnectionsStaticTests(unittest.TestCase):
         cls.css = read("static/style.css")
         cls.server = read("server.py")
 
-    def test_environment_management_has_connection_entry_and_modal(self):
+    def test_environment_management_has_connection_tab_and_entry(self):
         for needle in (
-            'id="envConnModal"', 'id="envConnTabs"',
+            'data-tab="conn"', '>连接管理</button>',
+            'data-pane="conn"', 'id="envConnEnv"',
+            'id="envConnTabs"', 'id="envConnLoading"', 'id="envConnBody"',
             'data-econn-tab="ssh"', 'data-econn-tab="kube"',
             'data-econn-tab="mysql"', 'data-econn-tab="redis"',
             'data-econn-tab="clickhouse"', 'data-econn-tab="prometheus"',
             'id="ecMysqlForm"', 'id="ecRedisForm"', 'id="ecCkForm"',
             'id="ecCkCapForm"', 'id="ecPromForm"',
             'id="ecMysqlPass"', 'id="ecCkCapPass"', 'id="ecPromToken"',
-            '点环境行的「连接」统一配置',
+            "「连接管理」标签页",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, self.html)
+        # 连接管理紧挨着环境管理，位于其他系统设置页签之前
+        self.assertLess(self.html.index('data-tab="env"'),
+                        self.html.index('data-tab="conn"'))
+        self.assertLess(self.html.index('data-tab="conn"'),
+                        self.html.index('data-tab="theme"'))
+        self.assertNotIn('id="envConnModal"', self.html)
 
     def test_connection_js_uses_unified_api_and_keeps_feature_config_separate(self):
         for needle in (
-            "openEnvConnections", 'data-act="conn"',
+            "openEnvConnectionsFor", "populateConnEnvSelect",
+            "ensureConnectionsLoaded", 'data-act="conn"',
             "/api/env-connections", "saveConn(",
             "componentPayload(", "clickhouseCapacityPayload(",
             "prometheusPayload(", "snapshotOtherFormFields(",
@@ -325,8 +334,8 @@ class EnvConnectionsStaticTests(unittest.TestCase):
 
     def test_connection_styles(self):
         for needle in (
-            "#envConnModal", ".env-conn-modal", ".econn-row",
-            ".econn-check", ".econn-sub",
+            ".modal.conn-wide", ".econn-env-picker", ".econn-subtabs",
+            ".econn-row", ".econn-check", ".econn-sub",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, self.css)

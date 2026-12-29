@@ -1321,9 +1321,21 @@ body.env-guide-open { overflow: hidden; }
 .issue .df-jump { margin-left: 2px; }
 .svc .df-jump { flex: none; }
 
-/* ---------------- 环境连接统一入口（0.378） ---------------- */
-#envConnModal { z-index: 60; }
-.env-conn-modal { width: 900px; }
+/* ---------------- 环境连接统一入口（0.378；0.379 改为「连接管理」标签页） ---------------- */
+.modal.conn-wide { width: 900px; }
+.econn-env-picker { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin: 10px 0 2px; }
+.econn-env-picker label {
+  display: block; flex: 0 1 420px; margin: 0;
+  font-family: var(--mono); font-size: 10px; color: var(--dim);
+}
+.econn-env-picker select {
+  width: 100%; margin-top: 5px; background: var(--input-bg); color: var(--text);
+  border: 1px solid var(--line2); border-radius: 0; padding: 7px 9px;
+  font-family: var(--mono); font-size: 11px; outline: none;
+}
+.econn-env-picker select:focus { border-color: var(--accent); }
+.econn-env-picker .modal-tip { flex: 1 1 220px; margin: 0 0 3px; }
+.econn-subtabs { margin-top: 8px; }
 .econn-loading, .econn-error { padding: 14px 0; font-family: var(--mono); font-size: 11px; color: var(--dim); }
 .econn-error { color: var(--red); }
 .econn-pane { padding-top: 2px; }
@@ -1333,18 +1345,17 @@ body.env-guide-open { overflow: hidden; }
 .econn-row { display: flex; align-items: flex-start; gap: 10px; }
 .econn-row > label { flex: 1 1 0; min-width: 0; }
 .econn-row > label.econn-narrow { flex: 0 0 120px; }
-.env-conn-modal form label.econn-check {
+.modal form label.econn-check {
   display: flex; align-items: center; gap: 7px;
   margin-bottom: 10px; font-family: var(--mono); font-size: 10px;
   color: var(--dim); cursor: pointer;
 }
-.env-conn-modal form label.econn-check input { width: auto; margin: 0; accent-color: var(--accent); }
+.modal form label.econn-check input { width: auto; margin: 0; accent-color: var(--accent); }
 .econn-sub { margin: 12px 0; padding: 0 12px 8px; border: 1px solid var(--line); background: var(--panel2); }
 .econn-sub h3 { margin-top: 12px; }
 .econn-sub form { margin-bottom: 0; }
 .econn-state { color: var(--dim); }
-.env-conn-modal textarea { margin-top: 5px; }
-.env-conn-modal .settings-tabs { margin-top: 4px; }
+.econn-pane textarea { margin-top: 5px; }
 @media (max-width: 760px) {
   .env-item { flex-wrap: wrap; }
   .env-item .et { flex-basis: 100%; order: 5; margin-left: 0; }
@@ -1352,4 +1363,6 @@ body.env-guide-open { overflow: hidden; }
 @media (max-width: 700px) {
   .econn-row { flex-direction: column; gap: 0; }
   .econn-row > label, .econn-row > label.econn-narrow { flex: 1 1 auto; width: 100%; }
+  .econn-env-picker { flex-direction: column; align-items: stretch; }
+  .econn-env-picker label { flex: 1 1 auto; }
 }

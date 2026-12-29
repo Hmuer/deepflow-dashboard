@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.379 (2026-12-29)
+- **系统设置新增「连接管理」标签页**：位于「环境管理」右侧，顶部先选择环境，再按 SSH / Kubernetes / MySQL / Redis / ClickHouse / Prometheus 配置该环境的连接与访问方式。原 0.378 的独立连接弹窗移除；环境行的「连接」按钮保留为快捷方式，点击会切到「连接管理」并选中对应环境。切换页签内环境只影响本页签的配置对象，不改变全站当前环境。
+- **布局与交互**：首页设置弹窗在「连接管理」页加宽到 900px（窄屏自适应）；保留 0.378 的全部连接字段、密码只写不读、清除语义、SSH 端口继承与保存时保留其他页签未保存输入的逻辑；统一连接 API 与底层存储不变。
+- **测试 / 文档**：`tests/test_env_connections.py` 10 项更新（连接管理页签位置、环境选择器、快捷入口、无旧弹窗 DOM、样式）；全量 342 项通过。Playwright 验证生产环境：页签顺序、环境下拉 3 个选项、切换环境、环境行快捷入口、900px 弹窗、390px 无横向溢出、0 console error。更新帮助手册与 `skills/SKILL.md`；版本号 0.379。
+
 ## 0.378 (2026-12-29)
 - **首页环境管理新增统一连接入口**：环境列表每行新增「连接」按钮，打开 `#envConnModal`，按 SSH / Kubernetes / MySQL / Redis / ClickHouse / Prometheus 六个页签集中维护连接与访问方式；添加环境仍保持原有流程，保存后可选配置。连接配置不搬动各功能行为：采集命令、启用状态、刷新周期、阈值、巡检项、定时计划与结果仍在开源组件监控 / 容量分析 / 系统状态巡检页。
 - **连接统一读取与保存**：新增 `GET /api/env-connections?env=` 汇总 environments.json（SSH / Kube）、component_monitor.json（组件监控 access / MySQL / Redis / ClickHouse / Prometheus）与 clickhouse_capacity.json（ClickHouse 容量直连）的现有配置，**不暴露密码 / Token**（只返回 `password_set` / `token_set`）；新增 `POST /api/env-connections`，按 `section=ssh|kube|component|clickhouse_capacity|prometheus` 保存。SSH 页签同时编辑服务器 SSH 与组件监控 SSH 直连；MySQL / Redis / ClickHouse 页签编辑访问方式、Pod / Namespace / SSH 覆盖和连接参数；ClickHouse 另含容量分析直连节点；Prometheus 页签编辑地址 / 账号 / Token。统一入口保存只允许连接字段，不会覆盖 command / enabled / auto_refresh / refresh_interval 等功能配置。
