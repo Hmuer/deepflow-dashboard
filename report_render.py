@@ -715,7 +715,7 @@ def render_inspection_html(run):
                    "manual": "#6b7a8c", "unknown": "#6b7a8c", "na": "#6b7a8c"}
     method_txt = {"api": "Web API", "ssh": "SSH", "kubectl": "kubectl",
                   "manual": "人工确认",
-                  "local": "本地配置", "api+local": "Web API + 本地"}
+                  "local": "本机检查", "api+local": "Web API + 本地"}
     trigger = "定时巡检" if run.get("trigger") == "schedule" else "手动巡检"
     generated = ts(run.get("generated_at"))
     range_txt = "%s → %s" % (ts(win.get("start")), ts(win.get("end")))
@@ -830,7 +830,8 @@ td.kind{white-space:nowrap}td.name{font-weight:600}td.method{white-space:nowrap;
         if not hosts and server.get("enabled"):
             h.append('<div class="meta">没有执行任何服务器命令。</div>')
     h.append('</div>')
-    h.append('<div class="foot">说明：本报告由 DeepFlow Dashboard 系统状态巡检记录生成。采集丢包取 <code>deepflow_agent_net</code> 的 net drop_in/drop_out；数据丢包取告警分析-Agent 的丢弃类指标，不含告警分析-Server 口径。'
+    h.append('<div class="foot">说明：本报告由 DeepFlow Dashboard 系统状态巡检记录生成。采集丢包取 <code>deepflow_agent_net</code> 的 net drop_in/drop_out；数据丢包取告警分析-Agent 的丢弃类指标，不含告警分析-Server 口径（数据丢包、告警指标为提醒级别）。'
+             'MySQL 备份在 Dashboard 运行节点本机检查 <code>/usr/local/deepflow/mysql/</code> 最近 7 天且大于 1KB 的文件；采集器内存增长按最近 24 小时均值较前 24 小时均值（日环比）计算。'
              '服务器命令巡检需提前在运行 Dashboard 的机器上为目标服务器配置当前运行用户的免密 SSH；未配置 / 连接失败会跳过，不会把服务器命令步骤当作异常。'
              '<br>版本：v%s · 生成于 %s</div>' % (
                  esc(run.get("version") or "-"), esc(generated)))

@@ -154,28 +154,80 @@ os.makedirs(INSPECTION_DIR, exist_ok=True)
 _INSPECTION_LOCK = threading.RLock()
 _INSPECTION_CFG_LOCK = threading.RLock()
 _INSPECTION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+# 时间同步：不同发行版 / systemd 版本的 timedatectl 参数不一致（CentOS 7 的
+# timedatectl 不支持 `show -p`），按 timedatectl show → timedatectl status →
+# chrony → ntpd 顺序探测；任一工具确认已同步即通过，退出码 0=已同步。
+INSPECTION_TIME_SYNC_COMMAND = (
+    "if command -v timedatectl >/dev/null 2>&1; then "
+    "v=$(LC_ALL=C timedatectl show -p NTPSynchronized --value 2>/dev/null); "
+    "[ \"$v\" = yes ] && { echo \"OK: NTP synchronized (timedatectl show)\"; exit 0; }; "
+    "LC_ALL=C timedatectl status 2>/dev/null | grep -q \"synchronized: yes\" && "
+    "{ echo \"OK: NTP synchronized (timedatectl status)\"; exit 0; }; fi; "
+    "if command -v chronyc >/dev/null 2>&1 && "
+    "chronyc tracking 2>/dev/null | grep -q \"Leap status.*Normal\"; then "
+    "echo \"OK: NTP synchronized (chronyc tracking)\"; exit 0; fi; "
+    "if command -v ntpstat >/dev/null 2>&1 && ntpstat >/dev/null 2>&1; then "
+    "echo \"OK: NTP synchronized (ntpstat)\"; exit 0; fi; "
+    "if command -v ntpq >/dev/null 2>&1 && "
+    "LC_ALL=C ntpq -pn 2>/dev/null | grep -qE '^[+*o]'; then "
+    "echo \"OK: NTP synchronized (ntpq -pn)\"; exit 0; fi; "
+    "echo \"FAIL: NTP not synchronized (timedatectl/chronyc/ntpd not confirmed)\"; exit 1"
+)
+# DeepFlow 在 K8s 上以 Pod / Deployment 部署时没有名为 deepflow-server 的 systemd
+# 服务；默认改为检查 DeepFlow 命名空间的 Pod 是否全部 Running 且容器 Ready。
+INSPECTION_K8S_SERVICE_NAME = "DeepFlow K8s 服务"
+INSPECTION_K8S_SERVICE_COMMAND = (
+    "out=$(kubectl -n deepflow get pods --no-headers --request-timeout=10s 2>&1); "
+    "rc=$?; "
+    "if [ $rc -ne 0 ]; then printf '%s\\n' \"$out\"; exit $rc; fi; "
+    "printf '%s\\n' \"$out\" | awk 'BEGIN{bad=0;n=0} "
+    "NF>=4 && $2 ~ /^[0-9]+\\/[0-9]+$/ {"
+    "if ($3==\"Completed\" || $3==\"Succeeded\") next; n++; split($2,a,\"/\"); "
+    "if ($3!=\"Running\") {print \"BAD pod: \"$0; bad=1} else if (a[1]+0 != a[2]+0) "
+    "{print \"NOT READY pod: \"$0; bad=1}} "
+    "END {if (n==0) {print \"FAIL: no active DeepFlow pods in namespace deepflow\"; exit 2} "
+    "if (!bad) print \"OK: \" n \"/\" n \" DeepFlow pods Running and Ready in namespace deepflow\"; exit bad}'"
+)
 DEFAULT_INSPECTION_SSH_COMMANDS = [
-    {"name": "时间同步",
-     "command": "timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -qx yes"},
+    {"name": "时间同步", "command": INSPECTION_TIME_SYNC_COMMAND},
     {"name": "根分区使用率",
      "command": "df -P / | awk 'NR==2 {print $5; exit ($5+0 < 90 ? 0 : 1)}'"},
     {"name": "系统负载",
      "command": "awk -v c=\"$(nproc)\" '{print $1 \"/\" c; exit ($1 < c*0.8 ? 0 : 1)}' /proc/loadavg"},
-    {"name": "DeepFlow 服务", "command": "systemctl is-active deepflow-server"},
+    {"name": INSPECTION_K8S_SERVICE_NAME,
+     "command": INSPECTION_K8S_SERVICE_COMMAND},
     {"name": "内核版本", "command": "uname -r"},
 ]
+# 旧版默认服务器命令：升级时自动替换为上面的兼容命令；只匹配完全一致的旧默认值，
+# 用户自定义命令保持原样。
+_LEGACY_INSPECTION_TIME_SYNC_COMMANDS = (
+    "timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -qx yes",
+)
+_LEGACY_INSPECTION_SERVICE_COMMANDS = (
+    "systemctl is-active deepflow-server",
+)
+# MySQL 备份检查固定检查 Dashboard 运行节点本机（不通过 SSH 查远程节点）：
+# 最近 7 天内存在大于 1KB 的备份文件视为正常。
+INSPECTION_MYSQL_BACKUP_DIR = "/usr/local/deepflow/mysql"
+INSPECTION_MYSQL_BACKUP_DAYS = 7
+INSPECTION_MYSQL_BACKUP_MIN_BYTES = 1024
 # 巡检清单「检查方式」：api=Web API（DeepFlow HTTP 接口查询），ssh=服务器命令巡检，
-# manual=平台不自动采集、需人工确认，api+local=Web API 与本地环境配置共同判定。
+# manual=平台不自动采集、需人工确认，local=Dashboard 运行节点本机检查，
+# api+local=Web API 与本地环境配置共同判定。
 INSPECTION_CHECK_METHOD_LABELS = {
     "api": "Web API",
     "ssh": "SSH",
     "kubectl": "kubectl",
     "manual": "人工确认",
-    "local": "本地配置",
+    "local": "本机检查",
     "api+local": "Web API + 本地",
 }
 INSPECTION_SERVER_CHECK_KEYS = {
     "时间同步": ("时间同步", "NTP", "ntp"),
+}
+# 旧记录 / 旧环境可能曾用全局服务器命令做 MySQL 备份检查；仅用于读取旧记录时推断
+# 检查方式，不再参与新巡检的自动判定（新检查固定本机执行，可用逐项设置覆盖）。
+INSPECTION_LEGACY_SERVER_CHECK_KEYS = {
     "MySQL数据库备份是否正常": ("MySQL", "mysql", "备份"),
 }
 # 巡检清单的稳定顺序（报告 / 设置页共用）。新增检查项时同步这里，
@@ -211,6 +263,23 @@ INSPECTION_CHECK_MODES = ("auto", "ssh", "manual")
 INSPECTION_CHECK_MAX_HOSTS = 30
 
 
+def _inspection_upgrade_ssh_commands(cmds):
+    """把旧版默认服务器命令升级为兼容版本，保留用户自定义命令。"""
+    out = []
+    for c in cmds or []:
+        name = str(c.get("name") or "")
+        command = str(c.get("command") or "").strip()
+        item = {"name": name, "command": command}
+        if command in _LEGACY_INSPECTION_TIME_SYNC_COMMANDS:
+            item["command"] = INSPECTION_TIME_SYNC_COMMAND
+        elif command in _LEGACY_INSPECTION_SERVICE_COMMANDS:
+            if name == "DeepFlow 服务":
+                item["name"] = INSPECTION_K8S_SERVICE_NAME
+            item["command"] = INSPECTION_K8S_SERVICE_COMMAND
+        out.append(item)
+    return out
+
+
 def _inspection_normalize(c):
     c = c if isinstance(c, dict) else {}
     def clamp(v, lo, hi, d):
@@ -238,6 +307,7 @@ def _inspection_normalize(c):
                     continue
                 if name and command:
                     cmds.append({"name": name, "command": command})
+    cmds = _inspection_upgrade_ssh_commands(cmds)
     mode = str(c.get("schedule_mode") or "interval").strip().lower()
     if mode not in ("interval", "weekly"):
         mode = "interval"
@@ -521,9 +591,145 @@ def _inspection_resolve_check_command(cs):
     return command, ""
 
 
+def _inspection_mysql_backup_check(path=None, now_ts=None):
+    """检查 Dashboard 运行节点本机的 MySQL 备份目录（最近 7 天 / 大于 1KB）。
+
+    只检查本机第一层非隐藏普通文件，不通过 SSH 查远程节点。目录不存在、
+    不可读、最近 7 天无文件、或最近文件全部不大于 1KB 均判定为异常；
+    同时存在有效备份与 <=1KB 文件时判正常，并在描述里提示小文件。
+    """
+    base = str(path or INSPECTION_MYSQL_BACKUP_DIR)
+    try:
+        now = float(time.time() if now_ts is None else now_ts)
+    except Exception:
+        now = time.time()
+    days = INSPECTION_MYSQL_BACKUP_DAYS
+    min_bytes = INSPECTION_MYSQL_BACKUP_MIN_BYTES
+    cutoff = now - days * 86400
+    try:
+        host = socket.gethostname() or ""
+    except Exception:
+        host = ""
+    node = ("本机（%s）" % host) if host else "本机"
+
+    def fmt_ts(ts):
+        try:
+            return time.strftime("%Y-%m-%d %H:%M", time.localtime(float(ts)))
+        except Exception:
+            return "-"
+
+    def fmt_size(n):
+        try:
+            n = float(n)
+        except Exception:
+            return "-"
+        if n >= 1024 ** 3:
+            return "%.2fGB" % (n / 1024 ** 3)
+        if n >= 1024 ** 2:
+            return "%.1fMB" % (n / 1024 ** 2)
+        if n >= 1024:
+            return "%.1fKB" % (n / 1024)
+        return "%dB" % int(n)
+
+    def name_list(rows, limit=3):
+        names = ["%s（%s，%s）" % (f["name"], fmt_size(f["size"]),
+                                  fmt_ts(f["mtime"])) for f in rows[:limit]]
+        if len(rows) > limit:
+            names.append("等 %d 个" % len(rows))
+        return "、".join(names)
+
+    if os.name == "nt":
+        return {
+            "state": "unknown", "path": base,
+            "detail": ("%s：当前 Dashboard 运行在 Windows，本机不存在 Linux 路径 %s，"
+                       "无法检查本机 MySQL 备份。" % (node, base)),
+            "action": ("请在「巡检设置 → 巡检项执行」中为该项设置 SSH 检查（目标为 DeepFlow "
+                       "MySQL 所在 Linux 节点），或把 Dashboard 部署到该 Linux 节点。"),
+        }
+    if not os.path.exists(base):
+        return {
+            "state": "bad", "path": base,
+            "detail": ("%s：目录 %s 不存在，无法确认 MySQL 备份"
+                       "（该检查只在 Dashboard 运行节点本机执行，不通过 SSH 检查远程节点）。" % (
+                           node, base)),
+            "action": ("确认 Dashboard 已部署在 DeepFlow MySQL 所在节点，"
+                       "或检查 /usr/local/deepflow/mysql/ 是否为实际备份目录。"),
+        }
+    if not os.path.isdir(base):
+        return {
+            "state": "bad", "path": base,
+            "detail": "%s：%s 不是目录，无法检查 MySQL 备份。" % (node, base),
+            "action": "检查 /usr/local/deepflow/mysql/ 路径配置与挂载。",
+        }
+    files = []
+    try:
+        with os.scandir(base) as it:
+            for entry in it:
+                nm = entry.name or ""
+                if not nm or nm.startswith("."):
+                    continue
+                try:
+                    if not entry.is_file(follow_symlinks=True):
+                        continue
+                    st = entry.stat(follow_symlinks=True)
+                except OSError:
+                    continue
+                files.append({"name": nm, "size": int(st.st_size),
+                              "mtime": float(st.st_mtime)})
+    except OSError as e:
+        return {
+            "state": "bad", "path": base,
+            "detail": "%s：无法读取目录 %s：%s。" % (node, base, str(e)[:160]),
+            "action": "确认运行 Dashboard 的用户对 /usr/local/deepflow/mysql/ 有读取权限。",
+        }
+    recent = [f for f in files if f["mtime"] >= cutoff]
+    recent.sort(key=lambda f: (f["mtime"], f["size"]), reverse=True)
+    valid = [f for f in recent if f["size"] > min_bytes]
+    tiny = [f for f in recent if f["size"] <= min_bytes]
+    if valid:
+        newest = valid[0]
+        detail = ("%s：最近 %d 天存在 %d 个大于 1KB 的备份文件；最新有效备份 %s"
+                  "（%s，%s）。" % (node, days, len(valid), newest["name"],
+                                    fmt_size(newest["size"]),
+                                    fmt_ts(newest["mtime"])))
+        if tiny:
+            detail += ("另有 %d 个不大于 1KB 的文件（%s），疑似空库备份或备份失败，"
+                       "请确认备份脚本。" % (len(tiny), name_list(tiny)))
+        return {
+            "state": "ok", "path": base, "detail": detail, "action": "",
+            "valid_count": len(valid), "tiny_count": len(tiny),
+            "newest": {"name": newest["name"], "size": newest["size"],
+                       "mtime": newest["mtime"]},
+        }
+    if tiny:
+        return {
+            "state": "bad", "path": base,
+            "detail": ("%s：最近 %d 天有 %d 个备份文件，但均不大于 1KB（%s），"
+                       "疑似空备份或备份失败。" % (node, days, len(tiny),
+                                                 name_list(tiny))),
+            "action": "检查 MySQL 备份定时任务 / CronJob 与数据库连接，确认导出文件非空。",
+            "valid_count": 0, "tiny_count": len(tiny),
+        }
+    detail = "%s：最近 %d 天未发现备份文件（%s）。" % (node, days, base)
+    if files:
+        latest = max(files, key=lambda f: (f["mtime"], f["size"]))
+        detail += "目录最新文件 %s（%s，%s）。" % (
+            latest["name"], fmt_size(latest["size"]), fmt_ts(latest["mtime"]))
+    else:
+        detail += "目录为空。"
+    return {
+        "state": "bad", "path": base, "detail": detail,
+        "action": ("检查 MySQL 备份定时任务 / CronJob 是否正常运行，并确认备份目录为 "
+                   "/usr/local/deepflow/mysql/。"),
+        "valid_count": 0, "tiny_count": len(tiny),
+    }
+
+
 def _inspection_server_command_matches(name, server):
     """返回巡检清单项命中的服务器命令 (host, command) 列表。"""
     keys = INSPECTION_SERVER_CHECK_KEYS.get(name)
+    if not keys:
+        keys = INSPECTION_LEGACY_SERVER_CHECK_KEYS.get(name)
     if not keys:
         return []
     matches = []
@@ -536,7 +742,8 @@ def _inspection_server_command_matches(name, server):
 
 
 def _inspection_infer_method(name, server):
-    if name in INSPECTION_SERVER_CHECK_KEYS:
+    if (name in INSPECTION_SERVER_CHECK_KEYS
+            or name in INSPECTION_LEGACY_SERVER_CHECK_KEYS):
         return "ssh" if _inspection_server_command_matches(name, server) else "manual"
     if name == "授权 / 维保到期":
         # 旧记录没有 method 时按历史口径补为 api+local；新记录的 method 由检查项显式给出 api。
@@ -1339,14 +1546,21 @@ def _inspection_apply_server_checks(checks, server):
         chk["method"] = "ssh"
         bad = [(h, c) for h, c in matches if not c.get("ok")]
         if bad:
-            host_txt = "、".join(
-                "%s（%s）" % (h.get("host"),
-                             c.get("exit_code") if c.get("exit_code") is not None else "无返回")
-                for h, c in bad[:3])
+            parts = []
+            for h, c in bad[:3]:
+                msg = str(c.get("stderr") or c.get("stdout") or "").strip()
+                msg = msg.replace("\r", " ").replace("\n", " ")[:160]
+                code = c.get("exit_code")
+                parts.append("%s（%s%s）" % (
+                    h.get("host"),
+                    ("退出码 %s" % code) if code is not None else "无返回",
+                    ("：" + msg) if msg else ""))
             chk["state"] = "bad"
             chk["detail"] = "服务器命令「%s」失败 %d 台：%s。" % (
-                matches[0][1].get("name"), len(bad), host_txt)
-            chk["action"] = "按命令输出检查服务器时间同步 / MySQL 备份等；确认免密 SSH 与命令执行权限。"
+                matches[0][1].get("name"), len(bad), "；".join(parts))
+            chk["action"] = (
+                "按命令输出检查服务器时间同步 / 时钟服务（chrony / ntpd）与命令执行权限；"
+                "确认免密 SSH；如主机使用不同系统，可在巡检设置中调整时间同步命令。")
         elif skipped_hosts:
             chk["state"] = "manual"
             chk["detail"] = "服务器命令「%s」%d 台通过，%d 台免密 SSH 跳过。" % (
@@ -5692,6 +5906,82 @@ def _ev_cores(load_row, per_core_row):
     return cores if cores > 0 else None
 
 
+# 采集器内存增长固定按「最近 24 小时均值 vs 前 24 小时均值」计算（日环比），
+# 不受巡检数据窗口长度影响；DeepFlow 查询按小时分桶，并锚定到最近完整小时，
+# 避免把当前未完成小时桶或端点空桶算进均值。
+INSPECTION_MEM_DAY_SECONDS = 86400
+INSPECTION_MEM_TREND_INTERVAL = 3600
+INSPECTION_MEM_MIN_BUCKETS = 12
+
+
+def _ev_mem_points(history):
+    """把 deepflow_agent_monitor.Avg(metrics.memory) 的 HISTORY 转为 [(toi, bytes)]。"""
+    pts = []
+    for h in history or []:
+        try:
+            v = float(h.get("c") or 0)
+            toi = int(h.get("toi"))
+        except Exception:
+            continue
+        if v > 0:
+            pts.append((toi, v))
+    pts.sort(key=lambda p: p[0])
+    return pts
+
+
+def _ev_mem_day_compare(points, end_ts, seconds=None, min_buckets=None):
+    """按最近 24 小时均值与前 24 小时均值计算内存增长（日环比）。
+
+    points 为 [(toi 秒, 数值)]，按小时分桶；end_ts 为对比窗口结束时间（秒）。
+    DeepFlow 的小时桶对齐 epoch 整点，且未完成小时桶会被 fill:0 稀释；这里统一
+    锚定到最近完整小时 end_h，只取 toi < end_h 的桶：
+      recent = [end_h-24h, end_h)，prev = [end_h-48h, end_h-24h)
+    两段各需至少 min_buckets 个有效桶（默认 12）才计算 delta/pct；任一段不足时
+    delta / pct 为 None，不伪造增长。两段都有值而 prev_avg 为 0 时 pct 为 None。
+    """
+    try:
+        raw_end = int(end_ts)
+    except Exception:
+        raw_end = int(time.time())
+    step = INSPECTION_MEM_TREND_INTERVAL
+    end_h = raw_end - (raw_end % step)
+    span = int(seconds or INSPECTION_MEM_DAY_SECONDS)
+    recent_start = end_h - span
+    prev_start = recent_start - span
+    min_b = (INSPECTION_MEM_MIN_BUCKETS if min_buckets is None
+             else max(0, int(min_buckets)))
+    recent = []
+    prev = []
+    for t, v in points or []:
+        try:
+            t = int(t)
+            v = float(v)
+        except Exception:
+            continue
+        if t >= end_h:
+            continue
+        if recent_start <= t < end_h:
+            recent.append(v)
+        elif prev_start <= t < recent_start:
+            prev.append(v)
+    out = {"recent_avg": None, "prev_avg": None, "delta": None, "pct": None,
+           "recent_n": len(recent), "prev_n": len(prev),
+           "min_buckets": min_b, "ready": False,
+           "end": end_h, "raw_end": raw_end,
+           "recent_start": recent_start, "prev_start": prev_start}
+    if recent:
+        out["recent_avg"] = sum(recent) / float(len(recent))
+    if prev:
+        out["prev_avg"] = sum(prev) / float(len(prev))
+    if len(recent) >= min_b and len(prev) >= min_b:
+        if out["recent_avg"] is not None and out["prev_avg"] is not None:
+            out["delta"] = out["recent_avg"] - out["prev_avg"]
+            if out["prev_avg"]:
+                out["pct"] = out["delta"] / out["prev_avg"] * 100.0
+            out["ready"] = True
+    return out
+
+
 _ENV_LICENSE_CHECKS = [
     ("CHECK_HOST", "主机校验"),
     ("CHECK_IP", "IP 校验"),
@@ -8324,10 +8614,11 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
             add("系统", "所有POD状态", "ok",
                 "未发现 STATE=0（异常）的 Pod%s；仅覆盖 DeepFlow 已同步资源。" % total_txt)
 
-    add("系统", "MySQL数据库备份是否正常", "manual",
-        "DeepFlow 内置监控不采集 MySQL 备份任务状态；需确认备份定时任务与最近一次备份文件。",
-        "检查 DeepFlow MySQL 备份任务（定时任务 / 脚本）最近执行结果与备份文件可恢复性。",
-        method="manual")
+    if include_checks:
+        mb = _inspection_mysql_backup_check()
+        add("系统", "MySQL数据库备份是否正常", mb.get("state") or "unknown",
+            mb.get("detail") or "MySQL 备份检查未返回结果。",
+            mb.get("action") or "", method="local")
 
     # ---------------- web
     if ctl_err:
@@ -8854,17 +9145,46 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
                 and (v.get("mem_delta_pct") or 0) >= 20]
     if not mph.get("available"):
         add("监控", "采集器内存增长", "unknown",
-            "未获取到采集器内存趋势数据。",
+            "未获取到最近 48 小时采集器内存趋势数据，无法计算最近 24h 较前 24h 的日环比。",
             "确认 deepflow_tenant.deepflow_agent_monitor.memory 上报。")
     else:
-        base = "总内存 %.2fGB，窗口增长 %+.2fGB（%+.1f%%）" % (
-            mph.get("total_gb") or 0, mph.get("delta_gb") or 0, mph.get("pct") or 0)
+        rec_avg = mph.get("recent_avg_gb")
+        prev_avg = mph.get("prev_avg_gb")
+        day_delta = mph.get("delta_gb")
+        day_pct = mph.get("pct")
+        cmp = mph.get("comparison") or {}
+        day_ready = (rec_avg is not None and prev_avg is not None
+                     and day_delta is not None)
+        if isinstance(cmp, dict) and "ready" in cmp:
+            day_ready = bool(cmp.get("ready"))
+        min_buckets = cmp.get("min_buckets") if isinstance(cmp, dict) else None
+        min_buckets = int(min_buckets or INSPECTION_MEM_MIN_BUCKETS)
+        if day_ready:
+            base = ("总内存 %.2fGB（当前）；最近 24h 均值 %.2fGB 较前 24h 均值 %.2fGB "
+                    "%+.2fGB（%+.1f%%）" % (
+                        mph.get("total_gb") or 0, rec_avg, prev_avg,
+                        day_delta, day_pct if day_pct is not None else 0))
+        else:
+            base = ("总内存 %.2fGB（当前）；最近 24h / 前 24h 完整小时桶样本不足"
+                    "（至少各需 %d 桶），无法计算日环比" % (
+                        mph.get("total_gb") or 0, min_buckets))
         tops = mph.get("top") or []
         if tops:
-            base += "；增长最快：" + _env_join([
-                "%s %+.2fGB（%+.1f%%）" % (
+            base += "；日环比增长最快：" + _env_join([
+                "%s %+.2fGB%s" % (
                     x.get("host") or "-", x.get("mem_delta_gb") or 0,
-                    x.get("mem_delta_pct") or 0) for x in tops[:2]])
+                    ("（%+.1f%%）" % x.get("mem_delta_pct"))
+                    if x.get("mem_delta_pct") is not None else "")
+                for x in tops[:2]])
+        partial_n = cmp.get("agents_partial") if isinstance(cmp, dict) else None
+        if partial_n:
+            base += "；另有 %d 个采集器单日样本不足，未计入总内存日环比" % int(partial_n)
+        restarted_48 = [v for v in (agents or [])
+                        if v.get("mem_restarted_48h")]
+        if restarted_48:
+            base += "；近 48h 内有重启 %d 个（%s），均值可能被拉低，请结合「采集器重启」项判断" % (
+                len(restarted_48),
+                _env_join([v.get("host") or "-" for v in restarted_48[:3]]))
         if mem_hit:
             add("监控", "采集器内存增长", "bad",
                 base + "；内存配额峰值 ≥100%%：%s。" % _env_join([
@@ -8880,12 +9200,17 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
                                       (v.get("mem_limit_ratio") or 0) * 100)
                     for v in mem_near])
             if mem_grow:
-                detail += "；快速增长（≥20%% 且 ≥100MiB）：%s" % _env_join([
+                detail += "；日环比快速增长（≥20%% 且 ≥100MiB）：%s" % _env_join([
                     "%s +%.2fGB（%+.1f%%）" % (
                         v.get("host") or "-", v.get("mem_delta_gb") or 0,
                         v.get("mem_delta_pct") or 0) for v in mem_grow])
+            if not day_ready:
+                detail += "；最近 24h / 前 24h 完整小时桶样本不足，请确认上报完整"
             add("监控", "采集器内存增长", "warn", detail + "。",
-                "观察增长是否持续；确认是内存泄漏还是采集量上涨，提前调整 max_memory / 采集范围。")
+                "内存增长按完整小时桶计算：最近 24h 均值较前 24h 均值（日环比，至少各 12 桶）；观察增长是否持续，确认是内存泄漏还是采集量上涨，提前调整 max_memory / 采集范围。")
+        elif not day_ready:
+            add("监控", "采集器内存增长", "unknown", base + "。",
+                "确认 deepflow_agent_monitor.memory 在最近 48 小时持续上报（最近 24h 与前 24h 各至少 %d 个小时桶）。" % min_buckets)
         else:
             add("监控", "采集器内存增长", "ok", base + "。")
 
@@ -8967,13 +9292,13 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
             "未获取到告警分析-Agent 指标。",
             "确认告警分析-Agent 指标查询与权限。")
     elif internal:
-        add("监控", "数据丢包", "bad",
+        add("监控", "数据丢包", "warn",
             "告警分析-Agent 丢弃类指标 %d 项：%s。" % (
                 dph.get("internal_count") or len(internal),
                 _env_join(["%s（%d 个 agent）" % (
                     x.get("name") or "-", x.get("hosts") or 0)
                     for x in internal[:3]])),
-            "在告警分析-Agent 中按具体指标定位模块；查 Agent 内部队列、CPU / 内存余量、分发背压；必要时降采集或扩容。")
+            "提醒级别：在告警分析-Agent 中按具体指标定位模块；查 Agent 内部队列、CPU / 内存余量、分发背压；持续增长或影响业务时降采集或扩容。")
     else:
         add("监控", "数据丢包", "ok",
             "窗口内告警分析-Agent 未发现丢弃类指标（drop / lost / invalid / overwritten / throttle / over-limit / write_failed）。")
@@ -9033,10 +9358,10 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
                 else ("%d 个 agent" % (x.get("hosts") or 0))
             parts.append("%s = %s（%s）" % (
                 x.get("name") or "-", _env_num(x.get("value")), host_txt))
-        add("监控", "告警指标", "bad",
+        add("监控", "告警指标", "warn",
             "非零 %d / %d 项：%s。" % (
                 len(nz), total_alerts, _env_join(parts)),
-            "查看下方「告警分析」定位具体指标与主机；确认丢弃 / 错误原因并持续观察。")
+            "提醒级别：查看下方「告警分析」定位具体指标与主机；确认丢弃 / 错误原因并持续观察。")
     else:
         add("监控", "告警指标", "ok",
             "告警分析 %d 项异常指标窗口内均为 0。" % total_alerts)
@@ -9050,34 +9375,71 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
     }
 
 
-def _build_agent_health(agents, vtap_rows, internal_drops, total_series):
+def _build_agent_health(agents, vtap_rows, internal_drops, total_series,
+                        memory_end=None, day_points=None,
+                        agents_compared=None, agents_partial=None):
     top = []
     for v in sorted([v for v in agents if (v.get("mem_delta_gb") or 0) > 0],
                     key=lambda v: -(v.get("mem_delta_gb") or 0))[:10]:
         top.append({
             "host": v.get("host") or "", "ip": v.get("ip") or "",
             "mem_gb": v.get("mem_gb"),
+            "mem_recent_avg_gb": v.get("mem_recent_avg_gb"),
+            "mem_prev_avg_gb": v.get("mem_prev_avg_gb"),
             "mem_delta_gb": v.get("mem_delta_gb"),
             "mem_delta_pct": v.get("mem_delta_pct"),
             "mem_series": v.get("_mem_series") or [],
         })
 
-    total_first = total_last = total_peak = None
+    total_last = total_peak = None
     if total_series:
-        total_first = total_series[0].get("gb")
         total_last = total_series[-1].get("gb")
         total_peak = max((p.get("gb") or 0) for p in total_series)
+    if day_points is None:
+        day_points = []
+        for p in total_series or []:
+            try:
+                day_points.append((float(p.get("t") or 0) / 1000.0,
+                                   p.get("gb")))
+            except Exception:
+                continue
+    end_ts = memory_end
+    if end_ts is None and day_points:
+        end_ts = max(t for t, _ in day_points)
+    if end_ts is None:
+        end_ts = time.time()
+    day = _ev_mem_day_compare(day_points, end_ts)
+    cur_vals = [float(v.get("mem_gb")) for v in agents
+                if v.get("mem_gb") is not None]
+    total_current = round(sum(cur_vals), 2) if cur_vals else total_last
     memory = {
         "available": bool(total_series),
         "series": total_series,
-        "total_gb": total_last,
-        "delta_gb": (round(total_last - total_first, 2)
-                     if total_first is not None and total_last is not None else None),
-        "pct": (round((total_last - total_first) / total_first * 100, 1)
-                if total_first else None),
+        "total_gb": total_current,
+        "delta_gb": (round(day["delta"], 2) if day["delta"] is not None else None),
+        "pct": (round(day["pct"], 1) if day["pct"] is not None else None),
+        "recent_avg_gb": (round(day["recent_avg"], 2)
+                          if day["recent_avg"] is not None else None),
+        "prev_avg_gb": (round(day["prev_avg"], 2)
+                        if day["prev_avg"] is not None else None),
         "peak_gb": round(total_peak, 2) if total_peak is not None else None,
         "top": top,
         "top_count": sum(1 for v in agents if (v.get("mem_delta_gb") or 0) > 0),
+        "comparison": {
+            "basis": "last_24h_vs_prev_24h",
+            "anchor": "complete_hours",
+            "ready": bool(day["ready"]),
+            "end": int(day["end"]),
+            "raw_end": int(day["raw_end"]),
+            "recent_start": int(day["recent_start"]),
+            "prev_start": int(day["prev_start"]),
+            "min_buckets": day["min_buckets"],
+            "interval_seconds": INSPECTION_MEM_TREND_INTERVAL,
+            "recent_points": day["recent_n"],
+            "prev_points": day["prev_n"],
+            "agents_compared": agents_compared,
+            "agents_partial": agents_partial,
+        },
     }
 
     restart_rows = [v for v in agents if v.get("restarted")]
@@ -9206,12 +9568,14 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
     amem = T.submit(_ev_top, env, "deepflow_tenant", "deepflow_agent_monitor",
                     "Last(`metrics.memory`)", "`tag.host`, `tag.ip`", "20000",
                     "exist(`tag.host`) AND exist(`tag.ip`)", start, end, interval, False)
-    span = max(60, end - start)
-    trend_interval = max(60, int(round(span / 60.0)))
+    # 内存增长锚定最近完整小时，避免未完成小时桶被 fill:0 稀释；多取 1h 保证两段各 24 桶。
+    mem_end_h = end - (end % INSPECTION_MEM_TREND_INTERVAL)
+    mem_trend_start = mem_end_h - 49 * INSPECTION_MEM_TREND_INTERVAL
     amem_trend = T.submit(_ev_top, env, "deepflow_tenant", "deepflow_agent_monitor",
                           "Avg(`metrics.memory`)", "`tag.host`, `tag.ip`", "20000",
-                          "exist(`tag.host`) AND exist(`tag.ip`)", start, end,
-                          trend_interval, True)
+                          "exist(`tag.host`) AND exist(`tag.ip`)",
+                          mem_trend_start, mem_end_h,
+                          INSPECTION_MEM_TREND_INTERVAL, True)
     ametrics = T.submit(_ev_top_multi, env, "deepflow_tenant", "deepflow_agent_monitor", [
         "Max(`metrics.max_memory_ratio`) AS c",
         "Max(`metrics.max_millicpus_ratio`) AS c2",
@@ -9400,6 +9764,8 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
         return {
             "host": host, "ip": ip, "cpu": None, "mem_gb": None,
             "mem_delta_gb": None, "mem_delta_pct": None,
+            "mem_recent_avg_gb": None, "mem_prev_avg_gb": None,
+            "mem_restarted_48h": False,
             "mem_limit_ratio": None, "cpu_limit_ratio": None,
             "sys_mem_ratio": None, "sys_avail_pct": None,
             "load15_ratio": None, "free_disk_pct": None, "open_sockets": None,
@@ -9429,31 +9795,24 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
     for r in amem_trend_r:
         k = (r.get("tag.host") or "", r.get("tag.ip") or "")
         x = ag.setdefault(k, agent_new(*k))
-        pts = []
-        for h in (r.get("HISTORY") or []):
-            try:
-                v = float(h.get("c") or 0)
-                toi = int(h.get("toi"))
-            except Exception:
-                continue
-            if v > 0:
-                pts.append((toi, v))
+        pts = [p for p in _ev_mem_points(r.get("HISTORY") or [])
+               if p[0] < mem_end_h]
         if pts:
-            pts.sort(key=lambda p: p[0])
-            last_bytes = x.get("_mem_last")
-            if last_bytes is not None:
-                if len(pts) > 1:
-                    pts = pts[:-1]
-                pts.append((end, last_bytes))
-        elif x.get("_mem_last") is not None:
-            pts = [(end, x["_mem_last"])]
-        if pts:
-            first = pts[0][1]; last = pts[-1][1]
-            x["mem_delta_gb"] = round((last - first) / (1024 ** 3), 2)
-            x["mem_delta_pct"] = round((last - first) / first * 100, 1) if first else None
             x["_mem_points"] = pts
+            dd = _ev_mem_day_compare(pts, mem_end_h)
+            x["_mem_day_ready"] = bool(dd["ready"])
+            if dd["delta"] is not None:
+                x["mem_delta_gb"] = round(dd["delta"] / (1024 ** 3), 2)
+                x["mem_delta_pct"] = (round(dd["pct"], 1)
+                                      if dd["pct"] is not None else None)
+            if dd["recent_avg"] is not None:
+                x["mem_recent_avg_gb"] = round(dd["recent_avg"] / (1024 ** 3), 2)
+            if dd["prev_avg"] is not None:
+                x["mem_prev_avg_gb"] = round(dd["prev_avg"] / (1024 ** 3), 2)
             x["_mem_series"] = _env_downsample(
-                [round(v / (1024 ** 3), 3) for _, v in pts], 24)
+                [round(v / (1024 ** 3), 3) for _, v in pts], 48)
+        elif x.get("_mem_last") is not None:
+            x["_mem_points"] = [(end, x["_mem_last"])]
 
     for r in ametrics_r:
         k = (r.get("tag.host") or "", r.get("tag.ip") or "")
@@ -9470,6 +9829,8 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
             x["create_time_ms"] = ct_max
             x["uptime_sec"] = max(0, int((now_ms - ct_max) / 1000))
             x["restarted"] = bool(ct_max >= window_start_ms)
+            x["mem_restarted_48h"] = bool(
+                ct_max >= (mem_end_h - 2 * INSPECTION_MEM_DAY_SECONDS) * 1000)
 
     for r in anet_r:
         k = (r.get("tag.host") or "", r.get("tag.ip") or "")
@@ -9531,22 +9892,32 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
     all_tois = sorted({toi for x in ag.values()
                        for toi, _ in (x.get("_mem_points") or [])})
     total_mem = {toi: 0.0 for toi in all_tois}
+    cmp_mem = {}
+    cmp_count = 0
     for x in ag.values():
         pts = x.get("_mem_points") or []
         if not pts:
             continue
         pmap = dict(pts)
+        is_cmp = bool(x.get("_mem_day_ready"))
+        if is_cmp:
+            cmp_count += 1
         last = None
         for toi in all_tois:
             if toi in pmap:
                 last = pmap[toi]
             if last is not None:
                 total_mem[toi] += last
+                if is_cmp:
+                    cmp_mem[toi] = cmp_mem.get(toi, 0.0) + last
     total_series = []
     if total_mem:
         total_series = [{"t": int(t) * 1000, "gb": round(v / (1024 ** 3), 2)}
                         for t, v in sorted(total_mem.items())]
         total_series = _env_downsample(total_series, 120)
+    # 总内存日环比使用原始字节均值换算 GB（避免逐桶两位小数舍入误差）。
+    day_points = ([(t, v / (1024.0 ** 3)) for t, v in sorted(cmp_mem.items())]
+                  if cmp_count else [])
 
     # ---- alerts
     al = {"server": [], "agent": []}
@@ -9582,7 +9953,11 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
         v["internal_drop_count"] = len(host_drops)
     nz = sum(1 for g in al.values() for x in g if x["nonzero"])
     agent_internal = [x for x in internal_drops if x.get("group") == "agent"]
-    agent_health = _build_agent_health(agents, vtap_rows, agent_internal, total_series)
+    agent_health = _build_agent_health(
+        agents, vtap_rows, agent_internal, total_series,
+        memory_end=mem_end_h, day_points=day_points,
+        agents_compared=cmp_count,
+        agents_partial=max(0, len(ag.values()) - cmp_count))
     for v in agents:
         v.pop("_mem_series", None)
         v.pop("_mem_points", None)
@@ -9622,7 +9997,7 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
     for grp in ("server", "agent"):
         for a in al[grp]:
             if a["nonzero"]:
-                findings.append({"level": "risk", "text": "告警指标 %s = %s" % (a["name"], ("%g" % a["value"]))})
+                findings.append({"level": "warn", "text": "告警指标 %s = %s" % (a["name"], ("%g" % a["value"]))})
     rh = agent_health.get("restarts") or {}
     if rh.get("count"):
         findings.append({"level": "warn",
@@ -9636,7 +10011,7 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
         findings.append({"level": "risk",
                          "text": "采集丢包：%d 个采集器网卡丢包" % dh["nic_agent_count"]})
     if dh.get("internal_count"):
-        findings.append({"level": "risk",
+        findings.append({"level": "warn",
                          "text": "数据丢包：告警分析-Agent %d 项丢弃指标非零" % dh["internal_count"]})
     maxcpu = None; maxhost = ""
     for v in servers + agents:

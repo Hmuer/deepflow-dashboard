@@ -215,7 +215,7 @@
 
   <div class="ev-card" id="evFindCard">
     <h3>瓶颈提示</h3>
-    <div class="desc">自动识别：进程 CPU ≥60% 提醒、≥80% 风险；主机 load1 按节点实际 CPU 核数折算（≥0.5/核提醒、≥1.0/核风险；取不到核数时按 8 核的 4/8）；任一告警分析指标非零 → 风险</div>
+    <div class="desc">自动识别：进程 CPU ≥60% 提醒、≥80% 风险；主机 load1 按节点实际 CPU 核数折算（≥0.5/核提醒、≥1.0/核风险；取不到核数时按 8 核的 4/8）；告警分析指标非零 → 提醒；数据丢包 → 提醒；窗口内重启 → 提醒；熔断 / 配额命中、采集丢包 → 风险</div>
     <div id="evFindings"></div>
   </div>
 
@@ -227,7 +227,7 @@
 
   <div class="ev-card">
     <h3>采集器运行健康</h3>
-    <div class="desc">deepflow_agent_monitor / agent_net / agent_system / agent_free_disk / v1/vtaps · 进程 CPU / 内存与增长 / 重启 / 内核 / 采集网卡 / 流量 / 丢包 / Agent 配额 / 异常。Agent 配额是 Agent 进程自身占用 ÷ max_millicpus（CPU）、max_memory（内存）的<b>窗口内峰值</b>（默认 1 核 / 768MiB，不是主机 CPU / 内存）；CPU 配额 ≥100% 可能限流，内存配额连续两次 ≥100% 会保护性重启。异常列单独显示 v1/vtaps 当前异常位（CB / 内存 / 线程等）。采集网卡数 = <code>deepflow_agent_net</code> 的 <code>tag.name</code> 去重（含 lo、veth、cali 等虚拟接口，不是物理网卡数）；RX/TX 为窗口内各接口 <code>rx_bytes</code> / <code>tx_bytes</code> 字节增量求和 ÷ 窗口秒 × 8 / 1e9（Gbps，窗口平均）；虚拟接口可能重复计数。采集丢包看 <code>deepflow_agent_net</code> 的 drop_in / drop_out；数据丢包看告警分析-Agent 的丢弃类指标（drop / lost / invalid / overwritten / throttle / over-limit / write_failed），两者分开统计。</div>
+    <div class="desc">deepflow_agent_monitor / agent_net / agent_system / agent_free_disk / v1/vtaps · 进程 CPU / 内存与增长 / 重启 / 内核 / 采集网卡 / 流量 / 丢包 / Agent 配额 / 异常。Agent 配额是 Agent 进程自身占用 ÷ max_millicpus（CPU）、max_memory（内存）的<b>窗口内峰值</b>（默认 1 核 / 768MiB，不是主机 CPU / 内存）；CPU 配额 ≥100% 可能限流，内存配额连续两次 ≥100% 会保护性重启。内存增长 = <b>最近 24 小时均值较前 24 小时均值</b>（日环比，固定 48 小时窗口；按完整小时桶统计，截至所选范围结束时间前的最近完整小时；两段各至少 12 桶才计算，不随窗口拉长）。异常列单独显示 v1/vtaps 当前异常位（CB / 内存 / 线程等）。采集网卡数 = <code>deepflow_agent_net</code> 的 <code>tag.name</code> 去重（含 lo、veth、cali 等虚拟接口，不是物理网卡数）；RX/TX 为窗口内各接口 <code>rx_bytes</code> / <code>tx_bytes</code> 字节增量求和 ÷ 窗口秒 × 8 / 1e9（Gbps，窗口平均）；虚拟接口可能重复计数。采集丢包看 <code>deepflow_agent_net</code> 的 drop_in / drop_out；数据丢包看告警分析-Agent 的丢弃类指标（drop / lost / invalid / overwritten / throttle / over-limit / write_failed），两者分开统计。</div>
     <div class="ev-toolbar">
       <input id="agSearch" type="search" placeholder="搜索主机 / IP…" autocomplete="off">
       <span id="agCount" class="ev-count"></span>
@@ -533,6 +533,9 @@
         (kcb ? ' <span class="ev-badge bad">内核熔断</span>' : "") +
         `<div class="sub">${esc(x.os || "")}${x.agent_type_label ? " · " + esc(x.agent_type_label) : ""}</div>`;
       const d = x.mem_delta_gb, p = x.mem_delta_pct;
+      const growthTitle = (x.mem_recent_avg_gb != null && x.mem_prev_avg_gb != null)
+        ? `最近 24h 均值 ${fmt(x.mem_recent_avg_gb, 2)} GB，前 24h 均值 ${fmt(x.mem_prev_avg_gb, 2)} GB（日环比）`
+        : "最近 24h 与前 24h 均值对比（任一段样本不足时不计算）";
       const growth = d == null ? "—" :
         `<span class="${d > 0 ? "ev-warn" : d < 0 ? "ev-ok" : "ev-dim"}">${fmtSigned(d, 2)} GB</span>` +
         (p == null ? "" : `<div class="sub">${fmtSigned(p, 1)}%</div>`);
@@ -544,7 +547,7 @@
         <td>${esc(x.ip || "")}</td>
         <td class="num">${fmt(x.cpu, 2)}</td>
         <td class="num">${memHtml}</td>
-        <td class="num">${growth}</td>
+        <td class="num" title="${esc(growthTitle)}">${growth}</td>
         <td>${kernelHtml}</td>
         <td>${restartHtml}</td>
         <td class="num">${link}${flow ? `<div class="sub">${esc(flow)}</div>` : ""}</td>
@@ -559,7 +562,7 @@
           <th>主机</th><th>IP</th>
           ${sortTh("cpu", "CPU%", true)}
           ${sortTh("mem_gb", "内存 (GB)", true)}
-          ${sortTh("mem_delta_gb", "内存增长", true)}
+          ${sortTh("mem_delta_gb", "内存增长", true, "最近 24 小时均值较前 24 小时均值的差值（日环比，固定 48 小时窗口；按完整小时桶统计，截至所选范围结束时间前的最近完整小时；两段各至少 12 桶）；样本不足显示 —")}
           <th>内核 / OS</th>
           ${sortTh("create_time_ms", "运行 / 重启", false)}
           ${sortTh("rx_gbps", "采集网卡 / 流量", true, "采集网卡数 = deepflow_agent_net 的 tag.name 去重（含 lo / veth / cali 等虚拟接口，不是物理网卡数）；RX/TX = 窗口内各接口 rx_bytes / tx_bytes 之和 ÷ 窗口秒 × 8 / 1e9（Gbps，窗口平均）")}

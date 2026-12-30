@@ -267,6 +267,7 @@
   .ev-method { display: inline-block; font-family: var(--mono); font-size: 10px; padding: 1px 6px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
   .ev-method.ssh { color: var(--accent); border-color: var(--accent); }
   .ev-method.kubectl { color: var(--violet); border-color: var(--violet); }
+  .ev-method.local { color: var(--accent); border-color: var(--accent); }
   .ev-method.manual { color: var(--muted); }
   .ev-fold-meta { font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
   .ev-tabbar { margin: 0 0 14px; }
@@ -466,7 +467,7 @@
           <h4>服务器命令巡检</h4>
           <span class="ev-fold-meta" id="insServerSummary">加载中…</span>
         </div>
-        <div class="desc">通过免密 SSH 登录 DeepFlow 上报的 server 主机执行巡检命令；需提前在运行 Dashboard 的机器上配置当前运行用户的免密 SSH（BatchMode，不保存密码 / 私钥），未配置或连接失败会跳过，不影响 Web API 巡检。</div>
+        <div class="desc">通过免密 SSH 登录 DeepFlow 上报的 server 主机执行巡检命令；需提前在运行 Dashboard 的机器上配置当前运行用户的免密 SSH（BatchMode，不保存密码 / 私钥），未配置或连接失败会跳过，不影响 Web API 巡检。默认命令含跨系统时间同步与 DeepFlow K8s 服务（namespace deepflow 的 Pod 状态）；MySQL 备份默认不在本区执行，而是在 Dashboard 运行节点本机检查 <code>/usr/local/deepflow/mysql/</code>。</div>
         <div id="insServer"></div>
       </div>
     </div>
@@ -576,7 +577,7 @@
         <p class="ev-settings-note">免密 SSH 要求：在运行 Dashboard 的机器上，用当前运行用户执行 <code>ssh root@目标IP true</code> 能直接成功（BatchMode，不需要输入密码）。默认巡检目标为 controller / data node 的 server 主机。</p>
         <h4 class="ev-settings-subtitle">巡检命令（所有环境）</h4>
         <div class="ev-field-grid ev-grid-1">
-          <label class="ev-field"><span>每行一条，格式：<code>名称 | 命令</code>；命令退出码 0 视为通过，非 0 视为失败。默认命令覆盖时间同步 / 根分区 / 系统负载 / DeepFlow 服务 / 内核版本；MySQL 备份等按现场命令补充。单检查项的节点 / 目录 / 命令可在「巡检项执行」中单独设置。</span>
+          <label class="ev-field"><span>每行一条，格式：<code>名称 | 命令</code>；命令退出码 0 视为通过，非 0 视为失败。默认命令覆盖时间同步（兼容新旧 systemd / chrony / ntpd）/ 根分区 / 系统负载 / DeepFlow K8s 服务（<code>namespace deepflow</code> 的 Pod 状态）/ 内核版本；MySQL 备份由平台在 Dashboard 运行节点本机自动检查，无需在此配置。单检查项的节点 / 目录 / 命令可在「巡检项执行」中单独设置。</span>
             <textarea id="sshCommands" spellcheck="false"></textarea>
           </label>
         </div>
@@ -597,11 +598,11 @@
         <div class="ev-set-pane" id="setChecksPane" role="tabpanel" aria-labelledby="setTabChecks" hidden>
         <div class="ev-settings-lead">
           <h3>巡检项执行 <span class="ev-scope-tag">当前环境</span></h3>
-          <p class="ev-settings-desc">默认「自动」按平台内置方式检查；可把任一项改为「SSH 命令」，指定目标节点、检查目录与执行命令，或改为「人工确认」。目标节点留空 = 使用 DeepFlow 上报的全部 server 主机 + 额外主机。检查目录填写绝对路径；命令可用 <code>{path}</code> 引用目录，留空命令时默认检查目录下 24 小时内是否有文件更新。配置按当前环境保存。</p>
+          <p class="ev-settings-desc">默认「自动」按平台内置方式检查；可把任一项改为「SSH 命令」，指定目标节点、检查目录与执行命令，或改为「人工确认」。目标节点留空 = 使用 DeepFlow 上报的全部 server 主机 + 额外主机。检查目录填写绝对路径；命令可用 <code>{path}</code> 引用目录，留空命令时默认检查目录下 24 小时内是否有文件更新。MySQL 备份的自动检查固定在本机（Dashboard 运行节点）检查 <code>/usr/local/deepflow/mysql/</code> 下最近 7 天、大于 1KB 的备份文件；时间同步的自动检查由服务器命令巡检中名称含「时间同步 / NTP」的命令判定。配置按当前环境保存。</p>
         </div>
         <div id="insCheckList" class="ev-checkcfg-list"></div>
         <datalist id="insHostOptions"></datalist>
-        <p class="ev-settings-note">服务器命令巡检需先在「服务器命令巡检」页签启用并配置免密 SSH。SSH 检查失败会影响巡检健康度；未启用或连接失败时标记为「无法检查」，不会当作正常。</p>
+        <p class="ev-settings-note">逐项设置为「SSH 命令」时，需先在「服务器命令巡检」页签启用并配置免密 SSH；MySQL 备份保持「自动」时固定检查 Dashboard 本机目录，不依赖 SSH。SSH 检查失败会影响巡检健康度；未启用或连接失败时标记为「无法检查」，不会当作正常。</p>
         </div>
         </div>
         <div class="form-actions">
@@ -721,13 +722,13 @@
     sel.value = v;
   }
   const INS_LABEL = { ok: "正常", warn: "提醒", bad: "异常", manual: "需人工确认", unknown: "无法检查", na: "不适用" };
-  const INS_METHOD_LABEL = { api: "Web API", ssh: "SSH", kubectl: "kubectl", manual: "人工确认", local: "本地配置", "api+local": "Web API + 本地" };
+  const INS_METHOD_LABEL = { api: "Web API", ssh: "SSH", kubectl: "kubectl", manual: "人工确认", local: "本机检查", "api+local": "Web API + 本地" };
   const INS_METHOD_TITLE = {
     api: "检查方式：通过 DeepFlow HTTP API 查询",
     ssh: "检查方式：通过服务器命令巡检（免密 SSH）",
     kubectl: "检查方式：使用 kubectl 和 kubeconfig 查询 DeepFlow 集群（远程执行节点留空时本机执行，否则通过 SSH）",
     manual: "检查方式：平台不自动采集，需人工确认",
-    local: "检查方式：来自本地环境配置",
+    local: "检查方式：在 Dashboard 运行节点本机执行（如 MySQL 备份目录检查）",
     "api+local": "旧版本记录：授权信息通过 Web API 查询，维保到期日来自本地环境配置",
   };
   const INS_KIND_LABEL = { "系统": "系统", web: "Web", "监控": "监控" };
@@ -1384,7 +1385,7 @@
           <label>目标节点（逗号分隔，留空 = 全部 server 主机）
             <input data-check-hosts list="insHostOptions" value="${esc((s.hosts || []).join(","))}" placeholder="10.0.0.1,10.0.0.2"></label>
           <label>检查目录（绝对路径，可选）
-            <input data-check-path value="${esc(s.path || "")}" placeholder="/data/mysql/backup"></label>
+            <input data-check-path value="${esc(s.path || "")}" placeholder="/data/backup"></label>
           <label class="wide">执行命令（单行；可用 {path} 引用检查目录；留空则检查目录 24 小时内是否有文件更新）
             <input data-check-command value="${esc(s.command || "")}" placeholder="ls -1t {path} | head -n 3; ..."></label>
           <p class="ev-checkcfg-hint">退出码 0 视为通过；切换回「自动」后不再使用这里的节点 / 目录 / 命令。</p>

@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.393 (2026-12-30)
+- **MySQL 数据库备份巡检改本机检查**：不再默认「人工确认」或由全局 MySQL 服务器命令映射，改为在 Dashboard 运行节点本机检查 `/usr/local/deepflow/mysql/`：目录第一层存在最近 7 天内大于 1KB 的备份文件判正常；目录缺失、不可读、最近 7 天无文件、或近期文件全部不大于 1KB 判异常；同时存在有效备份与不大于 1KB 的文件时判正常并在结果中提示疑似空库 / 备份失败（Demo 的 `backup-0002_deepflow-*.sql.gz` 20 字节文件即属此类）。检查方式显示「本机检查」；Windows 运行节点标「无法检查」并提示改用逐项 SSH。逐项巡检执行设置仍可把该项改为 SSH 或人工确认。
+- **时间同步检查兼容修复（Demo 验证）**：DeepFlow Demo 的 CentOS 7 节点 systemd 219 不支持 `timedatectl show -p`，旧默认命令固定失败（`timedatectl: invalid option -- 'p'`）。新默认命令按 `timedatectl show` → `timedatectl status`（`LC_ALL=C`，兼容 `NTP synchronized` / `System clock synchronized`）→ `chronyc tracking`（Leap status Normal）→ `ntpstat` → `ntpq -pn` 顺序探测，任一确认已同步即通过，退出码 0 / 1 并输出所用方式与诊断；在 10.1.21.69、10.1.21.70（CentOS 7）与 zxx（Ubuntu 22.04）实测通过。已保存的旧默认命令在读取配置时自动升级，用户自定义命令保持不变。
+- **服务器命令巡检「DeepFlow 服务」改为 DeepFlow K8s 服务**：DeepFlow 在 K8s 上以 Pod 部署，不存在 `deepflow-server` systemd 服务；默认命令改为 `kubectl -n deepflow get pods --no-headers --request-timeout=10s` 检查 DeepFlow 命名空间内 Pod 是否全部 Running / 容器 Ready（忽略 Completed / Succeeded Job Pod；无活跃 Pod、kubectl 不可用、kubeconfig 不可读或存在异常 / 未就绪 Pod 时返回非 0，并列出异常 Pod）。不误报其他命名空间（如 Demo 的 ecadeepflow）。旧默认命令读取时自动升级。
+- **数据丢包、告警指标改为提醒级别**：巡检清单「数据丢包」「告警指标」非零状态由异常改为提醒（warn）；环境页瓶颈提示中告警指标、数据丢包由风险改为提醒；采集丢包仍为异常 / 风险级别。健康度、报告与筛选按提醒级别统计。
+- **采集器内存增长改为「最近一天 vs 前一天」日环比**：不再跟随巡检数据窗口首末点（旧口径下 Demo 调度 60 分钟几乎看不出趋势、巡检页默认 7 天又会被累计抬升放大）；现固定按完整小时桶计算最近 24h 均值较前 24h 均值（截至所选范围结束时间前的最近完整小时，两段各至少 12 桶），锚定最近完整小时避免未完成小时桶被 fill:0 稀释；写回 `mem_delta_gb / mem_delta_pct / mem_recent_avg_gb / mem_prev_avg_gb`，并在 `agent_health.memory` 增加 `recent_avg_gb / prev_avg_gb / comparison`（含 `ready`、两段起止、采样点数、`agents_compared / agents_partial`）；总内存日环比只统计两段都达标的共同采集器；样本不足标「无法检查」而非正常；48 小时内重启的采集器在结果中提示均值可能被拉低。环境页「内存增长」列、帮助手册、报告脚注同步说明。
+- **测试 / 文档 / Demo**：新增 `tests/test_inspection_optimization.py` 34 项（默认命令与旧命令迁移、假 kubectl / 假时间工具各分支、MySQL 本机检查边界与 Windows、severity、warn findings、完整小时桶日环比 / 端点桶 / 样本不足 / 重启提示、报告渲染）；全量 405 项测试通过；`skills/SKILL.md`、帮助手册、产品介绍页与巡检页提示同步。Demo 主机部署 0.393 后触发巡检：时间同步（2 台）与 DeepFlow K8s 服务（45/45 Pod）通过，MySQL 本机检查通过并提示 20 字节空文件，数据丢包 / 告警指标为提醒级别，内存增长日环比启用。
+
 ## 0.392 (2026-12-30)
 - **帮助手册改为「目录页 + 单章页面」**：打开帮助手册先显示按主题分组的目录（章节编号、分组、章节数，目录页顶部显示当前版本的最新更新时间入口），点击章节进入单独页面，只显示该章；章节页提供「← 目录」、上一章 / 下一章，左侧目录仍可跳转，移动端目录抽屉不变。搜索改为全局搜索结果页（章节 + 命中次数 + 摘要），点击结果进入对应章节并定位第一个命中，支持跨章节「下一处」、返回结果与清除。原先一次把所有章节堆在同一滚动页的实现已移除。
 - **新增「版本更新说明」章节**：帮助手册末尾新增按版本倒序的更新记录，显示每个版本更新了什么与更新时间，支持按版本折叠 / 展开、展开全部 / 收起全部；直接读取仓库 `CHANGELOG.md`（`GET /api/help-changelog`，公开、按文件 mtime 缓存），后续只需在 `CHANGELOG.md` 顶部追加条目即可自动出现在帮助手册，不在帮助手册里重复维护。已回填 `CHANGELOG.md` 现有的 0.180–0.392 记录与 v1 基线；更早的逐版本记录未留存，页内明确标注未补录，不编造日期。
