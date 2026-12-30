@@ -369,6 +369,110 @@
     .ev-set-tabs { overflow-x: auto; }
     .ev-set-tab { white-space: nowrap; }
   }
+  /* 0.410 P0：巡检结论单条摘要 + 紧凑可展开检查行 + 执行证据折叠 */
+  .ev-summary-wrap { margin-bottom: 10px; }
+  .ev-summary { border: 1px solid var(--line); border-left: 4px solid var(--line2); background: var(--panel2); padding: 14px 16px 12px; }
+  .ev-summary.bad { border-left-color: var(--red); background: linear-gradient(90deg, rgba(255, 100, 112, .08), var(--panel2) 46%); }
+  .ev-summary.warn, .ev-summary.unknown { border-left-color: var(--amber); background: linear-gradient(90deg, rgba(255, 180, 92, .07), var(--panel2) 46%); }
+  .ev-summary.ok { border-left-color: var(--green); }
+  .ev-summary.manual, .ev-summary.na { border-left-color: var(--accent); }
+  .ev-summary-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+  .ev-summary-main { display: flex; align-items: flex-start; gap: 12px; flex: 1; min-width: 260px; }
+  .ev-summary-icon { flex: none; width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 16px; font-weight: 700; border: 1px solid var(--line2); background: var(--soft-fill); color: var(--muted); }
+  .ev-summary.bad .ev-summary-icon { color: var(--red); border-color: var(--red); background: rgba(255, 100, 112, .10); }
+  .ev-summary.warn .ev-summary-icon, .ev-summary.unknown .ev-summary-icon { color: var(--amber); border-color: var(--amber); background: rgba(255, 180, 92, .10); }
+  .ev-summary.ok .ev-summary-icon { color: var(--green); border-color: var(--green); background: rgba(70, 200, 130, .10); }
+  .ev-summary.manual .ev-summary-icon, .ev-summary.na .ev-summary-icon { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+  .ev-summary-copy { min-width: 0; }
+  .ev-summary-title { margin: 0 0 4px; font-family: var(--display); font-size: 21px; font-weight: 600; line-height: 1.35; color: var(--text); letter-spacing: .01em; }
+  .ev-summary.bad .ev-summary-title { color: var(--red); }
+  .ev-summary.warn .ev-summary-title, .ev-summary.unknown .ev-summary-title { color: var(--amber); }
+  .ev-summary.ok .ev-summary-title { color: var(--green); }
+  .ev-summary.manual .ev-summary-title { color: var(--accent); }
+  .ev-summary-priority { font-family: var(--sans); font-size: 12px; line-height: 1.65; color: var(--muted); }
+  .ev-summary-priority b { color: var(--text); font-weight: 600; }
+  .ev-summary-side { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
+  .ev-summary-mini { min-width: 128px; border: 1px solid var(--line); background: var(--panel); padding: 7px 10px; display: flex; flex-direction: column; justify-content: center; }
+  .ev-summary-mini .k { font-family: var(--mono); font-size: 9px; letter-spacing: .04em; color: var(--dim); }
+  .ev-summary-mini .v { margin-top: 3px; font-family: var(--display); font-size: 21px; font-weight: 600; line-height: 1.15; color: var(--text); white-space: nowrap; }
+  .ev-summary-mini .v .u { margin-left: 2px; font-family: var(--mono); font-size: 9.5px; font-weight: 400; color: var(--dim); }
+  .ev-summary-mini .v em { font-style: normal; font-family: var(--sans); font-size: 11px; font-weight: 600; color: var(--muted); margin-left: 4px; }
+  .ev-summary-mini .s { margin-top: 3px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); line-height: 1.5; white-space: nowrap; }
+  .ev-summary-mini.health .v { color: var(--accent); }
+  .ev-summary-mini.health.warn .v { color: var(--amber); }
+  .ev-summary-mini.health.bad .v { color: var(--red); }
+  .ev-summary-mini.health.ok .v { color: var(--green); }
+  .ev-summary-mini.health .ev-ov-bar { margin-top: 5px; }
+  .ev-summary-mini.schedule.on .v { color: var(--green); }
+  .ev-summary-mini.schedule:not(.on) .v { color: var(--muted); font-size: 15px; }
+  .ev-summary-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 11px; padding-top: 10px; border-top: 1px dashed var(--line); }
+  .ev-sum-chip { display: inline-flex; align-items: baseline; gap: 5px; border: 1px solid var(--line); background: transparent; padding: 2px 8px; cursor: pointer; font-family: var(--mono); font-size: 10px; line-height: 1.6; color: var(--muted); white-space: nowrap; }
+  .ev-sum-chip .n { font-family: var(--display); font-size: 14px; font-weight: 600; color: var(--text); }
+  .ev-sum-chip .l { font-family: var(--sans); font-size: 10.5px; }
+  .ev-sum-chip:hover { border-color: var(--line2); color: var(--text); }
+  .ev-sum-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+  .ev-sum-chip.tone-bad { border-color: rgba(255, 100, 112, .55); color: var(--red); }
+  .ev-sum-chip.tone-bad .n { color: var(--red); }
+  .ev-sum-chip.tone-warn, .ev-sum-chip.tone-unknown { border-color: rgba(255, 180, 92, .55); color: var(--amber); }
+  .ev-sum-chip.tone-warn .n, .ev-sum-chip.tone-unknown .n { color: var(--amber); }
+  .ev-sum-chip.tone-ok { color: var(--green); border-color: rgba(70, 200, 130, .5); }
+  .ev-sum-chip.tone-ok .n { color: var(--green); }
+  .ev-sum-chip.tone-manual { color: var(--accent); border-color: rgba(93, 169, 255, .5); }
+  .ev-sum-chip.tone-manual .n { color: var(--accent); }
+  .ev-sum-chip.tone-na { color: var(--dim); }
+  .ev-sum-chip.tone-issues, .ev-sum-chip.tone-all { border-color: var(--line2); color: var(--text); }
+  .ev-sum-chip.active.tone-bad { background: rgba(255, 100, 112, .12); }
+  .ev-sum-chip.active.tone-warn, .ev-sum-chip.active.tone-unknown { background: rgba(255, 180, 92, .12); }
+  .ev-sum-chip.active.tone-ok { background: rgba(70, 200, 130, .12); }
+  .ev-detail-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .ev-detail-hint { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .ev-ins-concl[hidden] { display: none !important; }
+  .ev-check-row { display: block; padding: 0; border-bottom: 1px dashed var(--line); border-left: 3px solid transparent; }
+  .ev-check-row:last-child { border-bottom: 0; }
+  .ev-check-row.bad { border-left-color: var(--red); background: linear-gradient(90deg, rgba(255, 100, 112, .06), transparent 42%); }
+  .ev-check-row.warn { border-left-color: var(--amber); background: linear-gradient(90deg, rgba(255, 180, 92, .055), transparent 42%); }
+  .ev-check-row.unknown { border-left-color: var(--amber); }
+  .ev-check-row.manual { border-left-color: var(--accent); }
+  .ev-check-row.na { opacity: .82; }
+  .ev-check-main { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 9px 10px 9px 9px; min-height: 40px; }
+  .ev-check-main .ev-check-name { flex: 0 0 auto; min-width: 150px; max-width: 260px; font-family: var(--sans); font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--text); word-break: break-word; }
+  .ev-check-brief { flex: 1 1 220px; min-width: 0; font-family: var(--sans); font-size: 12px; line-height: 1.55; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ev-check-row.bad .ev-check-brief, .ev-check-row.warn .ev-check-brief { color: var(--text); }
+  .ev-check-main .ev-method { flex: none; font-size: 9.5px; padding: 0 5px; }
+  .ev-check-toggle { flex: none; margin-left: auto; border: 1px solid var(--line); background: transparent; color: var(--muted); font-family: var(--mono); font-size: 10px; height: 24px; padding: 0 8px; cursor: pointer; white-space: nowrap; }
+  .ev-check-toggle:hover { border-color: var(--accent); color: var(--accent); }
+  .ev-check-toggle[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .ev-check-body { padding: 0 12px 11px 12px; border-top: 1px dashed var(--line); }
+  .ev-check-row .ev-check-detail { padding-top: 9px; font-family: var(--sans); font-size: 12.5px; line-height: 1.65; color: var(--text); white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+  .ev-check-row.ok .ev-check-body .ev-check-detail, .ev-check-row.manual .ev-check-body .ev-check-detail, .ev-check-row.na .ev-check-body .ev-check-detail { color: var(--muted); }
+  .ev-check-row .ev-check-action { margin-top: 9px; padding: 8px 10px; border-left: 2px solid var(--line2); background: var(--soft-fill); font-family: var(--sans); font-size: 11.5px; line-height: 1.6; color: var(--muted); }
+  .ev-check-row.bad .ev-check-action { border-left-color: var(--red); background: rgba(255, 100, 112, .055); }
+  .ev-check-row.warn .ev-check-action { border-left-color: var(--amber); background: rgba(255, 180, 92, .05); }
+  .ev-check-more, .ev-check-detail.clamped { display: none !important; }
+  .ev-evidence { margin-top: 16px; border-top: 1px solid var(--line); }
+  .ev-evidence > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 9px; flex-wrap: wrap; padding: 12px 2px 0; user-select: none; }
+  .ev-evidence > summary::-webkit-details-marker { display: none; }
+  .ev-evidence > summary::after { content: "▾"; margin-left: auto; color: var(--dim); font-size: 11px; transition: transform .15s; }
+  .ev-evidence:not([open]) > summary::after { transform: rotate(-90deg); }
+  .ev-evidence-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .ev-evidence-title { font-family: var(--display); font-size: 13px; font-weight: 600; letter-spacing: .04em; color: var(--text); display: inline-flex; align-items: center; gap: 7px; }
+  .ev-evidence-title::before { content: ""; width: 6px; height: 6px; background: var(--accent); flex: none; }
+  .ev-evidence-sub { font-family: var(--mono); font-size: 9.5px; color: var(--dim); }
+  .ev-evidence-body { padding-top: 9px; }
+  .ev-evidence-desc { font-family: var(--sans); font-size: 11px; line-height: 1.65; color: var(--dim); margin-bottom: 6px; }
+  .ev-evidence .ev-ins-subhead { margin-top: 10px; padding-top: 0; border-top: 0; }
+  .ev-ins-meta { margin: 2px 0 0; }
+  @media (max-width: 760px) {
+    .ev-summary { padding: 12px 12px 10px; }
+    .ev-summary-title { font-size: 18px; }
+    .ev-summary-side { width: 100%; }
+    .ev-summary-mini { flex: 1 1 120px; }
+    .ev-check-main { align-items: flex-start; }
+    .ev-check-main .ev-check-name { max-width: 100%; min-width: 0; flex: 1 1 160px; }
+    .ev-check-brief { flex-basis: 100%; order: 5; white-space: normal; }
+    .ev-check-toggle { margin-left: 0; }
+    .ev-check-body { padding-left: 10px; padding-right: 10px; }
+  }
 </style>
 
 </head>
@@ -445,10 +549,10 @@
   <div class="df-pane" id="insPaneResult" data-ins-pane="result" role="tabpanel" aria-labelledby="insTabResult">
     <div class="ev-card" id="insOverviewCard">
       <div class="ev-card-head">
-        <h3>巡检总览</h3>
+        <h3>巡检结论</h3>
       </div>
-      <div class="desc">巡检结果、健康度、巡检项目和巡检次数一览；点击异常 / 提醒 / 需确认芯片即在下方明细中筛选。</div>
-      <div class="ev-ov-grid" id="insOverview"></div>
+      <div class="desc">先看整体结论与优先处理项；点击状态数字筛选下方明细，健康度与定时计划供参考。</div>
+      <div class="ev-summary-wrap" id="insOverview"></div>
       <div class="ev-ins-meta" id="insMeta">正在加载巡检记录…</div>
     </div>
     <div class="ev-card" id="evInspectionCard">
@@ -458,18 +562,21 @@
       </div>
       <div class="ev-detail-bar">
         <label class="ev-ins-search"><input id="insSearch" type="search" placeholder="搜索检查项 / 结果 / 建议" aria-label="搜索巡检项"></label>
-        <span class="ev-detail-hint">默认只显示需处理项，可按状态筛选、按分组折叠</span>
+        <span class="ev-detail-hint">默认只显示需处理项；点击右侧「详情」展开证据与建议</span>
       </div>
-      <div class="ev-ins-concl" id="insConclusion"></div>
+      <div class="ev-ins-concl" id="insConclusion" hidden></div>
       <div class="ev-ins-list" id="insTable"></div>
-      <div id="insServerCard">
-        <div class="ev-ins-subhead">
-          <h4>服务器命令巡检</h4>
+      <details class="ev-evidence" id="insServerCard">
+        <summary class="ev-evidence-head">
+          <span class="ev-evidence-title">执行证据</span>
+          <span class="ev-evidence-sub">本机检查 · 服务器命令巡检 · SSH 输出</span>
           <span class="ev-fold-meta" id="insServerSummary">加载中…</span>
+        </summary>
+        <div class="ev-evidence-body">
+          <div class="desc ev-evidence-desc">本机检查在 Dashboard 运行节点执行；服务器命令通过免密 SSH 在 DeepFlow server 主机执行。未配置或连接失败会跳过，不影响巡检结论；有失败主机或异常本机检查时自动展开。</div>
+          <div id="insServer"></div>
         </div>
-        <div class="desc">通过免密 SSH 登录 DeepFlow 上报的 server 主机执行巡检命令；需提前在运行 Dashboard 的机器上配置当前运行用户的免密 SSH（BatchMode，不保存密码 / 私钥），未配置或连接失败会跳过，不影响 Web API 巡检。默认命令含跨系统时间同步、K8S 基础服务（kubelet / 容器运行时 / 节点上已安装的 systemd 控制面服务）与 K8S 集群健康（apiserver readyz、节点 Ready、componentstatuses）；MySQL 备份默认不在 SSH 命令列表，而是在 Dashboard 运行节点本机检查 <code>/usr/local/deepflow/mysql/</code>（每日备份、保留最近 7 天、每份大于 1MB），结果见下方「本机检查」区与上方巡检明细。系统负载 / 磁盘使用率以巡检明细对应项（窗口指标）为准，服务器命令巡检不再重复检查系统负载。</div>
-        <div id="insServer"></div>
-      </div>
+      </details>
     </div>
   </div>
 
@@ -638,7 +745,7 @@
     insConfig: {}, ssh: {}, kube: {}, checkSettings: {}, checkItems: [],
     latestRun: null, history: [], selectedId: "", insToken: 0,
     insRun: null, insRunId: "", insFilter: "", insQuery: "", groupOpen: {},
-    insTab: "result", settingsTab: "schedule", historyTotal: 0 };
+    insTab: "result", settingsTab: "schedule", historyTotal: 0, evidenceRunId: "" };
   function connLink(tab) {
     const q = new URLSearchParams();
     q.set("settings", "conn");
@@ -805,31 +912,38 @@
   function insFilterChip(filter, label, count, active) {
     return `<button type="button" class="ev-ins-count ${esc(filter)}${active ? " active" : ""}" data-ins-filter="${esc(filter)}" aria-pressed="${active ? "true" : "false"}">${esc(label)} ${fmt(count)}</button>`;
   }
+  function insSummaryChip(filter, label, count, active, tone) {
+    const toneCls = "tone-" + (tone || filter);
+    return `<button type="button" class="ev-sum-chip ${esc(toneCls)}${active ? " active" : ""}" data-ov-filter="${esc(filter)}" aria-pressed="${active ? "true" : "false"}" title="${esc("查看" + label + " " + count + " 项")}"><span class="n">${fmt(count)}</span><span class="l">${esc(label)}</span></button>`;
+  }
+  function insBrief(text, max) {
+    const s = String(text == null ? "" : text).replace(/\s+/g, " ").trim();
+    if (!s) return "—";
+    const limit = max || 110;
+    if (s.length <= limit) return s;
+    const cut = s.slice(0, limit);
+    const idx = Math.max(cut.lastIndexOf("；"), cut.lastIndexOf("。"), cut.lastIndexOf("，"), cut.lastIndexOf(";"));
+    return ((idx >= Math.floor(limit * 0.55) ? cut.slice(0, idx) : cut).replace(/[，；,;。]$/, "")) + "…";
+  }
   function renderCheckRow(x) {
     const st = x.state || "unknown";
     const method = x.method || "api";
     const detail = String(x.detail || "—");
     const action = String(x.action || "");
-    const lines = detail.split(/\r?\n/).length;
-    const clamp = ["ok", "na"].includes(st)
-      ? (detail.length > 120 || lines > 2)
-      : (detail.length > 600 || lines > 6);
-    const detailHtml = `<div class="ev-check-detail${clamp ? " clamped" : ""}">${esc(detail)}</div>`
-      + (clamp ? '<button type="button" class="ev-check-more" data-more>展开全部</button>' : "");
     const actionHtml = action
       ? `<div class="ev-check-action"><span class="lb">处理建议</span>${esc(action)}</div>` : "";
     return `<article class="ev-check-row ${esc(st)}">
-      <div class="ev-check-side">
-        <div class="ev-check-title">
-          <span class="ev-st ${esc(st)}"><i></i>${esc(INS_LABEL[st] || st)}</span>
-          <span class="ev-check-name">${esc(x.name || "")}</span>
-        </div>
-        <div class="ev-check-sub">
-          <span class="k">检查方式</span>
-          <span class="ev-method ${esc(method)}" title="${esc(INS_METHOD_TITLE[method] || "")}">${esc(INS_METHOD_LABEL[method] || method)}</span>
-        </div>
+      <div class="ev-check-main">
+        <span class="ev-st ${esc(st)}"><i></i>${esc(INS_LABEL[st] || st)}</span>
+        <span class="ev-check-name">${esc(x.name || "")}</span>
+        <span class="ev-check-brief" title="${esc(detail)}">${esc(insBrief(detail, 120))}</span>
+        <span class="ev-method ${esc(method)}" title="${esc(INS_METHOD_TITLE[method] || "")}">${esc(INS_METHOD_LABEL[method] || method)}</span>
+        <button type="button" class="ev-check-toggle" data-more aria-expanded="false" aria-label="展开 ${esc(x.name || "检查项")} 详情">详情</button>
       </div>
-      <div class="ev-check-body">${detailHtml}${actionHtml}</div>
+      <div class="ev-check-body" hidden>
+        <div class="ev-check-detail">${esc(detail)}</div>
+        ${actionHtml}
+      </div>
     </article>`;
   }
   function renderInspectionList() {
@@ -864,6 +978,11 @@
       if (!byKind[kind]) { byKind[kind] = []; groups.push(kind); }
       byKind[kind].push(x);
     });
+    groups.sort((a, b) => {
+      const ra = Math.min(...byKind[a].map((x) => INS_RANK[x.state] ?? 9));
+      const rb = Math.min(...byKind[b].map((x) => INS_RANK[x.state] ?? 9));
+      return ra - rb;
+    });
     const parts = groups.map((kind) => {
       const rows = byKind[kind].filter(visible)
         .sort((a, b) => (INS_RANK[a.state] ?? 9) - (INS_RANK[b.state] ?? 9));
@@ -897,15 +1016,13 @@
       const se = $("insSearch"); if (se) se.value = "";
       const hasHistory = Array.isArray(state.history) && state.history.length > 0;
       const hasVisible = hasHistory && historyInRange(state.history).length > 0;
-      box.className = "ev-ins-concl manual";
+      if (box) { box.hidden = true; box.innerHTML = ""; }
       if (hasHistory && !hasVisible) {
-        box.innerHTML = '<span class="txt">所选时间范围内暂无巡检记录</span>';
         tbl.innerHTML = `<div class="ev-ins-empty">
           <div class="t">所选时间范围内没有巡检记录</div>
           <div class="d">可调整顶部时间范围查看其他记录，或点击右上角「立即巡检」按当前环境和巡检数据窗口重新执行。</div>
         </div>`;
       } else {
-        box.innerHTML = '<span class="txt">尚未巡检</span>';
         tbl.innerHTML = `<div class="ev-ins-empty">
           <div class="t">还没有巡检记录</div>
           <div class="d">点击右上角「立即巡检」按当前环境和巡检数据窗口生成一次巡检；也可以到「巡检设置」页签配置定时巡检。</div>
@@ -921,11 +1038,10 @@
       state.groupOpen = {};
       const se = $("insSearch"); if (se) se.value = "";
       const concl = (run.summary || {}).conclusion || {};
-      box.className = "ev-ins-concl " + (concl.level || "manual");
-      box.innerHTML = `<span class="txt">${esc(concl.text || "本次记录没有检查项")}</span>`;
+      if (box) { box.hidden = true; box.innerHTML = ""; }
       tbl.innerHTML = `<div class="ev-ins-empty">
         <div class="t">本次记录没有检查项</div>
-        <div class="d">请重新执行一次巡检，或查看其他历史记录。</div>
+        <div class="d">${esc(concl.text || "请重新执行一次巡检，或查看其他历史记录。")}</div>
       </div>`;
       return;
     }
@@ -939,15 +1055,7 @@
       state.groupOpen = {};
       const se = $("insSearch"); if (se) se.value = "";
     }
-    const issueTotal = insIssueCount(c);
-    const chips = [];
-    chips.push(insFilterChip("all", "全部", insFilterCount(c, "all"), state.insFilter === "all"));
-    if (issueTotal) chips.push(insFilterChip("issues", "需处理", issueTotal, state.insFilter === "issues"));
-    INS_FILTER_STATES.forEach((k) => {
-      if (c[k]) chips.push(insFilterChip(k, INS_FILTER_LABEL[k], c[k], state.insFilter === k));
-    });
-    box.className = "ev-ins-concl " + (concl.level || "ok");
-    box.innerHTML = `<span class="txt">${esc(concl.text || "")}</span><span class="ev-ins-counts">${chips.join("")}</span>`;
+    if (box) { box.hidden = true; box.innerHTML = ""; }
     renderInspectionList();
   }
   function renderInspectionMeta(run) {
@@ -965,6 +1073,9 @@
       const hasVisible = hasHistory && historyInRange(state.history).length > 0;
       parts.push(`<span class="ev-meta-kv"><span class="k">当前查看</span>${hasHistory && !hasVisible ? "所选时间范围内暂无记录" : "尚未巡检"}</span>`);
     }
+    const histTotal = Number(state.historyTotal || 0);
+    const histVisible = historyInRange(state.history || []).length;
+    parts.push(`<span class="ev-meta-kv"><span class="k">巡检次数</span>${fmt(histTotal)} 次${histVisible !== histTotal ? `（范围内 ${fmt(histVisible)} 条）` : ""}</span>`);
     el.innerHTML = parts.join("");
   }
   function openInspectionDetails(scroll) {
@@ -972,6 +1083,27 @@
     if (!card) return;
     setInsTab("result", { writeHash: true });
     if (scroll) requestAnimationFrame(() => card.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+  function insHeadline(level, c, run) {
+    if (level === "bad") return `发现 ${c.bad} 项异常` + (c.warn ? `，${c.warn} 项提醒` : "");
+    if (level === "warn") return `发现 ${c.warn} 项提醒` + (c.bad ? `，${c.bad} 项异常` : "");
+    if (level === "unknown") return `有 ${c.unknown} 项无法检查` + (c.warn ? `，${c.warn} 项提醒` : "");
+    if (level === "manual") return c.manual ? `${c.manual} 项需人工确认` : "全部检查项不适用";
+    if (level === "na") return "巡检项均不适用";
+    return "巡检通过，未发现异常";
+  }
+  function insPriorityText(level, c, run) {
+    const names = (st) => (run.checks || []).filter((x) => (x.state || "unknown") === st).map((x) => x.name).filter(Boolean);
+    const list = (arr, label) => arr.length ? `<b>${label}</b>：${esc(arr.slice(0, 3).join("、"))}${arr.length > 3 ? ` 等 ${arr.length} 项` : ""}` : "";
+    if (level === "bad") return list(names("bad"), "优先处理");
+    if (level === "warn") return list(names("warn"), "建议关注");
+    if (level === "unknown") return list(names("unknown"), "检查失败 / 数据不足");
+    if (level === "manual") {
+      if (c.manual) return list(names("manual"), "需要人工确认");
+      return "当前没有可自动评估的检查项，请确认环境资源、授权与巡检配置。";
+    }
+    if (c.na) return `全部自动检查项正常；${c.na} 项不适用（未配置 / 未接入）。`;
+    return `已检查 ${run.checks.length} 项，全部正常。`;
   }
   function renderOverview(run) {
     const grid = $("insOverview"), sum = $("insDetailsSummary");
@@ -983,30 +1115,9 @@
     const level = run ? (concl.level || "manual") : "manual";
     const visibleHist = historyInRange(state.history || []);
     const noRange = !run && Array.isArray(state.history) && state.history.length > 0 && visibleHist.length === 0;
-    const resultLabel = run ? (INS_OV_RESULT[level] || "未知") : (noRange ? "范围内无记录" : "尚未巡检");
-    const resultStates = [
-      ["bad", "异常", c.bad],
-      ["warn", "提醒", c.warn],
-      ["manual", "需确认", c.manual],
-    ];
-    if (run && c.unknown) resultStates.push(["unknown", "无法检查", c.unknown]);
-    const resultBody = run
-      ? `<div class="ev-ov-states">${resultStates.map(([k, label, n]) => {
-          const off = !n;
-          return `<button type="button" class="ev-ov-state ${k}${off ? " zero" : ""}" data-ov-filter="${k}"${off ? " disabled" : ""} title="${esc(off ? label + " 0 项" : "查看" + label + "项")}" aria-label="${esc(label + " " + n + " 项")}"><span class="n">${n}</span><span class="l">${esc(label)}</span></button>`;
-        }).join("")}</div>`
-      : (noRange ? '<div class="s">可调整顶部时间范围查看其他记录</div>' : '<div class="s">点击右上角「立即巡检」</div>');
     const health = insHealth(c);
     const healthSub = health.score == null ? "没有可评估项" : health.grade;
     const healthBar = health.score == null ? 0 : health.score;
-    const itemSub = run
-      ? `正常 ${c.ok} · 异常 ${c.bad} · 提醒 ${c.warn} · 需确认 ${c.manual}`
-      : (noRange ? "范围内暂无记录" : "尚未巡检");
-    const runsValue = Number(state.historyTotal || 0);
-    const visibleLatestMs = visibleHist[0] && visibleHist[0].generated_at;
-    const runsSub = Array.isArray(state.history) && state.history.length
-      ? `范围内 ${visibleHist.length} 条${visibleLatestMs ? " · 最近 " + fmtDateTime(visibleLatestMs) : ""}`
-      : "暂无记录";
     let scheduleValue = "—", scheduleSub = "", scheduleCls = "schedule", scheduleTitle = "";
     if (state.insConfig) {
       const sc = state.insConfig;
@@ -1031,42 +1142,49 @@
         scheduleSub = "可在「巡检设置 → 定时巡检」中配置";
       }
     }
-    grid.innerHTML = [
-      `<div class="ev-ov-card result ${esc(level)}">
-        <div class="k">巡检结果</div>
-        <div class="v text">${esc(resultLabel)}</div>
-        ${resultBody}
-      </div>`,
-      `<div class="ev-ov-card health ${esc(health.cls)}" title="${esc(INS_HEALTH_TIP)}">
-        <div class="k">健康度</div>
-        <div class="v">${health.score == null ? "—" : health.score + '<span class="u">分</span>'}</div>
-        <div class="s">${esc(healthSub)}</div>
-        <div class="ev-ov-bar ${esc(health.cls)}"><i style="width:${healthBar}%"></i></div>
-      </div>`,
-      `<div class="ev-ov-card items">
-        <div class="k">巡检项目</div>
-        <div class="v">${run ? total + '<span class="u">项</span>' : "—"}</div>
-        <div class="s">${esc(itemSub)}</div>
-      </div>`,
-      `<div class="ev-ov-card runs">
-        <div class="k">巡检次数</div>
-        <div class="v">${runsValue}<span class="u">次</span></div>
-        <div class="s">${esc(runsSub)}</div>
-      </div>`,
-      `<div class="ev-ov-card ${esc(scheduleCls)}" title="${esc(scheduleTitle)}">
-        <div class="k">定时巡检</div>
-        <div class="v text">${esc(scheduleValue)}</div>
-        <div class="s">${esc(scheduleSub)}</div>
-      </div>`,
-    ].join("");
+    const scheduleHtml = `<div class="ev-summary-mini ${esc(scheduleCls)}" title="${esc(scheduleTitle)}"><div class="k">定时巡检</div><div class="v text">${esc(scheduleValue)}</div><div class="s">${esc(scheduleSub)}</div></div>`;
+    if (!run) {
+      const title = noRange ? "所选时间范围内暂无巡检记录" : "尚未巡检";
+      const hint = noRange ? "可调整顶部时间范围查看其他记录，或点击右上角「立即巡检」重新执行。" : "点击右上角「立即巡检」按当前环境和巡检数据窗口执行一次；也可以到「巡检设置」页签配置定时巡检。";
+      grid.innerHTML = `<div class="ev-summary manual">
+        <div class="ev-summary-top">
+          <div class="ev-summary-main">
+            <span class="ev-summary-icon" aria-hidden="true">–</span>
+            <div class="ev-summary-copy"><div class="ev-summary-title">${esc(title)}</div><div class="ev-summary-priority">${esc(hint)}</div></div>
+          </div>
+          <div class="ev-summary-side">${scheduleHtml}</div>
+        </div>
+      </div>`;
+      if (sum) sum.textContent = "暂无记录";
+      return;
+    }
+    const headline = insHeadline(level, c, run);
+    const priority = insPriorityText(level, c, run);
+    const icon = { bad: "!", warn: "!", unknown: "?", manual: "i", na: "–", ok: "✓" }[level] || "i";
+    const chips = [insSummaryChip("all", "全部", total, state.insFilter === "all", "all")];
+    if (issueTotal) chips.push(insSummaryChip("issues", "需处理", issueTotal, state.insFilter === "issues", "issues"));
+    [["bad", "异常"], ["warn", "提醒"], ["unknown", "无法检查"], ["manual", "需确认"], ["ok", "正常"], ["na", "不适用"]].forEach(([k, label]) => {
+      if (c[k]) chips.push(insSummaryChip(k, label, c[k], state.insFilter === k, k));
+    });
+    const healthCls = ["health", health.cls || ""].join(" ").trim();
+    const healthHtml = `<div class="ev-summary-mini ${esc(healthCls)}" title="${esc(INS_HEALTH_TIP)}"><div class="k">健康度</div><div class="v">${health.score == null ? "—" : health.score + '<span class="u">分</span>'}<em>${esc(healthSub)}</em></div><div class="ev-ov-bar ${esc(health.cls || "")}"><i style="width:${healthBar}%"></i></div></div>`;
+    grid.innerHTML = `<div class="ev-summary ${esc(level)}">
+      <div class="ev-summary-top">
+        <div class="ev-summary-main">
+          <span class="ev-summary-icon" aria-hidden="true">${esc(icon)}</span>
+          <div class="ev-summary-copy">
+            <div class="ev-summary-title">${esc(headline)}</div>
+            <div class="ev-summary-priority">${priority || esc(concl.text || "")}</div>
+          </div>
+        </div>
+        <div class="ev-summary-side">${healthHtml}${scheduleHtml}</div>
+      </div>
+      <div class="ev-summary-chips" role="group" aria-label="按状态筛选巡检项">${chips.join("")}</div>
+    </div>`;
     if (sum) {
-      if (run) {
-        const bits = [`共 ${total} 项`];
-        if (issueTotal) bits.push(`需处理 ${issueTotal}`);
-        sum.textContent = bits.join(" · ");
-      } else {
-        sum.textContent = "暂无记录";
-      }
+      const bits = [`共 ${total} 项`];
+      if (issueTotal) bits.push(`需处理 ${issueTotal}`);
+      sum.textContent = bits.join(" · ");
     }
   }
   function serverStateTxt(s) {
@@ -1079,13 +1197,42 @@
     if (s.skipped_hosts) p.push(`${s.skipped_hosts} 台 SSH 跳过`);
     return p.join(" · ") || "未执行";
   }
+  function evidenceShouldOpen(run) {
+    if (!run) return false;
+    const s = run.server || {};
+    if (s.failed_hosts || s.error) return true;
+    if (Array.isArray(s.hosts) && s.hosts.some((h) => h && h.status === "bad")) return true;
+    return (run.checks || []).some((x) => (x.method || "api") === "local" && !["ok", "na"].includes(x.state || "unknown"));
+  }
+  function evidenceSummaryTxt(run) {
+    if (!run) return "暂无记录";
+    const parts = [];
+    if (run.server) parts.push("服务器命令：" + serverStateTxt(run.server));
+    const locals = (run.checks || []).filter((x) => (x.method || "api") === "local");
+    if (locals.length) {
+      const states = locals.map((x) => x.state || "unknown");
+      if (states.some((s) => s === "bad")) parts.push(`本机检查：异常 ${states.filter((s) => s === "bad").length}`);
+      else if (states.some((s) => s === "warn")) parts.push(`本机检查：提醒 ${states.filter((s) => s === "warn").length}`);
+      else if (states.some((s) => !["ok", "na"].includes(s))) parts.push("本机检查：无法检查 / 需确认");
+      else if (states.some((s) => s === "ok")) parts.push("本机检查：正常");
+      else parts.push("本机检查：不适用");
+    }
+    return parts.join(" · ") || "—";
+  }
   function renderServer(run) {
-    const el = $("insServer"), sum = $("insServerSummary");
+    const el = $("insServer"), sum = $("insServerSummary"), card = $("insServerCard");
     if (!run) {
+      if (card && card.tagName === "DETAILS") card.open = false;
+      state.evidenceRunId = "";
       if (sum) sum.textContent = "暂无记录";
-      el.innerHTML = '<div class="ev-empty">尚无巡检记录；执行一次巡检后这里会显示服务器命令结果。</div>';
+      el.innerHTML = '<div class="ev-empty">尚无巡检记录；执行一次巡检后这里会显示本机检查与服务器命令结果。</div>';
       return;
     }
+    if (card && card.tagName === "DETAILS" && state.evidenceRunId !== (run.id || "")) {
+      card.open = evidenceShouldOpen(run);
+      state.evidenceRunId = run.id || "";
+    }
+    if (sum) sum.textContent = evidenceSummaryTxt(run);
     const server = run.server;
     const checkResults = run.check_results || {};
     const ssh = state.ssh || {};
@@ -1123,13 +1270,11 @@
       return `<div class="ev-server-note">巡检项 SSH 检查（按巡检项执行设置）：</div>${parts}`;
     }
     if (!server) {
-      if (sum) sum.textContent = "本次记录未包含";
       const extra = localChecksHtml() + checkResultsHtml();
-      el.innerHTML = extra || '<div class="ev-empty">本次记录未包含服务器命令巡检。</div>';
+      el.innerHTML = extra || '<div class="ev-empty">本次记录未包含本机检查 / 服务器命令结果。</div>';
       return;
     }
     if (sum) {
-      sum.textContent = serverStateTxt(server);
       sum.title = server.reason || "";
     }
     const notes = [];
@@ -1838,10 +1983,11 @@
       if (!b || b.disabled) return;
       const run = state.insRun;
       if (!run) return;
-      state.insFilter = b.dataset.ovFilter;
+      state.insFilter = b.dataset.ovFilter || "all";
       state.insQuery = "";
       const se = $("insSearch"); if (se) se.value = "";
       renderInspection(run);
+      renderOverview(run);
       openInspectionDetails(true);
     });
     $("insConclusion").addEventListener("click", (e) => {
@@ -1857,14 +2003,18 @@
         state.insQuery = "";
         const se = $("insSearch"); if (se) se.value = "";
         renderInspection(state.insRun);
+        renderOverview(state.insRun);
         return;
       }
       const more = e.target.closest("[data-more]");
       if (!more) return;
-      const detail = more.previousElementSibling;
-      if (!detail) return;
-      const clamped = detail.classList.toggle("clamped");
-      more.textContent = clamped ? "展开全部" : "收起";
+      const row = more.closest(".ev-check-row");
+      const body = row && row.querySelector(".ev-check-body");
+      if (!body) return;
+      const opening = body.hidden;
+      body.hidden = !opening;
+      more.textContent = opening ? "收起" : "详情";
+      more.setAttribute("aria-expanded", String(opening));
     });
     $("insTable").addEventListener("toggle", (e) => {
       if (e.target && e.target.classList && e.target.classList.contains("ev-check-group")) {

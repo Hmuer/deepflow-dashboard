@@ -1087,6 +1087,30 @@ class InspectionUiTextTests(unittest.TestCase):
                 self.assertIn(snippet, html)
         self.assertNotIn("body.start = Math.floor(state.custom.start / 1000)", html)
 
+    def test_inspection_result_summary_and_compact_rows(self):
+        with open(os.path.join(ROOT, "static", "inspection.html"),
+                  encoding="utf-8") as fh:
+            html = fh.read()
+        for snippet in (
+                "巡检结论",
+                "ev-summary",
+                "ev-sum-chip",
+                "function insBrief(",
+                "function insHeadline(",
+                "function insPriorityText(",
+                "ev-check-toggle",
+                'data-more aria-expanded="false"',
+                '<div class="ev-check-body" hidden>',
+                'id="insServerCard"',
+                'class="ev-evidence"',
+                "function evidenceShouldOpen(",
+                "function evidenceSummaryTxt(",
+                "执行证据"):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, html)
+        self.assertNotIn("ev-ov-card result", html)
+        self.assertNotIn('id="insConclusion"><span class="txt"', html)
+
 
 class InspectionExpansionInternalTests(unittest.TestCase):
     def _build(self, servers=None, agents=None, vtaps=None, resource_rows=None):
