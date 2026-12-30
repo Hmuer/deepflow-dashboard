@@ -416,6 +416,12 @@
         <div class="npb-table-wrap" id="npbMapping"></div>
       </div>
 
+      <div class="npb-card" id="npbVmMappingCard" hidden>
+        <h3>云主机 / IP 采集器定位 <span class="hint">云主机或源 IP → 采集器（虚拟机内 / KVM 宿主机）</span><span class="hint" id="npbVmMappingCount"></span></h3>
+        <div class="npb-table-wrap" id="npbVmMapping"></div>
+        <div class="npb-muted" id="npbVmMappingNote"></div>
+      </div>
+
       <div class="npb-card" id="npbAgentsCard">
         <h3>采集器明细 <span class="hint" id="npbAgentCount"></span></h3>
         <div class="npb-table-wrap" id="npbAgents"></div>
@@ -1244,6 +1250,11 @@
       if (r.unselected_agent && r.unselected_agent.length) bits.push(`POD 所在采集器不在策略范围 ${r.unselected_agent.length} 个：${r.unselected_agent.slice(0, 6).join("、")}`);
       if (r.agent_not_running && r.agent_not_running.length) bits.push(`POD 所在采集器未运行 ${r.agent_not_running.length} 个：${r.agent_not_running.slice(0, 6).join("、")}`);
       if (r.groups_without_pods && r.groups_without_pods.length) bits.push(`无运行中 POD 的 POD 组：${r.groups_without_pods.slice(0, 6).join("、")}`);
+      if (r.vm_missing_ip && r.vm_missing_ip.length) bits.push(`采集点云主机未同步 IP ${r.vm_missing_ip.length} 个：${r.vm_missing_ip.slice(0, 6).join("、")}`);
+      if (r.vm_no_agent && r.vm_no_agent.length) bits.push(`采集点云主机未关联采集器 ${r.vm_no_agent.length} 个：${r.vm_no_agent.slice(0, 6).join("、")}`);
+      if (r.vm_unknown_agent && r.vm_unknown_agent.length) bits.push(`云主机关联采集器未找到 ${r.vm_unknown_agent.length} 个：${r.vm_unknown_agent.slice(0, 6).join("、")}`);
+      if (r.vm_unselected_agent && r.vm_unselected_agent.length) bits.push(`云主机所在采集器不在策略范围 ${r.vm_unselected_agent.length} 个：${r.vm_unselected_agent.slice(0, 6).join("、")}`);
+      if (r.vm_agent_not_running && r.vm_agent_not_running.length) bits.push(`云主机所在采集器未运行 ${r.vm_agent_not_running.length} 个：${r.vm_agent_not_running.slice(0, 6).join("、")}`);
       if (r.missing_refs && r.missing_refs.length) bits.push(`不存在或已删除的过滤资源：${r.missing_refs.slice(0, 6).map((x) => `${x.kind} ${x.name || x.id}`).join("、")}`);
       html = (bits.length ? `<div class="npb-res-issue">${esc(bits.join("；"))}</div>` : `<div class="npb-res-ok">过滤引用的资源均已同步。</div>`);
     }
@@ -1273,6 +1284,51 @@
     $("npbMapping").innerHTML = `<table class="npb-table"><thead><tr>` +
       `<th>工作负载</th><th>POD</th><th>POD IP</th><th>容器节点</th><th>采集器</th><th>侧</th>` +
       `</tr></thead><tbody>${tr}</tbody></table>`;
+  }
+
+  function renderVmMapping(d) {
+    const r = d.resources || {};
+    const rows = r.vm_mapping || [];
+    const unmatched = r.ip_unmatched || [];
+    const card = $("npbVmMappingCard");
+    if (!rows.length && !unmatched.length) {
+      card.hidden = true;
+      $("npbVmMapping").innerHTML = "";
+      $("npbVmMappingNote").textContent = "";
+      return;
+    }
+    card.hidden = false;
+    $("npbVmMappingCount").textContent = r.vm_mapping_truncated
+      ? `共 ${r.vm_mapping_total || rows.length} 个云主机，仅显示前 ${rows.length} 个`
+      : `共 ${r.vm_mapping_total || rows.length} 个云主机`;
+    const tr = rows.map((x) => {
+      const agents = x.agents || [];
+      let agentHtml = "";
+      if (agents.length) {
+        agentHtml = agents.map((a) => {
+          const note = a.in_scope ? "" : "（不在策略范围）";
+          return `<div>${esc(a.name || "")}${note}</div>` +
+            (a.via ? `<span class="npb-subline">${esc(a.via)}</span>` : "");
+        }).join("");
+      } else {
+        agentHtml = `<span class="npb-subline">${x.record_agent ? "关联采集器未找到：" + esc(x.record_agent) : "未关联采集器"}</span>`;
+      }
+      return `<tr>` +
+        `<td class="name">${esc(x.vm || "")}</td>` +
+        `<td>${esc((x.ips || []).join("、"))}</td>` +
+        `<td>${esc(x.host || "—")}</td>` +
+        `<td class="name">${agentHtml}</td>` +
+        `<td>${esc(x.via || "")}</td>` +
+        `<td>${esc(x.side || "")}</td>` +
+        `</tr>`;
+    }).join("");
+    $("npbVmMapping").innerHTML = tr ? `<table class="npb-table"><thead><tr>` +
+      `<th>云主机</th><th>云主机 IP</th><th>宿主机</th><th>采集器</th><th>定位方式</th><th>侧</th>` +
+      `</tr></thead><tbody>${tr}</tbody></table>` : "";
+    const note = [];
+    if (unmatched.length) note.push(`未映射到云主机的源 IP：${unmatched.slice(0, 8).join("、")}${unmatched.length > 8 ? " 等 " + unmatched.length + " 个" : ""}`);
+    if (r.ip_unrestricted) note.push("源 IP 包含 0.0.0.0/0，无法据此缩小采集器范围");
+    $("npbVmMappingNote").textContent = note.join("；");
   }
 
   function renderAgents(d) {
@@ -1319,6 +1375,7 @@
     renderIssues();
     renderPolicy(d);
     renderMapping(d);
+    renderVmMapping(d);
     renderAgents(d);
     renderChecks();
   }

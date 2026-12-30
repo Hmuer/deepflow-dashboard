@@ -6119,6 +6119,9 @@ _NPB_QUEUE_WARN = 80.0
 _NPB_QUEUE_BAD = 100.0
 _NPB_AGENT_LIMIT = 100
 _NPB_OVERVIEW_LOOKBACK = 7 * 24 * 3600
+# DeepFlow 采集器类型：1 KVM、2 ESXi、10/11 Hyper-V 是宿主机采集器，
+# 3/5/7/8 是部署在云主机（虚拟机）或容器节点上的采集器。
+_NPB_VM_HOST_AGENT_TYPES = (1, 2, 10, 11)
 
 
 def _npb_seq(v):
@@ -6265,6 +6268,7 @@ def _npb_policy_refs(p):
     ips = []
     for k in ("SRC_IP", "DST_IP"):
         ips.extend(str(x).strip() for x in _npb_seq(p.get(k)) if str(x).strip())
+    ips = _npb_ip_tokens(ips)
     return {
         "pod_ids": ids("SRC_POD_ID", "DST_POD_ID"),
         "pod_groups": ids("SRC_POD_GROUP_ID", "DST_POD_GROUP_ID"),
@@ -6278,7 +6282,10 @@ def _npb_policy_refs(p):
         "src_pod_services": ids("SRC_POD_SERVICE_ID"),
         "src_pod_namespaces": ids("SRC_POD_NAMESPACE_ID"),
         "src_pod_clusters": ids("SRC_POD_CLUSTER_ID"),
+        "src_ips": _npb_ip_tokens(p.get("SRC_IP")),
         "vms": ids("SRC_VM_ID", "DST_VM_ID"),
+        "src_vms": ids("SRC_VM_ID"),
+        "dst_vms": ids("DST_VM_ID"),
         "ips": ips,
     }
 
@@ -6398,6 +6405,186 @@ def _npb_pod_agent(pod, nodes_by_id, vtaps):
                     agent_id = _npb_int(v.get("ID"))
                     break
     return node, node_name, agent_name, agent_id
+
+
+def _npb_ip_tokens(values):
+    """策略 IP 条件规整为单个地址 / CIDR / IP 范围列表。"""
+    out = []
+    for v in _npb_seq(values):
+        s = str(v).strip()
+        if not s:
+            continue
+        for part in re.split(r"[,，\n]+", s):
+            p = part.strip()
+            if p and p not in out:
+                out.append(p)
+    return out
+
+
+def _npb_ip_is_any(token):
+    """是否为「任意 IP」；这类条件不能拿来缩小采集器范围。"""
+    t = str(token or "").strip().lower()
+    return t in ("0.0.0.0/0", "::/0", "*", "any", "0.0.0.0-255.255.255.255")
+
+
+def _npb_vm_ips(vm):
+    """云主机记录上的全部 IP（主 IP、全部 IP、接口 IP 等）。"""
+    out = []
+
+    def add(val):
+        if isinstance(val, dict):
+            for k in ("ADDRESS", "IP", "IP_ADDRESS", "IPS"):
+                if k in val:
+                    add(val[k])
+            return
+        if isinstance(val, (list, tuple, set)):
+            for x in val:
+                add(x)
+            return
+        s = str(val or "").strip()
+        if s and s not in out:
+            out.append(s)
+
+    for key in ("IP", "ALL_IPS", "LAN_IPS", "WAN_IPS", "VIP"):
+        add(vm.get(key))
+    for iface in _npb_seq(vm.get("INTERFACES")):
+        if isinstance(iface, dict):
+            add(iface.get("IPS"))
+            add(iface.get("LAN"))
+            add(iface.get("WAN"))
+    return out
+
+
+def _npb_ip_token_matches(token, ip_text):
+    """判断 IP 条件（单 IP / CIDR / 起止范围）是否覆盖某个地址。"""
+    t = str(token or "").strip()
+    s = str(ip_text or "").strip()
+    if not t or not s:
+        return False
+    try:
+        ip = ipaddress.ip_address(s)
+    except Exception:
+        return False
+    try:
+        if "/" in t:
+            return ip in ipaddress.ip_network(t, strict=False)
+        if "-" in t:
+            a, b = t.split("-", 1)
+            lo = ipaddress.ip_address(a.strip())
+            hi = ipaddress.ip_address(b.strip())
+            if lo.version != ip.version or hi.version != ip.version:
+                return False
+            return int(lo) <= int(ip) <= int(hi)
+        return ip == ipaddress.ip_address(t)
+    except Exception:
+        return False
+
+
+def _npb_vm_matches_ip_tokens(vm, tokens):
+    ips = _npb_vm_ips(vm)
+    if not ips:
+        return []
+    return [t for t in tokens if any(_npb_ip_token_matches(t, ip) for ip in ips)]
+
+
+def _npb_agent_location(v):
+    t = _npb_int((v or {}).get("TYPE"))
+    if t == 1:
+        return "KVM 宿主机采集器"
+    if t in _NPB_VM_HOST_AGENT_TYPES:
+        return "宿主机采集器"
+    if t in (3, 5, 7, 8):
+        return "虚拟机内采集器"
+    return "云主机关联采集器"
+
+
+def _npb_vm_agent_info(vm, vtaps, vtaps_by_name, vtaps_by_id):
+    """云主机 -> 采集器。
+
+    云主机可能由虚拟机内的采集器采集（VTAP_TYPE=3/5/7/8），也可能由
+    KVM/ESXi 宿主机上的采集器采集（VTAP_TYPE=1/2/10/11）。优先使用云主机
+    资源记录里关联的采集器（VTAP_ID / VTAP_NAME），缺失时再按
+    HOST_ID / HOST_NAME / LAUNCH_SERVER 找宿主机采集器，最后按云主机 IP、
+    VM ID 找虚拟机内采集器，避免把无关采集器或团队全部采集器当成该云主机
+    的采集器。两种采集器可能同时存在，因此收集全部可信候选：策略是显式
+    采集器 / 采集器组时由后续交集挑出实际在范围内的那个；策略是「全部」
+    时二者都可能采集该云主机流量，保留全部候选。
+    """
+    rid = _npb_int(vm.get("VTAP_ID"))
+    rname = str(vm.get("VTAP_NAME") or "").strip()
+    out = {
+        "agent": None, "name": "", "id": None, "via": "", "found": False,
+        "agents": [], "record_id": rid, "record_name": rname,
+    }
+    seen = set()
+
+    def add(v, via):
+        if not v:
+            return
+        vid = _npb_int(v.get("ID"))
+        name = str(v.get("NAME") or "")
+        key = (str(vid), name)
+        if key in seen:
+            return
+        seen.add(key)
+        out["agents"].append({"agent": v, "name": name, "id": vid, "via": via})
+        if not out["found"]:
+            out["agent"] = v
+            out["name"] = name
+            out["id"] = vid
+            out["via"] = via
+            out["found"] = True
+
+    if rid:
+        v = vtaps_by_id.get(str(rid))
+        if v:
+            add(v, _npb_agent_location(v))
+    if rname:
+        v = vtaps_by_name.get(rname)
+        if v:
+            add(v, _npb_agent_location(v))
+
+    # KVM / ESXi / Hyper-V 宿主机采集器：launch_server_id 对应 host_device.id。
+    host_id = _npb_int(vm.get("HOST_ID"))
+    if host_id:
+        for v in vtaps:
+            if (_npb_int(v.get("LAUNCH_SERVER_ID")) == host_id
+                    and _npb_int(v.get("TYPE")) in _NPB_VM_HOST_AGENT_TYPES):
+                add(v, _npb_agent_location(v))
+    host_names = set()
+    for key in ("HOST_NAME", "LAUNCH_SERVER"):
+        s = str(vm.get(key) or "").strip()
+        if s:
+            host_names.add(s)
+    if host_names:
+        for v in vtaps:
+            if _npb_int(v.get("TYPE")) not in _NPB_VM_HOST_AGENT_TYPES:
+                continue
+            ls = str(v.get("LAUNCH_SERVER") or "").strip()
+            nm = str(v.get("NAME") or "")
+            if ls in host_names or any(nm.startswith(h + "-H") for h in host_names):
+                add(v, _npb_agent_location(v))
+
+    # 虚拟机内采集器：VTAP_TYPE=3/5 的 launch_server_id 指向 VM。
+    vm_id = _npb_int(vm.get("ID"))
+    if vm_id:
+        for v in vtaps:
+            if (_npb_int(v.get("TYPE")) in (3, 5)
+                    and _npb_int(v.get("LAUNCH_SERVER_ID")) == vm_id):
+                add(v, _npb_agent_location(v))
+    vm_ips = set(_npb_vm_ips(vm))
+    if vm_ips:
+        for v in vtaps:
+            if _npb_int(v.get("TYPE")) in _NPB_VM_HOST_AGENT_TYPES:
+                continue
+            if (str(v.get("CTRL_IP") or "").strip() in vm_ips
+                    or str(v.get("LAUNCH_SERVER") or "").strip() in vm_ips):
+                add(v, _npb_agent_location(v))
+
+    if not out["found"] and (rid or rname):
+        out["name"] = rname or ("#" + str(rid))
+        out["id"] = rid
+    return out
 
 
 def _npb_names_for_ids(ids, table, fallback=None):
@@ -6589,6 +6776,9 @@ def build_npb_check(env, policy_name=None, policy_id=None, minutes=60, start_ts=
                           or refs["pod_namespaces"] or refs["pod_clusters"])
     vm_refs = bool(refs["vms"])
     need_resources = bool(container_refs or vm_refs)
+    src_ip_tokens = refs["src_ips"]
+    src_ip_any = any(_npb_ip_is_any(t) for t in src_ip_tokens)
+    ip_vm_lookup = bool(src_ip_tokens) and not src_ip_any
 
     # ---- 资源 + 指标并行读取。资源/单条指标失败只标记该项无法检查，不拖垮整个自检。
     resources = {}
@@ -6610,7 +6800,7 @@ def build_npb_check(env, policy_name=None, policy_id=None, minutes=60, start_ts=
         add_job("r:pod_namespaces", lambda: _npb_data(env, "/api/deepflow-server/v2/pod-namespaces"))
         add_job("r:pod_clusters", lambda: _npb_data(env, "/api/deepflow-server/v2/pod-clusters"))
         add_job("r:pod_nodes", lambda: _npb_data(env, "/api/deepflow-server/v2/pod-nodes"))
-    if vm_refs:
+    if vm_refs or ip_vm_lookup:
         add_job("r:vms", lambda: _npb_data(env, "/api/deepflow-server/v2/vms"))
 
     pname_lit = _npb_lit(p.get("NAME") or "")
@@ -6793,6 +6983,19 @@ def build_npb_check(env, policy_name=None, policy_id=None, minutes=60, start_ts=
         "domain_errors": [],
         "domain_unavailable": False,
         "issue_counts": {},
+        "source_vms": 0,
+        "vm_scope": False,
+        "vm_lookup_failed": False,
+        "vm_mapping": [],
+        "vm_mapping_total": 0,
+        "vm_mapping_truncated": False,
+        "vm_missing_ip": [],
+        "vm_no_agent": [],
+        "vm_unknown_agent": [],
+        "vm_unselected_agent": [],
+        "vm_agent_not_running": [],
+        "ip_unmatched": [],
+        "ip_unrestricted": src_ip_any,
     }
     res_unavailable = []
     # 采集点 POD 反查采集器只对「POD / 工作负载 / 命名空间 / 集群」做；
@@ -6803,6 +7006,23 @@ def build_npb_check(env, policy_name=None, policy_id=None, minutes=60, start_ts=
     source_pods_count = 0
     resource_agent_scope = False
     source_agent_names = set()
+    target_pods = []
+    source_pods = []
+    pod_agents = {}
+    pod_source_ids = set()
+    pod_derived_names = set()
+    container_source_ready = False
+    explicit_src_vms = bool(refs["src_vms"])
+    # 源 IP 映射到云主机只对「采集点」生效；0.0.0.0/0 等任意条件不能拿来缩小范围。
+    use_ip_vm_scope = (bool(src_ip_tokens) and not src_ip_any
+                       and not explicit_src_vms and not source_container_refs)
+    vm_mapping_items = []
+    vm_source_items = []
+    vm_derived_names = set()
+    vm_scope_ready = False
+    vm_scope_authoritative = False
+    vm_scope_reason = ""
+
     if need_resources:
         need_pods = container_refs
         need_vms = vm_refs
@@ -6842,10 +7062,6 @@ def build_npb_check(env, policy_name=None, policy_id=None, minutes=60, start_ts=
             check_missing("云主机", refs["vms"], vms_all)
 
         # 目标 POD：显式 POD / POD 组 / 服务优先；否则按命名空间/集群兜底。
-        # 采集点侧是工作负载 / POD 时，采集器范围必须由「POD -> 容器节点 -> 采集器」反查，
-        # 而不是直接使用策略的「全部采集器」。
-        target_pods = []
-        source_pods = []
         if container_refs and pods_active is not None:
             target_pods = _npb_pick_pods(
                 pods_active, refs["pod_ids"], refs["pod_groups"], refs["pod_services"],
@@ -6871,90 +7087,11 @@ def build_npb_check(env, policy_name=None, policy_id=None, minutes=60, start_ts=
             unique_pods = {}
             for pod in target_pods + source_pods:
                 unique_pods[str(pod.get("ID"))] = pod
-            pod_agents = {}
             for pid, pod in unique_pods.items():
                 node, node_name, aname, aid = _npb_pod_agent(pod, pnd_active, vtaps)
                 pod_agents[pid] = {"node": node, "node_name": node_name,
                                    "agent": aname, "agent_id": aid}
-            source_ids = {str(x.get("ID")) for x in source_pods}
-
-            if source_container_refs:
-                source_agent_names = {
-                    str(pod_agents.get(str(pod.get("ID")), {}).get("agent") or "")
-                    for pod in source_pods
-                    if str(pod_agents.get(str(pod.get("ID")), {}).get("agent") or "")
-                }
-                known = {n for n in source_agent_names if n in vtaps_by_name}
-                if policy_all_scope:
-                    selected = [vtaps_by_name[n] for n in sorted(known)]
-                    sel_reason = "工作负载 POD 所在采集器" if refs["src_pod_groups"] else "采集点 POD 所在采集器"
-                    missing_ids = []
-                else:
-                    selected = [v for v in selected if str(v.get("NAME") or "") in known]
-                    sel_reason = sel_reason + "（按采集点 POD 筛选）"
-                selected_names = {str(x.get("NAME") or "") for x in selected}
-                selected_total = len(selected) + len(missing_ids)
-                resource_agent_scope = True
-                resource_view["resource_agent_scope"] = True
-
-            rows = []
-            for pod in target_pods:
-                pid = str(pod.get("ID"))
-                info = pod_agents.get(pid, {})
-                agent_name = str(info.get("agent") or "")
-                workload = str(pod.get("POD_GROUP_NAME") or "")
-                if not workload:
-                    grp = ((pg_active or {}).get(str(pod.get("POD_GROUP_ID")))
-                           or (pg_all or {}).get(str(pod.get("POD_GROUP_ID"))))
-                    workload = str((grp or {}).get("NAME") or ("#" + str(pod.get("POD_GROUP_ID"))))
-                rows.append({
-                    "workload": workload,
-                    "pod": str(pod.get("NAME") or ""),
-                    "node": str(info.get("node_name") or pod.get("POD_NODE_NAME") or ""),
-                    "agent": agent_name,
-                    "agent_id": info.get("agent_id"),
-                    "agent_found": agent_name in vtaps_by_name,
-                    "in_scope": bool(agent_name and agent_name in selected_names),
-                    "side": "采集点" if pid in source_ids else "对端",
-                    "ips": list(pod.get("IPS") or []),
-                    "macs": list(pod.get("MACS") or []),
-                })
-            resource_view["pod_mapping_total"] = len(rows)
-            resource_view["pod_mapping"] = rows[:200]
-            resource_view["pod_mapping_truncated"] = len(rows) > 200
-
-            missing_mac, missing_ip, no_agent, unknown_agent, unselected, not_running = [], [], [], [], [], []
-            for pod in target_pods:
-                name = str(pod.get("NAME") or ("#" + str(pod.get("ID"))))
-                grp = (pg_active or {}).get(str(pod.get("POD_GROUP_ID"))) or (pg_all or {}).get(str(pod.get("POD_GROUP_ID")))
-                nmode = _npb_int((grp or {}).get("NETWORK_MODE"))
-                if nmode == 2:
-                    resource_view["host_network_pods"] += 1
-                if not pod.get("MACS"):
-                    missing_mac.append(name)
-                if not pod.get("IPS"):
-                    missing_ip.append(name)
-                info = pod_agents.get(str(pod.get("ID")), {})
-                vn = str(info.get("agent") or "")
-                if not vn or info.get("agent_id") in (None, 0):
-                    no_agent.append(name)
-                elif vn not in vtaps_by_name:
-                    unknown_agent.append(name)
-                elif selected_names and vn not in selected_names:
-                    unselected.append(name)
-                else:
-                    vobj = vtaps_by_name.get(vn)
-                    vst = _npb_int(pod.get("VTAP_STATE"))
-                    if vst is None and vobj is not None:
-                        vst = _npb_int(vobj.get("STATE"))
-                    if vst is not None and vst != 1:
-                        not_running.append(name)
-            resource_view["missing_mac"] = sorted(set(missing_mac))
-            resource_view["missing_ip"] = sorted(set(missing_ip))
-            resource_view["no_agent"] = sorted(set(no_agent))
-            resource_view["unknown_agent"] = sorted(set(unknown_agent))
-            resource_view["unselected_agent"] = sorted(set(unselected))
-            resource_view["agent_not_running"] = sorted(set(not_running))
+            pod_source_ids = {str(x.get("ID")) for x in source_pods}
 
         # 关联云平台同步：容器策略只看“错误信息里明确点名了本策略集群”的异常；
         # 云主机策略按资源所属云平台判断，避免把无关云平台的报错误报到当前策略上。
@@ -7019,45 +7156,103 @@ def build_npb_check(env, policy_name=None, policy_id=None, minutes=60, start_ts=
         elif need_resources:
             resource_view["domain_unavailable"] = True
 
-        # 归纳资源问题（用于检查项与问题卡片）
-        if resource_view["missing_refs"]:
-            resource_view["issues"].append("有 %d 个过滤资源不存在或已删除：%s" % (
-                len(resource_view["missing_refs"]),
-                "、".join("%s %s" % (x["kind"], x["name"] or x["id"]) for x in resource_view["missing_refs"][:4])))
-        if resource_view["groups_without_pods"]:
-            resource_view["issues"].append("过滤 POD 组下没有运行中的 POD：%s" % (
-                "、".join(resource_view["groups_without_pods"][:4])))
-        if resource_view["missing_mac"]:
-            resource_view["issues"].append("%d 个目标 POD 未同步到 MAC（如 %s）" % (
-                len(resource_view["missing_mac"]), "、".join(resource_view["missing_mac"][:3])))
-        if resource_view["missing_ip"]:
-            resource_view["issues"].append("%d 个目标 POD 未同步到 IP（如 %s）" % (
-                len(resource_view["missing_ip"]), "、".join(resource_view["missing_ip"][:3])))
-        if resource_view["no_agent"]:
-            resource_view["issues"].append("%d 个目标 POD 未关联采集器（如 %s）" % (
-                len(resource_view["no_agent"]), "、".join(resource_view["no_agent"][:3])))
-        if resource_view["unknown_agent"]:
-            resource_view["issues"].append("%d 个目标 POD 所在采集器未在采集器清单中找到（如 %s）" % (
-                len(resource_view["unknown_agent"]), "、".join(resource_view["unknown_agent"][:3])))
-        if (source_container_refs and source_pods_ready and source_pods_count == 0
-                and not resource_view["groups_without_pods"]):
-            resource_view["issues"].append("采集点 POD 资源下没有运行中的 POD，无法定位采集器")
-        if resource_view["unselected_agent"]:
-            resource_view["issues"].append("%d 个目标 POD 所在采集器不在策略采集器范围内（如 %s）" % (
-                len(resource_view["unselected_agent"]), "、".join(resource_view["unselected_agent"][:3])))
-        if resource_view["agent_not_running"]:
-            resource_view["issues"].append("%d 个目标 POD 所在采集器未运行（如 %s）" % (
-                len(resource_view["agent_not_running"]), "、".join(resource_view["agent_not_running"][:3])))
-        if resource_view["domain_errors"]:
-            resource_view["issues"].append("关联云平台同步异常：%s" % "；".join(
-                ("%s（%s）" % (d["name"], (d["error"] or ("STATE=%s" % d["state"]))[:120]))
-                for d in resource_view["domain_errors"][:2]))
+    # ---- 采集点云主机 / IP -> 采集器定位
+    vm_loaded = isinstance(resources.get("vms"), list)
+    if explicit_src_vms and not vm_loaded:
+        resource_view["vm_lookup_failed"] = True
+    vm_agent_cache = {}
 
-    # ---- 非资源过滤策略（例如 IP / CIDR）：采集器只从第 2 步业务流量里的 agent 推导
+    def vm_agent_for(vm):
+        key = str(vm.get("ID"))
+        if key not in vm_agent_cache:
+            vm_agent_cache[key] = _npb_vm_agent_info(vm, vtaps, vtaps_by_name, vtaps_by_id)
+        return vm_agent_cache[key]
+
+    def add_vm_item(vm, side, via, is_source):
+        info = vm_agent_for(vm)
+        item = {"vm": vm, "side": side, "via": via, "info": info, "is_source": is_source}
+        vm_mapping_items.append(item)
+        if is_source:
+            vm_source_items.append(item)
+            for cand in info.get("agents") or []:
+                if cand.get("name"):
+                    vm_derived_names.add(str(cand.get("name")))
+
+    if vm_loaded:
+        if explicit_src_vms:
+            vm_scope_ready = True
+            vm_scope_authoritative = True
+            vm_scope_reason = "采集点云主机所在采集器"
+            for vid in refs["src_vms"]:
+                vm = (vms_active or {}).get(str(vid))
+                if vm:
+                    add_vm_item(vm, "采集点", "策略云主机", True)
+        elif use_ip_vm_scope:
+            matched_tokens = set()
+            for vm in (vms_active or {}).values():
+                toks = _npb_vm_matches_ip_tokens(vm, src_ip_tokens)
+                if not toks:
+                    continue
+                matched_tokens.update(toks)
+                add_vm_item(vm, "采集点", "IP " + "、".join(toks), True)
+            resource_view["ip_unmatched"] = [t for t in src_ip_tokens if t not in matched_tokens]
+            if vm_source_items:
+                vm_scope_ready = True
+                vm_scope_reason = "采集点 IP 映射云主机所在采集器"
+                vm_scope_authoritative = bool(vm_derived_names)
+        for vid in refs["dst_vms"]:
+            vm = (vms_active or {}).get(str(vid))
+            if vm:
+                add_vm_item(vm, "对端", "策略云主机", False)
+
+    container_source_ready = bool(source_container_refs and pods_active is not None)
+    if container_source_ready:
+        for pod in source_pods:
+            nm = str(pod_agents.get(str(pod.get("ID")), {}).get("agent") or "")
+            if nm and nm in vtaps_by_name:
+                pod_derived_names.add(nm)
+
+    if explicit_src_vms and not vm_loaded and policy_all_scope:
+        # 云主机清单取不到时不能把策略的「全部采集器」当成该云主机的采集器。
+        selected = []
+        selected_names = set()
+        selected_total = 0
+        missing_ids = []
+        sel_reason = "云主机资源未取到，无法定位采集器"
+        resource_agent_scope = True
+        resource_view["resource_agent_scope"] = True
+
+    if container_source_ready or vm_scope_authoritative:
+        derived_names = pod_derived_names | vm_derived_names
+        if policy_all_scope:
+            selected = [v for v in vtaps if str(v.get("NAME") or "") in derived_names]
+            missing_ids = []
+        else:
+            selected = [v for v in selected if str(v.get("NAME") or "") in derived_names]
+        selected_names = {str(x.get("NAME") or "") for x in selected}
+        selected_total = len(selected) + len(missing_ids)
+        reasons = []
+        if container_source_ready:
+            reasons.append("工作负载 POD 所在采集器" if refs["src_pod_groups"] else "采集点 POD 所在采集器")
+        if vm_scope_authoritative:
+            reasons.append(vm_scope_reason or "采集点云主机所在采集器")
+        sel_reason = "；".join(reasons)
+        if not policy_all_scope:
+            if container_source_ready and vm_scope_authoritative:
+                sel_reason += "（按采集点资源筛选）"
+            elif container_source_ready:
+                sel_reason += "（按采集点 POD 筛选）"
+            else:
+                sel_reason += "（按云主机筛选）"
+        resource_agent_scope = True
+        resource_view["resource_agent_scope"] = True
+        source_agent_names = set(derived_names)
+
+    # ---- 非资源过滤策略（例如 IP / CIDR）：没有云主机映射时，采集器仍从业务流量里的 agent 推导
     traffic_no_agent = False
     traffic_no_agent_reason = ""
     traffic_agent_names = []
-    if not need_resources:
+    if not need_resources and not resource_agent_scope:
         biz_rows_early = rows_or_none("business")
         biz_pkt_early = sum(_npb_num(r.get("pkt")) or 0 for r in (biz_rows_early or []))
         traffic_agent_names = sorted({
@@ -7098,6 +7293,189 @@ def build_npb_check(env, policy_name=None, policy_id=None, minutes=60, start_ts=
             selected_total = 0
             missing_ids = []
             sel_reason = traffic_no_agent_reason
+
+    # ---- 资源映射与问题归纳
+    if container_refs and pods_active is not None:
+        rows = []
+        for pod in target_pods:
+            pid = str(pod.get("ID"))
+            info = pod_agents.get(pid, {})
+            agent_name = str(info.get("agent") or "")
+            workload = str(pod.get("POD_GROUP_NAME") or "")
+            if not workload:
+                grp = ((pg_active or {}).get(str(pod.get("POD_GROUP_ID")))
+                       or (pg_all or {}).get(str(pod.get("POD_GROUP_ID"))))
+                workload = str((grp or {}).get("NAME") or ("#" + str(pod.get("POD_GROUP_ID"))))
+            rows.append({
+                "workload": workload,
+                "pod": str(pod.get("NAME") or ""),
+                "node": str(info.get("node_name") or pod.get("POD_NODE_NAME") or ""),
+                "agent": agent_name,
+                "agent_id": info.get("agent_id"),
+                "agent_found": agent_name in vtaps_by_name,
+                "in_scope": bool(agent_name and agent_name in selected_names),
+                "side": "采集点" if pid in pod_source_ids else "对端",
+                "ips": list(pod.get("IPS") or []),
+                "macs": list(pod.get("MACS") or []),
+            })
+        resource_view["pod_mapping_total"] = len(rows)
+        resource_view["pod_mapping"] = rows[:200]
+        resource_view["pod_mapping_truncated"] = len(rows) > 200
+
+        missing_mac, missing_ip, no_agent, unknown_agent, unselected, not_running = [], [], [], [], [], []
+        for pod in target_pods:
+            name = str(pod.get("NAME") or ("#" + str(pod.get("ID"))))
+            grp = (pg_active or {}).get(str(pod.get("POD_GROUP_ID"))) or (pg_all or {}).get(str(pod.get("POD_GROUP_ID")))
+            nmode = _npb_int((grp or {}).get("NETWORK_MODE"))
+            if nmode == 2:
+                resource_view["host_network_pods"] += 1
+            if not pod.get("MACS"):
+                missing_mac.append(name)
+            if not pod.get("IPS"):
+                missing_ip.append(name)
+            info = pod_agents.get(str(pod.get("ID")), {})
+            vn = str(info.get("agent") or "")
+            if not vn or info.get("agent_id") in (None, 0):
+                no_agent.append(name)
+            elif vn not in vtaps_by_name:
+                unknown_agent.append(name)
+            elif selected_names and vn not in selected_names:
+                unselected.append(name)
+            else:
+                vobj = vtaps_by_name.get(vn)
+                vst = _npb_int(pod.get("VTAP_STATE"))
+                if vst is None and vobj is not None:
+                    vst = _npb_int(vobj.get("STATE"))
+                if vst is not None and vst != 1:
+                    not_running.append(name)
+        resource_view["missing_mac"] = sorted(set(missing_mac))
+        resource_view["missing_ip"] = sorted(set(missing_ip))
+        resource_view["no_agent"] = sorted(set(no_agent))
+        resource_view["unknown_agent"] = sorted(set(unknown_agent))
+        resource_view["unselected_agent"] = sorted(set(unselected))
+        resource_view["agent_not_running"] = sorted(set(not_running))
+
+    if vm_mapping_items:
+        rows = []
+        vm_no_agent, vm_unknown_agent = [], []
+        vm_unselected, vm_not_running, vm_missing_ip = [], [], []
+        for item in vm_mapping_items:
+            v = item["vm"]
+            info = item["info"]
+            vm_name = str(v.get("NAME") or ("#" + str(v.get("ID"))))
+            ips = _npb_vm_ips(v)
+            agents = []
+            for cand in info.get("agents") or []:
+                cname = str(cand.get("name") or "")
+                if not cname:
+                    continue
+                agents.append({
+                    "name": cname,
+                    "id": cand.get("id"),
+                    "via": str(cand.get("via") or ""),
+                    "in_scope": cname in selected_names,
+                })
+            agent_name = str(info.get("name") or "")
+            agent_found = bool(agents)
+            in_scope = any(x.get("in_scope") for x in agents)
+            rows.append({
+                "vm": vm_name,
+                "vm_id": v.get("ID"),
+                "ips": ips,
+                "host": str(v.get("HOST_NAME") or v.get("LAUNCH_SERVER") or ""),
+                "agent": agent_name,
+                "agent_id": info.get("id"),
+                "agent_found": agent_found,
+                "agent_via": str(info.get("via") or ""),
+                "agents": agents,
+                "in_scope": in_scope,
+                "side": item["side"],
+                "via": item["via"],
+                "record_agent": str(info.get("record_name") or "") if not agent_found else "",
+            })
+            if not item["is_source"]:
+                continue
+            if not ips:
+                vm_missing_ip.append(vm_name)
+            if not agents:
+                if info.get("record_id") or info.get("record_name"):
+                    vm_unknown_agent.append(vm_name)
+                else:
+                    vm_no_agent.append(vm_name)
+            elif not in_scope:
+                vm_unselected.append(vm_name)
+            else:
+                for cand in agents:
+                    if not cand.get("in_scope"):
+                        continue
+                    vobj = next((x for x in (info.get("agents") or [])
+                                 if str(x.get("name") or "") == cand.get("name")), {})
+                    st = _npb_int((vobj.get("agent") or {}).get("STATE"))
+                    if st is None:
+                        st = _npb_int(v.get("VTAP_STATE"))
+                    if st is not None and st != 1:
+                        vm_not_running.append(vm_name)
+                        break
+        resource_view["vm_mapping_total"] = len(rows)
+        resource_view["vm_mapping"] = rows[:200]
+        resource_view["vm_mapping_truncated"] = len(rows) > 200
+        resource_view["vm_missing_ip"] = sorted(set(vm_missing_ip))
+        resource_view["vm_no_agent"] = sorted(set(vm_no_agent))
+        resource_view["vm_unknown_agent"] = sorted(set(vm_unknown_agent))
+        resource_view["vm_unselected_agent"] = sorted(set(vm_unselected))
+        resource_view["vm_agent_not_running"] = sorted(set(vm_not_running))
+    resource_view["source_vms"] = len(vm_source_items)
+    resource_view["vm_scope"] = bool(vm_scope_ready or (explicit_src_vms and not vm_loaded))
+
+    if need_resources:
+        # 归纳资源问题（用于检查项与问题卡片）
+        if resource_view["missing_refs"]:
+            resource_view["issues"].append("有 %d 个过滤资源不存在或已删除：%s" % (
+                len(resource_view["missing_refs"]),
+                "、".join("%s %s" % (x["kind"], x["name"] or x["id"]) for x in resource_view["missing_refs"][:4])))
+        if resource_view["groups_without_pods"]:
+            resource_view["issues"].append("过滤 POD 组下没有运行中的 POD：%s" % (
+                "、".join(resource_view["groups_without_pods"][:4])))
+        if resource_view["missing_mac"]:
+            resource_view["issues"].append("%d 个目标 POD 未同步到 MAC（如 %s）" % (
+                len(resource_view["missing_mac"]), "、".join(resource_view["missing_mac"][:3])))
+        if resource_view["missing_ip"]:
+            resource_view["issues"].append("%d 个目标 POD 未同步到 IP（如 %s）" % (
+                len(resource_view["missing_ip"]), "、".join(resource_view["missing_ip"][:3])))
+        if resource_view["no_agent"]:
+            resource_view["issues"].append("%d 个目标 POD 未关联采集器（如 %s）" % (
+                len(resource_view["no_agent"]), "、".join(resource_view["no_agent"][:3])))
+        if resource_view["unknown_agent"]:
+            resource_view["issues"].append("%d 个目标 POD 所在采集器未在采集器清单中找到（如 %s）" % (
+                len(resource_view["unknown_agent"]), "、".join(resource_view["unknown_agent"][:3])))
+        if (source_container_refs and source_pods_ready and source_pods_count == 0
+                and not resource_view["groups_without_pods"]):
+            resource_view["issues"].append("采集点 POD 资源下没有运行中的 POD，无法定位采集器")
+        if resource_view["unselected_agent"]:
+            resource_view["issues"].append("%d 个目标 POD 所在采集器不在策略采集器范围内（如 %s）" % (
+                len(resource_view["unselected_agent"]), "、".join(resource_view["unselected_agent"][:3])))
+        if resource_view["agent_not_running"]:
+            resource_view["issues"].append("%d 个目标 POD 所在采集器未运行（如 %s）" % (
+                len(resource_view["agent_not_running"]), "、".join(resource_view["agent_not_running"][:3])))
+        if resource_view["vm_missing_ip"]:
+            resource_view["issues"].append("%d 个采集点云主机未同步到 IP（如 %s）" % (
+                len(resource_view["vm_missing_ip"]), "、".join(resource_view["vm_missing_ip"][:3])))
+        if resource_view["vm_no_agent"]:
+            resource_view["issues"].append("%d 个采集点云主机未关联采集器（如 %s；请确认虚拟机内或 KVM 宿主机采集器已上报该云主机）" % (
+                len(resource_view["vm_no_agent"]), "、".join(resource_view["vm_no_agent"][:3])))
+        if resource_view["vm_unknown_agent"]:
+            resource_view["issues"].append("%d 个采集点云主机关联的采集器未在采集器清单中找到（如 %s）" % (
+                len(resource_view["vm_unknown_agent"]), "、".join(resource_view["vm_unknown_agent"][:3])))
+        if resource_view["vm_unselected_agent"]:
+            resource_view["issues"].append("%d 个采集点云主机所在采集器不在策略采集器范围内（如 %s）" % (
+                len(resource_view["vm_unselected_agent"]), "、".join(resource_view["vm_unselected_agent"][:3])))
+        if resource_view["vm_agent_not_running"]:
+            resource_view["issues"].append("%d 个采集点云主机所在采集器未运行（如 %s）" % (
+                len(resource_view["vm_agent_not_running"]), "、".join(resource_view["vm_agent_not_running"][:3])))
+        if resource_view["domain_errors"]:
+            resource_view["issues"].append("关联云平台同步异常：%s" % "；".join(
+                ("%s（%s）" % (d["name"], (d["error"] or ("STATE=%s" % d["state"]))[:120]))
+                for d in resource_view["domain_errors"][:2]))
 
     # ---- 指标映射
     def by_host(rows):
@@ -7348,18 +7726,47 @@ def build_npb_check(env, policy_name=None, policy_id=None, minutes=60, start_ts=
                   "检查 DeepFlow 采集器 API 是否可用", critical=True)
         add_check("agent_restart", "agent", "采集器重启", "unknown", "采集器列表不可用，无法判断重启", critical=True)
     elif selected_total == 0 and resource_agent_scope:
-        if source_pods_ready and source_pods_count == 0:
+        vm_only = bool(resource_view.get("vm_scope")) and not source_container_refs
+        if vm_only and resource_view.get("vm_lookup_failed"):
+            add_check("agents_selected", "agent", "采集器范围", "unknown",
+                      "云主机资源未取到，无法定位采集器",
+                      "确认 DeepFlow 云主机资源 API 可用后重试", critical=True)
+        elif vm_only and resource_view.get("vm_no_agent"):
+            add_check("agents_selected", "agent", "采集器范围", "bad",
+                      "采集点云主机未关联采集器：%s" % "、".join(resource_view["vm_no_agent"][:4]),
+                      "确认虚拟机内或 KVM 宿主机上的采集器已启动并上报该云主机；若由宿主机采集，确认采集器已发现该虚拟机", critical=True)
+        elif vm_only and resource_view.get("vm_unknown_agent"):
+            add_check("agents_selected", "agent", "采集器范围", "bad",
+                      "采集点云主机所在采集器未在采集器清单中找到：%s" % "、".join(resource_view["vm_unknown_agent"][:4]),
+                      "检查云主机关联的采集器是否失联 / 被删除，或云主机资源是否已完成同步", critical=True)
+        elif vm_only and not resource_view.get("source_vms"):
+            add_check("agents_selected", "agent", "采集器范围", "bad",
+                      "采集点云主机资源不存在、已删除或未运行，无法定位采集器",
+                      "核对策略的云主机过滤条件与 DeepFlow 云主机资源", critical=True)
+        elif vm_only:
+            add_check("agents_selected", "agent", "采集器范围", "bad",
+                      "采集点云主机所在采集器不在策略采集器范围（范围：%s）" % sel_reason,
+                      "检查策略的采集器 / 采集器组选择，或确认采集器是否已上报该云主机", critical=True)
+        elif source_container_refs and source_pods_ready and source_pods_count == 0 and not resource_view.get("vm_scope"):
             add_check("agents_selected", "agent", "采集器范围", "warn",
                       "采集点工作负载下没有运行中的 POD，无法定位采集器",
                       "确认工作负载是否已缩容到 0 / POD 是否被删除，或等待资源同步", critical=True)
-        elif resource_view.get("unknown_agent"):
+        elif resource_view.get("unknown_agent") and not resource_view.get("vm_unknown_agent"):
             add_check("agents_selected", "agent", "采集器范围", "bad",
                       "采集点 POD 所在采集器未在采集器清单中找到：%s" % "、".join(resource_view["unknown_agent"][:4]),
                       "检查容器节点上的采集器是否已注册 / 失联，确认 POD 的 VTAP 关联", critical=True)
         else:
-            add_check("agents_selected", "agent", "采集器范围", "bad",
-                      "采集点 POD 所在采集器不在策略采集器范围（范围：%s）" % sel_reason,
-                      "检查策略的采集器 / 采集器组选择，或确认 POD 所在容器节点是否有采集器", critical=True)
+            bits = []
+            if resource_view.get("vm_no_agent"):
+                bits.append("采集点云主机未关联采集器：%s" % "、".join(resource_view["vm_no_agent"][:3]))
+            if resource_view.get("vm_unknown_agent"):
+                bits.append("采集点云主机所在采集器未在采集器清单中找到：%s" % "、".join(resource_view["vm_unknown_agent"][:3]))
+            if source_container_refs and resource_view.get("no_agent"):
+                bits.append("采集点 POD 未关联采集器：%s" % "、".join(resource_view["no_agent"][:3]))
+            detail = "；".join(bits) if bits else (
+                "采集点资源所在采集器不在策略采集器范围（范围：%s）" % sel_reason)
+            add_check("agents_selected", "agent", "采集器范围", "bad", detail,
+                      "检查策略的采集器 / 采集器组选择，以及采集点云主机 / POD 关联的采集器是否已上报", critical=True)
         add_check("agent_restart", "agent", "采集器重启", "unknown", "没有可检查的采集器", critical=True)
     elif selected_total == 0:
         add_check("agents_selected", "agent", "采集器范围", "bad",
@@ -7460,9 +7867,14 @@ def build_npb_check(env, policy_name=None, policy_id=None, minutes=60, start_ts=
         elif resource_view["issues"]:
             add_check("filter_resources", "filter", "策略过滤", "bad",
                       "；".join(resource_view["issues"][:3]),
-                      "核对过滤引用的资源是否存在；配置了工作负载时必须能看到实际 POD，且 POD 有 IP / MAC、关联采集器")
+                      "核对过滤引用的资源是否存在；工作负载需看到实际 POD 且有 IP / MAC、关联采集器；云主机需能定位到虚拟机内或 KVM 宿主机上的采集器")
         else:
-            extra = "目标 POD %d 个" % resource_view["target_pods"] if resource_view["target_pods"] else "引用资源已解析"
+            if resource_view["target_pods"]:
+                extra = "目标 POD %d 个" % resource_view["target_pods"]
+            elif resource_view.get("source_vms"):
+                extra = "采集点云主机 %d 个" % resource_view["source_vms"]
+            else:
+                extra = "引用资源已解析"
             add_check("filter_resources", "filter", "策略过滤", "ok",
                       "过滤资源未发现异常（%s）" % extra)
 
@@ -7707,15 +8119,21 @@ def build_npb_check(env, policy_name=None, policy_id=None, minutes=60, start_ts=
         "业务流量匹配按策略采集点资源条件在 flow_metrics.network 上查询（方向 / 源端口等无法映射的条件不纳入），请在 DeepFlow「网络观测 → 资源分析」中按策略条件人工复核。",
         "分发发送量 / 本机发送失败计数、队列、系统负载来自采集器 agent 指标；UDP 没有端到端确认，平台不能确认分发后的网络丢包；消费方接收端及分发点之后的网络不在 DeepFlow 可观测范围。",
         "采集器日志内容无法通过本页面读取；当队列覆盖 > 0 或采集器上报本机发送失败计数时，请登录采集器查看 UDP 发送队列相关日志。UDP 没有端到端确认，平台不能确认分发后的网络丢包。",
-        "资源同步检查覆盖过滤引用的 POD 组 / POD / 容器服务 / 命名空间 / 集群与云平台同步；策略过滤要求工作负载下有实际 POD 且 POD 有 IP / MAC（HostNetwork 也按缺失标示，需人工确认是否可忽略）。",
+        "资源同步检查覆盖过滤引用的 POD 组 / POD / 容器服务 / 命名空间 / 集群 / 云主机与云平台同步；策略过滤要求工作负载下有实际 POD 且 POD 有 IP / MAC（HostNetwork 也按缺失标示，需人工确认是否可忽略）；云主机过滤需关联到采集器。",
         "采集点为工作负载 / POD / 命名空间 / 集群时，采集器范围由采集点 POD 所在的容器节点反查；策略的「全部采集器」不会直接展开成整个团队。",
+        "采集点为云主机或源 IP（IP 可映射到云主机）时，采集器按云主机资源关联定位：既可能在虚拟机内（agent 部署在虚拟机中），也可能在 KVM / ESXi / Hyper-V 宿主机上（宿主机采集虚拟机网卡流量）；不能简单按策略的全部采集器或业务流量里任意一侧的 agent 判定。",
+        "云主机未配置关联采集器时，先按 HOST_ID / HOST_NAME / LAUNCH_SERVER 找宿主机采集器，再按虚拟机 IP / VM ID 找虚拟机内采集器；仍找不到才会判定无法定位，不会回退到团队全部采集器。目标侧（对端）云主机仅用于资源核对，不用于缩小采集器范围。",
     ]
     if business_where:
         notes.append("业务流量查询条件（flow_metrics.network）：" + business_where)
     if business_query_note:
         notes.append(business_query_note)
     if traffic_no_agent:
-        notes.append("该策略未配置可反查的采集点资源（如按 IP 过滤），采集器只从业务流量里的 agent 推导；业务流量未匹配到采集器时，采集器采集 / 分发发送阶段标为无法检查，不按团队全部采集器判定。")
+        notes.append("该策略的采集点未映射到云主机（或云主机未关联采集器），且业务流量未匹配到采集器，采集器只从业务流量里的 agent 推导；业务流量未匹配到采集器时，采集器采集 / 分发发送阶段标为无法检查，不按团队全部采集器判定。")
+    if resource_view.get("ip_unmatched"):
+        notes.append("以下采集点 IP 未映射到云主机，采集器范围未按这些 IP 缩小：" + "、".join(resource_view["ip_unmatched"][:8]))
+    if resource_view.get("ip_unrestricted"):
+        notes.append("采集点 IP 条件包含任意地址（0.0.0.0/0），无法据此缩小采集器范围，按策略配置的采集器范围检查。")
     if errors:
         notes.extend(errors)
     if metric_errors:
