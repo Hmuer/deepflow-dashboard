@@ -31291,6 +31291,110 @@ def _ck_table_meta_from_row(row):
     }
 
 
+_CK_RETENTION_EXCEED_HOURS = 48.0
+_CK_RETENTION_BELOW_HOURS = 24.0
+
+
+def _ck_retention_compare(diff_hours):
+    """实际保存时长与配置保存时长的关系：exceeds / below / within / 空串。"""
+    if diff_hours is None:
+        return ""
+    if diff_hours > _CK_RETENTION_EXCEED_HOURS:
+        return "exceeds"
+    if diff_hours < -_CK_RETENTION_BELOW_HOURS:
+        return "below"
+    return "within"
+
+
+def _ck_ts_from_ms(raw):
+    """把毫秒时间戳转为秒；已是秒时原样返回。"""
+    try:
+        v = float(raw or 0)
+    except Exception:
+        return None
+    if v <= 0:
+        return None
+    return v / 1000.0 if v > 1e11 else v
+
+
+def _ck_apply_retention_fields(table, now_ts):
+    """补充表级「配置保存时长 / 实际保存时长 / 数据跨度」字段。
+
+    - 配置保存时长：表 DDL 中 TTL DELETE 规则换算的小时数；无 TTL、仅迁移冷存、
+      TTL 未知或未读到 DDL 时为 None。
+    - 实际保存时长：采集时间 - 最早数据时间（当前实际保留了多长时间的数据）。
+    - 数据跨度：最晚数据时间 - 最早数据时间。
+    now_ts 取采集结果 generated_at（秒），保证同一份快照多次查看结果稳定。
+    """
+    if not isinstance(table, dict):
+        return table
+    try:
+        now = float(now_ts)
+    except Exception:
+        now = time.time()
+    ttl = table.get("ttl") if isinstance(table.get("ttl"), dict) else {}
+    raw_cfg = ttl.get("delete_hours") if ttl.get("has_delete") else None
+    if raw_cfg is None and table.get("retention_days") is not None:
+        # 兼容缺少 delete_hours 的旧结构
+        try:
+            raw_cfg = float(table.get("retention_days")) * 24.0
+        except Exception:
+            raw_cfg = None
+    try:
+        cfg_hours = float(raw_cfg) if raw_cfg is not None else None
+    except Exception:
+        cfg_hours = None
+    min_ts = table.get("data_min_ts")
+    if min_ts is None:
+        min_ts = (_ck_parse_time(table.get("data_min")) or
+                  _ck_parse_partition_time(table.get("min_partition")))
+    try:
+        min_ts = float(min_ts) if min_ts is not None else None
+    except Exception:
+        min_ts = None
+    max_ts = table.get("data_max_ts")
+    if max_ts is None:
+        max_ts = (_ck_parse_time(table.get("data_max")) or
+                  _ck_parse_partition_time(table.get("max_partition")))
+    try:
+        max_ts = float(max_ts) if max_ts is not None else None
+    except Exception:
+        max_ts = None
+    if min_ts is not None:
+        table["data_min_ts"] = min_ts
+    if max_ts is not None:
+        table["data_max_ts"] = max_ts
+    actual_hours = max(0.0, (now - min_ts) / 3600.0) if min_ts is not None else None
+    span_hours = (max(0.0, (max_ts - min_ts) / 3600.0)
+                  if (min_ts is not None and max_ts is not None) else None)
+    diff_hours = (actual_hours - cfg_hours
+                  if (actual_hours is not None and cfg_hours is not None) else None)
+    table["configured_retention_hours"] = round(cfg_hours, 2) if cfg_hours is not None else None
+    table["configured_retention_days"] = round(cfg_hours / 24.0, 2) if cfg_hours is not None else None
+    table["retention_days"] = table["configured_retention_days"]
+    table["actual_retention_hours"] = round(actual_hours, 2) if actual_hours is not None else None
+    table["actual_retention_days"] = round(actual_hours / 24.0, 2) if actual_hours is not None else None
+    table["data_age_days"] = table["actual_retention_days"]
+    table["data_span_hours"] = round(span_hours, 2) if span_hours is not None else None
+    table["data_span_days"] = round(span_hours / 24.0, 2) if span_hours is not None else None
+    table["retention_diff_hours"] = round(diff_hours, 2) if diff_hours is not None else None
+    table["retention_diff_days"] = round(diff_hours / 24.0, 2) if diff_hours is not None else None
+    table["retention_compare"] = _ck_retention_compare(diff_hours)
+    return table
+
+
+def _ck_apply_result_retention(result):
+    """为采集结果中的每个表补齐保存时长字段（兼容旧版 latest 结果）。"""
+    if not isinstance(result, dict):
+        return result
+    now_ts = _ck_ts_from_ms(result.get("generated_at"))
+    if now_ts is None:
+        now_ts = time.time()
+    for t in result.get("tables") or []:
+        _ck_apply_retention_fields(t, now_ts)
+    return result
+
+
 def _ck_same_filesystem(a, b):
     """判断两个 system.disks 行是否指向同一文件系统。
 
@@ -31920,8 +32024,9 @@ def _ck_build_result(env, cfg, node_results, now_ts=None):
         t["replicated"] = "replicated" in (t.get("engine") or "").lower()
         if t["replicated"]:
             replicated_tables.append(t)
-        ret_days = ttl.get("delete_days")
-        t["retention_days"] = ret_days
+        # 配置保存时长（DDL TTL DELETE 规则）与实际保存时长（采集时间 - 最早数据时间）。
+        _ck_apply_retention_fields(t, now)
+        ret_days = t.get("configured_retention_days")
         t["has_ttl"] = bool(ttl.get("has_ttl"))
         t["ttl_status"] = "none"
         t["ttl_oldest_exceeds"] = False
@@ -31933,13 +32038,12 @@ def _ck_build_result(env, cfg, node_results, now_ts=None):
             ttl_tables += 1
             if ttl.get("has_delete"):
                 t["ttl_status"] = "ok"
-                if ret_days and t.get("data_min_ts"):
-                    age_days = (now - t["data_min_ts"]) / 86400.0
-                    t["data_age_days"] = round(age_days, 2)
-                    if age_days > ret_days + 2:
-                        t["ttl_oldest_exceeds"] = True
-                        t["ttl_status"] = "stale"
-                        ttl_stale.append(t)
+                # 实际保存时长超出配置 2 天以上（diff > +48h）：最早数据早于保留期，
+                # 可能是历史遗留数据或整分区删除策略导致。
+                if t.get("retention_compare") == "exceeds":
+                    t["ttl_oldest_exceeds"] = True
+                    t["ttl_status"] = "stale"
+                    ttl_stale.append(t)
                 # 预计删除时间已过 6 小时仍未删除，才判定为清理滞后（整分区删除策略下删除时间可能延后）。
                 if t.get("delete_ttl_min_ts") and t["delete_ttl_min_ts"] < now - 6 * 3600:
                     t["ttl_delete_overdue"] = True
@@ -32569,6 +32673,8 @@ def _opt_ck_view(env):
     matching = [s for s in snaps if list(s.get("node_keys") or []) == node_keys]
     if latest:
         _ck_refresh_result_disks(latest)
+        # 旧版 latest 没有配置 / 实际保存时长字段，读取时按采集时间补齐。
+        _ck_apply_result_retention(latest)
         if mode == "http" and list(latest.get("node_keys") or []) != node_keys:
             latest["config_stale"] = True
             latest["history_note"] = "节点配置与上次采集不一致，历史趋势未套用。"
@@ -32745,9 +32851,11 @@ def _opt_ck_partitions(env, database, table):
     with _CK_LOCK:
         store = _ck_store_ensure()
         latest = (store.get("latest") or {}).get(str(env.get("id") or "")) or {}
+    as_of_ts = _ck_ts_from_ms(latest.get("generated_at")) if isinstance(latest, dict) else None
     for t in latest.get("tables") or []:
         if t.get("database") == db and t.get("table") == tbl:
             table_meta = _ck_copy(t)
+            _ck_apply_retention_fields(table_meta, as_of_ts or time.time())
             break
     return {
         "ok": ok_count > 0,

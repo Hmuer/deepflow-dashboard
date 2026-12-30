@@ -39,7 +39,7 @@
     </div>
   </div>
 
-  <div class="ot-sub">在一个功能内完成三类容量分析：Server 利用既有监控判断 CPU / 内存 / 队列瓶颈并给出扩容依据；ClickHouse 保持节点 / 库表 / TTL / 增长分析；MySQL 通过后台只读命令查询库表数据量。</div>
+  <div class="ot-sub">在一个功能内完成三类容量分析：Server 利用既有监控判断 CPU / 内存 / 队列瓶颈并给出扩容依据；ClickHouse 保持节点 / 库表 / 保存时长 / TTL / 增长分析；MySQL 通过后台只读命令查询库表数据量。</div>
 
   <div class="ot-pane" id="pane-storage" data-pane="storage">
     <div class="cap-modes" id="capModes" role="tablist" aria-label="容量分析对象">
@@ -49,7 +49,7 @@
       </button>
       <button type="button" class="cap-mode-btn" id="capModeClickhouse" data-cap-mode="clickhouse" role="tab" aria-selected="false" aria-controls="capPaneClickhouse">
         <span class="cap-mode-mark">CH</span>
-        <span class="cap-mode-copy"><b>ClickHouse 容量分析</b><span>节点 / 库表 / TTL / 增长趋势</span></span>
+        <span class="cap-mode-copy"><b>ClickHouse 容量分析</b><span>节点 / 库表 / 保存时长 / 增长趋势</span></span>
       </button>
       <button type="button" class="cap-mode-btn" id="capModeMysql" data-cap-mode="mysql" role="tab" aria-selected="false" aria-controls="capPaneMysql">
         <span class="cap-mode-mark">My</span>
@@ -322,7 +322,7 @@
     <div class="df-pane" id="ckPaneTables" data-ck-pane="tables" role="tabpanel" aria-labelledby="ckTabTables" hidden>
       <div class="ot-card">
         <h3>库表容量排行</h3>
-        <div class="ot-empty ck-pane-empty" id="ckTablesEmpty">尚无库表采集数据。请点击页面顶部「立即采集」，采集完成后在此查看数据库汇总、表明细、TTL 老化策略与增长趋势。</div>
+        <div class="ot-empty ck-pane-empty" id="ckTablesEmpty">尚无库表采集数据。请点击页面顶部「立即采集」，采集完成后在此查看数据库汇总、表明细、配置 / 实际保存时长、TTL 老化策略与增长趋势。</div>
         <div id="ckTablesBody" hidden>
           <div class="ot-row ck-table-tools">
             <input type="text" id="ckSearch" class="ot-input" placeholder="搜索数据库 / 表 / 引擎">
@@ -330,7 +330,8 @@
             <select id="ckTableSort" class="ot-select" title="排序方式">
               <option value="size">按大小降序</option>
               <option value="growth">按近 24h 增长降序</option>
-              <option value="ttl">按 TTL 保留天数升序</option>
+              <option value="ttl">按配置保存时长升序</option>
+              <option value="actual">按实际保存时长降序</option>
               <option value="name">按名称</option>
             </select>
             <label class="ot-check"><input type="checkbox" id="ckOnlyNoTtl"> 仅看无 TTL / TTL 异常</label>
@@ -346,11 +347,11 @@
           <h4>表明细</h4>
           <div class="ot-table-wrap ck-table-wrap">
             <table class="ot-table ck-table" id="ckTable">
-              <thead><tr><th>数据库 / 表</th><th class="num">大小</th><th class="num">行数</th><th>分区 / 数据时间范围</th><th>TTL 老化策略</th><th>增长 / 趋势</th><th>节点分布</th><th>操作</th></tr></thead>
+              <thead><tr><th>数据库 / 表</th><th class="num">大小</th><th class="num">行数</th><th title="最早 → 最晚数据时间；数据跨度 = 最晚数据时间 − 最早数据时间（来自 system.parts active part）">分区 / 数据时间范围</th><th title="配置保存时长来自表 DDL 的 TTL 删除规则；实际保存时长 = 本次采集时间 − 最早数据时间">保存时长（配置 / 实际）</th><th>增长 / 趋势</th><th>节点分布</th><th>操作</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
-          <div class="ot-note">TTL 保留天数来自表 DDL 中的 <code>TTL</code> 表达式；数据时间范围与预计删除时间来自 <code>system.parts</code>。增长趋势来自平台定时 / 手动采集保存的快照；首次接入需积累至少 20 小时（7 天趋势需 6 天）才显示 24h / 7 天净增长。</div>
+          <div class="ot-note"><b>配置保存时长</b>来自表 DDL 中 <code>TTL</code> 的删除规则（如 <code>time + toIntervalHour(168)</code> 显示为 7 天；无 TTL 显示「未配置 TTL」，仅迁移冷存单独标识，未读到 DDL 显示「TTL 未知」）。<b>实际保存时长</b> = 本次采集时间 − 最早数据时间；<b>数据跨度</b> = 最晚数据时间 − 最早数据时间，二者与预计删除时间均来自 <code>system.parts</code> active part。未配置 TTL 的表仍会显示实际保存时长；实际保存时长超出配置 2 天以上（差值 &gt; +48 小时）标记「超出保留期」并显示「较配置 +X」，短于配置 1 天以上（差值 &lt; -24 小时）显示「较配置 -X」，其余显示「与配置基本一致」。增长趋势来自平台定时 / 手动采集保存的快照；首次接入需积累至少 20 小时（7 天趋势需 6 天）才显示 24h / 7 天净增长。</div>
         </div>
       </div>
     </div>

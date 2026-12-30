@@ -3565,13 +3565,17 @@
     const m = state.ckNodeColors || {};
     return m[key] || CK_COLORS[0];
   }
-  function ckRetentionText(t) {
-    const h = (t && t.ttl && t.ttl.delete_hours);
-    if (h == null) return "";
-    if (h >= 24) return (Math.round(h / 24 * 10) / 10) + " 天";
-    return (Math.round(h * 10) / 10) + " 小时";
+  function ckDurationText(hours) {
+    const h = Number(hours);
+    if (hours == null || hours === "" || !isFinite(h)) return "—";
+    if (h <= 0) return "0 分钟";
+    if (h < 1) return Math.max(1, Math.round(h * 60)) + " 分钟";
+    if (h < 24) {
+      const x = Math.round(h * 10) / 10;
+      return (x >= 24 ? "1 天" : x + " 小时");
+    }
+    return (Math.round(h / 24 * 10) / 10) + " 天";
   }
-
   // ----- config form -----
   function ckSelectedWeekdays() {
     const out = [];
@@ -3723,7 +3727,10 @@
   function resetCkPartitionView() {
     const title = $("ckPartitionTitle");
     if (title) title.textContent = "分区分布";
-    if ($("ckPartitionMeta")) $("ckPartitionMeta").textContent = "";
+    if ($("ckPartitionMeta")) {
+      $("ckPartitionMeta").textContent = "";
+      $("ckPartitionMeta").title = "";
+    }
     if ($("ckPartitionEmpty")) $("ckPartitionEmpty").hidden = true;
     if ($("ckPartitionBody")) $("ckPartitionBody").hidden = true;
     if ($("ckPartitionChart")) $("ckPartitionChart").innerHTML = "";
@@ -4176,32 +4183,98 @@
     return '<div class="ck-nodebar" title="' + esc(tips) + '">' + segs + "</div>" +
       '<div class="ck-sub">' + esc(keys.length) + " 个节点</div>";
   }
+  function ckKeepDelta(t) {
+    const cmp = t.retention_compare || "";
+    const diff = t.retention_diff_hours;
+    if (!cmp || diff == null) return "";
+    if (cmp === "within") return '<span class="ck-keep-delta is-ok">与配置基本一致</span>';
+    const text = "较配置 " + (diff > 0 ? "+" : "-") + ckDurationText(Math.abs(diff));
+    return '<span class="ck-keep-delta ' + (cmp === "exceeds" ? "is-bad" : "is-dim") + '">' + esc(text) + "</span>";
+  }
+  function ckKeepActual(t) {
+    const actual = t.actual_retention_hours;
+    if (actual == null) {
+      return '<div class="ck-keep-actual"><span class="ck-dim">实际保存 —</span></div>';
+    }
+    const latest = (state.ck && state.ck.latest) || {};
+    const tips = [];
+    if (t.data_min) tips.push("最早数据 " + t.data_min);
+    if (t.data_max) tips.push("最晚数据 " + t.data_max);
+    if (t.data_span_hours != null) tips.push("数据跨度 " + ckDurationText(t.data_span_hours));
+    if (latest.generated_at) tips.push("采集时间 " + fmtTime(latest.generated_at));
+    tips.push("实际保存时长 = 采集时间 − 最早数据时间");
+    return '<div class="ck-keep-actual" title="' + esc(tips.join(" · ")) + '">实际保存 <b>' +
+      esc(ckDurationText(actual)) + "</b> " + ckKeepDelta(t) + "</div>";
+  }
   function ckTtlCell(t) {
     const ttl = t.ttl || {};
     const status = t.ttl_status || "none";
+    const actualHtml = ckKeepActual(t);
     if (status === "unknown") {
-      return '<span class="ck-ttl-badge ck-dim">TTL 未知</span><div class="ck-ttl-raw">未读取到表 DDL</div>' +
-        '<div class="ck-ttl-sub">请检查 system.tables 读取权限</div>';
+      const raw = ttl.text || "";
+      const sub = t.ttl_known === false || !raw
+        ? "未读取到表 DDL（请检查 system.tables 读取权限）"
+        : "TTL 规则无法换算为固定保留时长";
+      return '<span class="ck-ttl-badge ck-dim">TTL 未知</span>' + actualHtml +
+        (raw ? '<div class="ck-ttl-raw" title="' + esc(raw) + '">' + esc(raw) + "</div>" : "") +
+        '<div class="ck-ttl-sub">' + esc(sub) + "</div>";
     }
     if (status === "none") {
-      return '<span class="ck-ttl-badge ck-bad">未设置 TTL</span><div class="ck-ttl-raw">无 TTL / 老化策略</div>' +
+      return '<span class="ck-ttl-badge ck-bad">未配置 TTL</span>' + actualHtml +
+        '<div class="ck-ttl-raw" title="无 TTL / 老化策略">无 TTL / 老化策略</div>' +
         '<div class="ck-ttl-sub">数据会持续增长，请关注扩容</div>';
     }
     if (status === "move_only") {
-      return '<span class="ck-ttl-badge ck-warn">仅迁移冷存</span><div class="ck-ttl-raw" title="' + esc(ttl.text || "") + '">' +
-        esc(ttl.text || "") + "</div>" + (ttl.move_to ? '<div class="ck-ttl-sub">转入 ' + esc(ttl.move_to) + "</div>" : "");
+      const moveTxt = ttl.move_hours != null ? ckDurationText(ttl.move_hours) : "";
+      const sub = [];
+      if (moveTxt) sub.push(moveTxt + "后转冷存");
+      if (ttl.move_to) sub.push("转入 " + ttl.move_to);
+      return '<span class="ck-ttl-badge ck-warn">仅迁移冷存</span>' + actualHtml +
+        '<div class="ck-ttl-raw" title="' + esc(ttl.text || "") + '">' + esc(ttl.text || "") + "</div>" +
+        '<div class="ck-ttl-sub">' + esc(sub.join(" · ") || "未设置删除规则") + "</div>";
     }
+    const cfg = t.configured_retention_hours != null ? t.configured_retention_hours :
+      (t.retention_days != null ? t.retention_days * 24 : (ttl.delete_hours != null ? ttl.delete_hours : null));
     const badgeCls = status === "overdue" ? "ck-bad" : (status === "stale" ? "ck-warn" : "ck-ok");
-    const badge = status === "overdue" ? "TTL 清理滞后" : (status === "stale" ? "超出保留期" : "保留 " + ckRetentionText(t));
+    const badge = cfg != null ? "配置 " + ckDurationText(cfg) : "配置 TTL";
+    let head = '<span class="ck-ttl-badge ' + badgeCls + '">' + esc(badge) + "</span>";
+    if (t.ttl_oldest_exceeds || status === "stale") {
+      head += ' <span class="ck-ttl-badge ck-warn">超出保留期</span>';
+    }
+    if (t.ttl_delete_overdue || status === "overdue") {
+      head += ' <span class="ck-ttl-badge ck-bad">TTL 清理滞后</span>';
+    }
     const sub = [];
     if (t.data_min) sub.push("最早 " + ckDateShort(t.data_min));
     if (t.delete_ttl_min) {
-      sub.push("预计删除 " + ckDateShort(t.delete_ttl_min) +
-        (t.delete_ttl_max && t.delete_ttl_max !== t.delete_ttl_min ? " ~ " + ckDateShort(t.delete_ttl_max) : ""));
+      const delMin = ckDateShort(t.delete_ttl_min);
+      const delMax = t.delete_ttl_max ? ckDateShort(t.delete_ttl_max) : "";
+      sub.push("预计删除 " + delMin + (delMax && delMax !== delMin ? " ~ " + delMax : ""));
     }
-    return '<span class="ck-ttl-badge ' + badgeCls + '">' + esc(badge) + "</span>" +
+    return head + actualHtml +
       '<div class="ck-ttl-raw" title="' + esc(ttl.text || "") + '">' + esc(ttl.text || "") + "</div>" +
-      '<div class="ck-ttl-sub">' + esc(sub.join(" · ")) + "</div>";
+      (sub.length ? '<div class="ck-ttl-sub">' + esc(sub.join(" · ")) + "</div>" : "");
+  }
+  function ckTimeRangeCell(t) {
+    const hasRange = !!(t.data_min || t.data_max);
+    const range = hasRange ? (ckDateShort(t.data_min || "—") + " → " + ckDateShort(t.data_max || "—")) : "—";
+    const tips = [];
+    if (t.data_min) tips.push("最早数据 " + t.data_min);
+    if (t.data_max) tips.push("最晚数据 " + t.data_max);
+    if (t.data_span_hours != null) tips.push("数据跨度 " + ckDurationText(t.data_span_hours));
+    const meta = [];
+    if (t.data_span_hours != null) meta.push("数据跨度 " + ckDurationText(t.data_span_hours));
+    meta.push((t.partition_count || 0) + " 个分区");
+    const partBits = [];
+    if (t.partition_key) partBits.push(t.partition_key);
+    if (t.min_partition) {
+      partBits.push("分区 " + t.min_partition +
+        (t.max_partition && t.max_partition !== t.min_partition ? " ~ " + t.max_partition : ""));
+    }
+    return '<td><div class="ck-time-range"' + (tips.length ? ' title="' + esc(tips.join(" · ")) + '"' : "") +
+      ">" + esc(range) + "</div>" +
+      '<div class="ck-sub">' + esc(meta.join(" · ")) + "</div>" +
+      (partBits.length ? '<div class="ck-sub">' + esc(partBits.join(" · ")) + "</div>" : "") + "</td>";
   }
   function ckGrowthCell(t) {
     const g = t.growth || {};
@@ -4230,9 +4303,16 @@
       return bv - av || (b.bytes || 0) - (a.bytes || 0);
     });
     if (sort === "ttl") return rows.slice().sort((a, b) => {
-      const av = a.retention_days == null ? Infinity : a.retention_days;
-      const bv = b.retention_days == null ? Infinity : b.retention_days;
+      const av = a.configured_retention_hours != null ? a.configured_retention_hours :
+        (a.retention_days != null ? a.retention_days * 24 : Infinity);
+      const bv = b.configured_retention_hours != null ? b.configured_retention_hours :
+        (b.retention_days != null ? b.retention_days * 24 : Infinity);
       return av - bv || (b.bytes || 0) - (a.bytes || 0);
+    });
+    if (sort === "actual") return rows.slice().sort((a, b) => {
+      const av = a.actual_retention_hours == null ? -Infinity : a.actual_retention_hours;
+      const bv = b.actual_retention_hours == null ? -Infinity : b.actual_retention_hours;
+      return bv - av || (b.bytes || 0) - (a.bytes || 0);
     });
     return rows.slice().sort((a, b) => (b.bytes || 0) - (a.bytes || 0) || String(a.key).localeCompare(String(b.key)));
   }
@@ -4263,9 +4343,6 @@
       return;
     }
     body.innerHTML = rows.map((t) => {
-      const timeRange = (t.data_min || t.data_max) ?
-        (ckDateShort(t.data_min) + " → " + ckDateShort(t.data_max)) : "—";
-      const partLine = (t.partition_count || 0) + " 个分区" + (t.partition_key ? " · " + t.partition_key : "");
       return '<tr data-ck-table="' + esc(t.key) + '">' +
         '<td class="name" title="' + esc(t.key) + '"><div class="ck-tbl-name">' + esc(t.database) + ".<b>" + esc(t.table) + "</b></div>" +
           '<div class="ck-sub">' + esc(t.engine || "—") +
@@ -4275,9 +4352,7 @@
         '<td class="num"><div class="ck-size">' + esc(fmtBytes(t.bytes)) + "</div>" +
           '<div class="ck-share"><div class="ck-share-track"><i style="width:' + Math.max(0, Math.min(100, ckNum(t.share))).toFixed(1) + '%"></i></div><span>' + esc(ckPct(t.share)) + "</span></div></td>" +
         '<td class="num">' + esc(fmtInt(t.rows)) + '<div class="ck-sub">' + esc(fmtInt(t.parts)) + " parts</div></td>" +
-        '<td><div class="ck-time-range">' + esc(timeRange) + "</div>" +
-          '<div class="ck-sub">' + esc(partLine) + "</div>" +
-          (t.min_partition ? '<div class="ck-sub">分区 ' + esc(t.min_partition) + (t.max_partition && t.max_partition !== t.min_partition ? " ~ " + esc(t.max_partition) : "") + "</div>" : "") + "</td>" +
+        ckTimeRangeCell(t) +
         "<td>" + ckTtlCell(t) + "</td>" +
         "<td>" + ckGrowthCell(t) + "</td>" +
         "<td>" + ckNodeBar(t.node_bytes, t.bytes) + "</td>" +
@@ -4444,11 +4519,28 @@
     const meta = [];
     meta.push("共 " + (d.partition_count || 0) + " 个分区");
     meta.push("合计 " + fmtBytes(d.total_bytes || 0));
-    if (d.time_from || d.time_to) meta.push(ckDateShort(d.time_from) + " → " + ckDateShort(d.time_to));
+    if (d.time_from || d.time_to) {
+      let tr = ckDateShort(d.time_from) + " → " + ckDateShort(d.time_to);
+      if (table.data_span_hours != null) tr += "（数据跨度 " + ckDurationText(table.data_span_hours) + "）";
+      meta.push(tr);
+    }
+    if (table.configured_retention_hours != null) {
+      meta.push("配置保存 " + ckDurationText(table.configured_retention_hours));
+    } else if (table.ttl && table.ttl.has_ttl && table.ttl.has_move) {
+      meta.push("仅迁移冷存");
+    } else if (table.ttl_known === false || table.ttl_status === "unknown") {
+      meta.push("TTL 未知");
+    } else if (table.ttl_known) {
+      meta.push("未配置 TTL");
+    }
+    if (table.actual_retention_hours != null) {
+      meta.push("实际保存 " + ckDurationText(table.actual_retention_hours));
+    }
     if (ttlText) meta.push("TTL " + ttlText);
     if (d.partial) meta.push("部分节点失败");
     if (items.length < (useDays ? days.length : parts.length)) meta.push("图表仅显示最近 " + items.length + " 项");
     $("ckPartitionMeta").textContent = meta.join(" · ");
+    $("ckPartitionMeta").title = ttlText ? "TTL " + ttlText : "";
     $("ckPartitionChart").innerHTML = items.length ? ckBarChart(items, labelFn, titleFn) :
       '<div class="ot-empty">没有分区数据</div>';
     const rows = parts.slice().reverse();

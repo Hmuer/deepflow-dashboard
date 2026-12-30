@@ -205,6 +205,85 @@ def save_cfg(fakes, **extra):
     return server._opt_ck_config_save(ENV, cfg_body(fakes, **extra))
 
 
+# ---------------- 保存时长（配置 / 实际）测试辅助 ----------------
+# 固定时间点：2026-01-01 00:00:00 UTC；配合 _ck_build_result(..., now_ts=) 精确校验阈值。
+RETENTION_NOW = 1767225600
+RETENTION_FIELDS = (
+    "configured_retention_hours", "configured_retention_days", "retention_days",
+    "actual_retention_hours", "actual_retention_days", "data_age_days",
+    "data_span_hours", "data_span_days",
+    "retention_diff_hours", "retention_diff_days", "retention_compare",
+)
+LEGACY_RETENTION_FIELDS = (
+    "configured_retention_hours", "configured_retention_days",
+    "actual_retention_hours", "actual_retention_days", "data_age_days",
+    "data_span_hours", "data_span_days",
+    "retention_diff_hours", "retention_diff_days", "retention_compare",
+)
+
+
+def retention_ttl(delete_hours=None, move_hours=None, move_to="cold"):
+    """构造 _ck_parse_ttl 形态的 TTL 字典，避免 _ck_build_result 单测依赖 DDL 解析细节。"""
+    rules = []
+    if move_hours is not None:
+        rules.append({
+            "raw": "time + toIntervalHour(%s) TO DISK '%s'" % (int(move_hours), move_to),
+            "column": "time", "interval_hours": float(move_hours),
+            "interval_text": "%s hour" % int(move_hours),
+            "action": "MOVE", "target": move_to,
+        })
+    if delete_hours is not None:
+        rules.append({
+            "raw": "time + toIntervalHour(%s)" % int(delete_hours),
+            "column": "time", "interval_hours": float(delete_hours),
+            "interval_text": "%s hour" % int(delete_hours),
+            "action": "DELETE", "target": "",
+        })
+    return {
+        "text": ", ".join(r["raw"] for r in rules),
+        "rules": rules,
+        "has_ttl": bool(rules),
+        "has_delete": delete_hours is not None,
+        "delete_hours": float(delete_hours) if delete_hours is not None else None,
+        "delete_days": round(delete_hours / 24.0, 2) if delete_hours is not None else None,
+        "move_hours": float(move_hours) if move_hours is not None else None,
+        "move_to": move_to if move_hours is not None else "",
+        "has_move": move_hours is not None,
+        "only_drop_parts": False,
+    }
+
+
+def node_table(db, table, ttl=None, ttl_known=True, min_ts=None, max_ts=None,
+               data_min="", data_max="", min_partition="", max_partition="",
+               delete_ttl_min_ts=None, bytes_=1000, rows_=100):
+    """构造 _ck_collect_node 返回的单表结构，供 _ck_build_result 纯函数单测使用。"""
+    return {
+        "key": "%s.%s" % (db, table), "database": db, "table": table,
+        "engine": "MergeTree", "bytes": bytes_, "rows": rows_, "parts": 1,
+        "partition_count": 1, "compressed_bytes": max(1, bytes_ // 3),
+        "uncompressed_bytes": bytes_, "bytes_24h": 0, "bytes_7d": 0,
+        "min_partition": min_partition, "max_partition": max_partition,
+        "data_min_ts": min_ts, "data_max_ts": max_ts,
+        "data_min": data_min, "data_max": data_max,
+        "delete_ttl_min": "", "delete_ttl_max": "",
+        "delete_ttl_min_ts": delete_ttl_min_ts, "delete_ttl_max_ts": None,
+        "partition_key": "toStartOfHour(time)", "sorting_key": "time",
+        "storage_policy": "default", "ddl": "",
+        "ttl": ttl if ttl is not None else retention_ttl(),
+        "ttl_known": ttl_known, "is_system": False,
+    }
+
+
+def node_result(tables, key="10.0.0.1:8123", ok=True, hostname="ck-1"):
+    return {
+        "key": key, "name": hostname, "scheme": "http", "host": key.split(":")[0],
+        "port": 8123, "ok": ok, "error": "" if ok else "查询失败",
+        "version": "24.8.1.1", "hostname": hostname, "timezone": "UTC",
+        "disks": [], "disk_error": "", "tables": tables,
+        "tables_meta_error": "", "macros": {}, "cluster": None, "elapsed_ms": 1,
+    }
+
+
 class ClickHouseClusterModeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="df-ck-cluster-")
@@ -993,6 +1072,672 @@ class ClickHouseCapacityUnitTests(unittest.TestCase):
             base_cfg, schedule_mode="weekly", schedule_weekdays=[(today + 1) % 7]))
         server._ck_scheduler_tick()
         self.assertEqual(server._opt_ck_view(ENV)["meta"]["snapshot_count"], 2)
+
+    # ---------------- 表级配置 / 实际保存时长（契约：/tmp/ck_retention_spec.md） ----------------
+    def test_collect_retention_fields_for_each_table(self):
+        now = int(time.time())
+        tables = [
+            table_row("deepflow", "flow_log", ttl="TTL time + toIntervalHour(168)",
+                      partition_key="toStartOfHour(time)",
+                      extra_settings=", ttl_only_drop_parts = 1"),
+            table_row("deepflow", "l7_flow_log", ttl="TTL toDateTime(time) + toIntervalDay(30)"),
+            table_row("deepflow", "cold_only", ttl="TTL time + toIntervalHour(24) TO DISK 'cold'"),
+            table_row("other", "events"),
+        ]
+        parts = [
+            part_row("deepflow", "flow_log", 1000, rows=100, parts=3, pc=3,
+                     min_ts=now - 3 * 86400, max_ts=now - 3600,
+                     del_min_ts=now + 4 * 86400, del_max_ts=now + 5 * 86400,
+                     bytes_24h=200, bytes_7d=1000),
+            part_row("deepflow", "l7_flow_log", 500, rows=50, parts=2, pc=2,
+                     min_ts=now - 2 * 86400, max_ts=now,
+                     del_min_ts=now + 28 * 86400, del_max_ts=now + 29 * 86400,
+                     bytes_24h=100, bytes_7d=500),
+            part_row("deepflow", "cold_only", 300, rows=30, min_ts=now - 2 * 86400, max_ts=now),
+            part_row("other", "events", 50, rows=5, min_ts=now - 2 * 86400, max_ts=now),
+        ]
+        ds = make_dataset(hostname="ck-1", tables=tables, parts=parts,
+                          disks=[disk_row(total=10 * 1024 ** 3, free=2 * 1024 ** 3)])
+        fake = self.fake(ds)
+        cfg = save_cfg([fake])
+        res = server._opt_ck_collect_and_store(ENV, cfg, trigger="manual")
+        self.assertTrue(res["ok"])
+        by_key = {t["key"]: t for t in res["tables"]}
+        for t in by_key.values():
+            for field in RETENTION_FIELDS:
+                self.assertIn(field, t, "%s 缺少字段 %s" % (t["key"], field))
+
+        # 有 TTL DELETE：配置保存时长来自 DDL，实际保存时长 = 采集时间 - 最早数据时间
+        flow = by_key["deepflow.flow_log"]
+        self.assertEqual(flow["configured_retention_hours"], 168.0)
+        self.assertEqual(flow["configured_retention_days"], 7.0)
+        self.assertEqual(flow["retention_days"], 7.0)
+        self.assertEqual(flow["data_min_ts"], now - 3 * 86400)
+        self.assertEqual(flow["data_max_ts"], now - 3600)
+        expected_actual = (res["generated_at"] / 1000.0 - flow["data_min_ts"]) / 3600.0
+        self.assertAlmostEqual(expected_actual, 72.0, delta=0.2)
+        self.assertAlmostEqual(flow["actual_retention_hours"], expected_actual, delta=0.01)
+        self.assertAlmostEqual(flow["actual_retention_days"], expected_actual / 24.0, delta=0.01)
+        self.assertEqual(flow["data_age_days"], flow["actual_retention_days"])
+        self.assertAlmostEqual(flow["data_span_hours"], 71.0, delta=0.01)
+        self.assertAlmostEqual(flow["data_span_days"], 71.0 / 24.0, delta=0.01)
+        self.assertAlmostEqual(flow["retention_diff_hours"], expected_actual - 168.0, delta=0.01)
+        self.assertAlmostEqual(flow["retention_diff_days"],
+                               (expected_actual - 168.0) / 24.0, delta=0.01)
+        self.assertEqual(flow["retention_compare"], "below")
+        self.assertEqual(flow["ttl_status"], "ok")
+        self.assertFalse(flow["ttl_oldest_exceeds"])
+
+        # 30 天保留：实际约 2 天，短于配置 1 天以上 → below
+        l7 = by_key["deepflow.l7_flow_log"]
+        self.assertEqual(l7["configured_retention_hours"], 720.0)
+        self.assertEqual(l7["configured_retention_days"], 30.0)
+        self.assertEqual(l7["retention_days"], 30.0)
+        self.assertAlmostEqual(l7["actual_retention_hours"], 48.0, delta=0.2)
+        self.assertAlmostEqual(l7["actual_retention_days"], 2.0, delta=0.01)
+        self.assertEqual(l7["data_age_days"], l7["actual_retention_days"])
+        self.assertEqual(l7["retention_compare"], "below")
+        self.assertEqual(l7["ttl_status"], "ok")
+
+        # 仅迁移冷存：配置保存时长为 null，实际保存时长照常计算
+        cold = by_key["deepflow.cold_only"]
+        self.assertTrue(cold["ttl"]["has_move"])
+        self.assertFalse(cold["ttl"]["has_delete"])
+        self.assertEqual(cold["ttl"]["move_hours"], 24.0)
+        self.assertEqual(cold["ttl_status"], "move_only")
+        self.assertIsNone(cold["configured_retention_hours"])
+        self.assertIsNone(cold["configured_retention_days"])
+        self.assertIsNone(cold["retention_days"])
+        self.assertIsNone(cold["retention_diff_hours"])
+        self.assertIsNone(cold["retention_diff_days"])
+        self.assertEqual(cold["retention_compare"], "")
+        self.assertAlmostEqual(cold["actual_retention_hours"], 48.0, delta=0.2)
+        self.assertAlmostEqual(cold["actual_retention_days"], 2.0, delta=0.01)
+        self.assertEqual(cold["data_age_days"], cold["actual_retention_days"])
+
+        # 无 TTL：配置字段 null、compare 为空，但实际保存时长与数据跨度仍有值
+        events = by_key["other.events"]
+        self.assertEqual(events["ttl_status"], "none")
+        self.assertIsNone(events["configured_retention_hours"])
+        self.assertIsNone(events["configured_retention_days"])
+        self.assertIsNone(events["retention_days"])
+        self.assertIsNone(events["retention_diff_hours"])
+        self.assertIsNone(events["retention_diff_days"])
+        self.assertEqual(events["retention_compare"], "")
+        self.assertAlmostEqual(events["actual_retention_hours"], 48.0, delta=0.2)
+        self.assertAlmostEqual(events["actual_retention_days"], 2.0, delta=0.01)
+        self.assertEqual(events["data_age_days"], events["actual_retention_days"])
+        self.assertAlmostEqual(events["data_span_hours"], 48.0, delta=0.01)
+        self.assertAlmostEqual(events["data_span_days"], 2.0, delta=0.01)
+
+        # 落盘 latest 经视图读取后数值稳定（按采集时间计算，不随查看时间变化）
+        view = server._opt_ck_view(ENV)
+        view_flow = [t for t in view["latest"]["tables"] if t["key"] == "deepflow.flow_log"][0]
+        self.assertAlmostEqual(view_flow["actual_retention_hours"],
+                               flow["actual_retention_hours"], delta=0.01)
+        self.assertEqual(view_flow["configured_retention_days"], 7.0)
+        self.assertEqual(view_flow["retention_compare"], "below")
+
+    def test_view_backfills_legacy_latest_retention_fields(self):
+        fake = self.fake(self._standard_dataset())
+        cfg = save_cfg([fake])
+        res = server._opt_ck_collect_and_store(ENV, cfg, trigger="manual")
+        self.assertTrue(res["ok"])
+        # 模拟升级前落盘的 latest：没有新增保存时长字段；generated_at 固定在约 3 小时前，
+        # 读取时应按 latest.generated_at 重算补齐（不能随查看时间漂移）。
+        legacy_gen_sec = NOW - 3 * 3600 - 60
+        with server._CK_LOCK:
+            st = server._ck_store_ensure()
+            latest = st["latest"][ENV["id"]]
+            latest["generated_at"] = legacy_gen_sec * 1000
+            for t in latest["tables"]:
+                for field in LEGACY_RETENTION_FIELDS:
+                    t.pop(field, None)
+                self.assertNotIn("configured_retention_hours", t)
+            # other.events 模拟更早版本：只有 data_min / data_max 文本、没有 *_ts
+            events_raw = [t for t in latest["tables"] if t["key"] == "other.events"][0]
+            events_raw["data_min"] = iso(NOW - 2 * 86400)
+            events_raw["data_max"] = iso(NOW)
+            events_raw.pop("data_min_ts", None)
+            events_raw.pop("data_max_ts", None)
+        view = server._opt_ck_view(ENV)
+        by_key = {t["key"]: t for t in view["latest"]["tables"]}
+        expected_actual = (legacy_gen_sec - (NOW - 2 * 86400)) / 3600.0
+        expected_hours = round(expected_actual, 2)
+        expected_days = round(expected_actual / 24.0, 2)
+        for key in ("deepflow.flow_log", "deepflow.l7_flow_log", "other.events"):
+            t = by_key[key]
+            for field in RETENTION_FIELDS:
+                self.assertIn(field, t, "%s 未补齐字段 %s" % (key, field))
+            self.assertEqual(t["actual_retention_hours"], expected_hours, key)
+            self.assertEqual(t["actual_retention_days"], expected_days, key)
+            self.assertEqual(t["data_age_days"], expected_days, key)
+            self.assertEqual(t["data_span_hours"], 48.0, key)
+            self.assertEqual(t["data_span_days"], 2.0, key)
+
+        flow = by_key["deepflow.flow_log"]
+        self.assertEqual(flow["configured_retention_hours"], 168.0)
+        self.assertEqual(flow["configured_retention_days"], 7.0)
+        self.assertEqual(flow["retention_days"], 7.0)
+        self.assertEqual(flow["retention_diff_hours"], round(expected_actual - 168.0, 2))
+        self.assertEqual(flow["retention_diff_days"],
+                         round((expected_actual - 168.0) / 24.0, 2))
+        self.assertEqual(flow["retention_compare"], "below")
+        self.assertEqual(flow["ttl_status"], "ok")
+        l7 = by_key["deepflow.l7_flow_log"]
+        self.assertEqual(l7["configured_retention_hours"], 720.0)
+        self.assertEqual(l7["configured_retention_days"], 30.0)
+        self.assertEqual(l7["retention_days"], 30.0)
+        self.assertEqual(l7["retention_diff_hours"], round(expected_actual - 720.0, 2))
+        self.assertEqual(l7["retention_compare"], "below")
+        events = by_key["other.events"]
+        self.assertEqual(events["ttl_status"], "none")
+        self.assertIsNone(events["configured_retention_hours"])
+        self.assertIsNone(events["configured_retention_days"])
+        self.assertIsNone(events["retention_days"])
+        self.assertIsNone(events["retention_diff_hours"])
+        self.assertIsNone(events["retention_diff_days"])
+        self.assertEqual(events["retention_compare"], "")
+        # 再次读取结果稳定（幂等）
+        view2 = server._opt_ck_view(ENV)
+        flow2 = [t for t in view2["latest"]["tables"] if t["key"] == "deepflow.flow_log"][0]
+        self.assertEqual(flow2["actual_retention_hours"], flow["actual_retention_hours"])
+        self.assertEqual(flow2["retention_compare"], flow["retention_compare"])
+        self.assertEqual(flow2["data_min_ts"], flow["data_min_ts"])
+
+    def test_partitions_table_meta_includes_retention_fields(self):
+        ds = self._standard_dataset()
+        ds["partitions"] = [
+            {"database": "deepflow", "table": "flow_log", "partition": "20261229",
+             "bytes": "1000", "rows": "100", "parts": "3",
+             "range_min_time": iso(NOW - 2 * 86400), "range_min_ts": str(NOW - 2 * 86400),
+             "range_max_time": iso(NOW), "range_max_ts": str(NOW),
+             "range_min_date": "1970-01-01", "range_min_date_ts": "0",
+             "range_max_date": "1970-01-01", "range_max_date_ts": "0"},
+        ]
+        fake = self.fake(ds)
+        cfg = save_cfg([fake])
+        server._opt_ck_collect_and_store(ENV, cfg, trigger="manual")
+        view_flow = [t for t in server._opt_ck_view(ENV)["latest"]["tables"]
+                     if t["key"] == "deepflow.flow_log"][0]
+        parts = server._opt_ck_partitions(ENV, "deepflow", "flow_log")
+        self.assertTrue(parts["ok"])
+        self.assertEqual(parts["partition_count"], 1)
+        meta = parts["table_meta"]
+        self.assertEqual(meta["key"], "deepflow.flow_log")
+        self.assertEqual(meta["configured_retention_hours"], 168.0)
+        self.assertEqual(meta["configured_retention_days"], 7.0)
+        self.assertEqual(meta["retention_days"], 7.0)
+        for field in ("actual_retention_hours", "actual_retention_days", "data_age_days",
+                      "data_span_hours", "data_span_days",
+                      "retention_diff_hours", "retention_diff_days"):
+            self.assertEqual(meta[field], view_flow[field], field)
+        self.assertEqual(meta["retention_compare"], view_flow["retention_compare"])
+        self.assertEqual(meta["retention_compare"], "below")
+        self.assertEqual(meta["data_age_days"], meta["actual_retention_days"])
+        self.assertAlmostEqual(meta["actual_retention_hours"], 48.0, delta=0.2)
+
+        # 旧版 latest 未落盘新字段时，分区弹窗的 table_meta 也要按 latest.generated_at 补齐
+        legacy_gen_sec = NOW - 3 * 3600 - 60
+        with server._CK_LOCK:
+            st = server._ck_store_ensure()
+            latest = st["latest"][ENV["id"]]
+            latest["generated_at"] = legacy_gen_sec * 1000
+            for t in latest["tables"]:
+                if t.get("key") == "deepflow.flow_log":
+                    for field in LEGACY_RETENTION_FIELDS:
+                        t.pop(field, None)
+        parts2 = server._opt_ck_partitions(ENV, "deepflow", "flow_log")
+        meta2 = parts2["table_meta"]
+        expected_actual = (legacy_gen_sec - (NOW - 2 * 86400)) / 3600.0
+        self.assertEqual(meta2["configured_retention_hours"], 168.0)
+        self.assertEqual(meta2["configured_retention_days"], 7.0)
+        self.assertEqual(meta2["retention_days"], 7.0)
+        self.assertEqual(meta2["actual_retention_hours"], round(expected_actual, 2))
+        self.assertEqual(meta2["actual_retention_days"], round(expected_actual / 24.0, 2))
+        self.assertEqual(meta2["data_age_days"], meta2["actual_retention_days"])
+        self.assertEqual(meta2["data_span_hours"], 48.0)
+        self.assertEqual(meta2["data_span_days"], 2.0)
+        self.assertEqual(meta2["retention_diff_hours"], round(expected_actual - 168.0, 2))
+        self.assertEqual(meta2["retention_diff_days"],
+                         round((expected_actual - 168.0) / 24.0, 2))
+        self.assertEqual(meta2["retention_compare"], "below")
+
+    def test_multi_node_retention_merges_global_earliest_and_latest(self):
+        now = int(time.time())
+        ttl = "TTL time + toIntervalHour(168)"
+        ds1 = make_dataset(
+            hostname="ck-1",
+            tables=[table_row("deepflow", "flow_log", ttl=ttl)],
+            parts=[part_row("deepflow", "flow_log", 1000, rows=100, parts=3, pc=3,
+                            min_ts=now - 10 * 86400, max_ts=now - 86400)],
+            disks=[disk_row(total=10 * 1024 ** 3, free=2 * 1024 ** 3)])
+        ds2 = make_dataset(
+            hostname="ck-2",
+            tables=[table_row("deepflow", "flow_log", ttl=ttl)],
+            parts=[part_row("deepflow", "flow_log", 400, rows=40, parts=2, pc=2,
+                            min_ts=now - 8 * 86400, max_ts=now - 2 * 3600)],
+            disks=[disk_row(total=10 * 1024 ** 3, free=8 * 1024 ** 3)])
+        f1, f2 = self.fake(ds1), self.fake(ds2)
+        cfg = save_cfg([f1, f2])
+        res = server._opt_ck_collect_and_store(ENV, cfg, trigger="manual")
+        self.assertTrue(res["ok"])
+        flow = [t for t in res["tables"] if t["key"] == "deepflow.flow_log"][0]
+        self.assertEqual(flow["bytes"], 1400)
+        # 多节点合并：最早取最小、最晚取最大
+        self.assertEqual(flow["data_min_ts"], now - 10 * 86400)
+        self.assertEqual(flow["data_max_ts"], now - 2 * 3600)
+        expected_actual = (res["generated_at"] / 1000.0 - flow["data_min_ts"]) / 3600.0
+        self.assertAlmostEqual(expected_actual, 240.0, delta=0.2)
+        self.assertAlmostEqual(flow["actual_retention_hours"], expected_actual, delta=0.01)
+        self.assertAlmostEqual(flow["actual_retention_days"], expected_actual / 24.0, delta=0.01)
+        self.assertEqual(flow["data_age_days"], flow["actual_retention_days"])
+        # 数据跨度按全局最晚 - 最早
+        self.assertEqual(flow["data_span_hours"], 238.0)
+        self.assertEqual(flow["data_span_days"], 9.92)
+        self.assertEqual(flow["configured_retention_hours"], 168.0)
+        self.assertEqual(flow["configured_retention_days"], 7.0)
+        self.assertEqual(flow["retention_diff_hours"], round(expected_actual - 168.0, 2))
+        self.assertEqual(flow["retention_compare"], "exceeds")
+        self.assertEqual(flow["ttl_status"], "stale")
+        self.assertTrue(flow["ttl_oldest_exceeds"])
+        self.assertEqual(res["summary"]["ttl_stale_count"], 1)
+
+
+class ClickHouseRetentionFieldsTests(unittest.TestCase):
+    """表级「配置保存时长 / 实际保存时长」字段、阈值与多节点合并口径。"""
+
+    def build(self, tables=None, nodes=None, now_ts=RETENTION_NOW):
+        cfg = {"include_system": False, "access_mode": "http"}
+        res = server._ck_build_result(
+            ENV, cfg, nodes if nodes is not None else [node_result(tables or [])],
+            now_ts=now_ts)
+        return res, {t["key"]: t for t in res["tables"]}
+
+    def assert_retention_fields(self, t):
+        for field in RETENTION_FIELDS:
+            self.assertIn(field, t, "%s 缺少字段 %s" % (t.get("key"), field))
+
+    def test_retention_fields_configured_actual_span_diff(self):
+        tables = [
+            node_table("deepflow", "flow", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW - 10 * 86400,
+                       max_ts=RETENTION_NOW - 2 * 86400),
+            node_table("deepflow", "rounded", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW - 100000, max_ts=RETENTION_NOW - 1000),
+        ]
+        res, by = self.build(tables)
+        flow = by["deepflow.flow"]
+        self.assert_retention_fields(flow)
+        self.assertEqual(flow["configured_retention_hours"], 168.0)
+        self.assertEqual(flow["configured_retention_days"], 7.0)
+        self.assertEqual(flow["retention_days"], 7.0)
+        self.assertEqual(flow["actual_retention_hours"], 240.0)
+        self.assertEqual(flow["actual_retention_days"], 10.0)
+        self.assertEqual(flow["data_age_days"], 10.0)
+        self.assertEqual(flow["data_span_hours"], 192.0)
+        self.assertEqual(flow["data_span_days"], 8.0)
+        self.assertEqual(flow["retention_diff_hours"], 72.0)
+        self.assertEqual(flow["retention_diff_days"], 3.0)
+        self.assertEqual(flow["retention_compare"], "exceeds")
+        self.assertEqual(flow["ttl_status"], "stale")
+        self.assertTrue(flow["ttl_oldest_exceeds"])
+        self.assertFalse(flow["ttl_delete_overdue"])
+        self.assertEqual(res["summary"]["ttl_stale_count"], 1)
+
+        # 小时 / 天数字段四舍五入保留 2 位小数
+        rounded = by["deepflow.rounded"]
+        self.assertEqual(rounded["actual_retention_hours"], 27.78)
+        self.assertEqual(rounded["actual_retention_days"], 1.16)
+        self.assertEqual(rounded["data_age_days"], 1.16)
+        self.assertEqual(rounded["data_span_hours"], 27.5)
+        self.assertEqual(rounded["data_span_days"], 1.15)
+        self.assertEqual(rounded["retention_diff_hours"], -140.22)
+        self.assertEqual(rounded["retention_diff_days"], -5.84)
+        self.assertEqual(rounded["retention_compare"], "below")
+        self.assertEqual(rounded["ttl_status"], "ok")
+        self.assertFalse(rounded["ttl_oldest_exceeds"])
+
+    def test_retention_compare_threshold_boundaries(self):
+        cases = [
+            ("within_minus24", RETENTION_NOW - 144 * 3600, "within", "ok", False),
+            ("below_minus2401", RETENTION_NOW - 518364, "below", "ok", False),
+            ("within_plus48", RETENTION_NOW - 216 * 3600, "within", "ok", False),
+            ("exceeds_plus4801", RETENTION_NOW - 777636, "exceeds", "stale", True),
+            ("ok_plus2", RETENTION_NOW - 170 * 3600, "within", "ok", False),
+        ]
+        tables = [
+            node_table("boundary", name, ttl=retention_ttl(168), min_ts=min_ts,
+                       max_ts=RETENTION_NOW)
+            for name, min_ts, _compare, _status, _exceeds in cases
+        ]
+        res, by = self.build(tables)
+        for name, min_ts, compare, status, exceeds in cases:
+            t = by["boundary." + name]
+            self.assert_retention_fields(t)
+            expected_actual = (RETENTION_NOW - min_ts) / 3600.0
+            expected_diff = expected_actual - 168.0
+            self.assertEqual(t["configured_retention_hours"], 168.0, name)
+            self.assertEqual(t["configured_retention_days"], 7.0, name)
+            self.assertEqual(t["retention_days"], 7.0, name)
+            self.assertEqual(t["actual_retention_hours"], round(expected_actual, 2), name)
+            self.assertEqual(t["actual_retention_days"], round(expected_actual / 24.0, 2), name)
+            self.assertEqual(t["retention_diff_hours"], round(expected_diff, 2), name)
+            self.assertEqual(t["retention_diff_days"], round(expected_diff / 24.0, 2), name)
+            # 阈值用未四舍五入的差值判断：-24h 为 within、-24.01h 为 below；
+            # +48h 为 within、+48.01h 为 exceeds（stale）。
+            self.assertEqual(t["retention_compare"], compare, name)
+            self.assertEqual(t["ttl_status"], status, name)
+            self.assertEqual(t["ttl_oldest_exceeds"], exceeds, name)
+            self.assertFalse(t["ttl_delete_overdue"], name)
+        self.assertEqual(res["summary"]["ttl_stale_count"], 1)
+        self.assertEqual(res["summary"]["ttl_overdue_count"], 0)
+
+    def test_retention_compare_helper_boundaries(self):
+        fn = getattr(server, "_ck_retention_compare", None)
+        if fn is None:
+            self.skipTest("未提供 _ck_retention_compare，黑盒边界见阈值用例")
+        self.assertEqual(fn(None), "")
+        self.assertEqual(fn(-24.0), "within")
+        self.assertEqual(fn(-24.01), "below")
+        self.assertEqual(fn(48.0), "within")
+        self.assertEqual(fn(48.01), "exceeds")
+        self.assertEqual(fn(0), "within")
+        self.assertEqual(fn(-72.0), "below")
+        self.assertEqual(fn(72.0), "exceeds")
+
+    def test_retention_no_ttl_unknown_and_move_only(self):
+        tables = [
+            node_table("t", "none", ttl=retention_ttl(), ttl_known=True,
+                       min_ts=RETENTION_NOW - 48 * 3600, max_ts=RETENTION_NOW - 3600),
+            node_table("t", "unknown", ttl=retention_ttl(), ttl_known=False,
+                       min_ts=RETENTION_NOW - 48 * 3600, max_ts=RETENTION_NOW),
+            node_table("t", "move", ttl=retention_ttl(move_hours=24), ttl_known=True,
+                       min_ts=RETENTION_NOW - 48 * 3600, max_ts=RETENTION_NOW - 7200),
+        ]
+        _res, by = self.build(tables)
+
+        events = by["t.none"]
+        self.assert_retention_fields(events)
+        self.assertEqual(events["ttl_status"], "none")
+        self.assertIsNone(events["configured_retention_hours"])
+        self.assertIsNone(events["configured_retention_days"])
+        self.assertIsNone(events["retention_days"])
+        self.assertIsNone(events["retention_diff_hours"])
+        self.assertIsNone(events["retention_diff_days"])
+        self.assertEqual(events["retention_compare"], "")
+        self.assertEqual(events["actual_retention_hours"], 48.0)
+        self.assertEqual(events["actual_retention_days"], 2.0)
+        self.assertEqual(events["data_age_days"], 2.0)
+        self.assertEqual(events["data_span_hours"], 47.0)
+        self.assertEqual(events["data_span_days"], 1.96)
+
+        unknown = by["t.unknown"]
+        self.assert_retention_fields(unknown)
+        self.assertEqual(unknown["ttl_status"], "unknown")
+        self.assertIsNone(unknown["configured_retention_hours"])
+        self.assertIsNone(unknown["configured_retention_days"])
+        self.assertIsNone(unknown["retention_days"])
+        self.assertIsNone(unknown["retention_diff_hours"])
+        self.assertIsNone(unknown["retention_diff_days"])
+        self.assertEqual(unknown["retention_compare"], "")
+        self.assertEqual(unknown["actual_retention_hours"], 48.0)
+        self.assertEqual(unknown["actual_retention_days"], 2.0)
+        self.assertEqual(unknown["data_age_days"], 2.0)
+        self.assertEqual(unknown["data_span_hours"], 48.0)
+        self.assertEqual(unknown["data_span_days"], 2.0)
+
+        move = by["t.move"]
+        self.assert_retention_fields(move)
+        self.assertTrue(move["ttl"]["has_move"])
+        self.assertFalse(move["ttl"]["has_delete"])
+        self.assertEqual(move["ttl_status"], "move_only")
+        self.assertIsNone(move["configured_retention_hours"])
+        self.assertIsNone(move["configured_retention_days"])
+        self.assertIsNone(move["retention_days"])
+        self.assertIsNone(move["retention_diff_hours"])
+        self.assertIsNone(move["retention_diff_days"])
+        self.assertEqual(move["retention_compare"], "")
+        self.assertEqual(move["actual_retention_hours"], 48.0)
+        self.assertEqual(move["actual_retention_days"], 2.0)
+        self.assertEqual(move["data_age_days"], 2.0)
+        self.assertEqual(move["data_span_hours"], 46.0)
+        self.assertEqual(move["data_span_days"], 1.92)
+
+    def test_retention_without_data_times(self):
+        tables = [
+            node_table("nodata", "ttl", ttl=retention_ttl(168), min_ts=None, max_ts=None),
+            node_table("nodata", "max_only", ttl=retention_ttl(168),
+                       min_ts=None, max_ts=RETENTION_NOW - 1000),
+            node_table("nodata", "min_only", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW - 48 * 3600, max_ts=None),
+        ]
+        _res, by = self.build(tables)
+        t = by["nodata.ttl"]
+        self.assert_retention_fields(t)
+        self.assertEqual(t["ttl_status"], "ok")
+        self.assertEqual(t["configured_retention_hours"], 168.0)
+        self.assertEqual(t["configured_retention_days"], 7.0)
+        self.assertEqual(t["retention_days"], 7.0)
+        self.assertIsNone(t["actual_retention_hours"])
+        self.assertIsNone(t["actual_retention_days"])
+        self.assertIsNone(t.get("data_age_days"))
+        self.assertIsNone(t["data_span_hours"])
+        self.assertIsNone(t["data_span_days"])
+        self.assertIsNone(t["retention_diff_hours"])
+        self.assertIsNone(t["retention_diff_days"])
+        self.assertEqual(t["retention_compare"], "")
+
+        max_only = by["nodata.max_only"]
+        self.assert_retention_fields(max_only)
+        self.assertIsNone(max_only["actual_retention_hours"])
+        self.assertIsNone(max_only["actual_retention_days"])
+        self.assertIsNone(max_only.get("data_age_days"))
+        self.assertIsNone(max_only["data_span_hours"])
+        self.assertIsNone(max_only["retention_diff_hours"])
+        self.assertEqual(max_only["retention_compare"], "")
+        self.assertEqual(max_only["ttl_status"], "ok")
+
+        min_only = by["nodata.min_only"]
+        self.assert_retention_fields(min_only)
+        self.assertEqual(min_only["actual_retention_hours"], 48.0)
+        self.assertEqual(min_only["actual_retention_days"], 2.0)
+        self.assertEqual(min_only["data_age_days"], 2.0)
+        self.assertIsNone(min_only["data_span_hours"])
+        self.assertIsNone(min_only["data_span_days"])
+        self.assertEqual(min_only["retention_diff_hours"], -120.0)
+        self.assertEqual(min_only["retention_diff_days"], -5.0)
+        self.assertEqual(min_only["retention_compare"], "below")
+        self.assertEqual(min_only["ttl_status"], "ok")
+
+    def test_retention_partition_fallback_when_data_ts_missing(self):
+        # 无 min_time / max_time 列时，最早 / 最晚数据时间可从 min_partition / max_partition 回退解析
+        tables = [
+            node_table("fallback", "part", ttl=retention_ttl(168),
+                       min_ts=None, max_ts=None,
+                       min_partition="20251225", max_partition="20251226"),
+        ]
+        _res, by = self.build(tables)
+        t = by["fallback.part"]
+        self.assert_retention_fields(t)
+        expected_min = time.mktime(time.strptime("2025-12-25", "%Y-%m-%d"))
+        expected_max = time.mktime(time.strptime("2025-12-26", "%Y-%m-%d"))
+        expected_actual = (RETENTION_NOW - expected_min) / 3600.0
+        expected_diff = expected_actual - 168.0
+        expected_span = (expected_max - expected_min) / 3600.0
+        self.assertEqual(t["actual_retention_hours"], round(expected_actual, 2))
+        self.assertEqual(t["actual_retention_days"], round(expected_actual / 24.0, 2))
+        self.assertEqual(t["data_age_days"], t["actual_retention_days"])
+        self.assertEqual(t["data_span_hours"], expected_span)
+        self.assertEqual(t["data_span_days"], 1.0)
+        self.assertEqual(t["retention_diff_hours"], round(expected_diff, 2))
+        self.assertEqual(t["retention_compare"], "within")
+        self.assertEqual(t["ttl_status"], "ok")
+
+    def test_retention_clamps_negative_actual_and_span(self):
+        tables = [
+            node_table("clamp", "future", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW + 3600, max_ts=RETENTION_NOW - 100),
+            node_table("clamp", "span_neg", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW - 3600, max_ts=RETENTION_NOW - 7200),
+        ]
+        _res, by = self.build(tables)
+        future = by["clamp.future"]
+        self.assert_retention_fields(future)
+        self.assertEqual(future["actual_retention_hours"], 0.0)
+        self.assertEqual(future["actual_retention_days"], 0.0)
+        self.assertEqual(future["data_age_days"], 0.0)
+        self.assertEqual(future["data_span_hours"], 0.0)
+        self.assertEqual(future["data_span_days"], 0.0)
+        self.assertEqual(future["retention_diff_hours"], -168.0)
+        self.assertEqual(future["retention_diff_days"], -7.0)
+        self.assertEqual(future["retention_compare"], "below")
+        self.assertEqual(future["ttl_status"], "ok")
+
+        span_neg = by["clamp.span_neg"]
+        self.assertEqual(span_neg["actual_retention_hours"], 1.0)
+        self.assertEqual(span_neg["actual_retention_days"], 0.04)
+        self.assertEqual(span_neg["data_age_days"], 0.04)
+        self.assertEqual(span_neg["data_span_hours"], 0.0)
+        self.assertEqual(span_neg["data_span_days"], 0.0)
+        self.assertEqual(span_neg["retention_diff_hours"], -167.0)
+        self.assertEqual(span_neg["retention_diff_days"], -6.96)
+        self.assertEqual(span_neg["retention_compare"], "below")
+        self.assertEqual(span_neg["ttl_status"], "ok")
+
+    def test_retention_overdue_takes_precedence_over_stale(self):
+        tables = [
+            node_table("ov", "stale_overdue", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW - 10 * 86400, max_ts=RETENTION_NOW,
+                       delete_ttl_min_ts=RETENTION_NOW - 7 * 3600),
+            node_table("ov", "within_overdue", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW - 170 * 3600, max_ts=RETENTION_NOW,
+                       delete_ttl_min_ts=RETENTION_NOW - 7 * 3600),
+            node_table("ov", "stale_not_overdue", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW - 10 * 86400, max_ts=RETENTION_NOW,
+                       delete_ttl_min_ts=RETENTION_NOW - 3600),
+            node_table("ov", "ok", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW - 170 * 3600, max_ts=RETENTION_NOW,
+                       delete_ttl_min_ts=RETENTION_NOW - 3600),
+        ]
+        res, by = self.build(tables)
+        so = by["ov.stale_overdue"]
+        self.assert_retention_fields(so)
+        # overdue 优先于 stale；比较结论仍是 exceeds，ttl_oldest_exceeds 保留
+        self.assertEqual(so["retention_compare"], "exceeds")
+        self.assertEqual(so["ttl_status"], "overdue")
+        self.assertTrue(so["ttl_delete_overdue"])
+        self.assertTrue(so["ttl_oldest_exceeds"])
+        self.assertEqual(so["actual_retention_hours"], 240.0)
+        self.assertEqual(so["retention_diff_hours"], 72.0)
+
+        wo = by["ov.within_overdue"]
+        self.assertEqual(wo["retention_compare"], "within")
+        self.assertEqual(wo["ttl_status"], "overdue")
+        self.assertTrue(wo["ttl_delete_overdue"])
+        self.assertFalse(wo["ttl_oldest_exceeds"])
+
+        sn = by["ov.stale_not_overdue"]
+        self.assertEqual(sn["retention_compare"], "exceeds")
+        self.assertEqual(sn["ttl_status"], "stale")
+        self.assertFalse(sn["ttl_delete_overdue"])
+        self.assertTrue(sn["ttl_oldest_exceeds"])
+
+        ok = by["ov.ok"]
+        self.assertEqual(ok["retention_compare"], "within")
+        self.assertEqual(ok["ttl_status"], "ok")
+        self.assertFalse(ok["ttl_delete_overdue"])
+        self.assertFalse(ok["ttl_oldest_exceeds"])
+        self.assertEqual(res["summary"]["ttl_stale_count"], 2)
+        self.assertEqual(res["summary"]["ttl_overdue_count"], 2)
+
+    def test_retention_multi_node_merges_earliest_latest(self):
+        n1 = node_result([
+            node_table("deepflow", "flow", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW - 10 * 86400,
+                       max_ts=RETENTION_NOW - 86400, bytes_=1000),
+            node_table("deepflow", "partial", ttl=retention_ttl(168),
+                       min_ts=None, max_ts=None, bytes_=100),
+            node_table("deepflow", "solo_a", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW - 86400, max_ts=RETENTION_NOW, bytes_=10),
+        ], key="10.0.0.1:8123")
+        n2 = node_result([
+            node_table("deepflow", "flow", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW - 8 * 86400,
+                       max_ts=RETENTION_NOW - 2 * 3600, bytes_=400),
+            node_table("deepflow", "partial", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW - 86400, max_ts=RETENTION_NOW, bytes_=200),
+            node_table("deepflow", "solo_b", ttl=retention_ttl(),
+                       min_ts=RETENTION_NOW - 2 * 86400, max_ts=RETENTION_NOW, bytes_=20),
+        ], key="10.0.0.2:8123")
+        n3 = node_result([
+            node_table("deepflow", "flow", ttl=retention_ttl(168),
+                       min_ts=RETENTION_NOW - 100 * 86400,
+                       max_ts=RETENTION_NOW + 100 * 86400, bytes_=9999),
+        ], key="10.0.0.3:8123", ok=False)
+        res, by = self.build(nodes=[n1, n2, n3])
+        flow = by["deepflow.flow"]
+        self.assertEqual(flow["bytes"], 1400)
+        self.assertEqual(flow["data_min_ts"], RETENTION_NOW - 10 * 86400)
+        self.assertEqual(flow["data_max_ts"], RETENTION_NOW - 2 * 3600)
+        self.assertEqual(flow["actual_retention_hours"], 240.0)
+        self.assertEqual(flow["actual_retention_days"], 10.0)
+        self.assertEqual(flow["data_age_days"], 10.0)
+        self.assertEqual(flow["data_span_hours"], 238.0)
+        self.assertEqual(flow["data_span_days"], 9.92)
+        self.assertEqual(flow["configured_retention_hours"], 168.0)
+        self.assertEqual(flow["configured_retention_days"], 7.0)
+        self.assertEqual(flow["retention_diff_hours"], 72.0)
+        self.assertEqual(flow["retention_diff_days"], 3.0)
+        self.assertEqual(flow["retention_compare"], "exceeds")
+        self.assertEqual(flow["ttl_status"], "stale")
+        self.assertTrue(flow["ttl_oldest_exceeds"])
+
+        # 一个节点无数据时间、另一节点有：取有数据节点的最早 / 最晚
+        partial = by["deepflow.partial"]
+        self.assertEqual(partial["bytes"], 300)
+        self.assertEqual(partial["data_min_ts"], RETENTION_NOW - 86400)
+        self.assertEqual(partial["data_max_ts"], RETENTION_NOW)
+        self.assertEqual(partial["actual_retention_hours"], 24.0)
+        self.assertEqual(partial["data_span_hours"], 24.0)
+        self.assertEqual(partial["retention_compare"], "below")
+
+        # 失败节点不参与合并（flow bytes 1400 未计入失败节点的 9999，时间也未取失败节点）
+        self.assertEqual(res["summary"]["ttl_stale_count"], 1)
+        self.assertEqual(res["ok_node_count"], 2)
+        self.assertEqual(res["node_count"], 3)
+        solo_b = by["deepflow.solo_b"]
+        self.assertEqual(solo_b["ttl_status"], "none")
+        self.assertIsNone(solo_b["configured_retention_hours"])
+        self.assertEqual(solo_b["actual_retention_hours"], 48.0)
+        self.assertEqual(solo_b["retention_compare"], "")
+
+    def test_ttl_parser_distinguishes_delete_and_move_only(self):
+        ttl = server._ck_parse_ttl(
+            "CREATE TABLE x (time DateTime) ENGINE=MergeTree ORDER BY time "
+            "TTL time + toIntervalHour(24) TO DISK 'cold', time + toIntervalDay(7)")
+        self.assertTrue(ttl["has_ttl"])
+        self.assertTrue(ttl["has_delete"])
+        self.assertEqual(ttl["delete_hours"], 168.0)
+        self.assertEqual(ttl["delete_days"], 7.0)
+        self.assertTrue(ttl["has_move"])
+        self.assertEqual(ttl["move_hours"], 24.0)
+        self.assertEqual(ttl["move_to"], "cold")
+        move_only = server._ck_parse_ttl(
+            "CREATE TABLE x (time DateTime) ENGINE=MergeTree ORDER BY time "
+            "TTL time + toIntervalHour(24) TO DISK 'cold'")
+        self.assertTrue(move_only["has_ttl"])
+        self.assertFalse(move_only["has_delete"])
+        self.assertIsNone(move_only["delete_hours"])
+        self.assertIsNone(move_only["delete_days"])
+        self.assertTrue(move_only["has_move"])
+        self.assertEqual(move_only["move_hours"], 24.0)
+        none = server._ck_parse_ttl(
+            "CREATE TABLE x (time DateTime) ENGINE=MergeTree ORDER BY time")
+        self.assertFalse(none["has_ttl"])
+        self.assertFalse(none["has_delete"])
+        self.assertIsNone(none["delete_hours"])
+        self.assertIsNone(none["delete_days"])
 
 
 if __name__ == "__main__":

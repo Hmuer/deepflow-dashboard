@@ -1,6 +1,7 @@
 """Static regression guards for the platform operations toolbox (stdlib only)."""
 
 import os
+import re
 import unittest
 
 
@@ -357,6 +358,100 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertIn("if (!CAP_MODE_PANES[mode]) mode = CAP_DEFAULT_MODE;", js)
         # 清空 hash 时回默认 Server，而不是停留在 ClickHouse。
         self.assertIn("if (state.capMode !== CAP_DEFAULT_MODE) {\n          capSelectMode(CAP_DEFAULT_MODE", js)
+
+    # ---------------- ClickHouse 表级配置 / 实际保存时长（契约：/tmp/ck_retention_spec.md） ----------------
+    def test_clickhouse_retention_table_columns_and_sort_options(self):
+        page = read_static("ops-storage.html")
+        # 库表排行仍是 8 列，不新增列；第 5 列表头改为「保存时长（配置 / 实际）」
+        table_at = page.index('id="ckTable"')
+        thead = page[table_at:page.index("</thead>", table_at)]
+        self.assertEqual(len(re.findall(r"<th[\s>]", thead)), 8)
+        self.assertIn("分区 / 数据时间范围", thead)
+        self.assertIn("保存时长（配置 / 实际）", thead)
+        self.assertNotIn("TTL 老化策略", thead)
+        # 第 4、5 列表头带 title 说明口径
+        self.assertGreaterEqual(thead.count('title="'), 2)
+
+        # 排序下拉：ttl 文案改为「按配置保存时长升序」，新增 actual「按实际保存时长降序」
+        sort_at = page.index('id="ckTableSort"')
+        sort_block = page[sort_at:page.index("</select>", sort_at)]
+        for value in ("size", "growth", "ttl", "actual", "name"):
+            with self.subTest(value=value):
+                self.assertIn('value="%s"' % value, sort_block)
+        self.assertIn("按配置保存时长升序", sort_block)
+        self.assertIn("按实际保存时长降序", sort_block)
+        self.assertNotIn("按 TTL 保留天数升序", sort_block)
+        self.assertLess(sort_block.index('value="ttl"'), sort_block.index('value="actual"'))
+        self.assertLess(sort_block.index('value="actual"'), sort_block.index('value="name"'))
+
+    def test_clickhouse_retention_page_explanations_and_empty_state(self):
+        page = read_static("ops-storage.html")
+        # 空态文案更新：明确说明配置 / 实际保存时长
+        empty_at = page.index('id="ckTablesEmpty"')
+        empty = page[empty_at:page.index("</div>", empty_at)]
+        for text in ("保存时长", "配置", "实际"):
+            with self.subTest(empty=text):
+                self.assertIn(text, empty)
+        # 表下说明写清：配置保存时长来自 DDL TTL；实际保存时长 = 采集时间 − 最早数据时间；
+        # 数据跨度 = 最晚 − 最早；未配置 TTL 仍显示实际保存时长。
+        note_at = page.index('class="ot-note"', page.index('id="ckTable"'))
+        note = page[note_at:]
+        note = note[:note.index("</div>")]
+        for text in ("配置保存时长", "实际保存时长", "数据跨度", "最早数据时间",
+                     "最晚数据时间", "采集时间", "DDL", "未配置 TTL"):
+            with self.subTest(note=text):
+                self.assertIn(text, note)
+
+    def test_clickhouse_retention_js_rendering_and_sorting(self):
+        js = read_static("ops-tools.js")
+        # 时长格式化函数 ckDurationText：< 1 小时显示分钟、< 24 小时显示小时、>= 24 小时显示天
+        m = re.search(
+            r"(?:function\s+ckDurationText\s*\([^)]*\)\s*\{|"
+            r"ckDurationText\s*=\s*(?:function\s*)?\([^)]*\)\s*(?:=>)?\s*\{)", js)
+        self.assertIsNotNone(m, "ops-tools.js 未定义 ckDurationText")
+        fn_body = js[m.end():m.end() + 1000]
+        for unit in ("分钟", "小时", "天"):
+            with self.subTest(unit=unit):
+                self.assertIn(unit, fn_body, "ckDurationText 缺少单位：%s" % unit)
+
+        for snippet in (
+            "ck-keep-actual",
+            "ck-keep-delta",
+            "实际保存 ",
+            "实际保存 —",
+            "配置 ",
+            "未配置 TTL",
+            "TTL 未知",
+            "仅迁移冷存",
+            "超出保留期",
+            "TTL 清理滞后",
+            "与配置基本一致",
+            "较配置",
+            "数据跨度",
+            'sort === "actual"',
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, js)
+        # 保存时长字段与排序：actual 按实际保存时长降序，ttl 按配置保存时长升序
+        self.assertIn("actual_retention_hours", js)
+        self.assertIn("configured_retention_hours", js)
+        # 筛选「仅看无 TTL / TTL 异常」保持 ttl_status in [none, stale, overdue, unknown]
+        self.assertIn('["none", "stale", "overdue", "unknown"].includes(t.ttl_status)', js)
+
+        # 分区弹窗 meta：配置保存 / 实际保存 / 数据跨度，原始 TTL 放到 title
+        part_start = js.index("function renderCkPartitions(")
+        part_fn = js[part_start:js.index("function ckBarChart", part_start)]
+        for snippet in ("配置保存", "实际保存", "数据跨度", "未配置 TTL",
+                        "仅迁移冷存", "TTL 未知", "ckPartitionMeta", "title"):
+            with self.subTest(part_meta=snippet):
+                self.assertIn(snippet, part_fn)
+
+    def test_clickhouse_retention_styles(self):
+        css = read_static("ops-tools.css")
+        for snippet in (".ck-keep-actual", ".ck-keep-delta",
+                        ".ck-keep-delta.is-ok", ".ck-keep-delta.is-dim", ".ck-keep-delta.is-bad"):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, css)
 
 
 if __name__ == "__main__":

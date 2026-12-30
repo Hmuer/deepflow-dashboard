@@ -290,6 +290,12 @@
   .ck-ttl-badge.ck-dim { color: var(--dim); border-color: var(--line2); }
   .ck-ttl-raw { font-family: var(--mono); font-size: 9.5px; color: var(--muted); line-height: 1.5; word-break: break-all; max-width: 300px; margin-bottom: 2px; }
   .ck-ttl-sub { font-family: var(--mono); font-size: 9px; color: var(--dim); line-height: 1.5; max-width: 300px; }
+  .ck-keep-actual { font-family: var(--mono); font-size: 10px; color: var(--text); line-height: 1.55; margin: 2px 0; max-width: 300px; }
+  .ck-keep-actual b { font-weight: 600; color: var(--text); }
+  .ck-keep-delta { font-size: 9px; margin-left: 4px; white-space: nowrap; }
+  .ck-keep-delta.is-ok { color: var(--dim); }
+  .ck-keep-delta.is-dim { color: var(--dim); }
+  .ck-keep-delta.is-bad { color: var(--amber); }
   .ck-growth { display: flex; flex-direction: column; gap: 3px; min-width: 110px; }
   .ck-growth-text { display: flex; flex-direction: column; gap: 1px; font-family: var(--mono); font-size: 9.5px; }
   .ck-delta.is-up { color: var(--amber); }
