@@ -88,12 +88,35 @@
       body: JSON.stringify(body || {}),
     });
   }
+  function decodeFileText(buf) {
+    const bytes = new Uint8Array(buf || new ArrayBuffer(0));
+    if (typeof TextDecoder !== "undefined") {
+      if (bytes.length >= 2) {
+        if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+          try { return new TextDecoder("utf-16le").decode(buf); } catch (e) {}
+        }
+        if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+          try { return new TextDecoder("utf-16be").decode(buf); } catch (e) {}
+        }
+      }
+      try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch (e) {}
+      // 中文 Windows 上 Excel 默认另存 CSV 可能是 GBK / ANSI；UTF-8 解码失败时回退 GBK。
+      try { return new TextDecoder("gbk").decode(buf); } catch (e) {}
+      return new TextDecoder("utf-8").decode(buf);
+    }
+    let raw = "";
+    for (let i = 0; i < bytes.length; i++) raw += String.fromCharCode(bytes[i]);
+    return raw;
+  }
   function readFileText(file) {
     return new Promise((resolve, reject) => {
       const fr = new FileReader();
-      fr.onload = () => resolve(String(fr.result || ""));
+      fr.onload = () => {
+        try { resolve(decodeFileText(fr.result)); }
+        catch (e) { reject(new Error("读取文件失败")); }
+      };
       fr.onerror = () => reject(new Error("读取文件失败"));
-      fr.readAsText(file, "utf-8");
+      fr.readAsArrayBuffer(file);
     });
   }
   function readFileBase64(file) {

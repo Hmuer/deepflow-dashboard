@@ -22633,6 +22633,7 @@ _OPT_NPB_CREATE_FIELDS = (
 )
 _OPT_NPB_PATHS = {
     "tunnels": "/api/talker/v1/deepflow/npb-tunnels/",
+    "tap_types": "/api/manager/v1/tap-types/",
     "pod_clusters": "/api/deepflow-server/v2/pod-clusters",
     "pod_namespaces": "/api/deepflow-server/v2/pod-namespaces",
     "pod_groups": "/api/deepflow-server/v2/pod-groups",
@@ -22645,57 +22646,283 @@ _OPT_NPB_PATHS = {
     "vtaps": "/api/deepflow-server/v1/vtaps/",
     "vtap_groups": "/api/deepflow-server/v1/vtap-groups/",
 }
-# 分发策略 CSV 使用同一套列导出 / 模板 / 导入：策略字段一个一列，资源引用写名称，
-# 带上下文的引用写成「名称 (集群=xxx / 命名空间=yyy)」。旧版四列 CSV 仍可导入。
+# 分发策略 CSV：同一套列用于导出 / 模板 / 导入。列名统一用「本端 / 对端」：
+#   本端 = 部署采集器的云内服务（DeepFlow 的采集点），对端 = 匹配的通信对端（可留空 = 不限制）。
+# 类型 / 子类型 / 协议 / 方向 / 处理 / 状态等写中文名称；旧版「源 / 目的」列名和数字枚举仍可导入。
+# 以 # 开头的整行是注释，可出现在 CSV 任意位置；模板与导出文件都会带注释与填写说明。
 _OPT_NPB_CSV_COLUMNS = (
     ("策略名称", "NAME", "name"),
-    ("源类型", "SRC_TYPE", "int"),
-    ("目的类型", "DST_TYPE", "int"),
-    ("源子类型", "SRC_SUB_TYPE", "int"),
-    ("目的子类型", "DST_SUB_TYPE", "int"),
-    ("协议", "PROTOCOL", "int"),
-    ("源端口", "SRC_PORTS", "ports"),
-    ("目的端口", "DST_PORTS", "ports"),
-    ("源IP", "SRC_IP", "list"),
-    ("目的IP", "DST_IP", "list"),
-    ("源VPC", "SRC_EPC_ID", "ref"),
-    ("目的VPC", "DST_EPC_ID", "ref"),
-    ("源云主机", "SRC_VM_ID", "refs"),
-    ("目的云主机", "DST_VM_ID", "refs"),
-    ("源子网", "SRC_VL2_ID", "refs"),
-    ("目的子网", "DST_VL2_ID", "refs"),
-    ("源容器集群", "SRC_POD_CLUSTER_ID", "ref"),
-    ("目的容器集群", "DST_POD_CLUSTER_ID", "ref"),
-    ("源命名空间", "SRC_POD_NAMESPACE_ID", "ref"),
-    ("目的命名空间", "DST_POD_NAMESPACE_ID", "ref"),
-    ("源工作负载", "SRC_POD_GROUP_ID", "refs"),
-    ("目的工作负载", "DST_POD_GROUP_ID", "refs"),
-    ("源工作负载名称", "SRC_POD_GROUP_NAME", "list"),
-    ("目的工作负载名称", "DST_POD_GROUP_NAME", "list"),
-    ("源服务", "SRC_POD_SERVICE_ID", "refs"),
-    ("目的服务", "DST_POD_SERVICE_ID", "refs"),
-    ("源服务名称", "SRC_POD_SERVICE_NAME", "list"),
-    ("目的服务名称", "DST_POD_SERVICE_NAME", "list"),
-    ("源Pod", "SRC_POD_ID", "refs"),
-    ("目的Pod", "DST_POD_ID", "refs"),
+    ("本端类型", "SRC_TYPE", "res_type"),
+    ("本端子类型", "SRC_SUB_TYPE", "res_sub_type"),
+    ("本端IP", "SRC_IP", "list"),
+    ("本端VPC", "SRC_EPC_ID", "ref"),
+    ("本端云主机", "SRC_VM_ID", "refs"),
+    ("本端子网", "SRC_VL2_ID", "refs"),
+    ("本端容器集群", "SRC_POD_CLUSTER_ID", "ref"),
+    ("本端命名空间", "SRC_POD_NAMESPACE_ID", "ref"),
+    ("本端工作负载", "SRC_POD_GROUP_ID", "refs"),
+    ("本端服务", "SRC_POD_SERVICE_ID", "refs"),
+    ("本端Pod", "SRC_POD_ID", "refs"),
+    ("对端类型", "DST_TYPE", "res_type"),
+    ("对端子类型", "DST_SUB_TYPE", "res_sub_type"),
+    ("对端IP", "DST_IP", "list"),
+    ("对端VPC", "DST_EPC_ID", "ref"),
+    ("对端云主机", "DST_VM_ID", "refs"),
+    ("对端子网", "DST_VL2_ID", "refs"),
+    ("对端容器集群", "DST_POD_CLUSTER_ID", "ref"),
+    ("对端命名空间", "DST_POD_NAMESPACE_ID", "ref"),
+    ("对端工作负载", "DST_POD_GROUP_ID", "refs"),
+    ("对端服务", "DST_POD_SERVICE_ID", "refs"),
+    ("对端Pod", "DST_POD_ID", "refs"),
+    ("协议", "PROTOCOL", "protocol"),
+    ("本端端口", "SRC_PORTS", "ports"),
+    ("对端端口", "DST_PORTS", "ports"),
+    ("流量方向", "DIRECTION", "direction"),
+    ("流量处理", "DISTRIBUTE", "action"),
+    ("分发点", "NPB_TUNNEL_ID", "ref"),
+    ("流量标签", "VNI", "vni"),
+    ("采集器类型", "VTAP_TYPE", "collector_type"),
     ("采集器", "VTAP_IDS", "refs"),
     ("采集器组", "VTAP_GROUP_IDS", "refs"),
-    ("采集器类型", "VTAP_TYPE", "int"),
-    ("分发开关", "DISTRIBUTE", "int"),
-    ("负载切片", "PAYLOAD_SLICE", "int"),
-    ("分发点", "NPB_TUNNEL_ID", "ref"),
+    ("Payload截断(字节)", "PAYLOAD_SLICE", "int"),
+    ("状态", "STATE", "state"),
+    ("网络位置", "TAP_TYPE", "tap_type"),
     ("团队ID", "TEAM_ID", "int"),
-    ("方向", "DIRECTION", "int"),
-    ("TAP类型", "TAP_TYPE", "int"),
     ("业务ID", "BUSINESS_ID", "int"),
-    ("流量标签", "VNI", "vni"),
-    ("状态", "STATE", "int"),
 )
+_OPT_NPB_CSV_FIELD_SPECS = dict((field, (label, kind))
+                                for label, field, kind in _OPT_NPB_CSV_COLUMNS)
+# 旧版 42 列里的「源/目的工作负载名称」「源/目的服务名称」不再导出；旧文件里出现时仍可识别，
+# 导入时按资源名称解析结果重新回填，避免旧名称覆盖新环境。
+for _label, _field in (
+    ("本端工作负载名称", "SRC_POD_GROUP_NAME"),
+    ("对端工作负载名称", "DST_POD_GROUP_NAME"),
+    ("本端服务名称", "SRC_POD_SERVICE_NAME"),
+    ("对端服务名称", "DST_POD_SERVICE_NAME"),
+):
+    _OPT_NPB_CSV_FIELD_SPECS[_field] = (_label, "list")
+_OPT_NPB_CSV_FIELD_LABELS = dict((f, spec[0]) for f, spec in _OPT_NPB_CSV_FIELD_SPECS.items())
+_OPT_NPB_CSV_COLUMN_LABELS = dict((field, label) for label, field, _kind in _OPT_NPB_CSV_COLUMNS)
+
+
+def _opt_npb_norm_header(text):
+    """列名 / 枚举名归一化：去空白、全角括号转半角、忽略大小写和「(必填)」后缀。"""
+    s = str(text if text is not None else "").strip().lstrip("\ufeff")
+    s = s.replace("（", "(").replace("）", ")").replace("：", ":")
+    s = re.sub(r"\s+", "", s).lower()
+    s = re.sub(r"\((必填|选填|可选|required|optional)\)$", "", s)
+    return s.strip("*")
+
+
+_opt_npb_norm_token = _opt_npb_norm_header
+
+# 资源类型 / 子类型：与 DeepFlow 分发策略页面一致（1 计算资源 / 2 网络资源 / 3 容器资源）。
+_OPT_NPB_RES_TYPES = OrderedDict((
+    (1, "计算资源"), (2, "网络资源"), (3, "容器资源"),
+))
+_OPT_NPB_RES_SUB_TYPES = OrderedDict((
+    (11, ("云主机", 1)),
+    (21, ("子网", 2)),
+    (22, ("IP地址", 2)),
+    (31, ("容器服务", 3)),
+    (32, ("工作负载", 3)),
+    (33, ("容器POD", 3)),
+))
+_OPT_NPB_RES_TYPE_ALIASES = {}
+for _code, _name in _OPT_NPB_RES_TYPES.items():
+    _OPT_NPB_RES_TYPE_ALIASES[_opt_npb_norm_token(_name)] = _code
+    _OPT_NPB_RES_TYPE_ALIASES[str(_code)] = _code
+_OPT_NPB_RES_TYPE_ALIASES.update({
+    "虚拟化": 1, "计算": 1, "网络": 2, "容器": 3,
+})
+_OPT_NPB_RES_SUB_TYPE_ALIASES = {}
+for _code, (_name, _parent) in _OPT_NPB_RES_SUB_TYPES.items():
+    _OPT_NPB_RES_SUB_TYPE_ALIASES[_opt_npb_norm_token(_name)] = _code
+    _OPT_NPB_RES_SUB_TYPE_ALIASES[str(_code)] = _code
+_OPT_NPB_RES_SUB_TYPE_ALIASES.update({
+    "云服务器": 11, "虚拟机": 11, "vm": 11,
+    "subnet": 21,
+    "ip": 22, "ip段": 22, "ip网段": 22, "ip范围": 22, "cidr": 22,
+    "服务": 31, "service": 31,
+    "workload": 32, "pod组": 32, "podgroup": 32, "工作负载(pod组)": 32,
+    "容器pod": 33, "pod": 33,
+})
+
+# IANA 协议编号与名称（与 DeepFlow 分发策略页面「协议」下拉一致），留空表示任意协议。
+_OPT_NPB_PROTOCOLS = {
+    0: '非IP', 1: 'ICMP', 2: 'IGMP', 3: 'GGP', 4: 'IPv4', 5: 'ST', 6: 'TCP', 7: 'CBT', 8: 'EGP',
+    9: 'IGP', 10: 'BBN-RCC-MON', 11: 'NVP-II', 12: 'PUP', 13: 'ARGUS (deprecated)',
+    14: 'EMCON', 15: 'XNET', 16: 'CHAOS', 17: 'UDP', 18: 'MUX', 19: 'DCN-MEAS', 20: 'HMP',
+    21: 'PRM', 22: 'XNS-IDP', 23: 'TRUNK-1', 24: 'TRUNK-2', 25: 'LEAF-1', 26: 'LEAF-2',
+    27: 'RDP', 28: 'IRTP', 29: 'ISO-TP4', 30: 'NETBLT', 31: 'MFE-NSP', 32: 'MERIT-INP',
+    33: 'DCCP', 34: '3PC', 35: 'IDPR', 36: 'XTP', 37: 'DDP', 38: 'IDPR-CMTP', 39: 'TP++',
+    40: 'IL', 41: 'IPv6', 42: 'SDRP', 43: 'IPv6-Route', 44: 'IPv6-Frag', 45: 'IDRP',
+    46: 'RSVP', 47: 'GRE', 48: 'DSR', 49: 'BNA', 50: 'ESP', 51: 'AH', 52: 'I-NLSP',
+    53: 'SWIPE (deprecated)', 54: 'NARP', 55: 'MOBILE', 56: 'TLSP', 57: 'SKIP',
+    58: 'IPv6-ICMP', 59: 'IPv6-NoNxt', 60: 'IPv6-Opts', 61: '61', 62: 'CFTP', 63: '63',
+    64: 'SAT-EXPAK', 65: 'KRYPTOLAN', 66: 'RVD', 67: 'IPPC', 68: '68', 69: 'SAT-MON',
+    70: 'VISA', 71: 'IPCV', 72: 'CPNX', 73: 'CPHB', 74: 'WSN', 75: 'PVP', 76: 'BR-SAT-MON',
+    77: 'SUN-ND', 78: 'WB-MON', 79: 'WB-EXPAK', 80: 'ISO-IP', 81: 'VMTP', 82: 'SECURE-VMTP',
+    83: 'VINES', 84: 'TTP/IPTM', 85: 'NSFNET-IGP', 86: 'DGP', 87: 'TCF', 88: 'EIGRP',
+    89: 'OSPFIGP', 90: 'Sprite-RPC', 91: 'LARP', 92: 'MTP', 93: 'AX.25', 94: 'IPIP',
+    95: 'MICP (deprecated)', 96: 'SCC-SP', 97: 'ETHERIP', 98: 'ENCAP', 99: '99', 100: 'GMTP',
+    101: 'IFMP', 102: 'PNNI', 103: 'PIM', 104: 'ARIS', 105: 'SCPS', 106: 'QNX', 107: 'A/N',
+    108: 'IPComp', 109: 'SNP', 110: 'Compaq-Peer', 111: 'IPX-in-IP', 112: 'VRRP', 113: 'PGM',
+    114: '114', 115: 'L2TP', 116: 'DDX', 117: 'IATP', 118: 'STP', 119: 'SRP', 120: 'UTI',
+    121: 'SMP', 122: 'SM (deprecated)', 123: 'PTP', 124: 'ISIS over IPv4', 125: 'FIRE',
+    126: 'CRTP', 127: 'CRUDP', 128: 'SSCOPMCE', 129: 'IPLT', 130: 'SPS', 131: 'PIPE',
+    132: 'SCTP', 133: 'FC', 134: 'RSVP-E2E-IGNORE', 135: 'Mobility Header', 136: 'UDPLite',
+    137: 'MPLS-in-IP', 138: 'manet', 139: 'HIP', 140: 'Shim6', 141: 'WESP', 142: 'ROHC',
+    143: '143', 144: '144', 145: '145', 146: '146', 147: '147', 148: '148', 149: '149',
+    150: '150', 151: '151', 152: '152', 153: '153', 154: '154', 155: '155', 156: '156',
+    157: '157', 158: '158', 159: '159', 160: '160', 161: '161', 162: '162', 163: '163',
+    164: '164', 165: '165', 166: '166', 167: '167', 168: '168', 169: '169', 170: '170',
+    171: '171', 172: '172', 173: '173', 174: '174', 175: '175', 176: '176', 177: '177',
+    178: '178', 179: '179', 180: '180', 181: '181', 182: '182', 183: '183', 184: '184',
+    185: '185', 186: '186', 187: '187', 188: '188', 189: '189', 190: '190', 191: '191',
+    192: '192', 193: '193', 194: '194', 195: '195', 196: '196', 197: '197', 198: '198',
+    199: '199', 200: '200', 201: '201', 202: '202', 203: '203', 204: '204', 205: '205',
+    206: '206', 207: '207', 208: '208', 209: '209', 210: '210', 211: '211', 212: '212',
+    213: '213', 214: '214', 215: '215', 216: '216', 217: '217', 218: '218', 219: '219',
+    220: '220', 221: '221', 222: '222', 223: '223', 224: '224', 225: '225', 226: '226',
+    227: '227', 228: '228', 229: '229', 230: '230', 231: '231', 232: '232', 233: '233',
+    234: '234', 235: '235', 236: '236', 237: '237', 238: '238', 239: '239', 240: '240',
+    241: '241', 242: '242', 243: '243', 244: '244', 245: '245', 246: '246', 247: '247',
+    248: '248', 249: '249', 250: '250', 251: '251', 252: '252', 253: '253', 254: '254',
+    255: '255'
+}
+_OPT_NPB_PROTOCOL_ALIASES = {}
+for _code, _name in _OPT_NPB_PROTOCOLS.items():
+    _OPT_NPB_PROTOCOL_ALIASES[_opt_npb_norm_token(_name)] = _code
+    _OPT_NPB_PROTOCOL_ALIASES[str(_code)] = _code
+_OPT_NPB_PROTOCOL_ALIASES.update({
+    "icmpv6": 58, "icmp6": 58, "ipv6icmp": 58,
+})
+_OPT_NPB_PROTOCOL_ANY_ALIASES = set(
+    _opt_npb_norm_token(x) for x in ("任意", "全部", "所有", "不限制", "无", "any", "all", "-"))
+
+
+def _opt_npb_build_enum_aliases(rows):
+    out = {}
+    for code, label, aliases in rows:
+        for alias in (label, str(code)) + tuple(aliases or ()):
+            out[_opt_npb_norm_token(alias)] = code
+    return out
+
+
+_OPT_NPB_DIRECTION_LABELS = OrderedDict(((1, "双方向"), (2, "本端→对端")))
+_OPT_NPB_DIRECTION_ALIASES = _opt_npb_build_enum_aliases((
+    (1, "双方向", ("双向", "both")),
+    (2, "本端→对端", ("本端->对端", "采集点→对端", "采集点->对端", "单向")),
+))
+_OPT_NPB_ACTION_LABELS = OrderedDict(((1, "分发"), (0, "丢弃")))
+_OPT_NPB_ACTION_ALIASES = _opt_npb_build_enum_aliases((
+    (1, "分发", ("distribute",)),
+    (0, "丢弃", ("drop", "discard")),
+))
+_OPT_NPB_COLLECTOR_TYPE_LABELS = OrderedDict(((1, "采集器"), (2, "采集器组")))
+_OPT_NPB_COLLECTOR_TYPE_ALIASES = _opt_npb_build_enum_aliases((
+    (1, "采集器", ("agent",)),
+    (2, "采集器组", ("agentgroup", "group")),
+))
+_OPT_NPB_STATE_LABELS = OrderedDict(((1, "启用"), (0, "禁用")))
+_OPT_NPB_STATE_ALIASES = _opt_npb_build_enum_aliases((
+    (1, "启用", ("开启", "运行", "enable", "enabled")),
+    (0, "禁用", ("关闭", "停用", "disable", "disabled")),
+))
+_OPT_NPB_TAP_DEFAULT = 3
+_OPT_NPB_TAP_NETWORK_NAME = "云网络"
+_OPT_NPB_TAP_TYPE_ALIASES = {
+    _opt_npb_norm_token(_OPT_NPB_TAP_NETWORK_NAME): _OPT_NPB_TAP_DEFAULT,
+    "云内": _OPT_NPB_TAP_DEFAULT,
+    "cloudnetwork": _OPT_NPB_TAP_DEFAULT,
+}
+
+# 导入时缺省值：与 DeepFlow 分发策略页面新建默认一致（启用、分发、双方向、全部采集器、云网络）。
+_OPT_NPB_CSV_DEFAULTS = OrderedDict((
+    ("DIRECTION", 1), ("DISTRIBUTE", 1), ("STATE", 1),
+    ("VTAP_TYPE", 1), ("TAP_TYPE", _OPT_NPB_TAP_DEFAULT),
+    ("TEAM_ID", 1), ("BUSINESS_ID", 1), ("VNI", "0"),
+))
+_OPT_NPB_CSV_INT_RANGES = {
+    "PAYLOAD_SLICE": (0, 65535),
+    "TEAM_ID": (1, 999999999),
+    "BUSINESS_ID": (1, 999999999),
+}
+
+# 单侧资源字段 -> 子类型；用于「只填资源列时自动推导类型」与校验。
+_OPT_NPB_SIDE_LEAVES = {
+    "SRC": OrderedDict((
+        ("SRC_IP", 22), ("SRC_VM_ID", 11), ("SRC_VL2_ID", 21),
+        ("SRC_POD_GROUP_ID", 32), ("SRC_POD_SERVICE_ID", 31), ("SRC_POD_ID", 33),
+    )),
+    "DST": OrderedDict((
+        ("DST_IP", 22), ("DST_VM_ID", 11), ("DST_VL2_ID", 21),
+        ("DST_POD_GROUP_ID", 32), ("DST_POD_SERVICE_ID", 31), ("DST_POD_ID", 33),
+    )),
+}
+_OPT_NPB_SIDE_LEAF_FIELD = dict(
+    (side, dict((sub, field) for field, sub in leaves.items()))
+    for side, leaves in _OPT_NPB_SIDE_LEAVES.items())
+_OPT_NPB_SIDE_CONTAINER_FIELDS = {
+    "SRC": ("SRC_POD_CLUSTER_ID", "SRC_POD_NAMESPACE_ID"),
+    "DST": ("DST_POD_CLUSTER_ID", "DST_POD_NAMESPACE_ID"),
+}
+_OPT_NPB_SIDE_VPC_FIELD = {"SRC": "SRC_EPC_ID", "DST": "DST_EPC_ID"}
+_OPT_NPB_CONTAINER_SUB_TYPES = (31, 32, 33)
+
 _OPT_NPB_CSV_ALIASES = {}
+
+
+def _opt_npb_register_csv_alias(alias, field):
+    key = _opt_npb_norm_header(alias)
+    if not key:
+        return
+    prev = _OPT_NPB_CSV_ALIASES.get(key)
+    if prev and prev != field:
+        raise RuntimeError("NPB CSV 列别名冲突：%s -> %s / %s" % (alias, prev, field))
+    _OPT_NPB_CSV_ALIASES[key] = field
+
+
 for _label, _field, _kind in _OPT_NPB_CSV_COLUMNS:
     for _alias in (_label, _field, "%s(%s)" % (_label, _field),
                    "%s（%s）" % (_label, _field)):
-        _OPT_NPB_CSV_ALIASES[_alias] = _field
+        _opt_npb_register_csv_alias(_alias, _field)
+
+# 旧版 42 列（源 / 目的 + 数字枚举）与新表头的兼容别名；旧列名仍可导入。
+_OPT_NPB_CSV_LEGACY_ALIASES = (
+    ("名称", "NAME"),
+    ("源类型", "SRC_TYPE"), ("目的类型", "DST_TYPE"),
+    ("源子类型", "SRC_SUB_TYPE"), ("目的子类型", "DST_SUB_TYPE"),
+    ("源端口", "SRC_PORTS"), ("目的端口", "DST_PORTS"),
+    ("源IP", "SRC_IP"), ("目的IP", "DST_IP"),
+    ("源VPC", "SRC_EPC_ID"), ("目的VPC", "DST_EPC_ID"),
+    ("源云主机", "SRC_VM_ID"), ("目的云主机", "DST_VM_ID"),
+    ("源子网", "SRC_VL2_ID"), ("目的子网", "DST_VL2_ID"),
+    ("源容器集群", "SRC_POD_CLUSTER_ID"), ("目的容器集群", "DST_POD_CLUSTER_ID"),
+    ("源命名空间", "SRC_POD_NAMESPACE_ID"), ("目的命名空间", "DST_POD_NAMESPACE_ID"),
+    ("源工作负载", "SRC_POD_GROUP_ID"), ("目的工作负载", "DST_POD_GROUP_ID"),
+    ("源工作负载名称", "SRC_POD_GROUP_NAME"), ("目的工作负载名称", "DST_POD_GROUP_NAME"),
+    ("本端工作负载名称", "SRC_POD_GROUP_NAME"), ("对端工作负载名称", "DST_POD_GROUP_NAME"),
+    ("源服务", "SRC_POD_SERVICE_ID"), ("目的服务", "DST_POD_SERVICE_ID"),
+    ("源服务名称", "SRC_POD_SERVICE_NAME"), ("目的服务名称", "DST_POD_SERVICE_NAME"),
+    ("本端服务名称", "SRC_POD_SERVICE_NAME"), ("对端服务名称", "DST_POD_SERVICE_NAME"),
+    ("源Pod", "SRC_POD_ID"), ("目的Pod", "DST_POD_ID"),
+    ("采集器类型", "VTAP_TYPE"), ("采集类型", "VTAP_TYPE"),
+    ("采集器", "VTAP_IDS"), ("采集器组", "VTAP_GROUP_IDS"),
+    ("分发开关", "DISTRIBUTE"), ("负载切片", "PAYLOAD_SLICE"),
+    ("分发点", "NPB_TUNNEL_ID"), ("团队ID", "TEAM_ID"), ("方向", "DIRECTION"),
+    ("TAP类型", "TAP_TYPE"), ("业务ID", "BUSINESS_ID"),
+    ("流量标签", "VNI"), ("状态", "STATE"),
+    ("本端资源类型", "SRC_TYPE"), ("对端资源类型", "DST_TYPE"),
+    ("本端资源子类型", "SRC_SUB_TYPE"), ("对端资源子类型", "DST_SUB_TYPE"),
+    ("采集点类型", "SRC_TYPE"), ("采集点子类型", "SRC_SUB_TYPE"),
+    ("Payload截断", "PAYLOAD_SLICE"),
+    ("网络位置(TAP类型)", "TAP_TYPE"), ("TAP类型(网络位置)", "TAP_TYPE"),
+)
+for _alias, _field in _OPT_NPB_CSV_LEGACY_ALIASES:
+    _opt_npb_register_csv_alias(_alias, _field)
+
 _OPT_NPB_REF_CTX = {
     "pod_namespaces": ("cluster",),
     "pod_groups": ("cluster", "namespace"),
@@ -23360,9 +23587,18 @@ def _opt_npb_fetch_resources(env):
     with ThreadPoolExecutor(max_workers=min(8, len(keys))) as ex:
         for key, data, err in ex.map(one, keys):
             rows[key] = data
-            if err:
+            # 网络位置（TAP 类型）只用于把策略里的 TAP_TYPE 显示成名称；接口不可用时
+            # 退回「云网络」与数字值展示，不影响导出 / 导入主流程。
+            if err and key != "tap_types":
                 errors.append({"resource": key, "error": err})
     return rows, errors
+
+
+def _opt_npb_id_key(v):
+    s = str(v if v is not None else "").strip()
+    if re.match(r"^\d+\.0$", s):
+        s = s[:-2]
+    return s
 
 
 def _opt_npb_name_map(rows):
@@ -23374,7 +23610,7 @@ def _opt_npb_name_map(rows):
         for k in ("ID", "LCUUID"):
             v = r.get(k)
             if v not in (None, ""):
-                by_id[str(v)] = name
+                by_id[_opt_npb_id_key(v)] = name
     return by_id
 
 
@@ -23389,9 +23625,13 @@ def _opt_npb_entries(rows):
         for r in data or []:
             if not isinstance(r, dict):
                 continue
-            rid = r.get("ID")
-            if rid in (None, "", 0, "0"):
-                rid = r.get("LCUUID")
+            if key == "tap_types":
+                # 网络位置接口的 TAP_TYPE 值是 VALUE 字段（例如 3=云网络），不是 ID。
+                rid = r.get("VALUE")
+            else:
+                rid = r.get("ID")
+                if rid in (None, "", 0, "0"):
+                    rid = r.get("LCUUID")
             if rid in (None, ""):
                 continue
             name = _res_txt(r, "NAME", "HOSTNAME", "DISPLAY_NAME")
@@ -23401,25 +23641,25 @@ def _opt_npb_entries(rows):
             if key in ("pod_namespaces", "pod_groups", "pod_services", "pods"):
                 cl = _res_txt(r, "POD_CLUSTER_NAME")
                 if not cl and r.get("POD_CLUSTER_ID") not in (None, ""):
-                    cl = cluster.get(str(r.get("POD_CLUSTER_ID")), "")
+                    cl = cluster.get(_opt_npb_id_key(r.get("POD_CLUSTER_ID")), "")
                 if cl:
                     e["cluster"] = cl
             if key in ("pod_groups", "pod_services", "pods"):
                 ns = _res_txt(r, "POD_NAMESPACE_NAME")
                 if not ns and r.get("POD_NAMESPACE_ID") not in (None, ""):
-                    ns = namespace.get(str(r.get("POD_NAMESPACE_ID")), "")
+                    ns = namespace.get(_opt_npb_id_key(r.get("POD_NAMESPACE_ID")), "")
                 if ns:
                     e["namespace"] = ns
             if key in ("vms", "epcs", "vl2s"):
                 ep = _res_txt(r, "EPC_NAME")
                 if not ep and r.get("EPC_ID") not in (None, ""):
-                    ep = epc.get(str(r.get("EPC_ID")), "")
+                    ep = epc.get(_opt_npb_id_key(r.get("EPC_ID")), "")
                 if ep:
                     e["epc"] = ep
             if key in ("vms", "epcs", "vl2s"):
                 azn = _res_txt(r, "AZ_NAME")
                 if not azn and r.get("AZ") not in (None, ""):
-                    azn = az.get(str(r.get("AZ")), "")
+                    azn = az.get(_opt_npb_id_key(r.get("AZ")), "")
                 if azn:
                     e["az"] = azn
             entries.append(e)
@@ -23437,7 +23677,7 @@ def _opt_npb_ref_value(entry, key):
     return d
 
 
-def _opt_npb_export(env):
+def _opt_npb_export(env, with_entries=False):
     policies = _npb_data(env, "/api/talker/v1/deepflow/npb-policies/") or []
     rows, errors = _opt_npb_fetch_resources(env)
     entries = _opt_npb_entries(rows)
@@ -23445,7 +23685,7 @@ def _opt_npb_export(env):
     for key, items in entries.items():
         idx = {}
         for e in items:
-            idx[str(e.get("id"))] = e
+            idx[_opt_npb_id_key(e.get("id"))] = e
         by_id[key] = idx
     out = []
     for p in policies:
@@ -23461,10 +23701,18 @@ def _opt_npb_export(env):
                 continue
             res_key, is_list = spec
             raw = p.get(field)
-            vals = raw if isinstance(raw, list) else ([] if raw in (None, "") else [raw])
+            if raw in (None, ""):
+                vals = []
+            elif isinstance(raw, list):
+                vals = list(raw)
+            else:
+                vals = [raw]
+            # 采集器 / 采集器组用 -1 或空列表表示「全部」；导出写成「全部」而不是 ID:-1。
+            if field in ("VTAP_IDS", "VTAP_GROUP_IDS"):
+                vals = [v for v in vals if str(v).strip() not in ("-1", "-1.0")]
             names = []
             for v in vals:
-                e = (by_id.get(res_key) or {}).get(str(v))
+                e = (by_id.get(res_key) or {}).get(_opt_npb_id_key(v))
                 if not e:
                     # 源环境找不到名称时保留 ID 占位，导入时会明确报错而不是静默丢引用
                     names.append("ID:%s" % v)
@@ -23474,14 +23722,19 @@ def _opt_npb_export(env):
         if refs:
             item["ref_names"] = refs
         out.append(item)
+    if with_entries:
+        return out, errors, entries
     return out, errors
 
 
-def _opt_npb_ref_text(ref, res_key):
+def _opt_npb_ref_text(ref, res_key, omit_ctx=None):
     if isinstance(ref, dict):
         name = _opt_text(ref.get("name"), 300)
+        omit = set(omit_ctx or ())
         ctx = []
         for k in _OPT_NPB_REF_CTX.get(res_key, ()):
+            if k in omit:
+                continue
             v = _opt_text(ref.get(k), 300)
             if v:
                 ctx.append("%s=%s" % (_OPT_NPB_CTX_LABEL[k], v))
@@ -23494,16 +23747,17 @@ def _opt_npb_ref_from_text(text, res_key, label):
     if not token:
         raise ApiError("%s 引用不能为空" % label)
     if re.match(r"^ID:\d+$", token):
-        raise ApiError("%s 引用「%s」在导出环境中未解析为资源名称，"
-                       "请改成目标环境中的资源名称" % (label, token))
-    m = re.match(r"^(.*?)\s*\(([^()]*=[^()]*)\)$", token)
+        # 保留占位到解析阶段再报错：批量导入时只让这一条失败，不阻断整批。
+        return {"name": token, "_unresolved_id": token}
+    m = re.match(r"^(.*?)\s*[\(（]([^()（）]*[=＝][^()（）]*)[\)）]$", token)
     if not m:
-        return token
+        return {"name": token}
     name = m.group(1).strip()
     if not name:
         raise ApiError("%s 引用名称不能为空" % label)
     ctx = {}
-    for part in re.split(r"\s+/\s+|[;；]", m.group(2)):
+    body = m.group(2).replace("＝", "=")
+    for part in re.split(r"\s*[/／]\s*|[;；,，]", body):
         part = part.strip()
         if not part:
             continue
@@ -23511,37 +23765,242 @@ def _opt_npb_ref_from_text(text, res_key, label):
             raise ApiError("%s 引用上下文格式应为「集群=xxx / 命名空间=yyy」：%s"
                            % (label, token))
         k, v = part.split("=", 1)
-        key = _OPT_NPB_CTX_ALIAS.get(k.strip().lower()) or _OPT_NPB_CTX_ALIAS.get(k.strip())
+        k = k.strip()
+        key = _OPT_NPB_CTX_ALIAS.get(k.lower()) or _OPT_NPB_CTX_ALIAS.get(k)
         if not key:
-            raise ApiError("%s 引用上下文标签无法识别：%s" % (label, k.strip()))
+            raise ApiError("%s 引用上下文标签无法识别：%s" % (label, k))
         if key not in _OPT_NPB_REF_CTX.get(res_key, ()):
-            raise ApiError("%s 不支持上下文标签「%s」" % (label, k.strip()))
+            raise ApiError("%s 不支持上下文标签「%s」" % (label, k))
         val = v.strip()
         if not val:
-            raise ApiError("%s 引用上下文「%s」为空" % (label, k.strip()))
+            raise ApiError("%s 引用上下文「%s」为空" % (label, k))
         ctx[key] = val
     ref = {"name": name}
     ref.update(ctx)
     return ref
 
 
-def _opt_npb_csv_row(item):
+def _opt_npb_int_or(v, default=None):
+    try:
+        if v is None or v == "":
+            return default
+        return int(float(v))
+    except Exception:
+        return default
+
+
+def _opt_npb_item_raw_present(item, field):
+    raw = item.get(field)
+    if isinstance(raw, list):
+        return any(str(x).strip() not in ("", "0") for x in raw)
+    return raw not in (None, "", 0, "0")
+
+
+def _opt_npb_export_infer_sub_type(item, prefix):
+    for field, sub in _OPT_NPB_SIDE_LEAVES[prefix].items():
+        if _opt_npb_item_raw_present(item, field) or _opt_npb_ref_names_list(item, field):
+            return sub
+    return None
+
+
+def _opt_npb_export_sub_type(item, prefix):
+    raw = item.get(prefix + "_SUB_TYPE")
+    if raw not in (None, "", 0, "0"):
+        try:
+            return int(raw)
+        except Exception:
+            return None
+    return _opt_npb_export_infer_sub_type(item, prefix)
+
+
+def _opt_npb_export_vtap_type(item):
+    """导出时确定采集器范围类型：优先 VTAP_TYPE，缺失时按采集器组列推断。"""
+    raw = item.get("VTAP_TYPE")
+    if raw not in (None, "", 0, "0"):
+        try:
+            val = int(raw)
+        except Exception:
+            val = None
+        if val in _OPT_NPB_COLLECTOR_TYPE_LABELS:
+            return val
+    groups = item.get("VTAP_GROUP_IDS")
+    ids = item.get("VTAP_IDS")
+    has_groups = ((isinstance(groups, list) and any(str(x).strip() for x in groups))
+                  or bool(_opt_npb_ref_names_list(item, "VTAP_GROUP_IDS")))
+    has_ids = ((isinstance(ids, list) and any(str(x).strip() for x in ids))
+               or bool(_opt_npb_ref_names_list(item, "VTAP_IDS")))
+    if has_groups and not has_ids:
+        return 2
+    return 1
+
+
+def _opt_npb_export_parent_type(item, prefix, sub):
+    raw = item.get(prefix + "_TYPE")
+    if raw not in (None, "", 0, "0"):
+        try:
+            val = int(raw)
+        except Exception:
+            val = None
+        if val in _OPT_NPB_RES_TYPES:
+            return val
+        if val in _OPT_NPB_RES_SUB_TYPES:
+            return _OPT_NPB_RES_SUB_TYPES[val][1]
+    if sub in _OPT_NPB_RES_SUB_TYPES:
+        return _OPT_NPB_RES_SUB_TYPES[sub][1]
+    return None
+
+
+def _opt_npb_res_type_text(code):
+    if code in _OPT_NPB_RES_TYPES:
+        return _OPT_NPB_RES_TYPES[code]
+    if code in _OPT_NPB_RES_SUB_TYPES:
+        return _OPT_NPB_RES_SUB_TYPES[code][0]
+    return "" if code in (None, "", 0, "0") else str(code)
+
+
+def _opt_npb_sub_type_text(sub):
+    if sub in _OPT_NPB_RES_SUB_TYPES:
+        return _OPT_NPB_RES_SUB_TYPES[sub][0]
+    return "" if sub in (None, "", 0, "0") else str(sub)
+
+
+def _opt_npb_protocol_text(raw):
+    if raw in (None, ""):
+        return ""
+    try:
+        code = int(float(raw))
+    except Exception:
+        return str(raw)
+    return _OPT_NPB_PROTOCOLS.get(code, str(code))
+
+
+def _opt_npb_enum_label(raw, labels, default_code):
+    code = _opt_npb_int_or(raw, default_code)
+    if code in labels:
+        return labels[code]
+    if code is None:
+        return ""
+    return str(code)
+
+
+def _opt_npb_tap_names(tap_types):
+    out = {}
+    for e in tap_types or []:
+        if not isinstance(e, dict):
+            continue
+        rid = _opt_npb_int_or(e.get("id"), None)
+        name = _opt_text(e.get("name"), 200)
+        if rid is not None and name:
+            out[rid] = name
+    return out
+
+
+def _opt_npb_tap_type_text(raw, tap_names):
+    if raw in (None, ""):
+        return _OPT_NPB_TAP_NETWORK_NAME
+    try:
+        code = int(float(raw))
+    except Exception:
+        return str(raw)
+    if code == _OPT_NPB_TAP_DEFAULT:
+        return _OPT_NPB_TAP_NETWORK_NAME
+    return (tap_names or {}).get(code, str(code))
+
+
+def _opt_npb_ref_name_of(item, field):
     refs = item.get("ref_names") if isinstance(item.get("ref_names"), dict) else {}
+    v = refs.get(field)
+    if isinstance(v, list):
+        return ""
+    if isinstance(v, dict):
+        return _opt_text(v.get("name"), 300)
+    return _opt_text(v, 300)
+
+
+def _opt_npb_ref_names_list(item, field):
+    refs = item.get("ref_names") if isinstance(item.get("ref_names"), dict) else {}
+    v = refs.get(field)
+    vals = v if isinstance(v, list) else ([] if v in (None, "") else [v])
+    out = []
+    for x in vals:
+        name = _opt_text(x.get("name") if isinstance(x, dict) else x, 300)
+        if name:
+            out.append(x)
+    return out
+
+
+def _opt_npb_csv_build(header, rows, comments=None):
+    buf = io.StringIO()
+    for line in comments or []:
+        buf.write(str(line).rstrip("\r\n") + "\n")
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(header)
+    for row in rows:
+        w.writerow(row)
+    return "\ufeff" + buf.getvalue()
+
+
+def _opt_npb_csv_row(item, tap_types=None):
+    refs = item.get("ref_names") if isinstance(item.get("ref_names"), dict) else {}
+    tap_names = _opt_npb_tap_names(tap_types)
     row = []
-    for label, field, kind in _OPT_NPB_CSV_COLUMNS:
+    for _label, field, kind in _OPT_NPB_CSV_COLUMNS:
         raw = item.get(field)
         if kind == "name":
             row.append(_opt_text(raw, 300))
+        elif kind == "res_type":
+            prefix = field.split("_", 1)[0]
+            sub = _opt_npb_export_sub_type(item, prefix)
+            row.append(_opt_npb_res_type_text(_opt_npb_export_parent_type(item, prefix, sub)))
+        elif kind == "res_sub_type":
+            prefix = field.split("_", 1)[0]
+            row.append(_opt_npb_sub_type_text(_opt_npb_export_sub_type(item, prefix)))
+        elif kind == "protocol":
+            row.append(_opt_npb_protocol_text(raw))
+        elif kind == "direction":
+            row.append(_opt_npb_enum_label(raw, _OPT_NPB_DIRECTION_LABELS, 1))
+        elif kind == "action":
+            row.append(_opt_npb_enum_label(raw, _OPT_NPB_ACTION_LABELS, 1))
+        elif kind == "collector_type":
+            row.append(_OPT_NPB_COLLECTOR_TYPE_LABELS.get(
+                _opt_npb_export_vtap_type(item), ""))
+        elif kind == "state":
+            row.append(_opt_npb_enum_label(raw, _OPT_NPB_STATE_LABELS, 1))
+        elif kind == "tap_type":
+            row.append(_opt_npb_tap_type_text(raw, tap_names))
         elif kind in ("ref", "refs"):
             res_key = _OPT_NPB_REF_SPECS[field][0]
-            if field in refs:
+            side = field.split("_", 1)[0]
+            sibling = {
+                "cluster": _opt_npb_ref_name_of(item, side + "_POD_CLUSTER_ID"),
+                "namespace": _opt_npb_ref_name_of(item, side + "_POD_NAMESPACE_ID"),
+                "epc": _opt_npb_ref_name_of(item, side + "_EPC_ID"),
+            }
+
+            def fmt(ref):
+                omit = []
+                if isinstance(ref, dict):
+                    for k, v in sibling.items():
+                        if v and _opt_text(ref.get(k), 300).casefold() == v.casefold():
+                            omit.append(k)
+                return _opt_npb_ref_text(ref, res_key, omit)
+
+            if field in ("VTAP_IDS", "VTAP_GROUP_IDS"):
+                vtap_type = _opt_npb_export_vtap_type(item)
+                active = ((field == "VTAP_IDS" and vtap_type != 2)
+                          or (field == "VTAP_GROUP_IDS" and vtap_type == 2))
+                if not active:
+                    row.append("")
+                else:
+                    vals = _opt_npb_ref_names_list(item, field)
+                    row.append("; ".join(fmt(x) for x in vals) if vals else "全部")
+            elif field in refs:
                 v = refs.get(field)
                 if kind == "ref":
-                    row.append(_opt_npb_ref_text(v, res_key)
-                               if v not in (None, "") else "")
+                    row.append(fmt(v) if v not in (None, "") else "")
                 else:
                     vals = v if isinstance(v, list) else ([] if v in (None, "") else [v])
-                    row.append("; ".join(_opt_npb_ref_text(x, res_key) for x in vals))
+                    row.append("; ".join(fmt(x) for x in vals))
             else:
                 vals = raw if isinstance(raw, list) else ([] if raw in (None, "") else [raw])
                 row.append("; ".join("ID:%s" % x for x in vals))
@@ -23562,21 +24021,29 @@ def _opt_npb_csv_row(item):
     return row
 
 
-def _opt_npb_csv_text(items):
-    buf = io.StringIO()
-    w = csv.writer(buf, lineterminator="\n")
-    w.writerow([c[0] for c in _OPT_NPB_CSV_COLUMNS])
-    for item in items or []:
-        w.writerow(_opt_npb_csv_row(item))
-    return "\ufeff" + buf.getvalue()
+def _opt_npb_csv_text(items, tap_types=None):
+    header = [c[0] for c in _OPT_NPB_CSV_COLUMNS]
+    rows = [_opt_npb_csv_row(item, tap_types) for item in (items or [])]
+    return _opt_npb_csv_build(header, rows)
 
 
 def _opt_npb_export_csv(env):
-    items, _errors = _opt_npb_export(env)
-    return _opt_npb_csv_text(items)
+    items, _errors, entries = _opt_npb_export(env, with_entries=True)
+    tap_types = entries.get("tap_types") if isinstance(entries, dict) else None
+    env_name = _opt_text(env.get("name") or env.get("id") or "环境", 80).replace("\n", " ")
+    comments = [
+        "# DeepFlow 分发策略导出",
+        "# 环境：%s；导出时间：%s；共 %d 条策略" % (
+            env_name, time.strftime("%Y-%m-%d %H:%M"), len(items)),
+        "# 本端 = 部署采集器的云内服务（采集点）；对端 = 匹配的通信对端；留空表示不限制对端",
+        "# 以 # 开头的行是注释，重新导入时自动忽略；类型 / 协议 / 方向等已写中文名称，可直接编辑后再导入",
+    ]
+    header = [c[0] for c in _OPT_NPB_CSV_COLUMNS]
+    rows = [_opt_npb_csv_row(item, tap_types) for item in items]
+    return _opt_npb_csv_build(header, rows, comments)
 
 
-def _opt_npb_resolve_one(entries, ref, label):
+def _opt_npb_resolve_entry(entries, ref, label):
     if isinstance(ref, dict):
         name = _opt_text(ref.get("name"), 300)
         ctx = {}
@@ -23589,6 +24056,10 @@ def _opt_npb_resolve_one(entries, ref, label):
         ctx = {}
     if not name:
         raise ApiError("%s 引用名称为空" % label)
+    m_id = re.match(r"^ID:(\d+)$", name)
+    if m_id:
+        raise ApiError("%s 引用「%s」在导出环境中未解析为资源名称，"
+                       "请改成目标环境中的资源名称" % (label, name))
     cands = [e for e in (entries or []) if str(e.get("name") or "") == name]
     if not cands:
         cands = [e for e in (entries or [])
@@ -23599,12 +24070,19 @@ def _opt_npb_resolve_one(entries, ref, label):
     if not cands:
         hint = ""
         if ctx:
-            hint = "（上下文：%s）" % "，".join("%s=%s" % (k, v) for k, v in ctx.items())
-        raise ApiError("目标环境不存在%s「%s」%s" % (label, name, hint))
+            hint = "（上下文：%s）" % "，".join(
+                "%s=%s" % (_OPT_NPB_CTX_LABEL.get(k, k), v) for k, v in ctx.items())
+        raise ApiError("目标环境不存在%s「%s」%s；请确认名称与目标环境一致"
+                       % (label, name, hint))
     if len(cands) > 1:
-        raise ApiError("目标环境存在多个同名%s「%s」，请补充 cluster / namespace / epc / az 上下文"
+        raise ApiError("目标环境存在多个同名%s「%s」，请用括号补充上下文"
+                       "（集群=… / 命名空间=… / VPC=… / 可用区=…）"
                        % (label, name))
-    return cands[0].get("id")
+    return cands[0]
+
+
+def _opt_npb_resolve_one(entries, ref, label):
+    return _opt_npb_resolve_entry(entries, ref, label).get("id")
 
 
 def _opt_npb_resolve_policy(item, entries):
@@ -23622,19 +24100,48 @@ def _opt_npb_resolve_policy(item, entries):
     for field, (res_key, is_list) in _OPT_NPB_REF_SPECS.items():
         if field not in refs:
             continue
+        label = _OPT_NPB_CSV_FIELD_LABELS.get(field, field)
         raw = refs.get(field)
         if is_list:
             vals = raw if isinstance(raw, list) else ([] if raw in (None, "") else [raw])
             ids = []
+            names = []
             for v in vals:
-                ids.append(_opt_npb_resolve_one(entries.get(res_key) or [], v, field))
+                ent = _opt_npb_resolve_entry(entries.get(res_key) or [], v, label)
+                ids.append(ent.get("id"))
+                names.append(ent.get("name") or "")
             payload[field] = ids
+            # 工作负载 / 容器服务的名称随 ID 一起回填；旧 CSV 里的 *名称 列不再需要人工维护。
+            if field in ("SRC_POD_GROUP_ID", "DST_POD_GROUP_ID",
+                         "SRC_POD_SERVICE_ID", "DST_POD_SERVICE_ID"):
+                payload[field[:-3] + "_NAME"] = names
         else:
             if raw in (None, ""):
                 payload[field] = None
             else:
-                payload[field] = _opt_npb_resolve_one(
-                    entries.get(res_key) or [], raw, field)
+                payload[field] = _opt_npb_resolve_entry(
+                    entries.get(res_key) or [], raw, label).get("id")
+    # 网络位置名称可能延迟到解析阶段（目标环境网络位置列表在 worker 拉取后才知道）。
+    tap_val = payload.get("TAP_TYPE")
+    if isinstance(tap_val, str):
+        tap_raw = _opt_text(tap_val, 200)
+        if re.match(r"^\d+$", tap_raw):
+            payload["TAP_TYPE"] = int(tap_raw)
+        elif tap_raw:
+            key = _opt_npb_norm_token(tap_raw)
+            if key in _OPT_NPB_TAP_TYPE_ALIASES:
+                payload["TAP_TYPE"] = _OPT_NPB_TAP_TYPE_ALIASES[key]
+            else:
+                rev = {}
+                for code, name in _opt_npb_tap_names(
+                        entries.get("tap_types") if isinstance(entries, dict) else None).items():
+                    rev[_opt_npb_norm_token(name)] = code
+                if key in rev:
+                    payload["TAP_TYPE"] = rev[key]
+                else:
+                    raise ApiError(
+                        "网络位置「%s」无法识别；请确认目标环境存在该网络位置，"
+                        "或填 云网络 / 数字值" % tap_raw)
     return payload
 
 
@@ -23725,36 +24232,56 @@ def _opt_npb_parse_rule(rule):
 
 
 def _opt_npb_csv_read(text):
+    """读取 CSV：跳过空行与注释行（首列以 # 开头的整行，可出现在任意位置）。"""
+    source = str(text or "").lstrip("\ufeff")
     try:
-        reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
-        headers = [(h or "").strip() for h in (reader.fieldnames or [])]
-        rows = []
+        reader = csv.reader(io.StringIO(source))
+        kept = []
         for raw in reader:
-            row = {}
-            for k, v in raw.items():
-                row[(k or "").strip()] = v if v is not None else ""
-            rows.append(row)
-        return headers, rows
+            cells = ["" if c is None else str(c) for c in raw]
+            if not any(c.strip() for c in cells):
+                continue
+            if cells[0].strip().startswith("#"):
+                continue
+            kept.append((reader.line_num, cells))
     except Exception as e:
         raise ApiError("CSV 解析失败：%s" % e)
+    if not kept:
+        return [], []
+    headers = [str(h or "").strip() for h in kept[0][1]]
+    rows = []
+    for line_no, cells in kept[1:]:
+        if len(cells) > len(headers):
+            extras = [x for x in cells[len(headers):] if str(x).strip()]
+            if extras:
+                raise ApiError(
+                    "CSV 第 %d 行列数（%d）多于表头（%d）；请检查单元格里是否有未加引号的逗号"
+                    % (line_no, len(cells), len(headers)))
+        row = {}
+        for idx, h in enumerate(headers):
+            row[h] = cells[idx] if idx < len(cells) else ""
+        rows.append(row)
+    return headers, rows
 
 
 def _opt_npb_csv_header_fields(headers):
     hmap = {}
     unknown = []
     for h in headers:
-        if not h:
+        raw = str(h or "").strip()
+        if not raw:
             continue
-        field = _OPT_NPB_CSV_ALIASES.get(h)
+        field = _OPT_NPB_CSV_ALIASES.get(_opt_npb_norm_header(raw))
         if not field:
-            unknown.append(h)
+            unknown.append(raw)
             continue
         if field in hmap:
             raise ApiError("CSV 列重复：%s 与 %s 都对应 %s"
-                           % (hmap[field], h, field))
-        hmap[field] = h
+                           % (hmap[field], raw, _OPT_NPB_CSV_FIELD_LABELS.get(field, field)))
+        hmap[field] = raw
     if unknown:
         raise ApiError("CSV 存在无法识别的列：%s；请使用 CSV 模板或导出文件"
+                       "（当前表头使用 本端/对端 列名，旧版 源/目的 列名仍兼容）"
                        % "、".join(unknown))
     return hmap
 
@@ -23775,15 +24302,25 @@ def _opt_npb_csv_int(text, label, minv=None, maxv=None):
 
 
 def _opt_npb_csv_ports(text, label):
-    parts = [x for x in re.split(r"[,\s;；，]+", str(text or "")) if x]
+    parts = [x for x in re.split(r"[,\s;；，、]+", str(text or "")) if x]
     out = []
     for p in parts:
-        out.append(str(_opt_npb_csv_int(p, label, 0, 65535)))
+        if re.search(r"[-~～－]", p):
+            bits = re.split(r"[-~～－]", p, 1)
+            if len(bits) != 2 or not bits[0].strip() or not bits[1].strip():
+                raise ApiError("%s 格式无效：%s（应为 80 或 8000-8080）" % (label, p))
+            a = _opt_npb_csv_int(bits[0], label, 0, 65535)
+            b = _opt_npb_csv_int(bits[1], label, 0, 65535)
+            if a > b:
+                raise ApiError("%s 范围起始值不能大于结束值：%s" % (label, p))
+            out.append("%d-%d" % (a, b))
+        else:
+            out.append(str(_opt_npb_csv_int(p, label, 0, 65535)))
     return ",".join(out)
 
 
 def _opt_npb_split_list(text):
-    return [x.strip() for x in re.split(r"[;；,，\n]+", str(text or ""))
+    return [x.strip() for x in re.split(r"[;；,，、\n]+", str(text or ""))
             if x.strip()]
 
 
@@ -23792,42 +24329,473 @@ def _opt_npb_split_refs(text):
             if x.strip()]
 
 
-def _opt_npb_csv_row_item(row, hmap):
+def _opt_npb_parse_protocol(text, label):
+    s = str(text if text is not None else "").strip()
+    if not s:
+        return None
+    key = _opt_npb_norm_token(s)
+    if key in _OPT_NPB_PROTOCOL_ANY_ALIASES:
+        return None
+    if re.match(r"^\d+$", s):
+        n = int(s)
+        if n < 0 or n > 255:
+            raise ApiError("%s 超出 0-255：%s" % (label, s))
+        return n
+    if key in _OPT_NPB_PROTOCOL_ALIASES:
+        return _OPT_NPB_PROTOCOL_ALIASES[key]
+    m = re.match(r"^(\d+)(?:\s|$|[^0-9])", s)
+    if m:
+        n = int(m.group(1))
+        if 0 <= n <= 255:
+            return n
+    raise ApiError("%s 无法识别：%s；可填 TCP / UDP / ICMP / GRE 等名称或 0-255 数字，"
+                   "留空表示任意协议" % (label, s))
+
+
+def _opt_npb_parse_enum(text, aliases, label, hint):
+    key = _opt_npb_norm_token(text)
+    if key not in aliases:
+        raise ApiError("%s 无法识别：%s；可填 %s" % (label, text, hint))
+    return aliases[key]
+
+
+def _opt_npb_parse_tap_type(text, label, tap_types=None):
+    s = str(text if text is not None else "").strip()
+    if not s:
+        return _OPT_NPB_TAP_DEFAULT
+    if re.match(r"^\d+$", s):
+        n = int(s)
+        if n < 0 or n > 65535:
+            raise ApiError("%s 超出 0-65535：%s" % (label, s))
+        return n
+    key = _opt_npb_norm_token(s)
+    if key in _OPT_NPB_TAP_TYPE_ALIASES:
+        return _OPT_NPB_TAP_TYPE_ALIASES[key]
+    names = {}
+    avail = []
+    for e in tap_types or []:
+        if not isinstance(e, dict):
+            continue
+        name = _opt_text(e.get("name"), 200)
+        val = _opt_npb_int_or(e.get("id"), None)
+        if name and val is not None:
+            names[_opt_npb_norm_token(name)] = val
+            avail.append(name)
+    if key in names:
+        return names[key]
+    if tap_types:
+        hint = ("；可填 " + " / ".join(avail[:20])) if avail else ""
+        raise ApiError("%s 无法识别：%s；默认填 云网络（或 3）%s" % (label, s, hint))
+    # 没有网络位置列表时先保留名称，到 _opt_npb_resolve_policy 再用目标环境网络位置校验。
+    return _opt_text(s, 200)
+
+
+def _opt_npb_item_has_resource(item, field):
+    refs = item.get("ref_names") if isinstance(item.get("ref_names"), dict) else {}
+    if field in refs:
+        vals = refs.get(field)
+        if isinstance(vals, list):
+            for v in vals:
+                if _opt_npb_ref_name(v):
+                    return True
+        elif _opt_npb_ref_name(vals):
+            return True
+    raw = item.get(field)
+    if isinstance(raw, list):
+        return any(str(x).strip() for x in raw)
+    return raw not in (None, "", 0, "0")
+
+
+def _opt_npb_ref_list(value):
+    if value in (None, ""):
+        return []
+    if isinstance(value, list):
+        return list(value)
+    return [value]
+
+
+def _opt_npb_ref_name(value):
+    if isinstance(value, dict):
+        return _opt_text(value.get("name"), 300)
+    return _opt_text(value, 300)
+
+
+def _opt_npb_ref_names(refs, field):
+    out = []
+    for v in _opt_npb_ref_list((refs or {}).get(field)):
+        name = _opt_npb_ref_name(v)
+        if name:
+            out.append(name)
+    return out
+
+
+def _opt_npb_unique_names(names, label):
+    out = []
+    seen = {}
+    for n in names:
+        n = _opt_text(n, 300)
+        if not n:
+            continue
+        key = n.casefold()
+        if key not in seen:
+            seen[key] = n
+            out.append(n)
+    if len(out) > 1:
+        raise ApiError("%s 不一致：%s；同一策略只能使用一种" % (label, " / ".join(out)))
+    return out[0] if out else ""
+
+
+def _opt_npb_ref_with_ctx(ref, ctx, label):
+    """给资源引用补默认上下文；显式上下文与同侧列不一致时报错。"""
+    if not isinstance(ref, dict):
+        ref = {"name": _opt_npb_ref_name(ref)}
+    for k, v in (ctx or {}).items():
+        if not v:
+            continue
+        cur = _opt_text(ref.get(k), 300)
+        if cur and cur.casefold() != v.casefold():
+            tag = _OPT_NPB_CTX_LABEL.get(k, k)
+            raise ApiError("%s 的上下文 %s=%s 与同侧列不一致（%s=%s）"
+                           % (label, tag, cur, tag, v))
+        if not cur:
+            ref[k] = v
+    return ref
+
+
+def _opt_npb_fill_container_context(item, prefix, label):
+    """容器资源：用同侧集群 / 命名空间列（或资源括号上下文）补全并校验。"""
+    refs = item.setdefault("ref_names", {})
+    cluster_field, ns_field = _OPT_NPB_SIDE_CONTAINER_FIELDS[prefix]
+    leaf_fields = [f for f, st in _OPT_NPB_SIDE_LEAVES[prefix].items()
+                   if st in _OPT_NPB_CONTAINER_SUB_TYPES]
+    cluster_names = list(_opt_npb_ref_names(refs, cluster_field))
+    ns_names = list(_opt_npb_ref_names(refs, ns_field))
+    for r in _opt_npb_ref_list(refs.get(ns_field)):
+        if isinstance(r, dict):
+            v = _opt_text(r.get("cluster"), 300)
+            if v:
+                cluster_names.append(v)
+    for f in leaf_fields:
+        for r in _opt_npb_ref_list(refs.get(f)):
+            if isinstance(r, dict):
+                v = _opt_text(r.get("cluster"), 300)
+                if v:
+                    cluster_names.append(v)
+                v = _opt_text(r.get("namespace"), 300)
+                if v:
+                    ns_names.append(v)
+    cluster = _opt_npb_unique_names(cluster_names, label + "容器集群")
+    ns = _opt_npb_unique_names(ns_names, label + "命名空间")
+    if not cluster:
+        raise ApiError("%s容器资源必须填写「%s容器集群」，或在资源名称后用括号补充 集群=…"
+                       % (label, label))
+    if not ns:
+        raise ApiError("%s容器资源必须填写「%s命名空间」，或在资源名称后用括号补充 命名空间=…"
+                       % (label, label))
+    cur_cluster = refs.get(cluster_field)
+    refs[cluster_field] = ({"name": cluster} if cur_cluster in (None, "")
+                           else _opt_npb_ref_with_ctx(cur_cluster, {}, label + "容器集群"))
+    cur_ns = refs.get(ns_field)
+    refs[ns_field] = ({"name": ns, "cluster": cluster} if cur_ns in (None, "")
+                      else _opt_npb_ref_with_ctx(cur_ns, {"cluster": cluster},
+                                                 label + "命名空间"))
+    for f in leaf_fields:
+        vals = _opt_npb_ref_list(refs.get(f))
+        if vals:
+            refs[f] = [_opt_npb_ref_with_ctx(r, {"cluster": cluster, "namespace": ns}, label)
+                       for r in vals]
+
+
+def _opt_npb_fill_vpc_context(item, prefix, label, sub_type=None):
+    refs = item.setdefault("ref_names", {})
+    vpc_field = _OPT_NPB_SIDE_VPC_FIELD[prefix]
+    vpc_names = list(_opt_npb_ref_names(refs, vpc_field))
+    for f in (prefix + "_VM_ID", prefix + "_VL2_ID"):
+        for r in _opt_npb_ref_list(refs.get(f)):
+            if isinstance(r, dict):
+                v = _opt_text(r.get("epc"), 300)
+                if v:
+                    vpc_names.append(v)
+    vpc = _opt_npb_unique_names(vpc_names, label + "VPC")
+    if not vpc:
+        if sub_type == 11:
+            raise ApiError("%s云主机必须填写「%sVPC」，或在云主机后用括号补充 VPC=…"
+                           % (label, label))
+        return
+    if refs.get(vpc_field) in (None, ""):
+        refs[vpc_field] = {"name": vpc}
+    for f in (prefix + "_VM_ID", prefix + "_VL2_ID"):
+        vals = _opt_npb_ref_list(refs.get(f))
+        if vals:
+            refs[f] = [_opt_npb_ref_with_ctx(r, {"epc": vpc}, label) for r in vals]
+
+
+def _opt_npb_promote_name_refs(item, prefix):
+    """旧版 CSV 只给了「工作负载名称 / 服务名称」时，也按名称解析（有 ID 列时以 ID 列为准）。"""
+    refs = item.setdefault("ref_names", {})
+    for id_field, name_field, res_key in (
+        (prefix + "_POD_GROUP_ID", prefix + "_POD_GROUP_NAME", "pod_groups"),
+        (prefix + "_POD_SERVICE_ID", prefix + "_POD_SERVICE_NAME", "pod_services"),
+    ):
+        if _opt_npb_ref_list(refs.get(id_field)):
+            continue
+        names = item.get(name_field)
+        if isinstance(names, str):
+            names = [names]
+        if not isinstance(names, list):
+            continue
+        vals = []
+        for name in names:
+            name = _opt_text(name, 300)
+            if not name:
+                continue
+            label = _OPT_NPB_CSV_FIELD_LABELS.get(name_field, name_field)
+            vals.append(_opt_npb_ref_from_text(name, res_key, label))
+        if vals:
+            refs[id_field] = vals
+
+
+def _opt_npb_apply_endpoint_types(item, prefix, type_texts, required):
+    label = "本端" if prefix == "SRC" else "对端"
+    _opt_npb_promote_name_refs(item, prefix)
+    top_text = str(type_texts.get(prefix + "_TYPE", "") or "").strip()
+    sub_text = str(type_texts.get(prefix + "_SUB_TYPE", "") or "").strip()
+    leaves_present = []
+    for field, sub in _OPT_NPB_SIDE_LEAVES[prefix].items():
+        if _opt_npb_item_has_resource(item, field):
+            leaves_present.append((field, sub))
+
+    parent_code = None
+    sub_code = None
+    top_was_sub = False
+    if top_text:
+        key = _opt_npb_norm_token(top_text)
+        if key in _OPT_NPB_RES_SUB_TYPE_ALIASES:
+            sub_code = _OPT_NPB_RES_SUB_TYPE_ALIASES[key]
+            parent_code = _OPT_NPB_RES_SUB_TYPES[sub_code][1]
+            top_was_sub = True
+        elif key in _OPT_NPB_RES_TYPE_ALIASES:
+            parent_code = _OPT_NPB_RES_TYPE_ALIASES[key]
+        else:
+            raise ApiError(
+                "%s类型「%s」无法识别；可填 计算资源 / 网络资源 / 容器资源"
+                "（或直接填 云主机 / 子网 / IP地址 / 工作负载 / 容器服务 / 容器POD）"
+                % (label, top_text))
+    if sub_text:
+        key = _opt_npb_norm_token(sub_text)
+        if key in _OPT_NPB_RES_SUB_TYPE_ALIASES:
+            sub2 = _OPT_NPB_RES_SUB_TYPE_ALIASES[key]
+            p2 = _OPT_NPB_RES_SUB_TYPES[sub2][1]
+            if top_was_sub and sub_code is not None and sub2 != sub_code:
+                raise ApiError("%s类型「%s」与%s子类型「%s」不一致"
+                               % (label, top_text, label, sub_text))
+            if parent_code is not None and parent_code != p2:
+                raise ApiError("%s类型「%s」与%s子类型「%s」不匹配"
+                               % (label, top_text, label, sub_text))
+            parent_code = p2
+            sub_code = sub2
+        elif key in _OPT_NPB_RES_TYPE_ALIASES:
+            code = _OPT_NPB_RES_TYPE_ALIASES[key]
+            if parent_code is not None and parent_code != code:
+                raise ApiError("%s类型「%s」与%s子类型「%s」不匹配"
+                               % (label, top_text, label, sub_text))
+            if parent_code is None:
+                parent_code = code
+        else:
+            raise ApiError(
+                "%s子类型「%s」无法识别；可填 云主机 / 子网 / IP地址 / "
+                "容器服务 / 工作负载 / 容器POD" % (label, sub_text))
+
+    inferred_subs = sorted(set(s for _f, s in leaves_present))
+    if sub_code:
+        chosen = sub_code
+    elif parent_code is not None:
+        if not leaves_present:
+            raise ApiError(
+                "%s类型为「%s」，请填写%s子类型，或直接填写对应的%s资源列"
+                % (label, _OPT_NPB_RES_TYPES.get(parent_code, top_text), label, label))
+        if len(inferred_subs) > 1:
+            raise ApiError("%s同时填写了多种资源（%s），请只保留一种"
+                           % (label, "、".join(_OPT_NPB_RES_SUB_TYPES[s][0]
+                                             for s in inferred_subs)))
+        if _OPT_NPB_RES_SUB_TYPES[inferred_subs[0]][1] != parent_code:
+            raise ApiError("%s类型「%s」与所填资源（%s）不匹配"
+                           % (label, _OPT_NPB_RES_TYPES.get(parent_code, top_text),
+                              _OPT_NPB_RES_SUB_TYPES[inferred_subs[0]][0]))
+        chosen = inferred_subs[0]
+    else:
+        if not leaves_present:
+            if required:
+                raise ApiError("缺少%s类型：请填写「%s类型」和「%s子类型」，"
+                               "或至少填写一个%s资源列" % (label, label, label, label))
+            ctx_fields = list(_OPT_NPB_SIDE_CONTAINER_FIELDS[prefix]) + [
+                _OPT_NPB_SIDE_VPC_FIELD[prefix]]
+            if any(_opt_npb_item_has_resource(item, f) for f in ctx_fields):
+                raise ApiError("对端填写了 VPC / 容器集群 / 命名空间，但未填写对端类型和对端资源；"
+                               "不需要对端限制时请留空对端全部列")
+            return None
+        if len(inferred_subs) > 1:
+            raise ApiError("%s同时填写了多种资源（%s），请只保留一种"
+                           % (label, "、".join(_OPT_NPB_RES_SUB_TYPES[s][0]
+                                             for s in inferred_subs)))
+        chosen = inferred_subs[0]
+
+    for field, sub in leaves_present:
+        if sub != chosen:
+            raise ApiError(
+                "%s子类型为「%s」，但填写了「%s」（%s），请只保留匹配的资源列"
+                % (label, _OPT_NPB_RES_SUB_TYPES[chosen][0],
+                   _OPT_NPB_CSV_FIELD_LABELS.get(field, field),
+                   _OPT_NPB_RES_SUB_TYPES[sub][0]))
+    leaf_field = _OPT_NPB_SIDE_LEAF_FIELD[prefix].get(chosen)
+    if not leaf_field or not _opt_npb_item_has_resource(item, leaf_field):
+        raise ApiError("%s子类型为「%s」，请填写「%s」"
+                       % (label, _OPT_NPB_RES_SUB_TYPES[chosen][0],
+                          _OPT_NPB_CSV_FIELD_LABELS.get(leaf_field, leaf_field)))
+
+    cluster_field, ns_field = _OPT_NPB_SIDE_CONTAINER_FIELDS[prefix]
+    vpc_field = _OPT_NPB_SIDE_VPC_FIELD[prefix]
+    if chosen in _OPT_NPB_CONTAINER_SUB_TYPES:
+        if _opt_npb_item_has_resource(item, vpc_field):
+            raise ApiError("%sVPC 仅适用于云主机 / 子网 / IP地址，不能与容器资源一起填写"
+                           % label)
+        _opt_npb_fill_container_context(item, prefix, label)
+    else:
+        if (_opt_npb_item_has_resource(item, cluster_field)
+                or _opt_npb_item_has_resource(item, ns_field)):
+            raise ApiError("%s容器集群 / 命名空间 仅适用于容器资源"
+                           "（工作负载 / 容器服务 / 容器POD）" % label)
+        _opt_npb_fill_vpc_context(item, prefix, label, chosen)
+    item[prefix + "_TYPE"] = _OPT_NPB_RES_SUB_TYPES[chosen][1]
+    item[prefix + "_SUB_TYPE"] = chosen
+    return chosen
+
+
+def _opt_npb_apply_collector(item):
+    refs = item.setdefault("ref_names", {})
+    all_field = item.pop("_vtap_all_field", "")
+    ids_names = _opt_npb_ref_names(refs, "VTAP_IDS")
+    grp_names = _opt_npb_ref_names(refs, "VTAP_GROUP_IDS")
+    if all_field == "VTAP_IDS":
+        if grp_names:
+            raise ApiError("「采集器」填「全部」时不要再填写「采集器组」")
+        ids_names = []
+    if all_field == "VTAP_GROUP_IDS":
+        if ids_names:
+            raise ApiError("「采集器组」填「全部」时不要再填写「采集器」")
+        grp_names = []
+    raw_type = item.get("VTAP_TYPE")
+    if raw_type in (None, ""):
+        vtap_type = 2 if (grp_names or all_field == "VTAP_GROUP_IDS") else 1
+    else:
+        vtap_type = raw_type
+    if vtap_type == 2:
+        if ids_names or all_field == "VTAP_IDS":
+            raise ApiError("采集器类型为「采集器组」时不要填写「采集器」")
+        if not grp_names and all_field != "VTAP_GROUP_IDS":
+            raise ApiError("采集器类型为「采集器组」时请填写「采集器组」名称（或填「全部」）")
+        item["VTAP_TYPE"] = 2
+        item["VTAP_IDS"] = []
+        item["VTAP_GROUP_IDS"] = []
+        refs.pop("VTAP_IDS", None)
+        if grp_names:
+            refs["VTAP_GROUP_IDS"] = _opt_npb_ref_list(refs.get("VTAP_GROUP_IDS"))
+        else:
+            refs.pop("VTAP_GROUP_IDS", None)
+    else:
+        if grp_names or all_field == "VTAP_GROUP_IDS":
+            raise ApiError("采集器类型为「采集器」时不要填写「采集器组」；"
+                           "如需按采集器组请把采集器类型改为「采集器组」")
+        item["VTAP_TYPE"] = 1
+        item["VTAP_IDS"] = []
+        item["VTAP_GROUP_IDS"] = []
+        refs.pop("VTAP_GROUP_IDS", None)
+        if ids_names:
+            refs["VTAP_IDS"] = _opt_npb_ref_list(refs.get("VTAP_IDS"))
+        else:
+            refs.pop("VTAP_IDS", None)
+
+
+def _opt_npb_apply_defaults(item):
+    for field, val in _OPT_NPB_CSV_DEFAULTS.items():
+        if field not in item or item.get(field) in (None, ""):
+            item[field] = val
+
+
+def _opt_npb_csv_row_item(row, hmap, tap_types=None):
     def cell(field):
         h = hmap.get(field)
-        return row.get(h, "") if h is not None else ""
+        return str(row.get(h, "") or "").strip() if h is not None else ""
 
     name = _opt_text(cell("NAME"), 300)
     if not name:
         raise ApiError("策略名称不能为空")
     item = {"NAME": name}
     refs = {}
-    for label, field, kind in _OPT_NPB_CSV_COLUMNS:
-        if field == "NAME" or field not in hmap:
+    type_texts = {}
+    for field, _header in hmap.items():
+        spec = _OPT_NPB_CSV_FIELD_SPECS.get(field)
+        if not spec:
             continue
-        text = str(row.get(hmap[field], "") or "").strip()
-        if not text:
+        label, kind = spec
+        text = cell(field)
+        if not text or kind == "name":
             continue
-        if kind == "int":
-            item[field] = _opt_npb_csv_int(text, label)
+        if kind in ("res_type", "res_sub_type"):
+            type_texts[field] = text
+        elif kind == "int":
+            minv, maxv = _OPT_NPB_CSV_INT_RANGES.get(field, (None, None))
+            item[field] = _opt_npb_csv_int(text, label, minv, maxv)
         elif kind == "ports":
             item[field] = _opt_npb_csv_ports(text, label)
         elif kind == "vni":
             item[field] = str(_opt_npb_csv_int(text, label, 0, 16777215))
+        elif kind == "protocol":
+            item[field] = _opt_npb_parse_protocol(text, label)
+        elif kind == "direction":
+            item[field] = _opt_npb_parse_enum(
+                text, _OPT_NPB_DIRECTION_ALIASES, label, "双方向 / 本端→对端")
+        elif kind == "action":
+            item[field] = _opt_npb_parse_enum(
+                text, _OPT_NPB_ACTION_ALIASES, label, "分发 / 丢弃")
+        elif kind == "collector_type":
+            item[field] = _opt_npb_parse_enum(
+                text, _OPT_NPB_COLLECTOR_TYPE_ALIASES, label, "采集器 / 采集器组")
+        elif kind == "state":
+            item[field] = _opt_npb_parse_enum(
+                text, _OPT_NPB_STATE_ALIASES, label, "启用 / 禁用")
+        elif kind == "tap_type":
+            item[field] = _opt_npb_parse_tap_type(text, label, tap_types)
         elif kind == "list":
             item[field] = _opt_npb_split_list(text)
         elif kind in ("ref", "refs"):
             res_key = _OPT_NPB_REF_SPECS[field][0]
             tokens = _opt_npb_split_refs(text)
-            if kind == "ref":
+            if field in ("VTAP_IDS", "VTAP_GROUP_IDS"):
+                all_keys = set(_opt_npb_norm_token(x) for x in ("全部", "所有", "all", "*"))
+                if any(_opt_npb_norm_token(t) in all_keys for t in tokens):
+                    if len(tokens) != 1:
+                        raise ApiError("%s 不能同时填写「全部」和具体名称：%s" % (label, text))
+                    if item.get("_vtap_all_field"):
+                        raise ApiError("「采集器」和「采集器组」不能同时填「全部」")
+                    item["_vtap_all_field"] = field
+                    continue
+                refs[field] = [_opt_npb_ref_from_text(t, res_key, label) for t in tokens]
+            elif kind == "ref":
                 if len(tokens) != 1:
                     raise ApiError("%s 只能填写一个资源：%s" % (label, text))
                 refs[field] = _opt_npb_ref_from_text(tokens[0], res_key, label)
             else:
-                refs[field] = [_opt_npb_ref_from_text(x, res_key, label)
-                               for x in tokens]
-    if refs:
-        item["ref_names"] = refs
+                refs[field] = [_opt_npb_ref_from_text(t, res_key, label) for t in tokens]
+        else:
+            item[field] = text
+    item["ref_names"] = refs
+    _opt_npb_apply_endpoint_types(item, "SRC", type_texts, required=True)
+    _opt_npb_apply_endpoint_types(item, "DST", type_texts, required=False)
+    _opt_npb_apply_collector(item)
+    _opt_npb_apply_defaults(item)
+    if not _opt_npb_item_has_resource(item, "NPB_TUNNEL_ID"):
+        raise ApiError("分发点不能为空")
     return item
 
 
@@ -23885,13 +24853,15 @@ def _opt_npb_csv_payload(row, entries):
                    "或「VPC (可用区) + 云服务器」")
 
 
-def _opt_npb_import_payloads(text):
+def _opt_npb_import_payloads(text, tap_types=None):
     t = str(text or "").lstrip("\ufeff").strip()
     if not t:
         raise ApiError("CSV 文件内容为空")
     if t[0] in "[{":
         raise ApiError("仅支持 CSV 格式导入；请使用 CSV 模板或本平台导出的 CSV 文件")
     headers, rows = _opt_npb_csv_read(t)
+    if not headers:
+        raise ApiError("CSV 文件内容为空（只有注释或空行）")
     header_set = set(h for h in headers if h)
     if "采集点过滤规则" in header_set:
         need = ["名称", "采集点过滤规则", "分发点", "流量标签"]
@@ -23899,15 +24869,19 @@ def _opt_npb_import_payloads(text):
         if missing:
             raise ApiError("CSV 缺少必需列：%s（当前列：%s）"
                            % ("、".join(missing), "、".join(headers)))
+        if not rows:
+            raise ApiError("CSV 没有数据行（以 # 开头的注释行和空行不计入）")
         return "legacy", rows
     hmap = _opt_npb_csv_header_fields(headers)
     if "NAME" not in hmap:
         raise ApiError("CSV 缺少必需列：策略名称（或 NAME）；"
                        "旧版四列 CSV 需要：名称,采集点过滤规则,分发点,流量标签")
+    if not rows:
+        raise ApiError("CSV 没有数据行（以 # 开头的注释行和空行不计入）")
     items = []
     for idx, row in enumerate(rows, start=1):
         try:
-            items.append(_opt_npb_csv_row_item(row, hmap))
+            items.append(_opt_npb_csv_row_item(row, hmap, tap_types=tap_types))
         except ApiError as e:
             raise ApiError("第 %d 条策略：%s" % (idx, e))
     return "csv", items
@@ -23917,34 +24891,108 @@ def _opt_npb_template_csv():
     def row(values):
         return [values.get(field, "") for _label, field, _kind in _OPT_NPB_CSV_COLUMNS]
 
-    common = {
-        "DISTRIBUTE": 1, "TEAM_ID": 1, "DIRECTION": 1, "TAP_TYPE": 3,
-        "BUSINESS_ID": 1, "STATE": 1, "NPB_TUNNEL_ID": "分发点名称",
-    }
-    pod = dict(common)
-    pod.update({
-        "NAME": "示例-工作负载分发", "SRC_TYPE": 3, "SRC_SUB_TYPE": 32,
-        "SRC_PORTS": "80,443",
+    pod = {
+        "NAME": "示例-工作负载分发",
+        "SRC_TYPE": "容器资源", "SRC_SUB_TYPE": "工作负载",
         "SRC_POD_CLUSTER_ID": "集群名称",
-        "SRC_POD_NAMESPACE_ID": "命名空间名称 (集群=集群名称)",
-        "SRC_POD_GROUP_ID": "工作负载名称 (集群=集群名称 / 命名空间=命名空间名称)",
-        "VNI": "1",
-    })
-    vm = dict(common)
-    vm.update({
-        "NAME": "示例-云主机分发", "SRC_TYPE": 1, "SRC_SUB_TYPE": 11,
-        "SRC_PORTS": "80",
+        "SRC_POD_NAMESPACE_ID": "命名空间名称",
+        "SRC_POD_GROUP_ID": "工作负载名称",
+        "PROTOCOL": "TCP", "SRC_PORTS": "80,443",
+        "DIRECTION": "双方向", "DISTRIBUTE": "分发",
+        "NPB_TUNNEL_ID": "分发点名称", "VNI": "1",
+        "VTAP_TYPE": "采集器", "VTAP_IDS": "全部",
+        "STATE": "启用", "TAP_TYPE": "云网络",
+        "TEAM_ID": "1", "BUSINESS_ID": "1",
+    }
+    vm = {
+        "NAME": "示例-云主机分发",
+        "SRC_TYPE": "计算资源", "SRC_SUB_TYPE": "云主机",
         "SRC_EPC_ID": "VPC名称",
-        "SRC_VM_ID": ("云主机1 (VPC=VPC名称 / 可用区=可用区名称); "
-                      "云主机2 (VPC=VPC名称 / 可用区=可用区名称)"),
-        "VNI": "2",
-    })
-    buf = io.StringIO()
-    w = csv.writer(buf, lineterminator="\n")
-    w.writerow([c[0] for c in _OPT_NPB_CSV_COLUMNS])
-    w.writerow(row(pod))
-    w.writerow(row(vm))
-    return "\ufeff" + buf.getvalue()
+        "SRC_VM_ID": "云主机1; 云主机2",
+        "DST_TYPE": "网络资源", "DST_SUB_TYPE": "IP地址",
+        "DST_IP": "10.0.0.0/8",
+        "PROTOCOL": "TCP", "SRC_PORTS": "80",
+        "DIRECTION": "双方向", "DISTRIBUTE": "分发",
+        "NPB_TUNNEL_ID": "分发点名称", "VNI": "2",
+        "STATE": "启用",
+    }
+    ip = {
+        "NAME": "示例-IP丢弃",
+        "SRC_TYPE": "网络资源", "SRC_SUB_TYPE": "IP地址",
+        "SRC_IP": "192.168.1.10; 192.168.1.11",
+        "DST_TYPE": "网络资源", "DST_SUB_TYPE": "IP地址",
+        "DST_IP": "10.0.0.0/8",
+        "DIRECTION": "本端→对端", "DISTRIBUTE": "丢弃",
+        "NPB_TUNNEL_ID": "分发点名称",
+        "STATE": "禁用",
+    }
+    hints = {
+        "策略名称": "必填 / 策略名称",
+        "本端类型": "计算资源 / 网络资源 / 容器资源",
+        "本端子类型": "云主机 / 子网 / IP地址 / 工作负载 / 容器服务 / 容器POD",
+        "本端IP": "IP / CIDR / IP 范围；多个用 ; 分隔",
+        "本端VPC": "VPC 名称；云主机必填 / 子网与 IP 可选",
+        "本端云主机": "云主机名称；多个用 ; 分隔",
+        "本端子网": "子网名称；多个用 ; 分隔",
+        "本端容器集群": "集群名称；容器资源必填",
+        "本端命名空间": "命名空间名称；容器资源必填",
+        "本端工作负载": "工作负载名称；多个用 ; 分隔",
+        "本端服务": "容器服务名称；多个用 ; 分隔",
+        "本端Pod": "Pod 名称；多个用 ; 分隔",
+        "对端类型": "可选；计算资源 / 网络资源 / 容器资源",
+        "对端子类型": "可选；云主机 / 子网 / IP地址 / 工作负载 / 容器服务 / 容器POD",
+        "对端IP": "可选；IP / CIDR / IP 范围；多个用 ; 分隔",
+        "对端VPC": "可选；云主机必填 / 子网与 IP 可选",
+        "对端云主机": "可选；云主机名称；多个用 ; 分隔",
+        "对端子网": "可选；子网名称；多个用 ; 分隔",
+        "对端容器集群": "可选；容器资源需填",
+        "对端命名空间": "可选；容器资源需填",
+        "对端工作负载": "可选；工作负载名称；多个用 ; 分隔",
+        "对端服务": "可选；容器服务名称；多个用 ; 分隔",
+        "对端Pod": "可选；Pod 名称；多个用 ; 分隔",
+        "协议": "TCP / UDP / ICMP / GRE 等；留空=任意",
+        "本端端口": "80 或 80 443 8000-8080；可选",
+        "对端端口": "80 或 80 443 8000-8080；可选",
+        "流量方向": "双方向 / 本端→对端；默认双方向",
+        "流量处理": "分发 / 丢弃；默认分发",
+        "分发点": "必填 / 分发点名称",
+        "流量标签": "VNI 0-16777215；默认 0",
+        "采集器类型": "采集器 / 采集器组；默认采集器",
+        "采集器": "名称；多个用 ; 分隔；填 全部 表示全部采集器",
+        "采集器组": "采集器组名称；多个用 ; 分隔",
+        "Payload截断(字节)": "0-65535；留空=完整 Payload",
+        "状态": "启用 / 禁用；默认启用",
+        "网络位置": "云网络 或 网络位置名称；默认云网络",
+        "团队ID": "默认 1",
+        "业务ID": "默认 1",
+    }
+    comments = [
+        "# DeepFlow 分发策略导入模板",
+        "# 以 # 开头的整行是注释，导入时自动忽略；可保留、修改或删除",
+        "# Excel 编辑后建议另存为「CSV UTF-8（逗号分隔）」；GBK / UTF-16 编码保存的 CSV 也会自动识别",
+        "# 本端 = 部署采集器的云内服务（DeepFlow 的采集点）；对端 = 匹配的通信对端，留空表示不限制对端",
+        "# 必填：策略名称；本端类型 / 本端子类型（或直接填本端资源列）；对应本端资源；分发点",
+        "# 本端类型：计算资源 / 网络资源 / 容器资源；本端子类型：云主机 / 子网 / IP地址 / 工作负载 / 容器服务 / 容器POD",
+        "# 常见组合：计算资源 + 云主机；网络资源 + IP地址 / 子网；容器资源 + 工作负载 / 容器服务 / 容器POD",
+        "# 只填本端子类型会自动推导本端类型；对端规则相同，对端全部列留空表示不限制",
+        "# 资源引用写名称；重名时用括号补充上下文：web (集群=prod / 命名空间=default) 或 vm1 (VPC=vpc1 / 可用区=az1)",
+        "# 同侧的容器集群 / 命名空间 / VPC 列会自动作为命名空间 / 工作负载 / 服务 / Pod / 云主机 / 子网的上下文，一般无需重复写",
+        "# 多个值用分号 ; 分隔；端口可用逗号或空格分隔，支持范围（如 80 443 8000-8080）",
+        "# 枚举列可直接写中文：协议 TCP / UDP / ICMP / GRE（留空=任意）；流量方向 双方向 / 本端→对端；流量处理 分发 / 丢弃",
+        "# 采集器类型 采集器 / 采集器组（采集器留空或填 全部 = 全部采集器）；状态 启用 / 禁用；网络位置 云网络 或位置名称",
+        "# 默认值：流量方向=双方向；流量处理=分发；状态=启用；采集器类型=采集器；网络位置=云网络；流量标签=0；团队ID=1；业务ID=1",
+        "# 下面「#填写说明」一行是逐列提示，导入时忽略；示例行请改成实际资源或删除后再导入",
+        "# ===== 示例行（请改成实际资源或删除）=====",
+    ]
+    header = [c[0] for c in _OPT_NPB_CSV_COLUMNS]
+    hint_row = []
+    for idx, (label, _field, _kind) in enumerate(_OPT_NPB_CSV_COLUMNS):
+        text = hints.get(label, "")
+        if idx == 0:
+            # 首格既是注释标记也是第一列提示，保证提示行与 38 列表头逐列对齐。
+            text = "#填写说明：" + text
+        hint_row.append(text)
+    return _opt_npb_csv_build(header, [hint_row, row(pod), row(vm), row(ip)], comments)
 
 
 def _opt_npb_create(env, payload):
@@ -23965,7 +25013,7 @@ def _opt_npb_policies(env):
 def _opt_npb_import_worker(job_id, env, text, dry_run=False, delay=0.2):
     rows, res_errors = _opt_npb_fetch_resources(env)
     entries = _opt_npb_entries(rows)
-    fmt, items = _opt_npb_import_payloads(text)
+    fmt, items = _opt_npb_import_payloads(text, tap_types=entries.get("tap_types"))
     existing = set(str(p.get("NAME") or "") for p in _opt_npb_policies(env))
     _opt_job_set(job_id, total=len(items),
                  meta={"format": fmt, "resource_errors": res_errors,
