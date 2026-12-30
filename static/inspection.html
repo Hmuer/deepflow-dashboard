@@ -391,7 +391,7 @@
     <div class="ev-ctl">
       <select id="envSel" title="切换环境"></select>
       <div class="time-picker" id="timePicker">
-        <button type="button" class="tp-trigger" id="timeTrigger" aria-haspopup="dialog" aria-expanded="false">
+        <button type="button" class="tp-trigger" id="timeTrigger" aria-haspopup="dialog" aria-expanded="false" title="筛选查看巡检历史 / 结果的时间范围（不改变立即巡检的数据窗口）">
           <span class="tp-ico">◷</span><span id="timeLabel">最近 7 天</span><span class="tp-caret">▾</span>
         </button>
         <div class="tp-pop" id="timePop" hidden>
@@ -436,7 +436,7 @@
     </div>
     <div class="df-tab-actions">
       <button type="button" id="insExportBtn" class="ev-logout-btn" title="导出当前巡检记录为 HTML 报告">导出报告</button>
-      <button type="button" id="insRunBtn" class="ev-logout-btn ev-btn-primary" title="按当前环境和当前时间范围立即巡检">立即巡检</button>
+      <button type="button" id="insRunBtn" class="ev-logout-btn ev-btn-primary" title="按当前环境和巡检数据窗口立即巡检（数据窗口在巡检设置中配置）">立即巡检</button>
     </div>
   </div>
 
@@ -503,11 +503,11 @@
         <div class="ev-set-pane" id="setSchedulePane" role="tabpanel" aria-labelledby="setTabSchedule">
         <div class="ev-settings-lead">
           <h3>定时巡检 <span class="ev-scope-tag">全局</span></h3>
-          <p class="ev-settings-desc">定时巡检对所有已配置环境生效；支持按间隔执行或每周指定日期执行。服务器命令巡检 / kubeconfig / 巡检项执行设置在其他子页签中按当前环境维护。</p>
+          <p class="ev-settings-desc">定时巡检对所有已配置环境生效；支持按间隔执行或每周指定日期执行。巡检数据窗口同时用于定时巡检与「立即巡检」；顶部时间范围只用于筛选查看巡检历史记录。服务器命令巡检 / kubeconfig / 巡检项执行设置在其他子页签中按当前环境维护。</p>
         </div>
         <div class="ev-field-grid">
           <label class="ev-field ev-check"><input id="insEnabled" type="checkbox"><span>启用定时巡检</span></label>
-          <label class="ev-field"><span>巡检数据窗口</span>
+          <label class="ev-field"><span>巡检数据窗口（定时 / 立即巡检共用）</span>
             <select id="insWindow">
               <option value="5">5 分钟</option>
               <option value="15">15 分钟</option>
@@ -677,6 +677,24 @@
       const a = new Date(state.custom.start), b = new Date(state.custom.end);
       $("timeLabel").textContent = "自定义 " + pad2(a.getMonth() + 1) + "-" + pad2(a.getDate()) + " " + pad2(a.getHours()) + ":" + pad2(a.getMinutes()) + " → " + pad2(b.getHours()) + ":" + pad2(b.getMinutes());
     } else $("timeLabel").textContent = "最近 " + compactRangeTxt(state.minutes);
+  }
+  // 顶部时间范围只用于筛选查看巡检历史 / 结果记录（按巡检生成时间）。
+  function viewRange() {
+    if (state.custom && state.custom.start != null && state.custom.end != null)
+      return { start: state.custom.start, end: state.custom.end };
+    const end = Date.now();
+    return { start: end - state.minutes * 60000, end };
+  }
+  function historyInRange(history) {
+    const r = viewRange();
+    return (history || []).filter((m) => {
+      const t = Number((m && m.generated_at) || 0);
+      return t >= r.start && t <= r.end;
+    });
+  }
+  function setQuickRangeActive(minutes) {
+    const btns = $("rangeBtns"); if (!btns) return;
+    [...btns.children].forEach((x) => x.classList.toggle("active", Number(x.dataset.min) === Number(minutes)));
   }
   function closeTimePop() { const pop = $("timePop"); if (!pop) return; pop.hidden = true; $("timeTrigger").setAttribute("aria-expanded", "false"); }
   const INS_TABS = ["result", "history", "settings"];
@@ -877,12 +895,22 @@
       state.insQuery = "";
       state.groupOpen = {};
       const se = $("insSearch"); if (se) se.value = "";
+      const hasHistory = Array.isArray(state.history) && state.history.length > 0;
+      const hasVisible = hasHistory && historyInRange(state.history).length > 0;
       box.className = "ev-ins-concl manual";
-      box.innerHTML = '<span class="txt">尚未巡检</span>';
-      tbl.innerHTML = `<div class="ev-ins-empty">
-        <div class="t">还没有巡检记录</div>
-        <div class="d">点击右上角「立即巡检」按当前环境和时间范围生成一次巡检；也可以到「巡检设置」页签配置定时巡检。</div>
-      </div>`;
+      if (hasHistory && !hasVisible) {
+        box.innerHTML = '<span class="txt">所选时间范围内暂无巡检记录</span>';
+        tbl.innerHTML = `<div class="ev-ins-empty">
+          <div class="t">所选时间范围内没有巡检记录</div>
+          <div class="d">可调整顶部时间范围查看其他记录，或点击右上角「立即巡检」按当前环境和巡检数据窗口重新执行。</div>
+        </div>`;
+      } else {
+        box.innerHTML = '<span class="txt">尚未巡检</span>';
+        tbl.innerHTML = `<div class="ev-ins-empty">
+          <div class="t">还没有巡检记录</div>
+          <div class="d">点击右上角「立即巡检」按当前环境和巡检数据窗口生成一次巡检；也可以到「巡检设置」页签配置定时巡检。</div>
+        </div>`;
+      }
       return;
     }
     if (!run.checks.length) {
@@ -933,7 +961,9 @@
       parts.push(`<span class="ev-meta-kv"><span class="k">触发</span>${esc(trigger)}</span>`);
       parts.push(`<span class="ev-meta-kv"><span class="k">数据窗口</span>${esc(win)}</span>`);
     } else {
-      parts.push('<span class="ev-meta-kv"><span class="k">当前查看</span>尚未巡检</span>');
+      const hasHistory = Array.isArray(state.history) && state.history.length > 0;
+      const hasVisible = hasHistory && historyInRange(state.history).length > 0;
+      parts.push(`<span class="ev-meta-kv"><span class="k">当前查看</span>${hasHistory && !hasVisible ? "所选时间范围内暂无记录" : "尚未巡检"}</span>`);
     }
     el.innerHTML = parts.join("");
   }
@@ -951,7 +981,9 @@
     const issueTotal = insIssueCount(c);
     const concl = run ? ((run.summary || {}).conclusion || {}) : {};
     const level = run ? (concl.level || "manual") : "manual";
-    const resultLabel = run ? (INS_OV_RESULT[level] || "未知") : "尚未巡检";
+    const visibleHist = historyInRange(state.history || []);
+    const noRange = !run && Array.isArray(state.history) && state.history.length > 0 && visibleHist.length === 0;
+    const resultLabel = run ? (INS_OV_RESULT[level] || "未知") : (noRange ? "范围内无记录" : "尚未巡检");
     const resultStates = [
       ["bad", "异常", c.bad],
       ["warn", "提醒", c.warn],
@@ -963,17 +995,18 @@
           const off = !n;
           return `<button type="button" class="ev-ov-state ${k}${off ? " zero" : ""}" data-ov-filter="${k}"${off ? " disabled" : ""} title="${esc(off ? label + " 0 项" : "查看" + label + "项")}" aria-label="${esc(label + " " + n + " 项")}"><span class="n">${n}</span><span class="l">${esc(label)}</span></button>`;
         }).join("")}</div>`
-      : '<div class="s">点击右上角「立即巡检」</div>';
+      : (noRange ? '<div class="s">可调整顶部时间范围查看其他记录</div>' : '<div class="s">点击右上角「立即巡检」</div>');
     const health = insHealth(c);
     const healthSub = health.score == null ? "没有可评估项" : health.grade;
     const healthBar = health.score == null ? 0 : health.score;
     const itemSub = run
       ? `正常 ${c.ok} · 异常 ${c.bad} · 提醒 ${c.warn} · 需确认 ${c.manual}`
-      : "尚未巡检";
+      : (noRange ? "范围内暂无记录" : "尚未巡检");
     const runsValue = Number(state.historyTotal || 0);
-    const latestMs = (run && run.generated_at)
-      || (state.history && state.history[0] && state.history[0].generated_at) || 0;
-    const runsSub = latestMs ? `最近 ${fmtDateTime(latestMs)}` : "暂无记录";
+    const visibleLatestMs = visibleHist[0] && visibleHist[0].generated_at;
+    const runsSub = Array.isArray(state.history) && state.history.length
+      ? `范围内 ${visibleHist.length} 条${visibleLatestMs ? " · 最近 " + fmtDateTime(visibleLatestMs) : ""}`
+      : "暂无记录";
     let scheduleValue = "—", scheduleSub = "", scheduleCls = "schedule", scheduleTitle = "";
     if (state.insConfig) {
       const sc = state.insConfig;
@@ -1119,13 +1152,22 @@
   }
   function renderHistory(history, selectedId) {
     const el = $("insHistory"), sum = $("insHistorySummary");
-    if (!history || !history.length) {
+    const all = Array.isArray(history) ? history : [];
+    const visible = historyInRange(all);
+    const total = Number(state.historyTotal || all.length);
+    if (!all.length) {
       if (sum) sum.textContent = "暂无记录";
       el.innerHTML = '<div class="ev-empty">还没有巡检记录；点击「立即巡检」或在「巡检设置」中配置定时巡检。</div>';
       return;
     }
-    if (sum) sum.textContent = `共 ${Number(state.historyTotal || history.length)} 条`;
-    const rows = history.map((m) => {
+    if (!visible.length) {
+      if (sum) sum.textContent = `共 ${total} 条 · 范围内 0 条`;
+      const rangeTxt = $("timeLabel") ? $("timeLabel").textContent : "当前范围";
+      el.innerHTML = `<div class="ev-empty">当前查看范围（${esc(rangeTxt)}）内没有巡检记录；可调整顶部时间范围，或点击「立即巡检」。</div>`;
+      return;
+    }
+    if (sum) sum.textContent = `共 ${total} 条 · 范围内 ${visible.length} 条`;
+    const rows = visible.map((m) => {
       const summ = m.summary || {}, c = summ.counts || {}, concl = summ.conclusion || {};
       const trg = m.trigger === "schedule" ? "定时" : "手动";
       const counts = ["bad", "warn", "unknown", "manual", "ok"].map((k) => c[k] ? `<span class="ev-ins-count ${k}">${INS_LABEL[k]} ${c[k]}</span>` : "").join(" ");
@@ -1149,7 +1191,13 @@
       $("evSub").textContent = `环境：${run.env_name || run.env_id || ""}`;
     } else {
       const e = (state.envs || []).find((x) => x.id === state.envId);
-      $("evSub").textContent = e ? `环境：${e.name} · 当前环境暂无巡检记录` : "当前环境暂无巡检记录";
+      const hasHistory = Array.isArray(state.history) && state.history.length > 0;
+      const hasVisible = hasHistory && historyInRange(state.history).length > 0;
+      if (hasHistory && !hasVisible) {
+        $("evSub").textContent = `${e ? "环境：" + e.name + " · " : ""}所选时间范围内暂无巡检记录（共 ${state.historyTotal || state.history.length} 条历史）`;
+      } else {
+        $("evSub").textContent = e ? `环境：${e.name} · 当前环境暂无巡检记录` : "当前环境暂无巡检记录";
+      }
     }
   }
   async function loadInspection() {
@@ -1170,15 +1218,19 @@
       state.history = d.history || [];
       state.historyTotal = Number(d.history_total != null ? d.history_total : state.history.length);
       state.latestRun = d.run || null;
-      let run = state.latestRun;
-      if (state.selectedId && state.history.some((x) => x.id === state.selectedId)) {
-        if (!run || run.id !== state.selectedId) {
+      const visible = historyInRange(state.history);
+      let targetId = "";
+      if (state.selectedId && visible.some((x) => x.id === state.selectedId)) targetId = state.selectedId;
+      else if (visible.length) targetId = visible[0].id;
+      state.selectedId = targetId;
+      let run = null;
+      if (targetId) {
+        if (state.latestRun && state.latestRun.id === targetId) run = state.latestRun;
+        else {
           const rr = await fetch(`/api/env-inspection/run?env=${encodeURIComponent(envId)}&id=${encodeURIComponent(state.selectedId)}`, { cache: "no-store" });
           const jj = await rr.json();
           if (jj.run) run = jj.run;
         }
-      } else {
-        state.selectedId = run ? run.id : "";
       }
       if (token !== state.insToken) return;
       setInsLoadError("");
@@ -1210,7 +1262,7 @@
       $("envToast").hidden = true;
     }
   }
-  async function selectRun(id) {
+  async function selectRun(id, scroll = true) {
     if (!id) return;
     let run = null;
     if (state.latestRun && state.latestRun.id === id) run = state.latestRun;
@@ -1231,7 +1283,23 @@
     setInsLoadError("");
     state.selectedId = id;
     renderRun(run);
-    openInspectionDetails(true);
+    if (scroll !== false) openInspectionDetails(true);
+  }
+  async function refreshForViewRange() {
+    const visible = historyInRange(state.history || []);
+    let id = state.selectedId;
+    if (!visible.some((x) => x.id === id)) id = visible.length ? visible[0].id : "";
+    if (!id) {
+      state.selectedId = "";
+      renderRun(null);
+      return;
+    }
+    if (state.insRun && state.insRun.id === id) {
+      state.selectedId = id;
+      renderRun(state.insRun);
+      return;
+    }
+    await selectRun(id, false);
   }
   async function runInspection() {
     const btn = $("insRunBtn"); if (!btn || btn.disabled) return;
@@ -1242,13 +1310,25 @@
     $("envToastText").textContent = "正在执行巡检…";
     $("envToast").hidden = false;
     try {
-      const body = { env: envId, minutes: state.minutes };
-      if (state.custom) { body.start = Math.floor(state.custom.start / 1000); body.end = Math.floor(state.custom.end / 1000); }
+      // 立即巡检与定时巡检统一使用「巡检设置 → 巡检数据窗口」；顶部时间范围只筛选查看记录。
+      const winMinutes = Math.max(1, Number((state.insConfig || {}).window_minutes || 60));
+      $("envToastText").textContent = "正在执行巡检（数据窗口 " + compactRangeTxt(winMinutes) + "）…";
+      const body = { env: envId, minutes: winMinutes };
       const r = await fetch("/api/env-inspection/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const d = await r.json();
       if (d.error) throw new Error(d.error);
       if (state.envId !== envId) return;
-      state.selectedId = (d.run && d.run.id) || "";
+      const newRun = d.run || null;
+      if (newRun && newRun.generated_at) {
+        const r = viewRange();
+        if (newRun.generated_at < r.start || newRun.generated_at > r.end) {
+          state.custom = null;
+          state.minutes = 10080;
+          setQuickRangeActive(10080);
+          syncTimeInputs();
+        }
+      }
+      state.selectedId = (newRun && newRun.id) || "";
       await loadInspection();
     } catch (e) {
       $("insMeta").textContent = "巡检失败：" + e.message;
@@ -1670,10 +1750,10 @@
     });
     $("rangeBtns").addEventListener("click", (e) => {
       const b = e.target.closest("button"); if (!b) return;
-      [...$("rangeBtns").children].forEach((x) => x.classList.remove("active"));
-      b.classList.add("active");
+      setQuickRangeActive(Number(b.dataset.min));
       state.minutes = Number(b.dataset.min); state.custom = null;
       syncTimeInputs(); closeTimePop();
+      refreshForViewRange();
     });
     $("applyRange").addEventListener("click", () => {
       const s = fromLocalInput($("startInput").value), e = fromLocalInput($("endInput").value);
@@ -1682,7 +1762,9 @@
       if (e - s > 30 * 86400000) { alert("自定义时间范围最长 30 天"); return; }
       state.custom = { start: s, end: e };
       state.minutes = Math.max(1, Math.round((e - s) / 60000));
+      setQuickRangeActive(null);
       syncTimeInputs(); closeTimePop();
+      refreshForViewRange();
     });
     document.addEventListener("click", (e) => {
       if (!e.target.closest("#timePicker")) closeTimePop();

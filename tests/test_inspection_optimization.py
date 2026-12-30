@@ -1066,6 +1066,26 @@ class InspectionUiTextTests(unittest.TestCase):
                 self.assertIn(snippet, html)
         self.assertNotIn("台命令失败", html)
 
+    def test_manual_run_uses_settings_window_and_range_filters_history(self):
+        with open(os.path.join(ROOT, "static", "inspection.html"),
+                  encoding="utf-8") as fh:
+            html = fh.read()
+        for snippet in (
+                "按当前环境和巡检数据窗口立即巡检",
+                "巡检数据窗口同时用于定时巡检与「立即巡检」",
+                "const winMinutes = Math.max(1, Number((state.insConfig || {}).window_minutes || 60));",
+                "const body = { env: envId, minutes: winMinutes };",
+                "function viewRange()",
+                "function historyInRange(history)",
+                "refreshForViewRange()",
+                "筛选查看巡检历史 / 结果的时间范围",
+                "所选时间范围内暂无巡检记录",
+                "范围内 ${visible.length} 条",
+                "点击右上角「立即巡检」按当前环境和巡检数据窗口生成一次巡检"):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, html)
+        self.assertNotIn("body.start = Math.floor(state.custom.start / 1000)", html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

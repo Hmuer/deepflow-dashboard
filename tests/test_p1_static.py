@@ -161,7 +161,7 @@ class P1FrontendStaticTests(unittest.TestCase):
         # renderRun(null) 禁用导出
         self.assertIn('$("insExportBtn").disabled = !run;', self.insp)
         load_fn = self.insp[self.insp.index("  async function loadInspection() {"):]
-        load_fn = load_fn[:load_fn.index("  async function selectRun(id) {")]
+        load_fn = load_fn[:load_fn.index("  async function selectRun(id")]
         self.assertIn("renderRun(null);", load_fn)
         self.assertIn("setInsLoadError(", load_fn)
 
