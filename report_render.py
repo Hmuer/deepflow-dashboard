@@ -792,6 +792,16 @@ td.kind{white-space:nowrap}td.name{font-weight:600}td.method{white-space:nowrap;
             esc(state_txt.get(st, st)), esc(c.get("detail")), esc(c.get("action"))))
     h.append('</tbody></table></div>')
     h.append('<div class="card"><h2>服务器命令巡检</h2>')
+    local_checks = [c for c in checks
+                    if (c.get("method") or "api") == "local"]
+    if local_checks:
+        h.append('<div class="meta">本机检查（Dashboard 运行节点，不走 SSH）：</div>')
+        for c in local_checks:
+            st = c.get("state") or "unknown"
+            h.append('<div class="cmd"><div class="cn">%s　<span style="color:%s">%s</span></div>'
+                     '<pre class="co">%s</pre></div>' % (
+                         esc(c.get("name")), state_color.get(st, "#6b7a8c"),
+                         esc(state_txt.get(st, st)), esc(c.get("detail"))))
     if not server:
         h.append('<div class="meta">本次记录未包含服务器命令巡检。</div>')
     else:
@@ -803,12 +813,12 @@ td.kind{white-space:nowrap}td.name{font-weight:600}td.method{white-space:nowrap;
             h.append('<div class="meta">服务器命令说明：%s</div>' % esc(server.get("reason")))
         hosts = server.get("hosts") or []
         if hosts:
-            h.append('<div class="meta">主机 %s 台：通过 %s · 命令失败 %s · 免密 SSH 跳过 %s</div>' % (
+            h.append('<div class="meta">主机 %s 台：通过 %s · 检查未通过 %s · 免密 SSH 跳过 %s</div>' % (
                 esc(len(hosts)), esc(server.get("ok_hosts") or 0),
                 esc(server.get("failed_hosts") or 0), esc(server.get("skipped_hosts") or 0)))
         for hh in hosts:
             status = hh.get("status") or "skipped"
-            stxt = "通过" if status == "ok" else ("命令失败" if status == "bad" else "SSH 跳过")
+            stxt = "通过" if status == "ok" else ("检查未通过" if status == "bad" else "SSH 跳过")
             h.append('<div class="host"><h3>%s　<span style="color:%s">%s</span></h3>' % (
                 esc(hh.get("host")), "#1d8f4a" if status == "ok" else ("#c62828" if status == "bad" else "#6b7a8c"),
                 esc(stxt)))
@@ -820,7 +830,7 @@ td.kind{white-space:nowrap}td.name{font-weight:600}td.method{white-space:nowrap;
                 h.append('<div class="cmd"><div class="cn">%s　<span style="color:%s">%s</span></div>'
                          '<div class="cc">%s</div>' % (
                              esc(c.get("name")), "#1d8f4a" if c.get("ok") else "#c62828",
-                             "通过" if c.get("ok") else "失败", esc(c.get("command"))))
+                             "通过" if c.get("ok") else "未通过", esc(c.get("command"))))
                 if c.get("stdout"):
                     h.append('<pre class="co">%s</pre>' % esc(c.get("stdout")))
                 if c.get("stderr"):
@@ -831,7 +841,7 @@ td.kind{white-space:nowrap}td.name{font-weight:600}td.method{white-space:nowrap;
             h.append('<div class="meta">没有执行任何服务器命令。</div>')
     h.append('</div>')
     h.append('<div class="foot">说明：本报告由 DeepFlow Dashboard 系统状态巡检记录生成。采集丢包取 <code>deepflow_agent_net</code> 的 net drop_in/drop_out；数据丢包取告警分析-Agent 的丢弃类指标，不含告警分析-Server 口径（数据丢包、告警指标为提醒级别）。'
-             'MySQL 备份在 Dashboard 运行节点本机按「每日备份、保留最近 7 天」检查 <code>/usr/local/deepflow/mysql/</code>（主库备份每份需大于 1MB、最新备份需在 26 小时内）；采集器内存增长按最近 3 个完整小时每小时最大值的连续上升（累计 ≥ max(10MiB, 起点值 1%%)）判异常，并保留最近 24 小时均值较前 24 小时均值（日环比）作为慢增长提醒；3 小时内缺样本或重启不参与短时判断。'
+             'MySQL 备份在 Dashboard 运行节点本机按「每日备份、保留最近 7 天」检查 <code>/usr/local/deepflow/mysql/</code>（主库备份每份需大于 1MB、最新备份需在 26 小时内），结果同时列在服务器命令巡检的「本机检查」区；采集器内存增长按最近 3 个完整小时每小时最大值的连续上升（累计 ≥ max(10MiB, 起点值 1%%)）判异常，并保留最近 24 小时均值较前 24 小时均值（日环比）作为慢增长提醒；3 小时内缺样本或重启不参与短时判断。系统负载 / 磁盘使用率以巡检明细对应项（窗口指标）为准，服务器命令巡检不再默认重复检查系统负载，避免大窗口巡检查询期间瞬时 load 误报。'
              '服务器命令巡检需提前在运行 Dashboard 的机器上为目标服务器配置当前运行用户的免密 SSH；未配置 / 连接失败会跳过，不会把服务器命令步骤当作异常。'
              '<br>版本：v%s · 生成于 %s</div>' % (
                  esc(run.get("version") or "-"), esc(generated)))

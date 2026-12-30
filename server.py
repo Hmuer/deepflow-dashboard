@@ -200,8 +200,6 @@ DEFAULT_INSPECTION_SSH_COMMANDS = [
     {"name": "时间同步", "command": INSPECTION_TIME_SYNC_COMMAND},
     {"name": "根分区使用率",
      "command": "df -P / | awk 'NR==2 {print $5; exit ($5+0 < 90 ? 0 : 1)}'"},
-    {"name": "系统负载",
-     "command": "awk -v c=\"$(nproc)\" '{print $1 \"/\" c; exit ($1 < c*0.8 ? 0 : 1)}' /proc/loadavg"},
     {"name": INSPECTION_K8S_NODE_SERVICE_NAME,
      "command": INSPECTION_K8S_NODE_SERVICE_COMMAND},
     {"name": INSPECTION_K8S_CLUSTER_SERVICE_NAME,
@@ -216,6 +214,12 @@ _LEGACY_INSPECTION_TIME_SYNC_COMMANDS = (
 _LEGACY_INSPECTION_SERVICE_COMMANDS = (
     "systemctl is-active deepflow-server",
     _LEGACY_INSPECTION_K8S_0393_COMMAND,
+)
+# 旧版默认「系统负载」命令：检查大窗口（如 7 天）时巡检自身的并发查询会瞬时拉高
+# 节点 load1，导致该瞬时命令误报；系统负载改由巡检明细的「系统负载」项按窗口指标
+# 判定。升级时移除完全一致的旧默认命令，用户自定义的负载命令保留。
+_LEGACY_INSPECTION_LOAD_COMMANDS = (
+    "awk -v c=\"$(nproc)\" '{print $1 \"/\" c; exit ($1 < c*0.8 ? 0 : 1)}' /proc/loadavg",
 )
 # MySQL 备份检查固定检查 Dashboard 运行节点本机（不通过 SSH 查远程节点）：
 # 默认策略每日备份一次、保留最近 7 天；每份主库备份需大于 1MB。
@@ -291,6 +295,8 @@ def _inspection_upgrade_ssh_commands(cmds):
     for c in cmds or []:
         name = str(c.get("name") or "")
         command = str(c.get("command") or "").strip()
+        if command in _LEGACY_INSPECTION_LOAD_COMMANDS:
+            continue
         if command in _LEGACY_INSPECTION_TIME_SYNC_COMMANDS:
             add(name, INSPECTION_TIME_SYNC_COMMAND)
         elif command in _LEGACY_INSPECTION_SERVICE_COMMANDS:

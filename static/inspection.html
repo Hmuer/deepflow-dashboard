@@ -467,7 +467,7 @@
           <h4>服务器命令巡检</h4>
           <span class="ev-fold-meta" id="insServerSummary">加载中…</span>
         </div>
-        <div class="desc">通过免密 SSH 登录 DeepFlow 上报的 server 主机执行巡检命令；需提前在运行 Dashboard 的机器上配置当前运行用户的免密 SSH（BatchMode，不保存密码 / 私钥），未配置或连接失败会跳过，不影响 Web API 巡检。默认命令含跨系统时间同步、K8S 基础服务（kubelet / 容器运行时 / 节点上已安装的 systemd 控制面服务）与 K8S 集群健康（apiserver readyz、节点 Ready、componentstatuses）；MySQL 备份默认不在本区执行，而是在 Dashboard 运行节点本机检查 <code>/usr/local/deepflow/mysql/</code>（每日备份、保留最近 7 天、每份大于 1MB）。</div>
+        <div class="desc">通过免密 SSH 登录 DeepFlow 上报的 server 主机执行巡检命令；需提前在运行 Dashboard 的机器上配置当前运行用户的免密 SSH（BatchMode，不保存密码 / 私钥），未配置或连接失败会跳过，不影响 Web API 巡检。默认命令含跨系统时间同步、K8S 基础服务（kubelet / 容器运行时 / 节点上已安装的 systemd 控制面服务）与 K8S 集群健康（apiserver readyz、节点 Ready、componentstatuses）；MySQL 备份默认不在 SSH 命令列表，而是在 Dashboard 运行节点本机检查 <code>/usr/local/deepflow/mysql/</code>（每日备份、保留最近 7 天、每份大于 1MB），结果见下方「本机检查」区与上方巡检明细。系统负载 / 磁盘使用率以巡检明细对应项（窗口指标）为准，服务器命令巡检不再重复检查系统负载。</div>
         <div id="insServer"></div>
       </div>
     </div>
@@ -577,7 +577,7 @@
         <p class="ev-settings-note">免密 SSH 要求：在运行 Dashboard 的机器上，用当前运行用户执行 <code>ssh root@目标IP true</code> 能直接成功（BatchMode，不需要输入密码）。默认巡检目标为 controller / data node 的 server 主机。</p>
         <h4 class="ev-settings-subtitle">巡检命令（所有环境）</h4>
         <div class="ev-field-grid ev-grid-1">
-          <label class="ev-field"><span>每行一条，格式：<code>名称 | 命令</code>；命令退出码 0 视为通过，非 0 视为失败。默认命令覆盖时间同步（兼容新旧 systemd / chrony / ntpd）/ 根分区 / 系统负载 / K8S 基础服务（kubelet、容器运行时与节点上的 systemd 控制面服务）/ K8S 集群健康（apiserver readyz、节点 Ready、componentstatuses）/ 内核版本；MySQL 备份由平台在 Dashboard 运行节点本机自动检查（每日备份、保留最近 7 天、每份大于 1MB），无需在此配置。单检查项的节点 / 目录 / 命令可在「巡检项执行」中单独设置。</span>
+          <label class="ev-field"><span>每行一条，格式：<code>名称 | 命令</code>；命令退出码 0 视为通过，非 0 视为检查未通过。默认命令覆盖时间同步（兼容新旧 systemd / chrony / ntpd）/ 根分区 / K8S 基础服务（kubelet、容器运行时与节点上的 systemd 控制面服务）/ K8S 集群健康（apiserver readyz、节点 Ready、componentstatuses）/ 内核版本；系统负载由上方巡检明细「系统负载」项按窗口指标判定（不再默认在服务器命令中瞬时检查 load1，避免大窗口巡检查询期间误报）；MySQL 备份由平台在 Dashboard 运行节点本机自动检查（每日备份、保留最近 7 天、每份大于 1MB），结果见本卡片「本机检查」区，无需在此配置。单检查项的节点 / 目录 / 命令可在「巡检项执行」中单独设置。</span>
             <textarea id="sshCommands" spellcheck="false"></textarea>
           </label>
         </div>
@@ -1042,7 +1042,7 @@
     if (!s.attempted) return "已跳过";
     const p = [];
     if (s.ok_hosts) p.push(`${s.ok_hosts} 台通过`);
-    if (s.failed_hosts) p.push(`${s.failed_hosts} 台命令失败`);
+    if (s.failed_hosts) p.push(`${s.failed_hosts} 台检查未通过`);
     if (s.skipped_hosts) p.push(`${s.skipped_hosts} 台 SSH 跳过`);
     return p.join(" · ") || "未执行";
   }
@@ -1058,9 +1058,17 @@
     const ssh = state.ssh || {};
     function hostHtml(h) {
       const st = h.status || "skipped";
-      const label = st === "ok" ? "通过" : (st === "bad" ? "命令失败" : "SSH 跳过");
-      const rows = (h.commands || []).map((c) => `<div class="ev-server-cmd"><div class="cn">${esc(c.name)} <span class="ev-st ${c.ok ? "ok" : "bad"}"><i></i>${c.ok ? "通过" : "失败"}</span>${c.exit_code != null ? `<span class="ev-dim">退出码 ${esc(c.exit_code)}</span>` : ""}</div><div class="cc">${esc(c.command || "")}</div>${c.stdout ? `<pre>${esc(c.stdout)}</pre>` : ""}${c.stderr ? `<pre>${esc(c.stderr)}</pre>` : ""}</div>`).join("");
+      const label = st === "ok" ? "通过" : (st === "bad" ? "检查未通过" : "SSH 跳过");
+      const rows = (h.commands || []).map((c) => `<div class="ev-server-cmd"><div class="cn">${esc(c.name)} <span class="ev-st ${c.ok ? "ok" : "bad"}"><i></i>${c.ok ? "通过" : "未通过"}</span>${c.exit_code != null ? `<span class="ev-dim">退出码 ${esc(c.exit_code)}</span>` : ""}</div><div class="cc">${esc(c.command || "")}</div>${c.stdout ? `<pre>${esc(c.stdout)}</pre>` : ""}${c.stderr ? `<pre>${esc(c.stderr)}</pre>` : ""}</div>`).join("");
       return `<details class="ev-server-host" ${st !== "ok" ? "open" : ""}><summary>${esc(h.host)} · <span class="ev-st ${st}"><i></i>${label}</span>${h.error ? ` · ${esc(h.error)}` : ""}</summary><div class="ev-server-meta">${esc(h.user || "root")}@${esc(h.host)}:${esc(h.port || 22)}</div>${rows || '<div class="ev-empty">未执行命令</div>'}</details>`;
+    }
+    function localChecksHtml() {
+      const items = (run.checks || []).filter((x) => (x.method || "api") === "local");
+      if (!items.length) return "";
+      return '<div class="ev-server-note">本机检查（Dashboard 运行节点，不走 SSH）：</div>' + items.map((x) => {
+        const st = x.state || "unknown";
+        return `<div class="ev-server-cmd"><div class="cn">${esc(x.name)} <span class="ev-st ${esc(st)}"><i></i>${esc(INS_LABEL[st] || st)}</span></div><pre>${esc(x.detail || "")}</pre>${x.action ? `<div class="ev-server-note">${esc(x.action)}</div>` : ""}</div>`;
+      }).join("");
     }
     function checkResultsHtml() {
       const names = Object.keys(checkResults).filter((name) => {
@@ -1083,7 +1091,7 @@
     }
     if (!server) {
       if (sum) sum.textContent = "本次记录未包含";
-      const extra = checkResultsHtml();
+      const extra = localChecksHtml() + checkResultsHtml();
       el.innerHTML = extra || '<div class="ev-empty">本次记录未包含服务器命令巡检。</div>';
       return;
     }
@@ -1097,13 +1105,13 @@
     } else if (!server.attempted) {
       notes.push(`<div class="ev-server-note">已跳过服务器命令巡检：${esc(server.reason || "未执行")}</div>`);
     } else {
-      notes.push(`<div class="ev-server-note">主机 ${esc((server.hosts || []).length)} 台：通过 ${esc(server.ok_hosts || 0)} · 命令失败 ${esc(server.failed_hosts || 0)} · 免密 SSH 跳过 ${esc(server.skipped_hosts || 0)}${server.reason ? "；" + esc(server.reason) : ""}</div>`);
+      notes.push(`<div class="ev-server-note">主机 ${esc((server.hosts || []).length)} 台：通过 ${esc(server.ok_hosts || 0)} · 检查未通过 ${esc(server.failed_hosts || 0)} · 免密 SSH 跳过 ${esc(server.skipped_hosts || 0)}${server.reason ? "；" + esc(server.reason) : ""}</div>`);
     }
     if (ssh.enabled) {
       notes.push(`<div class="ev-server-note">当前环境 SSH：${esc(ssh.user || "root")}@${esc(ssh.port || 22)}${(ssh.extra_hosts || []).length ? "；额外主机：" + esc((ssh.extra_hosts || []).join("、")) : ""}</div>`);
     }
     const hosts = (server.hosts || []).map(hostHtml).join("");
-    el.innerHTML = notes.join("") + (hosts || '<div class="ev-empty">没有服务器命令结果</div>') + checkResultsHtml();
+    el.innerHTML = notes.join("") + localChecksHtml() + (hosts || '<div class="ev-empty">没有服务器命令结果</div>') + checkResultsHtml();
   }
   function reportUrl(id, download) {
     if (!id) return "#";

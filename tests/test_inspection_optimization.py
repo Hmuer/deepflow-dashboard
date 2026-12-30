@@ -53,6 +53,8 @@ class InspectionCommandDefaultsTests(unittest.TestCase):
         self.assertNotIn("systemctl is-active deepflow-server", all_cmds)
         self.assertNotIn("DeepFlow pods Running and Ready", all_cmds)
         self.assertNotIn("DeepFlow K8s 服务", cmds)
+        self.assertNotIn("系统负载", cmds)
+        self.assertIn("根分区使用率", cmds)
         for name, cmd in cmds.items():
             self.assertLessEqual(len(cmd), 1000, name)
 
@@ -63,6 +65,10 @@ class InspectionCommandDefaultsTests(unittest.TestCase):
             {"name": "DeepFlow 服务", "command": "systemctl is-active deepflow-server"},
             {"name": "DeepFlow K8s 服务",
              "command": server._LEGACY_INSPECTION_K8S_0393_COMMAND},
+            {"name": "系统负载",
+             "command": "awk -v c=\"$(nproc)\" '{print $1 \"/\" c; exit ($1 < c*0.8 ? 0 : 1)}' /proc/loadavg"},
+            {"name": "自定义负载",
+             "command": "awk '{print $1; exit ($1 > 100 ? 1 : 0)}' /proc/loadavg"},
             {"name": "自定义检查", "command": "echo custom"},
         ]}
         cfg = server._inspection_normalize(env)
@@ -75,6 +81,9 @@ class InspectionCommandDefaultsTests(unittest.TestCase):
                          server.INSPECTION_K8S_NODE_SERVICE_COMMAND)
         self.assertEqual(got.get(server.INSPECTION_K8S_CLUSTER_SERVICE_NAME),
                          server.INSPECTION_K8S_CLUSTER_SERVICE_COMMAND)
+        self.assertNotIn("系统负载", got)
+        self.assertEqual(got.get("自定义负载"),
+                         "awk '{print $1; exit ($1 > 100 ? 1 : 0)}' /proc/loadavg")
         self.assertEqual(got.get("自定义检查"), "echo custom")
         self.assertNotIn("DeepFlow 服务", got)
         self.assertNotIn("DeepFlow K8s 服务", got)
@@ -89,6 +98,7 @@ class InspectionCommandDefaultsTests(unittest.TestCase):
         self.assertIn("时间同步", names)
         self.assertIn(server.INSPECTION_K8S_NODE_SERVICE_NAME, names)
         self.assertIn(server.INSPECTION_K8S_CLUSTER_SERVICE_NAME, names)
+        self.assertNotIn("系统负载", names)
 
 
 def _write_exe(path, body):
@@ -1002,7 +1012,7 @@ class InspectionReportTests(unittest.TestCase):
         from report_render import render_inspection_html
         run = {
             "id": "run_test", "env_id": "demo", "env_name": "Demo",
-            "version": "0.397", "generated_at": 1798610000000,
+            "version": "0.403", "generated_at": 1798610000000,
             "trigger": "manual", "minutes": 60,
             "window": {"start": 1798606400000, "end": 1798610000000},
             "summary": {"counts": {"ok": 1, "warn": 1, "bad": 0},
@@ -1015,17 +1025,46 @@ class InspectionReportTests(unittest.TestCase):
                  "method": "api", "detail": "提醒级别", "action": ""},
             ],
             "server": {"enabled": True, "attempted": True, "reason": "",
-                       "hosts": [], "ok_hosts": 0, "failed_hosts": 0,
+                       "hosts": [{
+                           "host": "10.0.0.1", "status": "bad", "error": "",
+                           "user": "root", "port": 22,
+                           "commands": [
+                               {"name": "时间同步", "command": "ts", "ok": True,
+                                "exit_code": 0, "stdout": "OK", "stderr": ""},
+                               {"name": "根分区使用率", "command": "df",
+                                "ok": False, "exit_code": 1, "stdout": "95%",
+                                "stderr": ""},
+                           ],
+                       }], "ok_hosts": 0, "failed_hosts": 1,
                        "skipped_hosts": 0},
         }
         html = render_inspection_html(run)
         self.assertIn("本机检查", html)
+        self.assertIn("本机检查（Dashboard 运行节点，不走 SSH）", html)
         self.assertIn("提醒", html)
         self.assertIn("/usr/local/deepflow/mysql/", html)
         self.assertIn("每日备份、保留最近 7 天", html)
         self.assertIn("主库备份每份需大于 1MB", html)
         self.assertIn("数据丢包、告警指标为提醒级别", html)
         self.assertIn("最近 24 小时均值较前 24 小时均值", html)
+        self.assertIn("检查未通过", html)
+        self.assertIn("系统负载 / 磁盘使用率以巡检明细对应项", html)
+
+
+class InspectionUiTextTests(unittest.TestCase):
+    def test_inspection_page_local_checks_and_failure_labels(self):
+        with open(os.path.join(ROOT, "static", "inspection.html"),
+                  encoding="utf-8") as fh:
+            html = fh.read()
+        for snippet in (
+                "本机检查（Dashboard 运行节点，不走 SSH）",
+                "检查未通过",
+                "系统负载由上方巡检明细",
+                "结果见本卡片「本机检查」区",
+                "不再默认在服务器命令中瞬时检查 load1"):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, html)
+        self.assertNotIn("台命令失败", html)
 
 
 if __name__ == "__main__":
