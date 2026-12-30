@@ -9,16 +9,16 @@
     { href: "/operations.html", label: "平台运营分析", group: "运营观测" },
     { href: "/environment.html", label: "平台运行状态", group: "运营观测" },
     { href: "/resource.html", label: "资源资产清单", group: "运营观测" },
-    { href: "/npb-check.html", label: "流量分发分析", group: "运维工具" },
-    { href: "/inspection.html", label: "系统状态巡检", group: "运维工具" },
+    { href: "/npb-check.html", label: "流量分发分析", group: "运营观测" },
+    { href: "/ops-storage.html", label: "容量分析", group: "运营观测" },
+    { href: "/inspection.html", label: "系统状态巡检", group: "运营观测" },
+    { href: "/component-monitor.html", label: "开源组件监控", group: "运营观测" },
     { href: "/changes.html", label: "版本变更比对", group: "运维工具" },
     { href: "/ops-npb.html", label: "分发策略导入导出", group: "运维工具" },
     { href: "/ops-cloud.html", label: "云资源录入", group: "运维工具" },
     { href: "/ops-agents.html", label: "采集器批量升级", group: "运维工具" },
     { href: "/ops-install.html", label: "采集器安装", group: "运维工具" },
-    { href: "/ops-storage.html", label: "容量分析", group: "运维工具" },
     { href: "/ops-key.html", label: "云平台密钥解密", group: "运维工具" },
-    { href: "/component-monitor.html", label: "开源组件监控", group: "运维工具" },
   ];
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   const path = location.pathname.replace(/\/+$/, "") || "/";

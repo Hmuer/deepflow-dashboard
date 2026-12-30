@@ -184,6 +184,34 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertNotIn('group: "平台运维"', nav)
         self.assertIn("运维工具三大类共 16 项功能", read_static("landing.html"))
 
+    def test_home_and_nav_group_four_features_under_operations_observation(self):
+        html = read_static("index.html")
+
+        def section(section_id):
+            start = html.index('id="%s"' % section_id)
+            return html[start:html.index("</section>", start)]
+
+        runtime = section("home-type-runtime")
+        assure = section("home-type-assure")
+        moved = ("流量分发分析", "容量分析", "系统状态巡检", "开源组件监控")
+        for title in moved:
+            with self.subTest(title=title):
+                self.assertIn("<h4>%s</h4>" % title, runtime)
+                self.assertNotIn("<h4>%s</h4>" % title, assure)
+        self.assertEqual(runtime.count('class="home-tile"'), 7)
+        self.assertEqual(assure.count('class="home-tile"'), 6)
+        self.assertIn('<span class="home-col-count">7 项</span>', runtime)
+        self.assertIn('<span class="home-col-count">6 项</span>', assure)
+
+        nav = read_static("feature-nav.js")
+        for title in moved:
+            with self.subTest(nav=title):
+                self.assertIn('label: "%s", group: "运营观测"' % title, nav)
+        self.assertIn(
+            '<b>运营观测</b>（平台运营分析、平台运行状态、资源资产清单、流量分发分析、容量分析、系统状态巡检、开源组件监控）',
+            read_static("help-content.html"),
+        )
+
     def test_upload_controls_share_custom_component(self):
         cases = [
             ("ops-npb.html", "npbFile", ".csv,text/csv"),

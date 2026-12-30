@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.395 (2026-12-30)
+- **功能首页分组调整**：把 **流量分发分析、容量分析、系统状态巡检、开源组件监控** 从「运维工具」移到「运营观测」。调整后运营观测 7 项（平台运营分析、平台运行状态、资源资产清单、流量分发分析、容量分析、系统状态巡检、开源组件监控），运维工具 6 项（版本变更比对、分发策略导入导出、云资源录入、采集器批量升级、采集器安装、云平台密钥解密）；首页每排的「N 项」数量、功能页标题下拉菜单（`feature-nav.js`）与帮助手册同步更新，功能总数仍为 16 项。
+- **测试 / 文档**：`tests/test_ops_tools_static.py` 新增首页与功能菜单分组断言；`skills/SKILL.md` 与帮助手册的分类清单、数量与布局说明同步；全量测试通过。
+
 ## 0.394 (2026-12-30)
 - **容量分析默认打开 Server 模式**：从首页 / 功能菜单进入 `/ops-storage.html`（无 hash 或非法 hash）时默认激活 Server 容量分析并自动加载 Server 监控聚合结果，不再默认 ClickHouse；`#server` / `#mysql` / `#clickhouse` / `#overview` / `#tables` / `#config` 书签直达与浏览器前进 / 后退保持不变，清空 hash 时回到 Server。初始按钮 / 面板状态、`CAP_DEFAULT_MODE`、初始化与 `hashchange` 兜底、帮助手册与 `skills/SKILL.md` 同步更新。
 - **测试 / 验证**：`tests/test_ops_tools_static.py` 增加默认 Server 模式断言；`node --check static/ops-tools.js` 通过；全量单测通过；Playwright 验证无 hash 打开默认请求 `/api/ops-tools/capacity/server` 并显示 Server 结果、`#clickhouse` 直达、清空 hash 回 Server、`#overview` 仍进入 ClickHouse 容量总览。
