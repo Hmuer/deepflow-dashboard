@@ -35,6 +35,17 @@ def tearDownModule():
 
 
 HEADERS_38 = (
+    "策略名称", "采集点过滤类型", "采集点过滤子类型", "采集点过滤IP", "采集点过滤VPC", "采集点过滤云主机",
+    "采集点过滤子网", "采集点过滤容器集群", "采集点过滤命名空间", "采集点过滤工作负载", "采集点过滤服务",
+    "采集点过滤Pod", "对端过滤类型", "对端过滤子类型", "对端过滤IP", "对端过滤VPC", "对端过滤云主机",
+    "对端过滤子网", "对端过滤容器集群", "对端过滤命名空间", "对端过滤工作负载", "对端过滤服务",
+    "对端过滤Pod", "协议", "采集点过滤端口", "对端过滤端口", "流量方向", "流量处理",
+    "分发点", "流量标签", "采集器类型", "采集器", "采集器组",
+    "Payload截断(字节)", "状态", "网络位置", "团队ID", "业务ID",
+)
+
+# 0.399 使用的「本端 / 对端」表头（0.400 起仍兼容导入，但不再导出）。
+OLD_HEADERS_399 = (
     "策略名称", "本端类型", "本端子类型", "本端IP", "本端VPC", "本端云主机",
     "本端子网", "本端容器集群", "本端命名空间", "本端工作负载", "本端服务",
     "本端Pod", "对端类型", "对端子类型", "对端IP", "对端VPC", "对端云主机",
@@ -42,6 +53,19 @@ HEADERS_38 = (
     "对端Pod", "协议", "本端端口", "对端端口", "流量方向", "流量处理",
     "分发点", "流量标签", "采集器类型", "采集器", "采集器组",
     "Payload截断(字节)", "状态", "网络位置", "团队ID", "业务ID",
+)
+LEGACY_399_ONLY = tuple(h for h in OLD_HEADERS_399 if h not in HEADERS_38)
+
+# 0.400 兼容的「采集点* / 对端*」简写表头（省略「过滤」二字）。
+SHORT_HEADERS_38 = (
+    "策略名称", "采集点类型", "采集点子类型", "采集点IP", "采集点VPC",
+    "采集点云主机", "采集点子网", "采集点容器集群", "采集点命名空间",
+    "采集点工作负载", "采集点服务", "采集点Pod", "对端类型", "对端子类型",
+    "对端IP", "对端VPC", "对端云主机", "对端子网", "对端容器集群",
+    "对端命名空间", "对端工作负载", "对端服务", "对端Pod", "协议",
+    "采集点端口", "对端端口", "流量方向", "流量处理", "分发点", "流量标签",
+    "采集器类型", "采集器", "采集器组", "Payload截断(字节)", "状态",
+    "网络位置", "团队ID", "业务ID",
 )
 
 OLD_HEADERS_42 = (
@@ -61,7 +85,8 @@ RES_SUB_TYPE_CODES = {
     "容器服务": 31, "工作负载": 32, "容器POD": 33,
 }
 PROTOCOL_CODES = {"TCP": 6, "UDP": 17, "ICMP": 1, "GRE": 47}
-DIRECTION_CODES = {"双方向": 1, "本端→对端": 2}
+DIRECTION_CODES = {"双方向": 1, "采集点→对端": 2}
+DIRECTION_ALIASES = {"本端→对端": 2, "采集点->对端": 2, "单向": 2}
 ACTION_CODES = {"分发": 1, "丢弃": 0}
 COLLECTOR_TYPE_CODES = {"采集器": 1, "采集器组": 2}
 STATE_CODES = {"启用": 1, "禁用": 0}
@@ -280,7 +305,7 @@ class NpbCsvHumanTestCase(unittest.TestCase):
 
 
 class NpbCsvTemplateTests(NpbCsvHumanTestCase):
-    def test_template_header_is_38_endpoint_columns_without_source_dest(self):
+    def test_template_header_is_38_filter_columns_without_legacy_names(self):
         text = server._opt_npb_template_csv()
         self.assertTrue(text.startswith("\ufeff"))
         _comments, header, rows = _parse_csv_document(text)
@@ -289,6 +314,9 @@ class NpbCsvTemplateTests(NpbCsvHumanTestCase):
         for name in header:
             self.assertNotIn("源", name, name)
             self.assertNotIn("目的", name, name)
+            self.assertFalse(name.startswith("本端"), name)
+        for old in LEGACY_399_ONLY:
+            self.assertNotIn(old, header)
         for old in ("源类型", "目的类型", "源子类型", "目的子类型",
                     "源端口", "目的端口", "源IP", "目的IP", "源VPC", "目的VPC",
                     "源云主机", "目的云主机", "源子网", "目的子网",
@@ -298,6 +326,12 @@ class NpbCsvTemplateTests(NpbCsvHumanTestCase):
                     "目的服务名称", "源Pod", "目的Pod", "TAP类型",
                     "分发开关", "负载切片", "方向"):
             self.assertNotIn(old, header)
+        self.assertEqual(sum(1 for h in header if h.startswith("采集点过滤")), 12)
+        self.assertEqual(sum(1 for h in header if h.startswith("对端过滤")), 12)
+        for expected in ("采集点过滤类型", "采集点过滤工作负载",
+                         "采集点过滤端口", "对端过滤类型", "对端过滤云主机",
+                         "对端过滤端口"):
+            self.assertIn(expected, header)
         self.assertTrue(2 <= len(rows) <= 3, len(rows))
 
     def test_template_has_comments_hint_row_and_examples(self):
@@ -313,8 +347,8 @@ class NpbCsvTemplateTests(NpbCsvHumanTestCase):
                         if is_comment(cells)]
         self.assertGreaterEqual(len(top_comments), 2)
         top_text = "\n".join(top_comments)
-        self.assertIn("本端", top_text)
-        self.assertIn("对端", top_text)
+        self.assertIn("采集点过滤", top_text)
+        self.assertIn("对端过滤", top_text)
         self.assertTrue("注释" in top_text or "忽略" in top_text, top_text)
         self.assertTrue("说明" in top_text, top_text)
 
@@ -335,8 +369,8 @@ class NpbCsvTemplateTests(NpbCsvHumanTestCase):
         # 首格合并策略名称提示，其余 37 格必须落在对应列上。
         self.assertIn("填写说明", str(hint[0]))
         self.assertIn("策略名称", str(hint[0]))
-        self.assertIn("计算资源", str(hint[HEADERS_38.index("本端类型")]))
-        peer_type_hint = str(hint[HEADERS_38.index("对端类型")])
+        self.assertIn("计算资源", str(hint[HEADERS_38.index("采集点过滤类型")]))
+        peer_type_hint = str(hint[HEADERS_38.index("对端过滤类型")])
         self.assertIn("可选", peer_type_hint)
         self.assertIn("计算资源", peer_type_hint)
         protocol_hint = str(hint[HEADERS_38.index("协议")])
@@ -345,9 +379,13 @@ class NpbCsvTemplateTests(NpbCsvHumanTestCase):
         self.assertIn("默认", str(hint[-1]))
         self.assertIn("1", str(hint[-1]))
         hint_text = " | ".join(str(c) for c in hint)
+        # 逐列提示行本身不应再用 0.399 的「本端 / 对端」旧表头术语。
+        self.assertNotIn("本端", hint_text)
+        self.assertNotIn("本端类型", hint_text)
+        self.assertNotIn("对端类型", hint_text)
         for keyword in ("计算资源", "网络资源", "容器资源", "云主机", "子网",
                         "IP地址", "容器服务", "工作负载", "容器POD", "TCP",
-                        "UDP", "双方向", "本端→对端", "分发", "丢弃", "启用",
+                        "UDP", "双方向", "采集点→对端", "分发", "丢弃", "启用",
                         "禁用", "云网络", "全部"):
             self.assertIn(keyword, hint_text)
 
@@ -371,19 +409,21 @@ class NpbCsvTemplateTests(NpbCsvHumanTestCase):
         for row in rows:
             self.assertTrue(row.get("策略名称"))
             self.assertTrue(row.get("分发点"))
-            self.assertIn(row.get("本端类型"), RES_TYPE_CODES)
-            self.assertIn(row.get("本端子类型"), RES_SUB_TYPE_CODES)
-            for col in ("本端类型", "本端子类型", "对端类型", "对端子类型",
+            self.assertIn(row.get("采集点过滤类型"), RES_TYPE_CODES)
+            self.assertIn(row.get("采集点过滤子类型"), RES_SUB_TYPE_CODES)
+            if row.get("流量方向"):
+                self.assertIn(row["流量方向"], DIRECTION_CODES)
+            for col in ("采集点过滤类型", "采集点过滤子类型", "对端过滤类型", "对端过滤子类型",
                         "协议", "流量方向", "流量处理", "状态", "采集器类型",
                         "网络位置"):
                 value = str(row.get(col, "")).strip()
                 if value:
                     self.assertFalse(value.isdigit(),
                                      "%s 示例不应使用数字 ID：%s" % (col, value))
-            if row.get("对端类型"):
-                self.assertIn(row["对端类型"], RES_TYPE_CODES)
-            if row.get("对端子类型"):
-                self.assertIn(row["对端子类型"], RES_SUB_TYPE_CODES)
+            if row.get("对端过滤类型"):
+                self.assertIn(row["对端过滤类型"], RES_TYPE_CODES)
+            if row.get("对端过滤子类型"):
+                self.assertIn(row["对端过滤子类型"], RES_SUB_TYPE_CODES)
             if row.get("协议"):
                 self.assertIn(row["协议"], PROTOCOL_CODES)
             if row.get("采集器类型"):
@@ -399,17 +439,17 @@ class NpbCsvTemplateTests(NpbCsvHumanTestCase):
 
         for row, item in zip(rows, items):
             self.assertEqual(_enum_code(item.get("SRC_TYPE"), RES_TYPE_CODES),
-                             RES_TYPE_CODES[row["本端类型"]])
+                             RES_TYPE_CODES[row["采集点过滤类型"]])
             self.assertEqual(
                 _enum_code(item.get("SRC_SUB_TYPE"), RES_SUB_TYPE_CODES),
-                RES_SUB_TYPE_CODES[row["本端子类型"]])
-            if row.get("对端类型"):
+                RES_SUB_TYPE_CODES[row["采集点过滤子类型"]])
+            if row.get("对端过滤类型"):
                 self.assertEqual(_enum_code(item.get("DST_TYPE"), RES_TYPE_CODES),
-                                 RES_TYPE_CODES[row["对端类型"]])
-            if row.get("对端子类型"):
+                                 RES_TYPE_CODES[row["对端过滤类型"]])
+            if row.get("对端过滤子类型"):
                 self.assertEqual(
                     _enum_code(item.get("DST_SUB_TYPE"), RES_SUB_TYPE_CODES),
-                    RES_SUB_TYPE_CODES[row["对端子类型"]])
+                    RES_SUB_TYPE_CODES[row["对端过滤子类型"]])
             if row.get("协议"):
                 self.assertEqual(_enum_code(item.get("PROTOCOL"), PROTOCOL_CODES),
                                  PROTOCOL_CODES[row["协议"]])
@@ -439,14 +479,14 @@ class NpbCsvTemplateTests(NpbCsvHumanTestCase):
 
 class NpbCsvCommentTests(NpbCsvHumanTestCase):
     def test_comments_ignored_at_start_middle_and_end(self):
-        row1 = {"策略名称": "注释策略1", "本端VPC": "vpc1",
-                "本端云主机": "vm1", "分发点": "tun1", "协议": "TCP"}
-        row2 = {"策略名称": "注释策略2", "本端VPC": "vpc2",
-                "本端云主机": "vm1", "分发点": "tun1", "协议": "UDP"}
+        row1 = {"策略名称": "注释策略1", "采集点过滤VPC": "vpc1",
+                "采集点过滤云主机": "vm1", "分发点": "tun1", "协议": "TCP"}
+        row2 = {"策略名称": "注释策略2", "采集点过滤VPC": "vpc2",
+                "采集点过滤云主机": "vm1", "分发点": "tun1", "协议": "UDP"}
         text = _csv_document(HEADERS_38, [
             ("comment", "# 文件开头注释"),
             ("comment", '# 带逗号与引号的注释, "可保留"'),
-            ("comment", "# 策略名称,本端类型,本端VPC,分发点"),
+            ("comment", "# 策略名称,采集点过滤类型,采集点过滤VPC,分发点"),
             ("header", None),
             ("comment", "# 表头与数据之间的注释"),
             ("row", row1),
@@ -467,12 +507,12 @@ class NpbCsvEnumImportTests(NpbCsvHumanTestCase):
     def test_chinese_enum_labels_map_to_numeric_payload(self):
         row = {
             "策略名称": "中文枚举策略",
-            "本端类型": "计算资源", "本端子类型": "云主机",
-            "本端VPC": "vpc1", "本端云主机": "vm1",
-            "对端类型": "网络资源", "对端子类型": "IP地址",
-            "对端IP": "10.0.0.9",
-            "协议": "TCP", "本端端口": "80,443", "对端端口": "8080",
-            "流量方向": "本端→对端", "流量处理": "丢弃",
+            "采集点过滤类型": "计算资源", "采集点过滤子类型": "云主机",
+            "采集点过滤VPC": "vpc1", "采集点过滤云主机": "vm1",
+            "对端过滤类型": "网络资源", "对端过滤子类型": "IP地址",
+            "对端过滤IP": "10.0.0.9",
+            "协议": "TCP", "采集点过滤端口": "80,443", "对端过滤端口": "8080",
+            "流量方向": "采集点→对端", "流量处理": "丢弃",
             "分发点": "tun1", "流量标签": "9",
             "采集器类型": "采集器组", "采集器组": "group1",
             "Payload截断(字节)": "128", "状态": "禁用",
@@ -506,35 +546,35 @@ class NpbCsvEnumImportTests(NpbCsvHumanTestCase):
     def test_all_type_and_subtype_labels_map_to_expected_resources(self):
         cases = [
             ("计算资源", "云主机",
-             {"本端VPC": "vpc1", "本端云主机": "vm1"}, 1, 11,
+             {"采集点过滤VPC": "vpc1", "采集点过滤云主机": "vm1"}, 1, 11,
              {"SRC_EPC_ID": 51, "SRC_VM_ID": [41]}),
             ("网络资源", "子网",
-             {"本端VPC": "vpc1", "本端子网": "sub1"}, 2, 21,
+             {"采集点过滤VPC": "vpc1", "采集点过滤子网": "sub1"}, 2, 21,
              {"SRC_EPC_ID": 51, "SRC_VL2_ID": [61]}),
             ("网络资源", "IP地址",
-             {"本端IP": "10.1.1.1"}, 2, 22,
+             {"采集点过滤IP": "10.1.1.1"}, 2, 22,
              {"SRC_IP": ["10.1.1.1"]}),
             ("容器资源", "容器服务",
-             {"本端容器集群": "prod", "本端命名空间": "default",
-              "本端服务": "svc1"}, 3, 31,
+             {"采集点过滤容器集群": "prod", "采集点过滤命名空间": "default",
+              "采集点过滤服务": "svc1"}, 3, 31,
              {"SRC_POD_CLUSTER_ID": 11, "SRC_POD_NAMESPACE_ID": 21,
               "SRC_POD_SERVICE_ID": [35],
               "SRC_POD_SERVICE_NAME": ["svc1"]}),
             ("容器资源", "工作负载",
-             {"本端容器集群": "prod", "本端命名空间": "default",
-              "本端工作负载": "web"}, 3, 32,
+             {"采集点过滤容器集群": "prod", "采集点过滤命名空间": "default",
+              "采集点过滤工作负载": "web"}, 3, 32,
              {"SRC_POD_CLUSTER_ID": 11, "SRC_POD_NAMESPACE_ID": 21,
               "SRC_POD_GROUP_ID": [31], "SRC_POD_GROUP_NAME": ["web"]}),
             ("容器资源", "容器POD",
-             {"本端容器集群": "prod", "本端命名空间": "default",
-              "本端Pod": "pod1"}, 3, 33,
+             {"采集点过滤容器集群": "prod", "采集点过滤命名空间": "default",
+              "采集点过滤Pod": "pod1"}, 3, 33,
              {"SRC_POD_CLUSTER_ID": 11, "SRC_POD_NAMESPACE_ID": 21,
               "SRC_POD_ID": [37]}),
         ]
         for type_label, sub_label, fields, exp_type, exp_sub, extra in cases:
             with self.subTest(subtype=sub_label):
                 row = {"策略名称": "类型-%s" % sub_label, "分发点": "tun1",
-                       "本端类型": type_label, "本端子类型": sub_label}
+                       "采集点过滤类型": type_label, "采集点过滤子类型": sub_label}
                 row.update(fields)
                 payload = self._resolve_one(row)
                 self.assertEqual(payload.get("SRC_TYPE"), exp_type)
@@ -546,7 +586,7 @@ class NpbCsvEnumImportTests(NpbCsvHumanTestCase):
                         self.assertEqual(payload.get(key), expected, key)
 
     def test_protocol_names_and_numbers(self):
-        base = {"本端VPC": "vpc1", "本端云主机": "vm1",
+        base = {"采集点过滤VPC": "vpc1", "采集点过滤云主机": "vm1",
                 "分发点": "tun1"}
         for raw, expected in (("TCP", 6), ("UDP", 17), ("ICMP", 1),
                               ("GRE", 47), ("6", 6), ("17", 17)):
@@ -560,12 +600,33 @@ class NpbCsvEnumImportTests(NpbCsvHumanTestCase):
         self.assertIn(blank.get("PROTOCOL"), (None, ""),
                       "协议留空表示任意协议")
 
+    def test_direction_canonical_values_and_legacy_aliases(self):
+        base = {"采集点过滤VPC": "vpc1", "采集点过滤云主机": "vm1",
+                "分发点": "tun1"}
+        cases = (list(DIRECTION_CODES.items())
+                 + list(DIRECTION_ALIASES.items())
+                 + [("1", 1), ("2", 2)])
+        for raw, expected in cases:
+            with self.subTest(direction=raw):
+                row = {"策略名称": "方向-%s" % raw}
+                row.update(base)
+                row["流量方向"] = raw
+                payload = self._resolve_one(row)
+                self.assertEqual(payload.get("DIRECTION"), expected)
+        # 导出只输出 0.400 canonical 值，不再输出 本端→对端。
+        for code, label in ((1, "双方向"), (2, "采集点→对端")):
+            with self.subTest(export_direction=code):
+                text = server._opt_npb_csv_text(
+                    [{"NAME": "p", "DIRECTION": code}])
+                _comments, _header, rows = _parse_csv_document(text)
+                self.assertEqual(rows[0]["流量方向"], label)
+
     def test_numeric_enum_values_still_import(self):
         row = {
             "策略名称": "数字枚举策略",
-            "本端类型": "1", "本端子类型": "11",
-            "本端VPC": "vpc1", "本端云主机": "vm1",
-            "对端类型": "2", "对端子类型": "22", "对端IP": "10.0.0.9",
+            "采集点过滤类型": "1", "采集点过滤子类型": "11",
+            "采集点过滤VPC": "vpc1", "采集点过滤云主机": "vm1",
+            "对端过滤类型": "2", "对端过滤子类型": "22", "对端过滤IP": "10.0.0.9",
             "协议": "6", "流量方向": "2", "流量处理": "0",
             "分发点": "tun1", "流量标签": "9",
             "采集器类型": "2", "采集器组": "group1",
@@ -601,16 +662,16 @@ class NpbCsvEnumImportTests(NpbCsvHumanTestCase):
         # 云网络 / 旧数字：单参数导入即可解析。
         for raw, expected in (("云网络", 3), ("3", 3)):
             with self.subTest(location=raw):
-                row = {"策略名称": "位置-%s" % raw, "本端类型": "网络资源",
-                       "本端子类型": "IP地址", "本端IP": "10.1.1.1",
+                row = {"策略名称": "位置-%s" % raw, "采集点过滤类型": "网络资源",
+                       "采集点过滤子类型": "IP地址", "采集点过滤IP": "10.1.1.1",
                        "分发点": "tun1", "网络位置": raw}
                 payload = self._resolve_one(row)
                 self.assertEqual(payload.get("TAP_TYPE"), expected)
 
         # 自定义网络位置名称：单参数 parse 保留名称，resolve 按 entries.tap_types 映射。
         custom_text = _new_csv({
-            "策略名称": "位置-自定义-单参数", "本端类型": "网络资源",
-            "本端子类型": "IP地址", "本端IP": "10.1.1.2",
+            "策略名称": "位置-自定义-单参数", "采集点过滤类型": "网络资源",
+            "采集点过滤子类型": "IP地址", "采集点过滤IP": "10.1.1.2",
             "分发点": "tun1", "网络位置": "测试网络位置"})
         fmt, items = server._opt_npb_import_payloads(custom_text)
         self.assertEqual(fmt, "csv")
@@ -629,8 +690,8 @@ class NpbCsvEnumImportTests(NpbCsvHumanTestCase):
         self.assertEqual(p2["位置-自定义"]["TAP_TYPE"], 7)
 
     def test_custom_network_location_resolve_requires_tap_types(self):
-        row = {"策略名称": "位置-缺映射", "本端类型": "网络资源",
-               "本端子类型": "IP地址", "本端IP": "10.1.1.3",
+        row = {"策略名称": "位置-缺映射", "采集点过滤类型": "网络资源",
+               "采集点过滤子类型": "IP地址", "采集点过滤IP": "10.1.1.3",
                "分发点": "tun1", "网络位置": "waf"}
         text = _new_csv(row)
         fmt, items = server._opt_npb_import_payloads(text)
@@ -663,9 +724,9 @@ class NpbCsvEnumImportTests(NpbCsvHumanTestCase):
 
 class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
     def test_defaults_applied_when_optional_columns_blank(self):
-        row = {"策略名称": "默认值策略", "本端类型": "计算资源",
-               "本端子类型": "云主机", "本端VPC": "vpc1",
-               "本端云主机": "vm1", "分发点": "tun1"}
+        row = {"策略名称": "默认值策略", "采集点过滤类型": "计算资源",
+               "采集点过滤子类型": "云主机", "采集点过滤VPC": "vpc1",
+               "采集点过滤云主机": "vm1", "分发点": "tun1"}
         payload = self._resolve_one(row)
         self.assertEqual(payload.get("SRC_TYPE"), 1)
         self.assertEqual(payload.get("SRC_SUB_TYPE"), 11)
@@ -685,9 +746,9 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
         self._assert_peer_empty(payload)
 
         # 可选列整个不存在时也应使用相同默认值。
-        minimal_header = ("策略名称", "本端VPC", "本端云主机", "分发点")
-        minimal_row = {"策略名称": "最小表头策略", "本端VPC": "vpc1",
-                       "本端云主机": "vm1", "分发点": "tun1"}
+        minimal_header = ("策略名称", "采集点过滤VPC", "采集点过滤云主机", "分发点")
+        minimal_row = {"策略名称": "最小表头策略", "采集点过滤VPC": "vpc1",
+                       "采集点过滤云主机": "vm1", "分发点": "tun1"}
         payload2 = self._resolve_one(minimal_row, header=minimal_header)
         for field, expected in (("DIRECTION", 1), ("DISTRIBUTE", 1),
                                 ("STATE", 1), ("VTAP_TYPE", 1),
@@ -702,22 +763,22 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
 
     def test_types_derived_from_resource_columns(self):
         cases = [
-            ("vm", {"本端VPC": "vpc1", "本端云主机": "vm1"}, (1, 11),
+            ("vm", {"采集点过滤VPC": "vpc1", "采集点过滤云主机": "vm1"}, (1, 11),
              {"SRC_VM_ID": [41]}),
-            ("subnet", {"本端VPC": "vpc1", "本端子网": "sub1"}, (2, 21),
+            ("subnet", {"采集点过滤VPC": "vpc1", "采集点过滤子网": "sub1"}, (2, 21),
              {"SRC_VL2_ID": [61]}),
-            ("ip", {"本端IP": "10.1.1.1"}, (2, 22), {}),
-            ("service", {"本端容器集群": "prod", "本端命名空间": "default",
-                         "本端服务": "svc1"}, (3, 31),
+            ("ip", {"采集点过滤IP": "10.1.1.1"}, (2, 22), {}),
+            ("service", {"采集点过滤容器集群": "prod", "采集点过滤命名空间": "default",
+                         "采集点过滤服务": "svc1"}, (3, 31),
              {"SRC_POD_SERVICE_ID": [35]}),
-            ("workload", {"本端容器集群": "prod", "本端命名空间": "default",
-                          "本端工作负载": "web"}, (3, 32),
+            ("workload", {"采集点过滤容器集群": "prod", "采集点过滤命名空间": "default",
+                          "采集点过滤工作负载": "web"}, (3, 32),
              {"SRC_POD_GROUP_ID": [31]}),
-            ("pod", {"本端容器集群": "prod", "本端命名空间": "default",
-                     "本端Pod": "pod1"}, (3, 33), {"SRC_POD_ID": [37]}),
+            ("pod", {"采集点过滤容器集群": "prod", "采集点过滤命名空间": "default",
+                     "采集点过滤Pod": "pod1"}, (3, 33), {"SRC_POD_ID": [37]}),
         ]
         header_without_types = tuple(
-            h for h in HEADERS_38 if h not in ("本端类型", "本端子类型"))
+            h for h in HEADERS_38 if h not in ("采集点过滤类型", "采集点过滤子类型"))
         for label, fields, exp_types, extra in cases:
             with self.subTest(resource=label):
                 row = {"策略名称": "推导-%s" % label, "分发点": "tun1"}
@@ -737,15 +798,15 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
 
         # 只填类型、由资源列推导子类型
         p_type_only = self._resolve_one({
-            "策略名称": "只填类型", "本端类型": "计算资源",
-            "本端VPC": "vpc1", "本端云主机": "vm1", "分发点": "tun1"})
+            "策略名称": "只填类型", "采集点过滤类型": "计算资源",
+            "采集点过滤VPC": "vpc1", "采集点过滤云主机": "vm1", "分发点": "tun1"})
         self.assertEqual((p_type_only.get("SRC_TYPE"),
                           p_type_only.get("SRC_SUB_TYPE")), (1, 11))
         # 只填子类型、自动推导父类型
         p_sub_only = self._resolve_one({
-            "策略名称": "只填子类型", "本端子类型": "工作负载",
-            "本端容器集群": "prod", "本端命名空间": "default",
-            "本端工作负载": "web", "分发点": "tun1"})
+            "策略名称": "只填子类型", "采集点过滤子类型": "工作负载",
+            "采集点过滤容器集群": "prod", "采集点过滤命名空间": "default",
+            "采集点过滤工作负载": "web", "分发点": "tun1"})
         self.assertEqual((p_sub_only.get("SRC_TYPE"),
                           p_sub_only.get("SRC_SUB_TYPE")), (3, 32))
         self.assertEqual(p_sub_only.get("SRC_POD_GROUP_ID"), [31])
@@ -753,29 +814,29 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
     def test_same_side_columns_disambiguate_duplicate_resource_names(self):
         cases = [
             ("pod-prod2-default",
-             {"本端容器集群": "prod2", "本端命名空间": "default",
-              "本端工作负载": "web"},
+             {"采集点过滤容器集群": "prod2", "采集点过滤命名空间": "default",
+              "采集点过滤工作负载": "web"},
              {"SRC_POD_CLUSTER_ID": 12, "SRC_POD_NAMESPACE_ID": 22,
               "SRC_POD_GROUP_ID": [32], "SRC_POD_GROUP_NAME": ["web"]}),
             ("pod-prod-ns2",
-             {"本端容器集群": "prod", "本端命名空间": "ns2",
-              "本端工作负载": "web"},
+             {"采集点过滤容器集群": "prod", "采集点过滤命名空间": "ns2",
+              "采集点过滤工作负载": "web"},
              {"SRC_POD_CLUSTER_ID": 11, "SRC_POD_NAMESPACE_ID": 23,
               "SRC_POD_GROUP_ID": [33], "SRC_POD_GROUP_NAME": ["web"]}),
             ("vm-vpc2",
-             {"本端VPC": "vpc2", "本端云主机": "vm1"},
+             {"采集点过滤VPC": "vpc2", "采集点过滤云主机": "vm1"},
              {"SRC_EPC_ID": 52, "SRC_VM_ID": [43]}),
             ("subnet-vpc2",
-             {"本端VPC": "vpc2", "本端子网": "sub1"},
+             {"采集点过滤VPC": "vpc2", "采集点过滤子网": "sub1"},
              {"SRC_EPC_ID": 52, "SRC_VL2_ID": [62]}),
             ("service-prod2",
-             {"本端容器集群": "prod2", "本端命名空间": "default",
-              "本端服务": "svc1"},
+             {"采集点过滤容器集群": "prod2", "采集点过滤命名空间": "default",
+              "采集点过滤服务": "svc1"},
              {"SRC_POD_CLUSTER_ID": 12, "SRC_POD_NAMESPACE_ID": 22,
               "SRC_POD_SERVICE_ID": [36]}),
             ("pod-prod2",
-             {"本端容器集群": "prod2", "本端命名空间": "default",
-              "本端Pod": "pod1"},
+             {"采集点过滤容器集群": "prod2", "采集点过滤命名空间": "default",
+              "采集点过滤Pod": "pod1"},
              {"SRC_POD_CLUSTER_ID": 12, "SRC_POD_NAMESPACE_ID": 22,
               "SRC_POD_ID": [38]}),
         ]
@@ -790,9 +851,9 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
         # 对端侧同样使用同侧列补上下文。
         peer_vm = {
             "策略名称": "对端-VM", "分发点": "tun1",
-            "本端VPC": "vpc1", "本端云主机": "vm2",
-            "对端类型": "计算资源", "对端子类型": "云主机",
-            "对端VPC": "vpc2", "对端云主机": "vm1",
+            "采集点过滤VPC": "vpc1", "采集点过滤云主机": "vm2",
+            "对端过滤类型": "计算资源", "对端过滤子类型": "云主机",
+            "对端过滤VPC": "vpc2", "对端过滤云主机": "vm1",
         }
         p = self._resolve_one(peer_vm)
         self.assertEqual(p.get("DST_EPC_ID"), 52)
@@ -802,10 +863,10 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
 
         peer_pod = {
             "策略名称": "对端-容器", "分发点": "tun1",
-            "本端VPC": "vpc1", "本端云主机": "vm2",
-            "对端类型": "容器资源", "对端子类型": "工作负载",
-            "对端容器集群": "prod2", "对端命名空间": "default",
-            "对端工作负载": "web",
+            "采集点过滤VPC": "vpc1", "采集点过滤云主机": "vm2",
+            "对端过滤类型": "容器资源", "对端过滤子类型": "工作负载",
+            "对端过滤容器集群": "prod2", "对端过滤命名空间": "default",
+            "对端过滤工作负载": "web",
         }
         p2 = self._resolve_one(peer_pod)
         self.assertEqual(p2.get("DST_TYPE"), 3)
@@ -818,7 +879,7 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
         # 容器资源：集群/命名空间只写在资源单元格括号中。
         p1 = self._resolve_one({
             "策略名称": "括号-工作负载", "分发点": "tun1",
-            "本端工作负载": "web (集群=prod / 命名空间=default)"})
+            "采集点过滤工作负载": "web (集群=prod / 命名空间=default)"})
         self.assertEqual(p1.get("SRC_TYPE"), 3)
         self.assertEqual(p1.get("SRC_SUB_TYPE"), 32)
         self.assertEqual(p1.get("SRC_POD_CLUSTER_ID"), 11)
@@ -827,7 +888,7 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
 
         p2 = self._resolve_one({
             "策略名称": "括号-另一集群", "分发点": "tun1",
-            "本端工作负载": "web (集群=prod2 / 命名空间=default)"})
+            "采集点过滤工作负载": "web (集群=prod2 / 命名空间=default)"})
         self.assertEqual(p2.get("SRC_POD_CLUSTER_ID"), 12)
         self.assertEqual(p2.get("SRC_POD_NAMESPACE_ID"), 22)
         self.assertEqual(p2.get("SRC_POD_GROUP_ID"), [32])
@@ -835,16 +896,16 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
         # 列提供集群，括号补充命名空间。
         p3 = self._resolve_one({
             "策略名称": "列+括号", "分发点": "tun1",
-            "本端容器集群": "prod2",
-            "本端工作负载": "web (命名空间=default)"})
+            "采集点过滤容器集群": "prod2",
+            "采集点过滤工作负载": "web (命名空间=default)"})
         self.assertEqual(p3.get("SRC_POD_CLUSTER_ID"), 12)
         self.assertEqual(p3.get("SRC_POD_NAMESPACE_ID"), 22)
         self.assertEqual(p3.get("SRC_POD_GROUP_ID"), [32])
 
-        # 云主机：括号中带 VPC，自动回填本端VPC。
+        # 云主机：括号中带 VPC，自动回填采集点过滤VPC。
         p4 = self._resolve_one({
             "策略名称": "括号-云主机", "分发点": "tun1",
-            "本端云主机": "vm1 (VPC=vpc2 / 可用区=az2)"})
+            "采集点过滤云主机": "vm1 (VPC=vpc2 / 可用区=az2)"})
         self.assertEqual(p4.get("SRC_EPC_ID"), 52)
         self.assertEqual(p4.get("SRC_VM_ID"), [43])
         self.assertEqual(p4.get("SRC_TYPE"), 1)
@@ -853,29 +914,29 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
         # 列提供 VPC，括号补充可用区。
         p5 = self._resolve_one({
             "策略名称": "列+括号-VM", "分发点": "tun1",
-            "本端VPC": "vpc2",
-            "本端云主机": "vm1 (可用区=az2)"})
+            "采集点过滤VPC": "vpc2",
+            "采集点过滤云主机": "vm1 (可用区=az2)"})
         self.assertEqual(p5.get("SRC_EPC_ID"), 52)
         self.assertEqual(p5.get("SRC_VM_ID"), [43])
 
         # 列与括号上下文一致时允许重复。
         p6 = self._resolve_one({
             "策略名称": "一致上下文", "分发点": "tun1",
-            "本端容器集群": "prod", "本端命名空间": "default",
-            "本端工作负载": "web (集群=prod / 命名空间=default)"})
+            "采集点过滤容器集群": "prod", "采集点过滤命名空间": "default",
+            "采集点过滤工作负载": "web (集群=prod / 命名空间=default)"})
         self.assertEqual(p6.get("SRC_POD_GROUP_ID"), [31])
 
     def test_explicit_context_conflict_with_columns_errors(self):
         conflicts = [
             ("cluster",
-             {"本端容器集群": "prod2", "本端命名空间": "default",
-              "本端工作负载": "web (集群=prod / 命名空间=default)"}),
+             {"采集点过滤容器集群": "prod2", "采集点过滤命名空间": "default",
+              "采集点过滤工作负载": "web (集群=prod / 命名空间=default)"}),
             ("namespace",
-             {"本端容器集群": "prod", "本端命名空间": "default",
-              "本端工作负载": "web (集群=prod / 命名空间=ns2)"}),
+             {"采集点过滤容器集群": "prod", "采集点过滤命名空间": "default",
+              "采集点过滤工作负载": "web (集群=prod / 命名空间=ns2)"}),
             ("vpc",
-             {"本端VPC": "vpc2",
-              "本端云主机": "vm1 (VPC=vpc1 / 可用区=az1)"}),
+             {"采集点过滤VPC": "vpc2",
+              "采集点过滤云主机": "vm1 (VPC=vpc1 / 可用区=az1)"}),
         ]
         for label, fields in conflicts:
             with self.subTest(conflict=label):
@@ -887,23 +948,23 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
     def test_container_requires_cluster_and_namespace(self):
         cases = [
             ("workload-no-context",
-             {"本端类型": "容器资源", "本端子类型": "工作负载",
-              "本端工作负载": "web"}),
+             {"采集点过滤类型": "容器资源", "采集点过滤子类型": "工作负载",
+              "采集点过滤工作负载": "web"}),
             ("service-no-context",
-             {"本端类型": "容器资源", "本端子类型": "容器服务",
-              "本端服务": "svc1"}),
+             {"采集点过滤类型": "容器资源", "采集点过滤子类型": "容器服务",
+              "采集点过滤服务": "svc1"}),
             ("pod-no-context",
-             {"本端类型": "容器资源", "本端子类型": "容器POD",
-              "本端Pod": "pod1"}),
+             {"采集点过滤类型": "容器资源", "采集点过滤子类型": "容器POD",
+              "采集点过滤Pod": "pod1"}),
             ("cluster-only",
-             {"本端类型": "容器资源", "本端子类型": "工作负载",
-              "本端容器集群": "prod", "本端工作负载": "web"}),
+             {"采集点过滤类型": "容器资源", "采集点过滤子类型": "工作负载",
+              "采集点过滤容器集群": "prod", "采集点过滤工作负载": "web"}),
             ("namespace-only",
-             {"本端类型": "容器资源", "本端子类型": "工作负载",
-              "本端命名空间": "default", "本端工作负载": "web"}),
+             {"采集点过滤类型": "容器资源", "采集点过滤子类型": "工作负载",
+              "采集点过滤命名空间": "default", "采集点过滤工作负载": "web"}),
             ("bracket-cluster-only",
-             {"本端类型": "容器资源", "本端子类型": "工作负载",
-              "本端工作负载": "web (集群=prod)"}),
+             {"采集点过滤类型": "容器资源", "采集点过滤子类型": "工作负载",
+              "采集点过滤工作负载": "web (集群=prod)"}),
         ]
         for label, fields in cases:
             with self.subTest(case=label):
@@ -917,88 +978,88 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
     def test_required_fields_and_missing_resources_validation(self):
         # 策略名称列缺失 / 为空
         self._import_error(
-            _csv_text(("分发点", "本端VPC", "本端云主机"),
-                      [{"分发点": "tun1", "本端VPC": "vpc1",
-                        "本端云主机": "vm1"}]),
+            _csv_text(("分发点", "采集点过滤VPC", "采集点过滤云主机"),
+                      [{"分发点": "tun1", "采集点过滤VPC": "vpc1",
+                        "采集点过滤云主机": "vm1"}]),
             contains="策略名称")
         self._import_error(_new_csv({
-            "策略名称": "", "本端VPC": "vpc1", "本端云主机": "vm1",
+            "策略名称": "", "采集点过滤VPC": "vpc1", "采集点过滤云主机": "vm1",
             "分发点": "tun1"}))
         # 分发点缺失
         self._import_error(_new_csv({
-            "策略名称": "无分发点", "本端类型": "计算资源",
-            "本端子类型": "云主机", "本端VPC": "vpc1",
-            "本端云主机": "vm1"}), contains="分发点")
+            "策略名称": "无分发点", "采集点过滤类型": "计算资源",
+            "采集点过滤子类型": "云主机", "采集点过滤VPC": "vpc1",
+            "采集点过滤云主机": "vm1"}), contains="分发点")
         # 既无类型也无资源
         self._import_error(_new_csv({"策略名称": "无本端", "分发点": "tun1"}))
-        # 类型为云主机但缺本端云主机
+        # 类型为云主机但缺采集点过滤云主机
         self._import_error(_new_csv({
-            "策略名称": "缺云主机", "本端类型": "计算资源",
-            "本端子类型": "云主机", "本端VPC": "vpc1",
+            "策略名称": "缺云主机", "采集点过滤类型": "计算资源",
+            "采集点过滤子类型": "云主机", "采集点过滤VPC": "vpc1",
             "分发点": "tun1"}))
-        # 类型为 IP地址但缺本端IP
+        # 类型为 IP地址但缺采集点过滤IP
         self._import_error(_new_csv({
-            "策略名称": "缺IP", "本端类型": "网络资源",
-            "本端子类型": "IP地址", "分发点": "tun1"}))
+            "策略名称": "缺IP", "采集点过滤类型": "网络资源",
+            "采集点过滤子类型": "IP地址", "分发点": "tun1"}))
         # 容器资源缺具体资源
         self._import_error(_new_csv({
-            "策略名称": "缺工作负载", "本端类型": "容器资源",
-            "本端子类型": "工作负载", "本端容器集群": "prod",
-            "本端命名空间": "default", "分发点": "tun1"}))
+            "策略名称": "缺工作负载", "采集点过滤类型": "容器资源",
+            "采集点过滤子类型": "工作负载", "采集点过滤容器集群": "prod",
+            "采集点过滤命名空间": "default", "分发点": "tun1"}))
         # 只填类型、无子类型也无资源
         self._import_error(_new_csv({
-            "策略名称": "只填父类型", "本端类型": "计算资源",
-            "本端VPC": "vpc1", "分发点": "tun1"}))
+            "策略名称": "只填父类型", "采集点过滤类型": "计算资源",
+            "采集点过滤VPC": "vpc1", "分发点": "tun1"}))
         # 类型 / 子类型不匹配
         self._import_error(_new_csv({
-            "策略名称": "类型不匹配", "本端类型": "计算资源",
-            "本端子类型": "容器POD", "本端容器集群": "prod",
-            "本端命名空间": "default", "本端Pod": "pod1",
+            "策略名称": "类型不匹配", "采集点过滤类型": "计算资源",
+            "采集点过滤子类型": "容器POD", "采集点过滤容器集群": "prod",
+            "采集点过滤命名空间": "default", "采集点过滤Pod": "pod1",
             "分发点": "tun1"}))
         # 子类型与所填资源不匹配
         self._import_error(_new_csv({
-            "策略名称": "资源不匹配", "本端类型": "计算资源",
-            "本端子类型": "云主机", "本端VPC": "vpc1",
-            "本端容器集群": "prod", "本端命名空间": "default",
-            "本端工作负载": "web", "分发点": "tun1"}))
+            "策略名称": "资源不匹配", "采集点过滤类型": "计算资源",
+            "采集点过滤子类型": "云主机", "采集点过滤VPC": "vpc1",
+            "采集点过滤容器集群": "prod", "采集点过滤命名空间": "default",
+            "采集点过滤工作负载": "web", "分发点": "tun1"}))
         # 云主机必须提供 VPC（列或括号上下文）
         message = self._import_error(_new_csv({
-            "策略名称": "云主机缺VPC", "本端云主机": "vm2",
+            "策略名称": "云主机缺VPC", "采集点过滤云主机": "vm2",
             "分发点": "tun1"}))
         self.assertIn("VPC", message)
         self._import_error(_new_csv({
             "策略名称": "云主机括号缺VPC",
-            "本端云主机": "vm2 (可用区=az1)", "分发点": "tun1"}))
+            "采集点过滤云主机": "vm2 (可用区=az1)", "分发点": "tun1"}))
         # 资源不存在
         message = self._import_error(_new_csv({
-            "策略名称": "资源不存在", "本端VPC": "vpc1",
-            "本端云主机": "no-such-vm", "分发点": "tun1"}))
+            "策略名称": "资源不存在", "采集点过滤VPC": "vpc1",
+            "采集点过滤云主机": "no-such-vm", "分发点": "tun1"}))
         self.assertTrue(message.strip())
 
     def test_peer_columns_optional_and_resolved(self):
         # 对端全部留空 = 不限制对端。
         payload = self._resolve_one({
-            "策略名称": "无对端限制", "本端VPC": "vpc1",
-            "本端云主机": "vm1", "分发点": "tun1"})
+            "策略名称": "无对端限制", "采集点过滤VPC": "vpc1",
+            "采集点过滤云主机": "vm1", "分发点": "tun1"})
         self.assertEqual(payload.get("SRC_TYPE"), 1)
         self._assert_peer_empty(payload)
 
         # 对端 IP。
         payload_ip = self._resolve_one({
-            "策略名称": "对端IP", "本端VPC": "vpc1",
-            "本端云主机": "vm1", "分发点": "tun1",
-            "对端类型": "网络资源", "对端子类型": "IP地址",
-            "对端IP": "10.0.0.9"})
+            "策略名称": "对端过滤IP", "采集点过滤VPC": "vpc1",
+            "采集点过滤云主机": "vm1", "分发点": "tun1",
+            "对端过滤类型": "网络资源", "对端过滤子类型": "IP地址",
+            "对端过滤IP": "10.0.0.9"})
         self.assertEqual((payload_ip.get("DST_TYPE"),
                           payload_ip.get("DST_SUB_TYPE")), (2, 22))
         self.assertIn("10.0.0.9", _tokens(payload_ip.get("DST_IP")))
 
-        # 对端云主机（用 VPC 上下文区分重名）。
+        # 对端过滤云主机（用 VPC 上下文区分重名）。
         payload_vm = self._resolve_one({
-            "策略名称": "对端云主机", "本端VPC": "vpc1",
-            "本端云主机": "vm2", "分发点": "tun1",
-            "对端类型": "计算资源", "对端子类型": "云主机",
-            "对端VPC": "vpc2", "对端云主机": "vm1"})
+            "策略名称": "对端过滤云主机", "采集点过滤VPC": "vpc1",
+            "采集点过滤云主机": "vm2", "分发点": "tun1",
+            "对端过滤类型": "计算资源", "对端过滤子类型": "云主机",
+            "对端过滤VPC": "vpc2", "对端过滤云主机": "vm1"})
         self.assertEqual((payload_vm.get("DST_TYPE"),
                           payload_vm.get("DST_SUB_TYPE")), (1, 11))
         self.assertEqual(payload_vm.get("DST_EPC_ID"), 52)
@@ -1006,11 +1067,11 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
 
         # 对端容器资源。
         payload_pod = self._resolve_one({
-            "策略名称": "对端容器", "本端VPC": "vpc1",
-            "本端云主机": "vm2", "分发点": "tun1",
-            "对端类型": "容器资源", "对端子类型": "工作负载",
-            "对端容器集群": "prod2", "对端命名空间": "default",
-            "对端工作负载": "web"})
+            "策略名称": "对端容器", "采集点过滤VPC": "vpc1",
+            "采集点过滤云主机": "vm2", "分发点": "tun1",
+            "对端过滤类型": "容器资源", "对端过滤子类型": "工作负载",
+            "对端过滤容器集群": "prod2", "对端过滤命名空间": "default",
+            "对端过滤工作负载": "web"})
         self.assertEqual(payload_pod.get("DST_POD_CLUSTER_ID"), 12)
         self.assertEqual(payload_pod.get("DST_POD_NAMESPACE_ID"), 22)
         self.assertEqual(payload_pod.get("DST_POD_GROUP_ID"), [32])
@@ -1018,8 +1079,8 @@ class NpbCsvDefaultsAndContextTests(NpbCsvHumanTestCase):
 
 class NpbCsvCollectorTests(NpbCsvHumanTestCase):
     def _vm_row(self, **overrides):
-        row = {"策略名称": "collector-policy", "本端VPC": "vpc1",
-               "本端云主机": "vm1", "分发点": "tun1"}
+        row = {"策略名称": "collector-policy", "采集点过滤VPC": "vpc1",
+               "采集点过滤云主机": "vm1", "分发点": "tun1"}
         row.update(overrides)
         return row
 
@@ -1107,20 +1168,20 @@ class NpbCsvExportTests(NpbCsvHumanTestCase):
         self.assertEqual(tuple(header), HEADERS_38)
         self.assertEqual(len(rows), 1)
         row = rows[0]
-        self.assertEqual(row["本端类型"], "容器资源")
-        self.assertEqual(row["本端子类型"], "工作负载")
+        self.assertEqual(row["采集点过滤类型"], "容器资源")
+        self.assertEqual(row["采集点过滤子类型"], "工作负载")
         self.assertEqual(row["协议"], "TCP")
-        self.assertEqual(row["流量方向"], "本端→对端")
+        self.assertEqual(row["流量方向"], "采集点→对端")
         self.assertEqual(row["流量处理"], "丢弃")
         self.assertEqual(row["采集器类型"], "采集器")
         self.assertEqual(row["采集器"], "agent1")
         self.assertEqual(row["状态"], "禁用")
         self.assertEqual(row["网络位置"], "云网络")
-        self.assertEqual(row["本端容器集群"], "prod")
-        self.assertEqual(row["本端命名空间"], "default")
-        self.assertEqual(row["本端工作负载"], "web")
-        self.assertNotIn("集群=", row["本端工作负载"])
-        self.assertNotIn("命名空间=", row["本端工作负载"])
+        self.assertEqual(row["采集点过滤容器集群"], "prod")
+        self.assertEqual(row["采集点过滤命名空间"], "default")
+        self.assertEqual(row["采集点过滤工作负载"], "web")
+        self.assertNotIn("集群=", row["采集点过滤工作负载"])
+        self.assertNotIn("命名空间=", row["采集点过滤工作负载"])
         self.assertEqual(row["分发点"], "tun1")
 
         _items, payloads = self._resolve(text, expect_count=1)
@@ -1148,12 +1209,12 @@ class NpbCsvExportTests(NpbCsvHumanTestCase):
         }
         text2 = server._opt_npb_csv_text([bracket_item])
         _c2, _h2, rows2 = _parse_csv_document(text2)
-        cell = rows2[0]["本端工作负载"]
+        cell = rows2[0]["采集点过滤工作负载"]
         self.assertIn("web", cell)
         self.assertIn("集群=prod", cell)
         self.assertIn("命名空间=default", cell)
-        self.assertEqual(rows2[0]["本端容器集群"], "")
-        self.assertEqual(rows2[0]["本端命名空间"], "")
+        self.assertEqual(rows2[0]["采集点过滤容器集群"], "")
+        self.assertEqual(rows2[0]["采集点过滤命名空间"], "")
         _items2, payloads2 = self._resolve(text2, expect_count=1)
         self.assertEqual(payloads2[0]["SRC_POD_GROUP_ID"], [31])
         self.assertEqual(payloads2[0]["SRC_POD_CLUSTER_ID"], 11)
@@ -1172,8 +1233,8 @@ class NpbCsvExportTests(NpbCsvHumanTestCase):
         }
         text3 = server._opt_npb_csv_text([vm_item])
         _c3, _h3, rows3 = _parse_csv_document(text3)
-        self.assertEqual(rows3[0]["本端VPC"], "vpc1")
-        vm_cell = rows3[0]["本端云主机"]
+        self.assertEqual(rows3[0]["采集点过滤VPC"], "vpc1")
+        vm_cell = rows3[0]["采集点过滤云主机"]
         self.assertIn("vm1", vm_cell)
         self.assertIn("可用区=az1", vm_cell)
         self.assertNotIn("VPC=", vm_cell)
@@ -1224,42 +1285,50 @@ class NpbCsvExportTests(NpbCsvHumanTestCase):
         self.assertGreaterEqual(len(comments), 1)
         comment_text = "\n".join(comments)
         self.assertTrue("注释" in comment_text or "忽略" in comment_text)
+        self.assertIn("采集点过滤", comment_text)
+        self.assertIn("对端过滤", comment_text)
         self.assertEqual(tuple(header), HEADERS_38)
+        for name in header:
+            self.assertFalse(name.startswith("本端"), name)
+            self.assertNotIn("源", name, name)
+            self.assertNotIn("目的", name, name)
+        for old in LEGACY_399_ONLY:
+            self.assertNotIn(old, header)
         self.assertEqual(len(rows), 3)
         by_name = {r["策略名称"]: r for r in rows}
 
         pod = by_name["导出-工作负载"]
-        self.assertEqual(pod["本端类型"], "容器资源")
-        self.assertEqual(pod["本端子类型"], "工作负载")
-        self.assertEqual(pod["对端类型"], "网络资源")
-        self.assertEqual(pod["对端子类型"], "IP地址")
+        self.assertEqual(pod["采集点过滤类型"], "容器资源")
+        self.assertEqual(pod["采集点过滤子类型"], "工作负载")
+        self.assertEqual(pod["对端过滤类型"], "网络资源")
+        self.assertEqual(pod["对端过滤子类型"], "IP地址")
         self.assertEqual(pod["协议"], "TCP")
-        self.assertEqual(pod["流量方向"], "本端→对端")
+        self.assertEqual(pod["流量方向"], "采集点→对端")
         self.assertEqual(pod["流量处理"], "丢弃")
         self.assertEqual(pod["采集器类型"], "采集器组")
         self.assertEqual(pod["采集器组"], "group1")
         self.assertEqual(pod["采集器"], "")
         self.assertEqual(pod["状态"], "禁用")
         self.assertEqual(pod["网络位置"], "云网络")
-        self.assertEqual(pod["本端容器集群"], "prod")
-        self.assertEqual(pod["本端命名空间"], "default")
-        self.assertEqual(pod["本端工作负载"], "web")
+        self.assertEqual(pod["采集点过滤容器集群"], "prod")
+        self.assertEqual(pod["采集点过滤命名空间"], "default")
+        self.assertEqual(pod["采集点过滤工作负载"], "web")
         self.assertEqual(pod["分发点"], "tun1")
         self.assertEqual(pod["流量标签"], "9")
         self.assertEqual(pod["Payload截断(字节)"], "128")
         self.assertEqual(pod["团队ID"], "2")
         self.assertEqual(pod["业务ID"], "3")
-        self.assertEqual(set(_tokens(pod["本端端口"])), {"80", "443"})
-        self.assertEqual(set(_tokens(pod["对端端口"])), {"8080"})
-        self.assertIn("10.0.0.9", _tokens(pod["对端IP"]))
+        self.assertEqual(set(_tokens(pod["采集点过滤端口"])), {"80", "443"})
+        self.assertEqual(set(_tokens(pod["对端过滤端口"])), {"8080"})
+        self.assertIn("10.0.0.9", _tokens(pod["对端过滤IP"]))
 
         vm = by_name["导出-云主机"]
-        self.assertEqual(vm["本端类型"], "计算资源")
-        self.assertEqual(vm["本端子类型"], "云主机")
-        self.assertEqual(vm["本端VPC"], "vpc1")
-        self.assertIn("vm1", vm["本端云主机"])
-        self.assertIn("可用区=az1", vm["本端云主机"])
-        self.assertNotIn("VPC=", vm["本端云主机"])
+        self.assertEqual(vm["采集点过滤类型"], "计算资源")
+        self.assertEqual(vm["采集点过滤子类型"], "云主机")
+        self.assertEqual(vm["采集点过滤VPC"], "vpc1")
+        self.assertIn("vm1", vm["采集点过滤云主机"])
+        self.assertIn("可用区=az1", vm["采集点过滤云主机"])
+        self.assertNotIn("VPC=", vm["采集点过滤云主机"])
         self.assertEqual(vm["流量方向"], "双方向")
         self.assertEqual(vm["流量处理"], "分发")
         self.assertEqual(vm["状态"], "启用")
@@ -1268,20 +1337,20 @@ class NpbCsvExportTests(NpbCsvHumanTestCase):
         self.assertEqual(vm["网络位置"], "云网络")
 
         ip = by_name["导出-IP丢弃"]
-        self.assertEqual(ip["本端类型"], "网络资源")
-        self.assertEqual(ip["本端子类型"], "IP地址")
-        self.assertEqual(ip["对端类型"], "网络资源")
-        self.assertEqual(ip["对端子类型"], "IP地址")
+        self.assertEqual(ip["采集点过滤类型"], "网络资源")
+        self.assertEqual(ip["采集点过滤子类型"], "IP地址")
+        self.assertEqual(ip["对端过滤类型"], "网络资源")
+        self.assertEqual(ip["对端过滤子类型"], "IP地址")
         self.assertEqual(ip["协议"], "ICMP")
-        self.assertEqual(ip["流量方向"], "本端→对端")
+        self.assertEqual(ip["流量方向"], "采集点→对端")
         self.assertEqual(ip["流量处理"], "丢弃")
         self.assertEqual(ip["状态"], "禁用")
         self.assertEqual(ip["采集器类型"], "采集器")
         self.assertIn(ip["采集器"], ("全部", ""))
         self.assertEqual(ip["网络位置"], "云网络")
-        self.assertEqual(set(_tokens(ip["本端IP"])),
+        self.assertEqual(set(_tokens(ip["采集点过滤IP"])),
                          {"10.1.1.1", "10.1.1.2"})
-        self.assertEqual(set(_tokens(ip["对端IP"])), {"10.2.0.0/16"})
+        self.assertEqual(set(_tokens(ip["对端过滤IP"])), {"10.2.0.0/16"})
 
         items, payloads = self._resolve(text, expect_count=3)
         self.assertEqual([i["NAME"] for i in items],
@@ -1344,6 +1413,201 @@ class NpbCsvExportTests(NpbCsvHumanTestCase):
 
 
 class NpbCsvBackwardCompatTests(NpbCsvHumanTestCase):
+    def test_old_399_endpoint_headers_still_import(self):
+        row = {
+            "策略名称": "旧399表头",
+            "本端类型": "计算资源", "本端子类型": "云主机",
+            "本端VPC": "vpc1", "本端云主机": "vm1",
+            "对端类型": "网络资源", "对端子类型": "IP地址",
+            "对端IP": "10.0.0.9",
+            "协议": "TCP", "本端端口": "80,443", "对端端口": "8080",
+            "流量方向": "本端→对端", "流量处理": "丢弃",
+            "分发点": "tun1", "流量标签": "9",
+            "采集器类型": "采集器组", "采集器组": "group1",
+            "状态": "禁用", "网络位置": "云网络", "团队ID": "2", "业务ID": "3",
+        }
+        payload = self._resolve_one(row, header=OLD_HEADERS_399)
+        self.assertEqual(payload.get("NAME"), "旧399表头")
+        self.assertEqual((payload.get("SRC_TYPE"), payload.get("SRC_SUB_TYPE")),
+                         (1, 11))
+        self.assertEqual((payload.get("DST_TYPE"), payload.get("DST_SUB_TYPE")),
+                         (2, 22))
+        self.assertEqual(payload.get("SRC_EPC_ID"), 51)
+        self.assertEqual(payload.get("SRC_VM_ID"), [41])
+        self.assertIn("10.0.0.9", _tokens(payload.get("DST_IP")))
+        self.assertEqual(payload.get("PROTOCOL"), 6)
+        self.assertEqual(set(_tokens(payload.get("SRC_PORTS"))), {"80", "443"})
+        self.assertEqual(set(_tokens(payload.get("DST_PORTS"))), {"8080"})
+        self.assertEqual(payload.get("DIRECTION"), 2)
+        self.assertEqual(payload.get("DISTRIBUTE"), 0)
+        self.assertEqual(payload.get("STATE"), 0)
+        self.assertEqual(payload.get("TAP_TYPE"), 3)
+        self.assertEqual(payload.get("VTAP_TYPE"), 2)
+        self.assertEqual(payload.get("VTAP_GROUP_IDS"), [95])
+        self.assertEqual(str(payload.get("VNI")), "9")
+        self.assertEqual(payload.get("TEAM_ID"), 2)
+        self.assertEqual(payload.get("BUSINESS_ID"), 3)
+
+        # 旧 0.399 表头 + 旧数字枚举 / 旧方向数字也兼容。
+        numeric = {
+            "策略名称": "旧399数字", "本端类型": "1", "本端子类型": "11",
+            "本端VPC": "vpc1", "本端云主机": "vm2",
+            "对端类型": "2", "对端子类型": "22", "对端IP": "10.0.0.8",
+            "协议": "17", "流量方向": "2", "流量处理": "0",
+            "状态": "0", "TAP类型": "3", "分发点": "tun1",
+            "团队ID": "1", "业务ID": "1", "流量标签": "0",
+        }
+        p2 = self._resolve_one(numeric, header=OLD_HEADERS_399)
+        self.assertEqual((p2.get("SRC_TYPE"), p2.get("SRC_SUB_TYPE")), (1, 11))
+        self.assertEqual((p2.get("DST_TYPE"), p2.get("DST_SUB_TYPE")), (2, 22))
+        self.assertEqual(p2.get("SRC_VM_ID"), [42])
+        self.assertEqual(p2.get("PROTOCOL"), 17)
+        self.assertEqual(p2.get("DIRECTION"), 2)
+        self.assertEqual(p2.get("DISTRIBUTE"), 0)
+        self.assertEqual(p2.get("STATE"), 0)
+
+    def test_short_collector_peer_filter_headers_still_import(self):
+        rows = [
+            {
+                "策略名称": "简写-VM",
+                "采集点类型": "计算资源", "采集点子类型": "云主机",
+                "采集点VPC": "vpc1", "采集点云主机": "vm1",
+                "对端类型": "网络资源", "对端子类型": "IP地址",
+                "对端IP": "10.0.0.9",
+                "协议": "TCP", "采集点端口": "80,443", "对端端口": "8080",
+                "流量方向": "采集点→对端", "流量处理": "丢弃",
+                "分发点": "tun1", "流量标签": "9",
+                "采集器类型": "采集器组", "采集器组": "group1",
+                "状态": "禁用", "网络位置": "云网络",
+                "团队ID": "2", "业务ID": "3",
+            },
+            {
+                "策略名称": "简写-工作负载",
+                "采集点类型": "容器资源", "采集点子类型": "工作负载",
+                "采集点容器集群": "prod", "采集点命名空间": "default",
+                "采集点工作负载": "web",
+                "对端类型": "容器资源", "对端子类型": "工作负载",
+                "对端容器集群": "prod2", "对端命名空间": "default",
+                "对端工作负载": "web",
+                "分发点": "tun1", "采集点端口": "80",
+                "流量方向": "双方向",
+            },
+            {
+                "策略名称": "简写-IP",
+                "采集点类型": "网络资源", "采集点子类型": "IP地址",
+                "采集点IP": "10.1.1.1", "分发点": "tun1",
+            },
+            {
+                "策略名称": "简写-子网",
+                "采集点类型": "网络资源", "采集点子类型": "子网",
+                "采集点VPC": "vpc1", "采集点子网": "sub1",
+                "对端类型": "网络资源", "对端子类型": "子网",
+                "对端VPC": "vpc2", "对端子网": "sub1",
+                "分发点": "tun1",
+            },
+            {
+                "策略名称": "简写-服务",
+                "采集点类型": "容器资源", "采集点子类型": "容器服务",
+                "采集点容器集群": "prod", "采集点命名空间": "default",
+                "采集点服务": "svc1",
+                "对端类型": "容器资源", "对端子类型": "容器服务",
+                "对端容器集群": "prod2", "对端命名空间": "default",
+                "对端服务": "svc1",
+                "分发点": "tun1",
+            },
+            {
+                "策略名称": "简写-Pod",
+                "采集点类型": "容器资源", "采集点子类型": "容器POD",
+                "采集点容器集群": "prod", "采集点命名空间": "default",
+                "采集点Pod": "pod1",
+                "对端类型": "容器资源", "对端子类型": "容器POD",
+                "对端容器集群": "prod2", "对端命名空间": "default",
+                "对端Pod": "pod1",
+                "分发点": "tun1",
+            },
+            {
+                "策略名称": "简写-对端VM",
+                "采集点类型": "计算资源", "采集点子类型": "云主机",
+                "采集点VPC": "vpc1", "采集点云主机": "vm2",
+                "对端类型": "计算资源", "对端子类型": "云主机",
+                "对端VPC": "vpc2", "对端云主机": "vm1",
+                "分发点": "tun1",
+            },
+        ]
+        fmt, items = _import_items(_csv_text(SHORT_HEADERS_38, rows))
+        self.assertEqual(fmt, "csv")
+        self.assertEqual(len(items), len(rows))
+        payloads = {item["NAME"]: server._opt_npb_resolve_policy(item, ENTRIES)
+                    for item in items}
+
+        vm = payloads["简写-VM"]
+        self.assertEqual((vm["SRC_TYPE"], vm["SRC_SUB_TYPE"]), (1, 11))
+        self.assertEqual((vm["DST_TYPE"], vm["DST_SUB_TYPE"]), (2, 22))
+        self.assertEqual(vm["SRC_EPC_ID"], 51)
+        self.assertEqual(vm["SRC_VM_ID"], [41])
+        self.assertIn("10.0.0.9", _tokens(vm["DST_IP"]))
+        self.assertEqual(vm["PROTOCOL"], 6)
+        self.assertEqual(set(_tokens(vm["SRC_PORTS"])), {"80", "443"})
+        self.assertEqual(set(_tokens(vm["DST_PORTS"])), {"8080"})
+        self.assertEqual(vm["DIRECTION"], 2)
+        self.assertEqual(vm["DISTRIBUTE"], 0)
+        self.assertEqual(vm["STATE"], 0)
+        self.assertEqual(vm["VTAP_TYPE"], 2)
+        self.assertEqual(vm["VTAP_GROUP_IDS"], [95])
+        self.assertEqual(vm["TAP_TYPE"], 3)
+        self.assertEqual(str(vm["VNI"]), "9")
+
+        wl = payloads["简写-工作负载"]
+        self.assertEqual((wl["SRC_TYPE"], wl["SRC_SUB_TYPE"]), (3, 32))
+        self.assertEqual(wl["SRC_POD_CLUSTER_ID"], 11)
+        self.assertEqual(wl["SRC_POD_NAMESPACE_ID"], 21)
+        self.assertEqual(wl["SRC_POD_GROUP_ID"], [31])
+        self.assertEqual((wl["DST_TYPE"], wl["DST_SUB_TYPE"]), (3, 32))
+        self.assertEqual(wl["DST_POD_CLUSTER_ID"], 12)
+        self.assertEqual(wl["DST_POD_NAMESPACE_ID"], 22)
+        self.assertEqual(wl["DST_POD_GROUP_ID"], [32])
+        self.assertEqual(wl["DIRECTION"], 1)
+
+        ip = payloads["简写-IP"]
+        self.assertEqual((ip["SRC_TYPE"], ip["SRC_SUB_TYPE"]), (2, 22))
+        self.assertIn("10.1.1.1", _tokens(ip["SRC_IP"]))
+
+        subnet = payloads["简写-子网"]
+        self.assertEqual((subnet["SRC_TYPE"], subnet["SRC_SUB_TYPE"]), (2, 21))
+        self.assertEqual(subnet["SRC_EPC_ID"], 51)
+        self.assertEqual(subnet["SRC_VL2_ID"], [61])
+        self.assertEqual((subnet["DST_TYPE"], subnet["DST_SUB_TYPE"]), (2, 21))
+        self.assertEqual(subnet["DST_EPC_ID"], 52)
+        self.assertEqual(subnet["DST_VL2_ID"], [62])
+
+        svc = payloads["简写-服务"]
+        self.assertEqual((svc["SRC_TYPE"], svc["SRC_SUB_TYPE"]), (3, 31))
+        self.assertEqual(svc["SRC_POD_CLUSTER_ID"], 11)
+        self.assertEqual(svc["SRC_POD_NAMESPACE_ID"], 21)
+        self.assertEqual(svc["SRC_POD_SERVICE_ID"], [35])
+        self.assertEqual((svc["DST_TYPE"], svc["DST_SUB_TYPE"]), (3, 31))
+        self.assertEqual(svc["DST_POD_CLUSTER_ID"], 12)
+        self.assertEqual(svc["DST_POD_NAMESPACE_ID"], 22)
+        self.assertEqual(svc["DST_POD_SERVICE_ID"], [36])
+
+        pod = payloads["简写-Pod"]
+        self.assertEqual((pod["SRC_TYPE"], pod["SRC_SUB_TYPE"]), (3, 33))
+        self.assertEqual(pod["SRC_POD_CLUSTER_ID"], 11)
+        self.assertEqual(pod["SRC_POD_NAMESPACE_ID"], 21)
+        self.assertEqual(pod["SRC_POD_ID"], [37])
+        self.assertEqual((pod["DST_TYPE"], pod["DST_SUB_TYPE"]), (3, 33))
+        self.assertEqual(pod["DST_POD_CLUSTER_ID"], 12)
+        self.assertEqual(pod["DST_POD_NAMESPACE_ID"], 22)
+        self.assertEqual(pod["DST_POD_ID"], [38])
+
+        peer_vm = payloads["简写-对端VM"]
+        self.assertEqual((peer_vm["SRC_TYPE"], peer_vm["SRC_SUB_TYPE"]), (1, 11))
+        self.assertEqual(peer_vm["SRC_EPC_ID"], 51)
+        self.assertEqual(peer_vm["SRC_VM_ID"], [42])
+        self.assertEqual((peer_vm["DST_TYPE"], peer_vm["DST_SUB_TYPE"]), (1, 11))
+        self.assertEqual(peer_vm["DST_EPC_ID"], 52)
+        self.assertEqual(peer_vm["DST_VM_ID"], [43])
+
     def test_old_42_column_csv_imports_and_resolved_names_win(self):
         workload_row = {
             "策略名称": "旧42工作负载", "源类型": "3", "源子类型": "32",
@@ -1460,9 +1724,9 @@ class NpbCsvBackwardCompatTests(NpbCsvHumanTestCase):
 
     def test_unresolved_id_placeholders_fail_at_resolve_stage(self):
         new_id_csv = _new_csv({
-            "策略名称": "ID占位-新表头", "本端类型": "计算资源",
-            "本端子类型": "云主机", "本端VPC": "vpc1",
-            "本端云主机": "ID:123", "分发点": "tun1"})
+            "策略名称": "ID占位-新表头", "采集点过滤类型": "计算资源",
+            "采集点过滤子类型": "云主机", "采集点过滤VPC": "vpc1",
+            "采集点过滤云主机": "ID:123", "分发点": "tun1"})
         # 导入阶段不因单个 ID 占位失败，便于批量逐条失败。
         fmt, items = _import_items(new_id_csv)
         self.assertEqual(fmt, "csv")
@@ -1478,17 +1742,64 @@ class NpbCsvBackwardCompatTests(NpbCsvHumanTestCase):
             "分发点": "tun1"})
         self._import_error(old_id_csv, contains="ID:456")
 
+        old_399_id_csv = _csv_text(OLD_HEADERS_399, [{
+            "策略名称": "ID占位-旧399表头", "本端类型": "1",
+            "本端子类型": "11", "本端VPC": "vpc1",
+            "本端云主机": "ID:457", "分发点": "tun1"}])
+        self._import_error(old_399_id_csv, contains="ID:457")
+
         tunnel_id = _new_csv({
-            "策略名称": "ID占位-分发点", "本端VPC": "vpc1",
-            "本端云主机": "vm1", "分发点": "ID:789"})
+            "策略名称": "ID占位-分发点", "采集点过滤VPC": "vpc1",
+            "采集点过滤云主机": "vm1", "分发点": "ID:789"})
         self._import_error(tunnel_id, contains="ID:789")
 
 
 class NpbCsvRejectionTests(NpbCsvHumanTestCase):
+    def test_error_messages_use_collector_peer_filter_terminology(self):
+        cases = [
+            ("missing-host",
+             {"策略名称": "缺主机", "采集点过滤类型": "计算资源",
+              "采集点过滤子类型": "云主机", "采集点过滤VPC": "vpc1",
+              "分发点": "tun1"}, "采集点过滤"),
+            ("missing-cluster",
+             {"策略名称": "缺集群", "采集点过滤类型": "容器资源",
+              "采集点过滤子类型": "工作负载", "采集点过滤工作负载": "web",
+              "分发点": "tun1"}, "采集点过滤"),
+            ("bad-type",
+             {"策略名称": "坏类型", "采集点过滤类型": "未知类型",
+              "采集点过滤VPC": "vpc1", "采集点过滤云主机": "vm1",
+              "分发点": "tun1"}, "采集点过滤"),
+            ("context-conflict",
+             {"策略名称": "冲突", "采集点过滤容器集群": "prod2",
+              "采集点过滤命名空间": "default",
+              "采集点过滤工作负载": "web (集群=prod / 命名空间=default)",
+              "分发点": "tun1"}, "采集点过滤"),
+            ("peer-container-missing-context",
+             {"策略名称": "对端缺上下文", "采集点过滤VPC": "vpc1",
+              "采集点过滤云主机": "vm1",
+              "对端过滤类型": "容器资源", "对端过滤子类型": "工作负载",
+              "对端过滤工作负载": "web", "分发点": "tun1"}, "对端过滤"),
+        ]
+        for label, row, needle in cases:
+            with self.subTest(case=label):
+                message = self._import_error(_new_csv(row))
+                self.assertIn(needle, message, message)
+                self.assertNotIn("本端", message, message)
+
+        # 即使填写 0.399 旧表头，报错也应使用 0.400 新术语。
+        old_row = {
+            "策略名称": "旧表缺主机", "本端类型": "计算资源",
+            "本端子类型": "云主机", "本端VPC": "vpc1", "分发点": "tun1",
+        }
+        old_message = self._import_error(
+            _csv_text(OLD_HEADERS_399, [old_row]))
+        self.assertIn("采集点过滤", old_message)
+        self.assertNotIn("本端", old_message)
+
     def test_unknown_and_duplicate_columns_rejected(self):
         unknown = _csv_text(
-            ("策略名称", "本端VPC", "本端云主机", "分发点", "未知列"),
-            [{"策略名称": "p", "本端VPC": "vpc1", "本端云主机": "vm1",
+            ("策略名称", "采集点过滤VPC", "采集点过滤云主机", "分发点", "未知列"),
+            [{"策略名称": "p", "采集点过滤VPC": "vpc1", "采集点过滤云主机": "vm1",
               "分发点": "tun1", "未知列": "x"}])
         self._import_error(unknown, contains="未知列")
 
@@ -1497,15 +1808,19 @@ class NpbCsvRejectionTests(NpbCsvHumanTestCase):
         self._import_error(old_unknown, contains="源端口号")
 
         for headers in (
-            ("策略名称", "NAME", "本端VPC", "本端云主机", "分发点"),
-            ("策略名称", "本端类型", "SRC_TYPE", "本端VPC", "本端云主机",
+            ("策略名称", "NAME", "采集点过滤VPC", "采集点过滤云主机", "分发点"),
+            ("策略名称", "采集点过滤类型", "SRC_TYPE", "采集点过滤VPC", "采集点过滤云主机",
              "分发点"),
-            ("策略名称", "本端VPC", "本端云主机", "分发点", "策略名称"),
+            ("策略名称", "采集点过滤类型", "本端类型", "采集点过滤VPC",
+             "采集点过滤云主机", "分发点"),
+            ("策略名称", "采集点过滤类型", "采集点类型", "采集点过滤VPC",
+             "采集点过滤云主机", "分发点"),
+            ("策略名称", "采集点过滤VPC", "采集点过滤云主机", "分发点", "策略名称"),
         ):
             with self.subTest(headers=headers):
                 text = _csv_text(headers, [{
-                    "策略名称": "p", "NAME": "p", "本端VPC": "vpc1",
-                    "本端云主机": "vm1", "分发点": "tun1"}])
+                    "策略名称": "p", "NAME": "p", "采集点过滤VPC": "vpc1",
+                    "采集点过滤云主机": "vm1", "分发点": "tun1"}])
                 message = self._import_error(text)
                 self.assertTrue("重复" in message or "冲突" in message,
                                 message)
@@ -1514,8 +1829,8 @@ class NpbCsvRejectionTests(NpbCsvHumanTestCase):
         for vni in ("16777216", "-1", "abc"):
             with self.subTest(vni=vni):
                 text = _new_csv({
-                    "策略名称": "vni", "本端VPC": "vpc1",
-                    "本端云主机": "vm1", "分发点": "tun1",
+                    "策略名称": "vni", "采集点过滤VPC": "vpc1",
+                    "采集点过滤云主机": "vm1", "分发点": "tun1",
                     "流量标签": vni})
                 self._import_error(text, contains="流量标签")
 
@@ -1530,12 +1845,12 @@ class NpbCsvRejectionTests(NpbCsvHumanTestCase):
                 self._import_error(empty_text)
 
     def test_invalid_enum_and_protocol_values_rejected(self):
-        base = {"策略名称": "bad-enum", "本端VPC": "vpc1",
-                "本端云主机": "vm1", "分发点": "tun1"}
+        base = {"策略名称": "bad-enum", "采集点过滤VPC": "vpc1",
+                "采集点过滤云主机": "vm1", "分发点": "tun1"}
         cases = [
-            ("type", {"本端类型": "未知类型"}, ENTRIES),
-            ("sub_type", {"本端类型": "计算资源",
-                          "本端子类型": "未知子类型"}, ENTRIES),
+            ("type", {"采集点过滤类型": "未知类型"}, ENTRIES),
+            ("sub_type", {"采集点过滤类型": "计算资源",
+                          "采集点过滤子类型": "未知子类型"}, ENTRIES),
             ("protocol", {"协议": "NOTAPROTO"}, ENTRIES),
             ("direction", {"流量方向": "未知方向"}, ENTRIES),
             ("action", {"流量处理": "未知处理"}, ENTRIES),

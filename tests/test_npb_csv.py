@@ -122,7 +122,7 @@ class NpbCsvTests(unittest.TestCase):
             },
         }
         text = server._opt_npb_csv_text([item])
-        self.assertTrue(text.startswith("\ufeff策略名称,本端类型"))
+        self.assertTrue(text.startswith("\ufeff策略名称,采集点过滤类型"))
         # 上下文写名称但不再重复同侧列已经提供的 集群/命名空间；类型/协议/方向写中文。
         self.assertIn("容器资源,工作负载", text)
         self.assertIn("web", text)
@@ -200,21 +200,21 @@ class NpbCsvTests(unittest.TestCase):
                                   return_value=ENTRIES):
             text = server._opt_npb_export_csv({"id": "e1", "name": "测试环境"})
         self.assertTrue(text.startswith("\ufeff# DeepFlow 分发策略导出"))
-        self.assertIn("本端 = 部署采集器的云内服务（采集点）", text)
+        self.assertIn("采集点过滤 = 部署采集器的云内服务（DeepFlow 的采集点）", text)
         self.assertIn("# 以 # 开头的行是注释", text)
         headers, rows = server._opt_npb_csv_read(text)
         self.assertEqual(len(headers), 38)
         self.assertNotIn("源类型", headers)
-        self.assertIn("本端类型", headers)
+        self.assertIn("采集点过滤类型", headers)
         row = rows[0]
-        self.assertEqual(row["本端类型"], "网络资源")
-        self.assertEqual(row["本端子类型"], "IP地址")
-        self.assertEqual(row["对端类型"], "网络资源")
-        self.assertEqual(row["对端子类型"], "IP地址")
-        self.assertEqual(row["本端IP"], "10.0.0.0/8")
-        self.assertEqual(row["对端IP"], "10.1.0.0/16")
+        self.assertEqual(row["采集点过滤类型"], "网络资源")
+        self.assertEqual(row["采集点过滤子类型"], "IP地址")
+        self.assertEqual(row["对端过滤类型"], "网络资源")
+        self.assertEqual(row["对端过滤子类型"], "IP地址")
+        self.assertEqual(row["采集点过滤IP"], "10.0.0.0/8")
+        self.assertEqual(row["对端过滤IP"], "10.1.0.0/16")
         self.assertEqual(row["协议"], "UDP")
-        self.assertEqual(row["流量方向"], "本端→对端")
+        self.assertEqual(row["流量方向"], "采集点→对端")
         self.assertEqual(row["流量处理"], "丢弃")
         self.assertEqual(row["状态"], "禁用")
         self.assertEqual(row["网络位置"], "waf")
@@ -248,11 +248,11 @@ class NpbCsvTests(unittest.TestCase):
             text = server._opt_npb_export_csv({"id": "e1"})
         headers, rows = server._opt_npb_csv_read(text)
         row = rows[0]
-        self.assertEqual(row["本端类型"], "容器资源")
-        self.assertEqual(row["本端子类型"], "工作负载")
-        self.assertEqual(row["本端容器集群"], "prod")
-        self.assertEqual(row["本端命名空间"], "default")
-        self.assertEqual(row["本端工作负载"], "web")
+        self.assertEqual(row["采集点过滤类型"], "容器资源")
+        self.assertEqual(row["采集点过滤子类型"], "工作负载")
+        self.assertEqual(row["采集点过滤容器集群"], "prod")
+        self.assertEqual(row["采集点过滤命名空间"], "default")
+        self.assertEqual(row["采集点过滤工作负载"], "web")
         payload = resolve(text)[0]
         self.assertEqual(payload["SRC_POD_GROUP_ID"], [31])
         self.assertEqual(payload["SRC_POD_GROUP_NAME"], ["web"])
@@ -282,7 +282,7 @@ class NpbCsvTests(unittest.TestCase):
         self.assertIn("waf", str(ctx.exception))
         # 没有网络位置列表时仍可填数字值。
         numeric = make_csv(
-            ["策略名称", "本端IP", "分发点", "网络位置"],
+            ["策略名称", "采集点过滤IP", "分发点", "网络位置"],
             [["p", "1.1.1.1", "tun1", "66"]])
         self.assertEqual(resolve(numeric)[0]["TAP_TYPE"], 66)
 
@@ -290,12 +290,14 @@ class NpbCsvTests(unittest.TestCase):
         text = server._opt_npb_template_csv()
         headers, _rows = server._opt_npb_csv_read(text)
         for old in ("源类型", "目的类型", "源IP", "目的IP", "分发开关", "负载切片",
-                    "方向", "TAP类型", "源工作负载名称", "目的服务名称"):
+                    "方向", "TAP类型", "源工作负载名称", "目的服务名称",
+                    "本端类型", "本端IP", "本端容器集群", "对端类型",
+                    "对端云主机"):
             self.assertNotIn(old, headers)
         self.assertEqual(len(headers), 38)
         self.assertEqual(headers[0], "策略名称")
-        self.assertIn("本端IP", headers)
-        self.assertIn("对端云主机", headers)
+        self.assertIn("采集点过滤IP", headers)
+        self.assertIn("对端过滤云主机", headers)
         self.assertIn("网络位置", headers)
 
     # ---------------- template ----------------
@@ -304,7 +306,7 @@ class NpbCsvTests(unittest.TestCase):
         text = server._opt_npb_template_csv()
         self.assertTrue(text.startswith("\ufeff# DeepFlow 分发策略导入模板"))
         self.assertIn("#填写说明", text)
-        self.assertIn("本端 = 部署采集器的云内服务", text)
+        self.assertIn("采集点过滤 = 部署采集器的云内服务", text)
         self.assertIn("以 # 开头的整行是注释", text)
         headers, rows = server._opt_npb_csv_read(text)
         self.assertEqual(len(headers), 38)
@@ -356,7 +358,7 @@ class NpbCsvTests(unittest.TestCase):
             "\ufeff# 顶部注释\n"
             "# 带逗号的注释, 仍然忽略\n"
             "\n"
-            "策略名称,本端子类型,本端容器集群,本端命名空间,本端工作负载,分发点,协议\n"
+            "策略名称,采集点过滤子类型,采集点过滤容器集群,采集点过滤命名空间,采集点过滤工作负载,分发点,协议\n"
             "# 表头后的注释\n"
             "策略A,工作负载,prod,default,web,tun1,TCP\n"
             "\n"
@@ -373,7 +375,7 @@ class NpbCsvTests(unittest.TestCase):
     def test_hint_row_like_comments_are_skipped(self):
         text = (
             "\ufeff# DeepFlow 分发策略导入模板\n"
-            "策略名称,本端子类型,本端容器集群,本端命名空间,本端工作负载,分发点\n"
+            "策略名称,采集点过滤子类型,采集点过滤容器集群,采集点过滤命名空间,采集点过滤工作负载,分发点\n"
             "#填写说明,示例说明,必填,必填,必填,必填\n"
             "策略A,工作负载,prod,default,web,tun1\n"
         )
@@ -384,8 +386,8 @@ class NpbCsvTests(unittest.TestCase):
 
     def test_human_enum_values_import_to_payload(self):
         text = make_csv(
-            ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-             "本端工作负载", "协议", "本端端口", "流量方向", "流量处理",
+            ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+             "采集点过滤工作负载", "协议", "采集点过滤端口", "流量方向", "流量处理",
              "分发点", "流量标签", "采集器类型", "采集器", "状态", "网络位置"],
             [["p", "工作负载", "prod", "default", "web", "TCP", "80,443",
               "双方向", "分发", "tun1", "9", "采集器", "agent1", "启用", "云网络"]])
@@ -406,8 +408,8 @@ class NpbCsvTests(unittest.TestCase):
 
     def test_defaults_for_minimal_row(self):
         text = make_csv(
-            ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-             "本端工作负载", "分发点"],
+            ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+             "采集点过滤工作负载", "分发点"],
             [["p", "工作负载", "prod", "default", "web", "tun1"]])
         item = server._opt_npb_import_payloads(text)[1][0]
         for field, expected in (
@@ -424,17 +426,17 @@ class NpbCsvTests(unittest.TestCase):
 
     def test_type_inferred_from_resource_columns(self):
         text = make_csv(
-            ["策略名称", "本端容器集群", "本端命名空间", "本端工作负载",
-             "对端IP", "分发点"],
+            ["策略名称", "采集点过滤容器集群", "采集点过滤命名空间", "采集点过滤工作负载",
+             "对端过滤IP", "分发点"],
             [["p", "prod", "default", "web", "10.0.0.0/8", "tun1"]])
         item = server._opt_npb_import_payloads(text)[1][0]
         self.assertEqual((item["SRC_TYPE"], item["SRC_SUB_TYPE"]), (3, 32))
         self.assertEqual((item["DST_TYPE"], item["DST_SUB_TYPE"]), (2, 22))
         payload = server._opt_npb_resolve_policy(item, ENTRIES)
         self.assertEqual(payload["DST_IP"], ["10.0.0.0/8"])
-        # 本端类型直接写具体类型（云主机）也可识别，类型由子类型推导。
+        # 采集点过滤类型直接写具体类型（云主机）也可识别，类型由子类型推导。
         text2 = make_csv(
-            ["策略名称", "本端类型", "本端VPC", "本端云主机", "分发点"],
+            ["策略名称", "采集点过滤类型", "采集点过滤VPC", "采集点过滤云主机", "分发点"],
             [["p2", "云主机", "vpc1", "vm1", "tun1"]])
         payload2 = resolve(text2)[0]
         self.assertEqual((payload2["SRC_TYPE"], payload2["SRC_SUB_TYPE"]), (1, 11))
@@ -442,14 +444,14 @@ class NpbCsvTests(unittest.TestCase):
 
     def test_type_mismatch_and_multiple_resources_rejected(self):
         mismatch = make_csv(
-            ["策略名称", "本端类型", "本端子类型", "本端容器集群",
-             "本端命名空间", "本端工作负载", "分发点"],
+            ["策略名称", "采集点过滤类型", "采集点过滤子类型", "采集点过滤容器集群",
+             "采集点过滤命名空间", "采集点过滤工作负载", "分发点"],
             [["p", "计算资源", "工作负载", "prod", "default", "web", "tun1"]])
         with self.assertRaises(server.ApiError) as ctx:
             server._opt_npb_import_payloads(mismatch)
         self.assertIn("不匹配", str(ctx.exception))
         multi = make_csv(
-            ["策略名称", "本端IP", "本端VPC", "本端云主机", "分发点"],
+            ["策略名称", "采集点过滤IP", "采集点过滤VPC", "采集点过滤云主机", "分发点"],
             [["p", "1.1.1.1", "vpc1", "vm1", "tun1"]])
         with self.assertRaises(server.ApiError) as ctx:
             server._opt_npb_import_payloads(multi)
@@ -458,8 +460,8 @@ class NpbCsvTests(unittest.TestCase):
     def test_container_context_autofill_and_conflict(self):
         # 容器集群/命名空间列自动作为工作负载上下文，工作负载列只写名称。
         text = make_csv(
-            ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-             "本端工作负载", "分发点"],
+            ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+             "采集点过滤工作负载", "分发点"],
             [["p", "工作负载", "prod", "default", "web", "tun1"]])
         payload = resolve(text)[0]
         self.assertEqual(payload["SRC_POD_CLUSTER_ID"], 11)
@@ -467,7 +469,7 @@ class NpbCsvTests(unittest.TestCase):
         self.assertEqual(payload["SRC_POD_GROUP_ID"], [31])
         # 只在工作负载单元格写上下文（全角括号 + 中文逗号）也能解析并回填同侧列。
         text2 = make_csv(
-            ["策略名称", "本端工作负载", "分发点"],
+            ["策略名称", "采集点过滤工作负载", "分发点"],
             [["p", "web（集群=prod，命名空间=default）", "tun1"]])
         payload2 = resolve(text2)[0]
         self.assertEqual(payload2["SRC_POD_CLUSTER_ID"], 11)
@@ -475,22 +477,22 @@ class NpbCsvTests(unittest.TestCase):
         self.assertEqual(payload2["SRC_POD_GROUP_ID"], [31])
         # 单元格上下文与列冲突时报错。
         conflict = make_csv(
-            ["策略名称", "本端容器集群", "本端命名空间", "本端工作负载", "分发点"],
+            ["策略名称", "采集点过滤容器集群", "采集点过滤命名空间", "采集点过滤工作负载", "分发点"],
             [["p", "prod", "default", "web (集群=staging)", "tun1"]])
         with self.assertRaises(server.ApiError) as ctx:
             resolve(conflict)
         self.assertIn("不一致", str(ctx.exception))
         # 容器资源缺集群/命名空间时报错。
         missing = make_csv(
-            ["策略名称", "本端子类型", "本端工作负载", "分发点"],
+            ["策略名称", "采集点过滤子类型", "采集点过滤工作负载", "分发点"],
             [["p", "工作负载", "web", "tun1"]])
         with self.assertRaises(server.ApiError) as ctx:
             server._opt_npb_import_payloads(missing)
         self.assertIn("容器集群", str(ctx.exception))
         # 容器资源不能使用 VPC。
         bad_vpc = make_csv(
-            ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-             "本端工作负载", "本端VPC", "分发点"],
+            ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+             "采集点过滤工作负载", "采集点过滤VPC", "分发点"],
             [["p", "工作负载", "prod", "default", "web", "vpc1", "tun1"]])
         with self.assertRaises(server.ApiError) as ctx:
             server._opt_npb_import_payloads(bad_vpc)
@@ -498,28 +500,28 @@ class NpbCsvTests(unittest.TestCase):
 
     def test_vm_vpc_context_and_requirement(self):
         text = make_csv(
-            ["策略名称", "本端VPC", "本端云主机", "分发点"],
+            ["策略名称", "采集点过滤VPC", "采集点过滤云主机", "分发点"],
             [["p", "vpc1", "vm1", "tun1"]])
         payload = resolve(text)[0]
         self.assertEqual(payload["SRC_EPC_ID"], 51)
         self.assertEqual(payload["SRC_VM_ID"], [41])
-        # 只在云主机单元格写 VPC 上下文时，回填本端VPC 并解析。
+        # 只在云主机单元格写 VPC 上下文时，回填采集点过滤VPC 并解析。
         text2 = make_csv(
-            ["策略名称", "本端云主机", "分发点"],
+            ["策略名称", "采集点过滤云主机", "分发点"],
             [["p", "vm1 (VPC=vpc2 / 可用区=az2)", "tun1"]])
         payload2 = resolve(text2)[0]
         self.assertEqual(payload2["SRC_EPC_ID"], 52)
         self.assertEqual(payload2["SRC_VM_ID"], [43])
         # 云主机缺少 VPC 时报错（与 DeepFlow 分发策略页面一致）。
         missing = make_csv(
-            ["策略名称", "本端云主机", "分发点"],
+            ["策略名称", "采集点过滤云主机", "分发点"],
             [["p", "vm1", "tun1"]])
         with self.assertRaises(server.ApiError) as ctx:
             resolve(missing)
         self.assertIn("VPC", str(ctx.exception))
         # 列里的 VPC 与云主机上下文冲突。
         conflict = make_csv(
-            ["策略名称", "本端VPC", "本端云主机", "分发点"],
+            ["策略名称", "采集点过滤VPC", "采集点过滤云主机", "分发点"],
             [["p", "vpc1", "vm1 (VPC=vpc2 / 可用区=az2)", "tun1"]])
         with self.assertRaises(server.ApiError) as ctx:
             resolve(conflict)
@@ -527,16 +529,16 @@ class NpbCsvTests(unittest.TestCase):
 
     def test_container_service_and_pod_names_autofill(self):
         svc = make_csv(
-            ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-             "本端服务", "分发点"],
+            ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+             "采集点过滤服务", "分发点"],
             [["p-svc", "容器服务", "prod", "default", "web-svc", "tun1"]])
         p_svc = resolve(svc)[0]
         self.assertEqual(p_svc["SRC_SUB_TYPE"], 31)
         self.assertEqual(p_svc["SRC_POD_SERVICE_ID"], [33])
         self.assertEqual(p_svc["SRC_POD_SERVICE_NAME"], ["web-svc"])
         pod = make_csv(
-            ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-             "本端Pod", "分发点"],
+            ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+             "采集点过滤Pod", "分发点"],
             [["p-pod", "容器POD", "prod", "default", "web-0", "tun1"]])
         p_pod = resolve(pod)[0]
         self.assertEqual(p_pod["SRC_SUB_TYPE"], 33)
@@ -547,8 +549,8 @@ class NpbCsvTests(unittest.TestCase):
     # ---------------- collector scope / protocol / ports ----------------
 
     def test_collector_scope_all_names_groups(self):
-        base = ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-                "本端工作负载", "分发点"]
+        base = ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+                "采集点过滤工作负载", "分发点"]
         # 留空 / 全部 = 全部采集器
         for extra_header, extra in (
             ([], []),
@@ -602,8 +604,8 @@ class NpbCsvTests(unittest.TestCase):
                 self.assertIn(needle, str(ctx.exception))
 
     def test_protocol_names_and_aliases(self):
-        base = ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-                "本端工作负载", "分发点", "协议"]
+        base = ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+                "采集点过滤工作负载", "分发点", "协议"]
         cases = [
             ("TCP", 6), ("tcp", 6), ("6 TCP", 6), ("UDP", 17),
             ("ICMP", 1), ("GRE", 47), ("ICMPv6", 58), ("非IP", 0),
@@ -630,8 +632,8 @@ class NpbCsvTests(unittest.TestCase):
                                 "web", "tun1", raw]]))
 
     def test_port_ranges_and_validation(self):
-        base = ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-                "本端工作负载", "分发点", "本端端口"]
+        base = ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+                "采集点过滤工作负载", "分发点", "采集点过滤端口"]
         text = make_csv(base, [["p", "工作负载", "prod", "default", "web",
                                 "tun1", "80,443 8000-8080"]])
         self.assertEqual(resolve(text)[0]["SRC_PORTS"], "80,443,8000-8080")
@@ -643,8 +645,8 @@ class NpbCsvTests(unittest.TestCase):
                                 "web", "tun1", raw]]))
 
     def test_int_ranges_for_payload_and_ids(self):
-        base = ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-                "本端工作负载", "分发点"]
+        base = ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+                "采集点过滤工作负载", "分发点"]
         text = make_csv(base + ["Payload截断(字节)", "流量标签", "团队ID", "业务ID"],
                         [["p", "工作负载", "prod", "default", "web", "tun1",
                           "100", "16777215", "1", "1"]])
@@ -722,11 +724,53 @@ class NpbCsvTests(unittest.TestCase):
         self.assertEqual((payload2["SRC_TYPE"], payload2["SRC_SUB_TYPE"]), (3, 31))
         self.assertEqual(payload2["SRC_POD_SERVICE_ID"], [33])
         self.assertEqual(payload2["SRC_POD_SERVICE_NAME"], ["web-svc"])
+        new_name = make_csv(
+            ["策略名称", "采集点过滤工作负载名称", "采集点过滤容器集群",
+             "采集点过滤命名空间", "分发点"],
+            [["p-new", "web", "prod", "default", "tun1"]])
+        payload3 = resolve(new_name)[0]
+        self.assertEqual(payload3["SRC_POD_GROUP_ID"], [31])
+        self.assertEqual(payload3["SRC_POD_GROUP_NAME"], ["web"])
+
+    def test_old_039_endpoint_headers_still_import(self):
+        # 0.399 的表头是「本端/对端」，0.400 起作为兼容别名继续可导入。
+        text = make_csv(
+            ["策略名称", "本端类型", "本端子类型", "本端容器集群", "本端命名空间",
+             "本端工作负载", "对端类型", "对端IP", "本端端口", "流量方向",
+             "分发点", "网络位置"],
+            [["p-old399", "容器资源", "工作负载", "prod", "default", "web",
+              "网络资源", "10.0.0.0/8", "80", "本端→对端", "tun1", "云网络"]])
+        payload = resolve(text)[0]
+        self.assertEqual((payload["SRC_TYPE"], payload["SRC_SUB_TYPE"]), (3, 32))
+        self.assertEqual(payload["SRC_POD_CLUSTER_ID"], 11)
+        self.assertEqual(payload["SRC_POD_NAMESPACE_ID"], 21)
+        self.assertEqual(payload["SRC_POD_GROUP_ID"], [31])
+        self.assertEqual((payload["DST_TYPE"], payload["DST_SUB_TYPE"]), (2, 22))
+        self.assertEqual(payload["DST_IP"], ["10.0.0.0/8"])
+        self.assertEqual(payload["DIRECTION"], 2)
+        self.assertEqual(payload["SRC_PORTS"], "80")
+        self.assertEqual(payload["TAP_TYPE"], 3)
+
+    def test_shorthand_endpoint_headers_still_import(self):
+        # 省略「过滤」的简写「采集点/对端」也作为兼容别名接受。
+        text = make_csv(
+            ["策略名称", "采集点类型", "采集点子类型", "采集点容器集群",
+             "采集点命名空间", "采集点工作负载", "对端类型", "对端IP",
+             "采集点端口", "流量方向", "分发点"],
+            [["p-short", "容器资源", "工作负载", "prod", "default", "web",
+              "网络资源", "10.0.0.0/8", "80", "采集点->对端", "tun1"]])
+        payload = resolve(text)[0]
+        self.assertEqual((payload["SRC_TYPE"], payload["SRC_SUB_TYPE"]), (3, 32))
+        self.assertEqual(payload["SRC_POD_GROUP_ID"], [31])
+        self.assertEqual((payload["DST_TYPE"], payload["DST_SUB_TYPE"]), (2, 22))
+        self.assertEqual(payload["DST_IP"], ["10.0.0.0/8"])
+        self.assertEqual(payload["DIRECTION"], 2)
+        self.assertEqual(payload["SRC_PORTS"], "80")
 
     def test_unresolved_id_marker_fails_per_row(self):
         text = make_csv(
-            ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-             "本端工作负载", "分发点"],
+            ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+             "采集点过滤工作负载", "分发点"],
             [["p", "工作负载", "prod", "default", "web", "ID:123"]])
         # 解析阶段不阻断整批，解析引用时才报明确错误。
         fmt, items = server._opt_npb_import_payloads(text)
@@ -736,8 +780,8 @@ class NpbCsvTests(unittest.TestCase):
         self.assertIn("ID:123", str(ctx.exception))
         # 采集器 ID 占位同理。
         text2 = make_csv(
-            ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-             "本端工作负载", "分发点", "采集器"],
+            ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+             "采集点过滤工作负载", "分发点", "采集器"],
             [["p", "工作负载", "prod", "default", "web", "tun1", "ID:1773"]])
         fmt, items2 = server._opt_npb_import_payloads(text2)
         with self.assertRaises(server.ApiError) as ctx:
@@ -768,19 +812,19 @@ class NpbCsvTests(unittest.TestCase):
         with self.assertRaises(server.ApiError):
             server._opt_npb_import_payloads(text)
         # 新旧列名同时出现也按重复列处理。
-        text2 = "\ufeff策略名称,本端子类型,源子类型,分发点\np,工作负载,工作负载,tun1\n"
+        text2 = "\ufeff策略名称,采集点过滤子类型,源子类型,分发点\np,工作负载,工作负载,tun1\n"
         with self.assertRaises(server.ApiError) as ctx:
             server._opt_npb_import_payloads(text2)
         self.assertIn("重复", str(ctx.exception))
 
     def test_invalid_vni_is_rejected(self):
-        text = "\ufeff策略名称,本端子类型,本端容器集群,本端命名空间,本端工作负载,分发点,流量标签\np,工作负载,prod,default,web,tun1,16777216\n"
+        text = "\ufeff策略名称,采集点过滤子类型,采集点过滤容器集群,采集点过滤命名空间,采集点过滤工作负载,分发点,流量标签\np,工作负载,prod,default,web,tun1,16777216\n"
         with self.assertRaises(server.ApiError) as ctx:
             server._opt_npb_import_payloads(text)
         self.assertIn("流量标签", str(ctx.exception))
 
     def test_extra_cells_error_hints_unquoted_comma(self):
-        text = ("\ufeff策略名称,本端子类型,本端容器集群,本端命名空间,本端工作负载,分发点\n"
+        text = ("\ufeff策略名称,采集点过滤子类型,采集点过滤容器集群,采集点过滤命名空间,采集点过滤工作负载,分发点\n"
                 "p,工作负载,prod,default,web (集群=prod, 命名空间=default),tun1\n")
         with self.assertRaises(server.ApiError) as ctx:
             server._opt_npb_import_payloads(text)
@@ -788,15 +832,15 @@ class NpbCsvTests(unittest.TestCase):
 
     def test_missing_tunnel_or_name_rejected(self):
         no_tunnel = make_csv(
-            ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-             "本端工作负载"],
+            ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+             "采集点过滤工作负载"],
             [["p", "工作负载", "prod", "default", "web"]])
         with self.assertRaises(server.ApiError) as ctx:
             server._opt_npb_import_payloads(no_tunnel)
         self.assertIn("分发点", str(ctx.exception))
         no_name = make_csv(
-            ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-             "本端工作负载", "分发点"],
+            ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+             "采集点过滤工作负载", "分发点"],
             [["", "工作负载", "prod", "default", "web", "tun1"]])
         with self.assertRaises(server.ApiError) as ctx:
             server._opt_npb_import_payloads(no_name)
@@ -804,7 +848,7 @@ class NpbCsvTests(unittest.TestCase):
 
     def test_missing_context_asks_for_vpc_or_namespace(self):
         text = make_csv(
-            ["策略名称", "本端云主机", "分发点"],
+            ["策略名称", "采集点过滤云主机", "分发点"],
             [["p", "vm1", "tun1"]])
         # 未填 VPC 且同名云主机在多个 VPC，需补充上下文。
         with self.assertRaises(server.ApiError) as ctx:
@@ -812,14 +856,14 @@ class NpbCsvTests(unittest.TestCase):
         self.assertIn("VPC", str(ctx.exception))
         # 工作负载只写集群、不写命名空间时也提示补充上下文。
         text2 = make_csv(
-            ["策略名称", "本端子类型", "本端工作负载", "分发点"],
+            ["策略名称", "采集点过滤子类型", "采集点过滤工作负载", "分发点"],
             [["p", "工作负载", "web (集群=prod)", "tun1"]])
         with self.assertRaises(server.ApiError) as ctx:
             resolve(text2)
         self.assertIn("命名空间", str(ctx.exception))
         # 集群 + 命名空间上下文完整时可以解析。
         text3 = make_csv(
-            ["策略名称", "本端子类型", "本端工作负载", "分发点"],
+            ["策略名称", "采集点过滤子类型", "采集点过滤工作负载", "分发点"],
             [["p", "工作负载", "web (集群=prod / 命名空间=default)", "tun1"]])
         payload = resolve(text3)[0]
         self.assertEqual(payload["SRC_POD_CLUSTER_ID"], 11)
@@ -828,8 +872,8 @@ class NpbCsvTests(unittest.TestCase):
 
     def test_import_worker_dry_run_handles_skip_ok_fail_and_tap_names(self):
         text = make_csv(
-            ["策略名称", "本端子类型", "本端容器集群", "本端命名空间",
-             "本端工作负载", "分发点", "网络位置"],
+            ["策略名称", "采集点过滤子类型", "采集点过滤容器集群", "采集点过滤命名空间",
+             "采集点过滤工作负载", "分发点", "网络位置"],
             [
                 ["existing", "工作负载", "prod", "default", "web", "tun1", "云网络"],
                 ["new1", "工作负载", "prod", "default", "web", "tun1", "waf"],

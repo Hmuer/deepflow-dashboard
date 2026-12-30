@@ -22646,37 +22646,38 @@ _OPT_NPB_PATHS = {
     "vtaps": "/api/deepflow-server/v1/vtaps/",
     "vtap_groups": "/api/deepflow-server/v1/vtap-groups/",
 }
-# 分发策略 CSV：同一套列用于导出 / 模板 / 导入。列名统一用「本端 / 对端」：
-#   本端 = 部署采集器的云内服务（DeepFlow 的采集点），对端 = 匹配的通信对端（可留空 = 不限制）。
-# 类型 / 子类型 / 协议 / 方向 / 处理 / 状态等写中文名称；旧版「源 / 目的」列名和数字枚举仍可导入。
+# 分发策略 CSV：同一套列用于导出 / 模板 / 导入。列名统一用「采集点过滤 / 对端过滤」：
+#   采集点过滤 = 部署采集器的云内服务（DeepFlow 的采集点），对端过滤 = 匹配的通信对端（可留空 = 不限制）。
+# 类型 / 子类型 / 协议 / 方向 / 处理 / 状态等写中文名称；0.399 的「本端 / 对端」、
+# 旧版「源 / 目的」列名和数字枚举仍可导入。
 # 以 # 开头的整行是注释，可出现在 CSV 任意位置；模板与导出文件都会带注释与填写说明。
 _OPT_NPB_CSV_COLUMNS = (
     ("策略名称", "NAME", "name"),
-    ("本端类型", "SRC_TYPE", "res_type"),
-    ("本端子类型", "SRC_SUB_TYPE", "res_sub_type"),
-    ("本端IP", "SRC_IP", "list"),
-    ("本端VPC", "SRC_EPC_ID", "ref"),
-    ("本端云主机", "SRC_VM_ID", "refs"),
-    ("本端子网", "SRC_VL2_ID", "refs"),
-    ("本端容器集群", "SRC_POD_CLUSTER_ID", "ref"),
-    ("本端命名空间", "SRC_POD_NAMESPACE_ID", "ref"),
-    ("本端工作负载", "SRC_POD_GROUP_ID", "refs"),
-    ("本端服务", "SRC_POD_SERVICE_ID", "refs"),
-    ("本端Pod", "SRC_POD_ID", "refs"),
-    ("对端类型", "DST_TYPE", "res_type"),
-    ("对端子类型", "DST_SUB_TYPE", "res_sub_type"),
-    ("对端IP", "DST_IP", "list"),
-    ("对端VPC", "DST_EPC_ID", "ref"),
-    ("对端云主机", "DST_VM_ID", "refs"),
-    ("对端子网", "DST_VL2_ID", "refs"),
-    ("对端容器集群", "DST_POD_CLUSTER_ID", "ref"),
-    ("对端命名空间", "DST_POD_NAMESPACE_ID", "ref"),
-    ("对端工作负载", "DST_POD_GROUP_ID", "refs"),
-    ("对端服务", "DST_POD_SERVICE_ID", "refs"),
-    ("对端Pod", "DST_POD_ID", "refs"),
+    ("采集点过滤类型", "SRC_TYPE", "res_type"),
+    ("采集点过滤子类型", "SRC_SUB_TYPE", "res_sub_type"),
+    ("采集点过滤IP", "SRC_IP", "list"),
+    ("采集点过滤VPC", "SRC_EPC_ID", "ref"),
+    ("采集点过滤云主机", "SRC_VM_ID", "refs"),
+    ("采集点过滤子网", "SRC_VL2_ID", "refs"),
+    ("采集点过滤容器集群", "SRC_POD_CLUSTER_ID", "ref"),
+    ("采集点过滤命名空间", "SRC_POD_NAMESPACE_ID", "ref"),
+    ("采集点过滤工作负载", "SRC_POD_GROUP_ID", "refs"),
+    ("采集点过滤服务", "SRC_POD_SERVICE_ID", "refs"),
+    ("采集点过滤Pod", "SRC_POD_ID", "refs"),
+    ("对端过滤类型", "DST_TYPE", "res_type"),
+    ("对端过滤子类型", "DST_SUB_TYPE", "res_sub_type"),
+    ("对端过滤IP", "DST_IP", "list"),
+    ("对端过滤VPC", "DST_EPC_ID", "ref"),
+    ("对端过滤云主机", "DST_VM_ID", "refs"),
+    ("对端过滤子网", "DST_VL2_ID", "refs"),
+    ("对端过滤容器集群", "DST_POD_CLUSTER_ID", "ref"),
+    ("对端过滤命名空间", "DST_POD_NAMESPACE_ID", "ref"),
+    ("对端过滤工作负载", "DST_POD_GROUP_ID", "refs"),
+    ("对端过滤服务", "DST_POD_SERVICE_ID", "refs"),
+    ("对端过滤Pod", "DST_POD_ID", "refs"),
     ("协议", "PROTOCOL", "protocol"),
-    ("本端端口", "SRC_PORTS", "ports"),
-    ("对端端口", "DST_PORTS", "ports"),
+    ("采集点过滤端口", "SRC_PORTS", "ports"),
+    ("对端过滤端口", "DST_PORTS", "ports"),
     ("流量方向", "DIRECTION", "direction"),
     ("流量处理", "DISTRIBUTE", "action"),
     ("分发点", "NPB_TUNNEL_ID", "ref"),
@@ -22695,10 +22696,10 @@ _OPT_NPB_CSV_FIELD_SPECS = dict((field, (label, kind))
 # 旧版 42 列里的「源/目的工作负载名称」「源/目的服务名称」不再导出；旧文件里出现时仍可识别，
 # 导入时按资源名称解析结果重新回填，避免旧名称覆盖新环境。
 for _label, _field in (
-    ("本端工作负载名称", "SRC_POD_GROUP_NAME"),
-    ("对端工作负载名称", "DST_POD_GROUP_NAME"),
-    ("本端服务名称", "SRC_POD_SERVICE_NAME"),
-    ("对端服务名称", "DST_POD_SERVICE_NAME"),
+    ("采集点过滤工作负载名称", "SRC_POD_GROUP_NAME"),
+    ("对端过滤工作负载名称", "DST_POD_GROUP_NAME"),
+    ("采集点过滤服务名称", "SRC_POD_SERVICE_NAME"),
+    ("对端过滤服务名称", "DST_POD_SERVICE_NAME"),
 ):
     _OPT_NPB_CSV_FIELD_SPECS[_field] = (_label, "list")
 _OPT_NPB_CSV_FIELD_LABELS = dict((f, spec[0]) for f, spec in _OPT_NPB_CSV_FIELD_SPECS.items())
@@ -22810,10 +22811,10 @@ def _opt_npb_build_enum_aliases(rows):
     return out
 
 
-_OPT_NPB_DIRECTION_LABELS = OrderedDict(((1, "双方向"), (2, "本端→对端")))
+_OPT_NPB_DIRECTION_LABELS = OrderedDict(((1, "双方向"), (2, "采集点→对端")))
 _OPT_NPB_DIRECTION_ALIASES = _opt_npb_build_enum_aliases((
     (1, "双方向", ("双向", "both")),
-    (2, "本端→对端", ("本端->对端", "采集点→对端", "采集点->对端", "单向")),
+    (2, "采集点→对端", ("采集点->对端", "本端→对端", "本端->对端", "单向")),
 ))
 _OPT_NPB_ACTION_LABELS = OrderedDict(((1, "分发"), (0, "丢弃")))
 _OPT_NPB_ACTION_ALIASES = _opt_npb_build_enum_aliases((
@@ -22888,6 +22889,15 @@ for _label, _field, _kind in _OPT_NPB_CSV_COLUMNS:
     for _alias in (_label, _field, "%s(%s)" % (_label, _field),
                    "%s（%s）" % (_label, _field)):
         _opt_npb_register_csv_alias(_alias, _field)
+    # 兼容 0.399 的「本端/对端」、更早的「源/目的」，以及省略「过滤」的简写「采集点/对端」。
+    if _label.startswith("采集点过滤"):
+        _suffix = _label[len("采集点过滤"):]
+        for _prefix in ("采集点", "本端", "源"):
+            _opt_npb_register_csv_alias(_prefix + _suffix, _field)
+    elif _label.startswith("对端过滤"):
+        _suffix = _label[len("对端过滤"):]
+        for _prefix in ("对端", "目的"):
+            _opt_npb_register_csv_alias(_prefix + _suffix, _field)
 
 # 旧版 42 列（源 / 目的 + 数字枚举）与新表头的兼容别名；旧列名仍可导入。
 _OPT_NPB_CSV_LEGACY_ALIASES = (
@@ -22904,9 +22914,11 @@ _OPT_NPB_CSV_LEGACY_ALIASES = (
     ("源工作负载", "SRC_POD_GROUP_ID"), ("目的工作负载", "DST_POD_GROUP_ID"),
     ("源工作负载名称", "SRC_POD_GROUP_NAME"), ("目的工作负载名称", "DST_POD_GROUP_NAME"),
     ("本端工作负载名称", "SRC_POD_GROUP_NAME"), ("对端工作负载名称", "DST_POD_GROUP_NAME"),
+    ("采集点过滤工作负载名称", "SRC_POD_GROUP_NAME"), ("对端过滤工作负载名称", "DST_POD_GROUP_NAME"),
     ("源服务", "SRC_POD_SERVICE_ID"), ("目的服务", "DST_POD_SERVICE_ID"),
     ("源服务名称", "SRC_POD_SERVICE_NAME"), ("目的服务名称", "DST_POD_SERVICE_NAME"),
     ("本端服务名称", "SRC_POD_SERVICE_NAME"), ("对端服务名称", "DST_POD_SERVICE_NAME"),
+    ("采集点过滤服务名称", "SRC_POD_SERVICE_NAME"), ("对端过滤服务名称", "DST_POD_SERVICE_NAME"),
     ("源Pod", "SRC_POD_ID"), ("目的Pod", "DST_POD_ID"),
     ("采集器类型", "VTAP_TYPE"), ("采集类型", "VTAP_TYPE"),
     ("采集器", "VTAP_IDS"), ("采集器组", "VTAP_GROUP_IDS"),
@@ -24035,7 +24047,7 @@ def _opt_npb_export_csv(env):
         "# DeepFlow 分发策略导出",
         "# 环境：%s；导出时间：%s；共 %d 条策略" % (
             env_name, time.strftime("%Y-%m-%d %H:%M"), len(items)),
-        "# 本端 = 部署采集器的云内服务（采集点）；对端 = 匹配的通信对端；留空表示不限制对端",
+        "# 采集点过滤 = 部署采集器的云内服务（DeepFlow 的采集点）；对端过滤 = 匹配的通信对端；留空表示不限制对端",
         "# 以 # 开头的行是注释，重新导入时自动忽略；类型 / 协议 / 方向等已写中文名称，可直接编辑后再导入",
     ]
     header = [c[0] for c in _OPT_NPB_CSV_COLUMNS]
@@ -24281,7 +24293,7 @@ def _opt_npb_csv_header_fields(headers):
         hmap[field] = raw
     if unknown:
         raise ApiError("CSV 存在无法识别的列：%s；请使用 CSV 模板或导出文件"
-                       "（当前表头使用 本端/对端 列名，旧版 源/目的 列名仍兼容）"
+                       "（当前表头使用 采集点过滤/对端过滤 列名；0.399 的 本端/对端 与旧版 源/目的 列名仍兼容）"
                        % "、".join(unknown))
     return hmap
 
@@ -24455,7 +24467,7 @@ def _opt_npb_ref_with_ctx(ref, ctx, label):
         cur = _opt_text(ref.get(k), 300)
         if cur and cur.casefold() != v.casefold():
             tag = _OPT_NPB_CTX_LABEL.get(k, k)
-            raise ApiError("%s 的上下文 %s=%s 与同侧列不一致（%s=%s）"
+            raise ApiError("%s的上下文 %s=%s 与同侧列不一致（%s=%s）"
                            % (label, tag, cur, tag, v))
         if not cur:
             ref[k] = v
@@ -24466,6 +24478,8 @@ def _opt_npb_fill_container_context(item, prefix, label):
     """容器资源：用同侧集群 / 命名空间列（或资源括号上下文）补全并校验。"""
     refs = item.setdefault("ref_names", {})
     cluster_field, ns_field = _OPT_NPB_SIDE_CONTAINER_FIELDS[prefix]
+    cluster_label = _OPT_NPB_CSV_FIELD_LABELS.get(cluster_field, "容器集群")
+    ns_label = _OPT_NPB_CSV_FIELD_LABELS.get(ns_field, "命名空间")
     leaf_fields = [f for f, st in _OPT_NPB_SIDE_LEAVES[prefix].items()
                    if st in _OPT_NPB_CONTAINER_SUB_TYPES]
     cluster_names = list(_opt_npb_ref_names(refs, cluster_field))
@@ -24484,31 +24498,34 @@ def _opt_npb_fill_container_context(item, prefix, label):
                 v = _opt_text(r.get("namespace"), 300)
                 if v:
                     ns_names.append(v)
-    cluster = _opt_npb_unique_names(cluster_names, label + "容器集群")
-    ns = _opt_npb_unique_names(ns_names, label + "命名空间")
+    cluster = _opt_npb_unique_names(cluster_names, cluster_label)
+    ns = _opt_npb_unique_names(ns_names, ns_label)
     if not cluster:
-        raise ApiError("%s容器资源必须填写「%s容器集群」，或在资源名称后用括号补充 集群=…"
-                       % (label, label))
+        raise ApiError("%s容器资源必须填写「%s」，或在资源名称后用括号补充 集群=…"
+                       % (label, cluster_label))
     if not ns:
-        raise ApiError("%s容器资源必须填写「%s命名空间」，或在资源名称后用括号补充 命名空间=…"
-                       % (label, label))
+        raise ApiError("%s容器资源必须填写「%s」，或在资源名称后用括号补充 命名空间=…"
+                       % (label, ns_label))
     cur_cluster = refs.get(cluster_field)
     refs[cluster_field] = ({"name": cluster} if cur_cluster in (None, "")
-                           else _opt_npb_ref_with_ctx(cur_cluster, {}, label + "容器集群"))
+                           else _opt_npb_ref_with_ctx(cur_cluster, {}, cluster_label))
     cur_ns = refs.get(ns_field)
     refs[ns_field] = ({"name": ns, "cluster": cluster} if cur_ns in (None, "")
-                      else _opt_npb_ref_with_ctx(cur_ns, {"cluster": cluster},
-                                                 label + "命名空间"))
+                      else _opt_npb_ref_with_ctx(cur_ns, {"cluster": cluster}, ns_label))
     for f in leaf_fields:
         vals = _opt_npb_ref_list(refs.get(f))
         if vals:
-            refs[f] = [_opt_npb_ref_with_ctx(r, {"cluster": cluster, "namespace": ns}, label)
+            leaf_label = _OPT_NPB_CSV_FIELD_LABELS.get(f, label)
+            refs[f] = [_opt_npb_ref_with_ctx(r, {"cluster": cluster, "namespace": ns},
+                                             leaf_label)
                        for r in vals]
 
 
 def _opt_npb_fill_vpc_context(item, prefix, label, sub_type=None):
     refs = item.setdefault("ref_names", {})
     vpc_field = _OPT_NPB_SIDE_VPC_FIELD[prefix]
+    vpc_label = _OPT_NPB_CSV_FIELD_LABELS.get(vpc_field, "VPC")
+    vm_label = _OPT_NPB_CSV_FIELD_LABELS.get(prefix + "_VM_ID", "云主机")
     vpc_names = list(_opt_npb_ref_names(refs, vpc_field))
     for f in (prefix + "_VM_ID", prefix + "_VL2_ID"):
         for r in _opt_npb_ref_list(refs.get(f)):
@@ -24516,18 +24533,19 @@ def _opt_npb_fill_vpc_context(item, prefix, label, sub_type=None):
                 v = _opt_text(r.get("epc"), 300)
                 if v:
                     vpc_names.append(v)
-    vpc = _opt_npb_unique_names(vpc_names, label + "VPC")
+    vpc = _opt_npb_unique_names(vpc_names, vpc_label)
     if not vpc:
         if sub_type == 11:
-            raise ApiError("%s云主机必须填写「%sVPC」，或在云主机后用括号补充 VPC=…"
-                           % (label, label))
+            raise ApiError("%s必须填写「%s」，或在云主机后用括号补充 VPC=…"
+                           % (vm_label, vpc_label))
         return
     if refs.get(vpc_field) in (None, ""):
         refs[vpc_field] = {"name": vpc}
     for f in (prefix + "_VM_ID", prefix + "_VL2_ID"):
         vals = _opt_npb_ref_list(refs.get(f))
         if vals:
-            refs[f] = [_opt_npb_ref_with_ctx(r, {"epc": vpc}, label) for r in vals]
+            f_label = _OPT_NPB_CSV_FIELD_LABELS.get(f, label)
+            refs[f] = [_opt_npb_ref_with_ctx(r, {"epc": vpc}, f_label) for r in vals]
 
 
 def _opt_npb_promote_name_refs(item, prefix):
@@ -24556,7 +24574,7 @@ def _opt_npb_promote_name_refs(item, prefix):
 
 
 def _opt_npb_apply_endpoint_types(item, prefix, type_texts, required):
-    label = "本端" if prefix == "SRC" else "对端"
+    label = "采集点过滤" if prefix == "SRC" else "对端过滤"
     _opt_npb_promote_name_refs(item, prefix)
     top_text = str(type_texts.get(prefix + "_TYPE", "") or "").strip()
     sub_text = str(type_texts.get(prefix + "_SUB_TYPE", "") or "").strip()
@@ -24631,8 +24649,8 @@ def _opt_npb_apply_endpoint_types(item, prefix, type_texts, required):
             ctx_fields = list(_OPT_NPB_SIDE_CONTAINER_FIELDS[prefix]) + [
                 _OPT_NPB_SIDE_VPC_FIELD[prefix]]
             if any(_opt_npb_item_has_resource(item, f) for f in ctx_fields):
-                raise ApiError("对端填写了 VPC / 容器集群 / 命名空间，但未填写对端类型和对端资源；"
-                               "不需要对端限制时请留空对端全部列")
+                raise ApiError("对端过滤填写了 VPC / 容器集群 / 命名空间，但未填写对端过滤类型"
+                               "和对端过滤资源；不需要对端限制时请留空对端过滤全部列")
             return None
         if len(inferred_subs) > 1:
             raise ApiError("%s同时填写了多种资源（%s），请只保留一种"
@@ -24657,14 +24675,15 @@ def _opt_npb_apply_endpoint_types(item, prefix, type_texts, required):
     vpc_field = _OPT_NPB_SIDE_VPC_FIELD[prefix]
     if chosen in _OPT_NPB_CONTAINER_SUB_TYPES:
         if _opt_npb_item_has_resource(item, vpc_field):
-            raise ApiError("%sVPC 仅适用于云主机 / 子网 / IP地址，不能与容器资源一起填写"
-                           % label)
+            raise ApiError("「%s」仅适用于云主机 / 子网 / IP地址，不能与容器资源一起填写"
+                           % _OPT_NPB_CSV_FIELD_LABELS.get(vpc_field, vpc_field))
         _opt_npb_fill_container_context(item, prefix, label)
     else:
         if (_opt_npb_item_has_resource(item, cluster_field)
                 or _opt_npb_item_has_resource(item, ns_field)):
-            raise ApiError("%s容器集群 / 命名空间 仅适用于容器资源"
-                           "（工作负载 / 容器服务 / 容器POD）" % label)
+            raise ApiError("「%s / %s」仅适用于容器资源（工作负载 / 容器服务 / 容器POD）"
+                           % (_OPT_NPB_CSV_FIELD_LABELS.get(cluster_field, "容器集群"),
+                              _OPT_NPB_CSV_FIELD_LABELS.get(ns_field, "命名空间")))
         _opt_npb_fill_vpc_context(item, prefix, label, chosen)
     item[prefix + "_TYPE"] = _OPT_NPB_RES_SUB_TYPES[chosen][1]
     item[prefix + "_SUB_TYPE"] = chosen
@@ -24754,7 +24773,7 @@ def _opt_npb_csv_row_item(row, hmap, tap_types=None):
             item[field] = _opt_npb_parse_protocol(text, label)
         elif kind == "direction":
             item[field] = _opt_npb_parse_enum(
-                text, _OPT_NPB_DIRECTION_ALIASES, label, "双方向 / 本端→对端")
+                text, _OPT_NPB_DIRECTION_ALIASES, label, "双方向 / 采集点→对端")
         elif kind == "action":
             item[field] = _opt_npb_parse_enum(
                 text, _OPT_NPB_ACTION_ALIASES, label, "分发 / 丢弃")
@@ -24922,38 +24941,38 @@ def _opt_npb_template_csv():
         "SRC_IP": "192.168.1.10; 192.168.1.11",
         "DST_TYPE": "网络资源", "DST_SUB_TYPE": "IP地址",
         "DST_IP": "10.0.0.0/8",
-        "DIRECTION": "本端→对端", "DISTRIBUTE": "丢弃",
+        "DIRECTION": "采集点→对端", "DISTRIBUTE": "丢弃",
         "NPB_TUNNEL_ID": "分发点名称",
         "STATE": "禁用",
     }
     hints = {
         "策略名称": "必填 / 策略名称",
-        "本端类型": "计算资源 / 网络资源 / 容器资源",
-        "本端子类型": "云主机 / 子网 / IP地址 / 工作负载 / 容器服务 / 容器POD",
-        "本端IP": "IP / CIDR / IP 范围；多个用 ; 分隔",
-        "本端VPC": "VPC 名称；云主机必填 / 子网与 IP 可选",
-        "本端云主机": "云主机名称；多个用 ; 分隔",
-        "本端子网": "子网名称；多个用 ; 分隔",
-        "本端容器集群": "集群名称；容器资源必填",
-        "本端命名空间": "命名空间名称；容器资源必填",
-        "本端工作负载": "工作负载名称；多个用 ; 分隔",
-        "本端服务": "容器服务名称；多个用 ; 分隔",
-        "本端Pod": "Pod 名称；多个用 ; 分隔",
-        "对端类型": "可选；计算资源 / 网络资源 / 容器资源",
-        "对端子类型": "可选；云主机 / 子网 / IP地址 / 工作负载 / 容器服务 / 容器POD",
-        "对端IP": "可选；IP / CIDR / IP 范围；多个用 ; 分隔",
-        "对端VPC": "可选；云主机必填 / 子网与 IP 可选",
-        "对端云主机": "可选；云主机名称；多个用 ; 分隔",
-        "对端子网": "可选；子网名称；多个用 ; 分隔",
-        "对端容器集群": "可选；容器资源需填",
-        "对端命名空间": "可选；容器资源需填",
-        "对端工作负载": "可选；工作负载名称；多个用 ; 分隔",
-        "对端服务": "可选；容器服务名称；多个用 ; 分隔",
-        "对端Pod": "可选；Pod 名称；多个用 ; 分隔",
+        "采集点过滤类型": "计算资源 / 网络资源 / 容器资源",
+        "采集点过滤子类型": "云主机 / 子网 / IP地址 / 工作负载 / 容器服务 / 容器POD",
+        "采集点过滤IP": "IP / CIDR / IP 范围；多个用 ; 分隔",
+        "采集点过滤VPC": "VPC 名称；云主机必填 / 子网与 IP 可选",
+        "采集点过滤云主机": "云主机名称；多个用 ; 分隔",
+        "采集点过滤子网": "子网名称；多个用 ; 分隔",
+        "采集点过滤容器集群": "集群名称；容器资源必填",
+        "采集点过滤命名空间": "命名空间名称；容器资源必填",
+        "采集点过滤工作负载": "工作负载名称；多个用 ; 分隔",
+        "采集点过滤服务": "容器服务名称；多个用 ; 分隔",
+        "采集点过滤Pod": "Pod 名称；多个用 ; 分隔",
+        "对端过滤类型": "可选；计算资源 / 网络资源 / 容器资源",
+        "对端过滤子类型": "可选；云主机 / 子网 / IP地址 / 工作负载 / 容器服务 / 容器POD",
+        "对端过滤IP": "可选；IP / CIDR / IP 范围；多个用 ; 分隔",
+        "对端过滤VPC": "可选；云主机必填 / 子网与 IP 可选",
+        "对端过滤云主机": "可选；云主机名称；多个用 ; 分隔",
+        "对端过滤子网": "可选；子网名称；多个用 ; 分隔",
+        "对端过滤容器集群": "可选；容器资源需填",
+        "对端过滤命名空间": "可选；容器资源需填",
+        "对端过滤工作负载": "可选；工作负载名称；多个用 ; 分隔",
+        "对端过滤服务": "可选；容器服务名称；多个用 ; 分隔",
+        "对端过滤Pod": "可选；Pod 名称；多个用 ; 分隔",
         "协议": "TCP / UDP / ICMP / GRE 等；留空=任意",
-        "本端端口": "80 或 80 443 8000-8080；可选",
-        "对端端口": "80 或 80 443 8000-8080；可选",
-        "流量方向": "双方向 / 本端→对端；默认双方向",
+        "采集点过滤端口": "80 或 80 443 8000-8080；可选",
+        "对端过滤端口": "80 或 80 443 8000-8080；可选",
+        "流量方向": "双方向 / 采集点→对端；默认双方向",
         "流量处理": "分发 / 丢弃；默认分发",
         "分发点": "必填 / 分发点名称",
         "流量标签": "VNI 0-16777215；默认 0",
@@ -24970,15 +24989,15 @@ def _opt_npb_template_csv():
         "# DeepFlow 分发策略导入模板",
         "# 以 # 开头的整行是注释，导入时自动忽略；可保留、修改或删除",
         "# Excel 编辑后建议另存为「CSV UTF-8（逗号分隔）」；GBK / UTF-16 编码保存的 CSV 也会自动识别",
-        "# 本端 = 部署采集器的云内服务（DeepFlow 的采集点）；对端 = 匹配的通信对端，留空表示不限制对端",
-        "# 必填：策略名称；本端类型 / 本端子类型（或直接填本端资源列）；对应本端资源；分发点",
-        "# 本端类型：计算资源 / 网络资源 / 容器资源；本端子类型：云主机 / 子网 / IP地址 / 工作负载 / 容器服务 / 容器POD",
+        "# 采集点过滤 = 部署采集器的云内服务（DeepFlow 的采集点）；对端过滤 = 匹配的通信对端，留空表示不限制对端",
+        "# 必填：策略名称；采集点过滤类型 / 采集点过滤子类型（或直接填采集点过滤资源列）；对应采集点过滤资源；分发点",
+        "# 采集点过滤类型：计算资源 / 网络资源 / 容器资源；采集点过滤子类型：云主机 / 子网 / IP地址 / 工作负载 / 容器服务 / 容器POD",
         "# 常见组合：计算资源 + 云主机；网络资源 + IP地址 / 子网；容器资源 + 工作负载 / 容器服务 / 容器POD",
-        "# 只填本端子类型会自动推导本端类型；对端规则相同，对端全部列留空表示不限制",
+        "# 只填采集点过滤子类型会自动推导采集点过滤类型；对端过滤规则相同，对端过滤全部列留空表示不限制",
         "# 资源引用写名称；重名时用括号补充上下文：web (集群=prod / 命名空间=default) 或 vm1 (VPC=vpc1 / 可用区=az1)",
-        "# 同侧的容器集群 / 命名空间 / VPC 列会自动作为命名空间 / 工作负载 / 服务 / Pod / 云主机 / 子网的上下文，一般无需重复写",
+        "# 同侧（采集点过滤 / 对端过滤）的容器集群 / 命名空间 / VPC 列会自动作为命名空间 / 工作负载 / 服务 / Pod / 云主机 / 子网的上下文，一般无需重复写",
         "# 多个值用分号 ; 分隔；端口可用逗号或空格分隔，支持范围（如 80 443 8000-8080）",
-        "# 枚举列可直接写中文：协议 TCP / UDP / ICMP / GRE（留空=任意）；流量方向 双方向 / 本端→对端；流量处理 分发 / 丢弃",
+        "# 枚举列可直接写中文：协议 TCP / UDP / ICMP / GRE（留空=任意）；流量方向 双方向 / 采集点→对端；流量处理 分发 / 丢弃",
         "# 采集器类型 采集器 / 采集器组（采集器留空或填 全部 = 全部采集器）；状态 启用 / 禁用；网络位置 云网络 或位置名称",
         "# 默认值：流量方向=双方向；流量处理=分发；状态=启用；采集器类型=采集器；网络位置=云网络；流量标签=0；团队ID=1；业务ID=1",
         "# 下面「#填写说明」一行是逐列提示，导入时忽略；示例行请改成实际资源或删除后再导入",
