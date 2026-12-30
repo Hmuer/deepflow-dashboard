@@ -257,12 +257,23 @@ INSPECTION_CHECK_ITEMS = [
     ("系统", "K8S集群状态"),
     ("系统", "所有POD状态"),
     ("系统", "MySQL数据库备份是否正常"),
+    ("系统", "主机可用内存"),
+    ("系统", "采集器主机资源"),
+    ("系统", "资源采集覆盖"),
     ("web", "控制器状态、监控曲线"),
     ("web", "数据节点状态、监控曲线"),
     ("web", "采集器状态、监控曲线"),
     ("web", "云平台同步状态"),
     ("web", "授权"),
     ("web", "授权 / 维保到期"),
+    ("web", "网络观测"),
+    ("web", "应用观测"),
+    ("web", "流量分发"),
+    ("web", "流量分发策略健康"),
+    ("web", "使用统计数据源"),
+    ("web", "数据输出（Exporter / 队列）"),
+    ("web", "ClickHouse 容量与保留"),
+    ("web", "开源组件运行状态"),
     ("监控", "进程 CPU"),
     ("监控", "采集器内存增长"),
     ("监控", "采集器重启"),
@@ -271,9 +282,9 @@ INSPECTION_CHECK_ITEMS = [
     ("监控", "数据丢包"),
     ("监控", "熔断阈值命中"),
     ("监控", "告警指标"),
-    ("web", "网络观测"),
-    ("web", "应用观测"),
-    ("web", "流量分发"),
+    ("监控", "采集器监控覆盖"),
+    ("监控", "采集器异常状态"),
+    ("监控", "Server 队列与查询延迟"),
 ]
 INSPECTION_CHECK_NAMES = tuple(name for _, name in INSPECTION_CHECK_ITEMS)
 INSPECTION_CHECK_NAME_SET = frozenset(INSPECTION_CHECK_NAMES)
@@ -1643,6 +1654,8 @@ def _inspection_summary(checks):
         level, text = "warn", "自动巡检数据不足：" + "，".join(parts)
     elif counts.get("manual"):
         level, text = "manual", "自动巡检未发现异常；%d 项需人工确认" % counts["manual"]
+    elif counts.get("ok") == 0 and counts.get("na") == len(checks or []):
+        level, text = "manual", "全部检查项不适用，未发现可自动评估项；请确认环境资源、授权与巡检配置"
     else:
         level, text = "ok", "DeepFlow 运行正常"
     return {"total": len(checks or []), "counts": counts,
@@ -1701,6 +1714,21 @@ def _run_env_inspection(env, minutes=60, start_ts=None, end_ts=None, trigger="ma
                                  include_checks=True)
         ins = out.get("inspection") or {}
         checks = ins.get("checks") or []
+        plat_pool = None
+        plat_future = None
+        if ins.get("_platform_ready"):
+            win = out.get("window") or {}
+            w_start = w_end = None
+            try:
+                if win.get("start"):
+                    w_start = int(win["start"]) // 1000
+                if win.get("end"):
+                    w_end = int(win["end"]) // 1000
+            except Exception:
+                w_start = w_end = None
+            plat_pool = ThreadPoolExecutor(max_workers=1)
+            plat_future = plat_pool.submit(
+                _run_platform_checks, env, minutes, w_start, w_end)
         cfg = _inspection_config()
         server = _run_ssh_inspection(
             env, _inspection_ssh_hosts(env, out),
@@ -1708,9 +1736,30 @@ def _run_env_inspection(env, minutes=60, start_ts=None, end_ts=None, trigger="ma
         checks = _inspection_apply_server_checks(checks, server)
         kube = _run_kube_inspection(env)
         checks = _inspection_apply_kube_checks(checks, kube)
+        if plat_future is not None:
+            try:
+                extra_checks = plat_future.result()
+            except Exception as e:
+                extra_checks = []
+                print("platform inspection checks failed for %s: %s" % (
+                    env.get("id"), str(e)[:200]))
+            finally:
+                try:
+                    plat_pool.shutdown(wait=True)
+                except Exception:
+                    pass
+            if extra_checks:
+                checks.extend(extra_checks)
+            present = {c.get("name") for c in checks}
+            for name, kind in _INSPECTION_PLATFORM_TASK_DEFS:
+                if name not in present:
+                    checks.append(_insp_check(
+                        kind, name, "unknown",
+                        "检查执行失败，未返回结果。", "复检或查看服务日志。"))
         check_settings = _inspection_check_settings(env)
         checks, check_results = _inspection_apply_check_settings(
             checks, env, out, check_settings)
+        checks = _inspection_sort_checks(checks)
         run = {
             "id": "run_%s_%s" % (int(time.time() * 1000), uuid.uuid4().hex[:8]),
             "version": _app_version(),
@@ -8963,6 +9012,323 @@ def _env_num(v):
     return f"{f:,.2f}"
 
 
+# Draft helpers for 0.408 inspection expansion (not yet imported).
+def _insp_check(kind, name, state, detail, action="", method="api"):
+    return {"kind": kind, "name": name, "state": state,
+            "detail": detail, "action": action, "method": method}
+
+
+def _inspection_feature_window(minutes=60, start_ts=None, end_ts=None):
+    end = int(end_ts) if end_ts else int(time.time())
+    try:
+        m = max(1, int(minutes or 60))
+    except Exception:
+        m = 60
+    start = int(start_ts) if start_ts else end - m * 60
+    if start >= end:
+        start = end - m * 60
+    span = max(1, end - start)
+    interval = 60 if span <= 120 * 60 else (300 if span <= 1440 * 60 else 900)
+    return start, end, interval
+
+
+def _inspection_sort_checks(checks):
+    order = {name: i for i, (_, name) in enumerate(INSPECTION_CHECK_ITEMS)}
+    return sorted(list(checks or []),
+                  key=lambda c: (order.get(c.get("name"), len(order)),
+                                 c.get("name") or ""))
+
+
+def _inspection_host_memory_check(servers):
+    rows = []
+    missing = []
+    for s in servers or []:
+        nm = s.get("host") or s.get("ip") or "-"
+        v = s.get("host_mem_avail_pct")
+        if v is None:
+            missing.append(nm)
+        else:
+            try:
+                rows.append((nm, float(v)))
+            except Exception:
+                missing.append(nm)
+    if not rows:
+        return ("unknown",
+                "未获取到主机可用内存数据（需要同机 agent 上报 sys_available_memory）%s。" % (
+                    ("；缺少：" + _env_join(missing)) if missing else ""),
+                "确认节点上 agent 正常上报 deepflow_agent_monitor.sys_available_memory，且 tag.ip / host 与 server 节点匹配。")
+    bad = [(h, v) for h, v in rows if v <= 10]
+    warn = [(h, v) for h, v in rows if 10 < v <= 20]
+    low = sorted(rows, key=lambda x: x[1])[:3]
+    miss_txt = ("；另有 %d 台节点缺少可用内存数据：%s" % (
+        len(missing), _env_join(missing))) if missing else ""
+
+    def fmt(items):
+        return "；".join("%s %.1f%%" % (h, v) for h, v in items[:3])
+
+    if bad:
+        return ("bad", "主机可用内存 ≤10%%：%s%s。" % (fmt(bad), miss_txt),
+                "排查主机内存占用 / 同机其他负载并扩容内存；可用内存持续偏低会影响 DeepFlow server / agent 稳定性。")
+    if warn:
+        return ("warn", "主机可用内存 ≤20%%：%s%s。" % (fmt(warn), miss_txt),
+                "关注主机内存余量，排查异常内存占用；必要时扩容或迁移实例。")
+    return ("ok", "已覆盖 %d 台节点，可用内存均高于 20%%，最低 %s（%.1f%%）%s。" % (
+        len(rows), low[0][0], low[0][1], miss_txt), "")
+
+
+def _inspection_agent_host_resources_check(agents):
+    rows = list(agents or [])
+    if not rows:
+        return ("unknown", "未获取到采集器监控数据，无法判断采集器主机资源。",
+                "确认 deepflow_agent_monitor / deepflow_agent_system / deepflow_agent_free_disk 上报。")
+    disk_bad, disk_warn = [], []
+    load_bad, load_warn = [], []
+    mem_bad, mem_warn = [], []
+    missing = 0
+    for a in rows:
+        nm = a.get("host") or a.get("ip") or "-"
+        d = a.get("free_disk_pct")
+        ld = a.get("load15_ratio")
+        m = a.get("sys_avail_pct")
+        if d is None or ld is None or m is None:
+            missing += 1
+        if d is not None:
+            try:
+                d = float(d)
+                if d <= 10:
+                    disk_bad.append((nm, d))
+                elif d <= 20:
+                    disk_warn.append((nm, d))
+            except Exception:
+                missing += 1
+        if ld is not None:
+            try:
+                ld = float(ld)
+                if ld >= 1.0:
+                    load_bad.append((nm, ld))
+                elif ld >= 0.5:
+                    load_warn.append((nm, ld))
+            except Exception:
+                missing += 1
+        if m is not None:
+            try:
+                m = float(m)
+                if m <= 10:
+                    mem_bad.append((nm, m))
+                elif m <= 20:
+                    mem_warn.append((nm, m))
+            except Exception:
+                missing += 1
+    metric_n = sum(1 for a in rows for k in ("free_disk_pct", "load15_ratio", "sys_avail_pct")
+                   if a.get(k) is not None)
+    if metric_n == 0:
+        return ("unknown", "采集器监控未上报主机空闲磁盘 / load15 / 可用内存。",
+                "确认 deepflow_agent_free_disk、deepflow_agent_system、deepflow_agent_monitor 指标。")
+
+    def fmt(items, suffix=""):
+        return "；".join("%s %.1f%s" % (h, v, suffix) for h, v in items[:3])
+
+    parts = []
+    if disk_bad:
+        parts.append("磁盘可用 ≤10%%：%s" % fmt(disk_bad, "%"))
+    if mem_bad:
+        parts.append("可用内存 ≤10%%：%s" % fmt(mem_bad, "%"))
+    if load_bad:
+        parts.append("load15/核 ≥1.0：%s" % fmt(load_bad))
+    if parts:
+        return ("bad", "采集器主机资源风险：%s。" % "；".join(parts),
+                "排查采集器所在主机磁盘 / 内存 / 负载；必要时降采集或扩容，避免 agent 熔断或丢包。")
+    wparts = []
+    if disk_warn:
+        wparts.append("磁盘可用 ≤20%%：%s" % fmt(disk_warn, "%"))
+    if mem_warn:
+        wparts.append("可用内存 ≤20%%：%s" % fmt(mem_warn, "%"))
+    if load_warn:
+        wparts.append("load15/核 ≥0.5：%s" % fmt(load_warn))
+    if wparts:
+        return ("warn", "采集器主机资源提醒：%s。" % "；".join(wparts),
+                "关注采集器主机资源余量；持续升高时调整采集量、资源配额或迁移采集器。")
+    return ("ok", "已覆盖 %d 个采集器，主机空闲磁盘 / load15 / 可用内存均在阈值内（磁盘 >20%%、load15/核 <0.5、内存 >20%%）。" % len(rows), "")
+
+
+def _inspection_agent_monitor_coverage_check(vtaps, agents):
+    vt = list(vtaps or [])
+    ag = list(agents or [])
+    if not vt:
+        return ("unknown", "未获取到采集器列表（v1/vtaps），无法判断监控覆盖。",
+                "确认 v1/vtaps 接口与权限。")
+    if not ag:
+        return ("unknown", "采集器已注册，但未获取到 agent_monitor 监控数据，监控覆盖为空。",
+                "确认 deepflow_agent_monitor 上报与 tag.host / tag.ip 映射。")
+
+    def keys_of(r):
+        out = []
+        for k in ("NAME", "POD_IP", "NAT_IP", "CTRL_IP"):
+            v = str(r.get(k) or "").strip()
+            if v:
+                out.append(v)
+        return out
+
+    def matches(k, a):
+        ahost = str(a.get("host") or "").strip()
+        aip = str(a.get("ip") or "").strip()
+        if not k:
+            return False
+        if k == ahost or (aip and k == aip):
+            return True
+        if ahost and (ahost.startswith(k + "-") or k.startswith(ahost + "-")):
+            return True
+        return False
+
+    running = [r for r in vt if _res_agent_state(r.get("STATE"))[1] == "running"]
+    matched_agents = set()
+    unmonitored = []
+    for r in vt:
+        ks = keys_of(r)
+        hit = None
+        for a in ag:
+            if any(matches(k, a) for k in ks):
+                hit = a
+                break
+        if hit is not None:
+            matched_agents.add(id(hit))
+            if r in running:
+                pass
+        elif r in running:
+            unmonitored.append(r.get("NAME") or r.get("POD_IP") or r.get("NAT_IP") or r.get("CTRL_IP") or "-")
+    stale = [a.get("host") or a.get("ip") or "-" for a in ag if id(a) not in matched_agents]
+    if not running and not stale:
+        return ("warn", "未发现运行中的采集器，无法核对监控覆盖。",
+                "确认采集器状态与监控上报；如全部为禁用 / 失联，请先恢复采集器。")
+    parts = []
+    if unmonitored:
+        parts.append("运行中但无监控数据 %d 个：%s" % (len(unmonitored), _env_join(unmonitored)))
+    if stale:
+        parts.append("有监控数据但无对应注册采集器 %d 个：%s" % (len(stale), _env_join(stale)))
+    if parts:
+        return ("warn", "采集器监控覆盖不全：%s。" % "；".join(parts),
+                "核对 v1/vtaps 与 deepflow_agent_monitor 的主机名 / IP；确认 agent 心跳与监控上报。")
+    return ("ok", "运行中采集器 %d 个均匹配到 agent_monitor 监控数据；另有 %d 个非运行状态采集器。" % (
+        len(running), max(0, len(vt) - len(running))), "")
+
+
+def _inspection_agent_exception_check(vtaps, agents):
+    vt = list(vtaps or [])
+    ag = list(agents or [])
+    if not vt or not ag:
+        return ("unknown", "未获取到采集器异常状态数据（v1/vtaps 与 agent 监控）。",
+                "确认 v1/vtaps 与 agent_monitor 上报。")
+    bad = []
+    for a in ag:
+        codes = []
+        try:
+            codes = list(_env_exception_codes(a.get("exceptions")))
+        except Exception:
+            codes = []
+        other = [c for c in codes if c not in _AGENT_CB_CODES and c != 8388608]
+        if other:
+            labels = [_AGENT_EXCEPTION_LABELS.get(c, "异常位 %s" % c) for c in other]
+            bad.append((a.get("host") or a.get("ip") or "-", labels))
+    if bad:
+        txt = "；".join("%s（%s）" % (h, "、".join(labels[:4])) for h, labels in bad[:3])
+        return ("warn", "采集器非熔断异常位 %d 个：%s。" % (len(bad), txt),
+                "到采集器详情 / 日志确认异常原因（如策略数过多、配置无效、socket / cgroup 错误等）；熔断与内核类见「熔断阈值命中」「eBPF 与内核版本」。")
+    return ("ok", "未发现采集器非熔断异常位（%d 个采集器；熔断 / 内核类由其他检查项覆盖）。" % len(ag), "")
+
+
+def _inspection_raw_rows(res):
+    if res is None:
+        return [], "未查询"
+    err = None
+    j = res
+    if isinstance(res, tuple) and len(res) == 2:
+        j, err = res
+    if err:
+        return [], str(err)
+    if isinstance(j, dict):
+        j = j.get("DATA")
+    if j is None:
+        return [], None
+    if not isinstance(j, list):
+        return [], "DeepFlow 返回的数据不是数组"
+    return [r for r in j if isinstance(r, dict) and not r.get("DELETED_AT")], None
+
+
+def _inspection_resource_coverage_check(resource_rows):
+    if not isinstance(resource_rows, dict) or not resource_rows:
+        return ("unknown", "未获取资源清单数据，无法判断采集覆盖。",
+                "确认资源清单接口（v2/vms、v2/hosts、v2/pods、v2/pod-nodes）可用性。")
+    labels = {"vms": "云主机", "hosts": "KVM 宿主机", "pods": "Pod", "pod_nodes": "容器节点"}
+    covs = {}
+    errors = []
+    for key in ("vms", "hosts", "pods", "pod_nodes"):
+        data, err = _inspection_raw_rows(resource_rows.get(key))
+        if err:
+            errors.append("%s：%s" % (labels[key], _res_short(err, 80)))
+        if key == "hosts":
+            data = [r for r in data if _res_int(r.get("HTYPE")) == 3]
+        covs[key] = _res_coverage(data)
+    totals = sum((covs[k].get("total") or 0) for k in covs)
+    err_txt = ("资源接口失败：" + "；".join(errors[:4])) if errors else ""
+    if totals == 0:
+        if errors:
+            return ("unknown", "资源清单接口失败 / 无数据：%s。" % "；".join(errors[:4]),
+                    "确认云平台 / Kubernetes 资源同步与资源接口权限后复检。")
+        return ("na", "资源清单未返回云主机 / KVM 宿主机 / Pod / 容器节点，无法统计采集覆盖。",
+                "确认云平台与 Kubernetes 资源已同步；未接入的资源类型不参与覆盖统计。")
+
+    def pct(c):
+        t = c.get("total") or 0
+        return (100.0 * (c.get("deployed") or 0) / t) if t else None
+
+    def cov_txt(key):
+        c = covs[key]
+        t = c.get("total") or 0
+        if not t:
+            return "%s 0" % labels[key]
+        p = pct(c)
+        bits = "%d/%d（%.1f%%" % (c.get("deployed") or 0, t, p or 0)
+        extras = []
+        for k, lab in (("running", "运行"), ("lost", "失联"),
+                       ("disabled", "禁用"), ("pending", "未注册"),
+                       ("unknown", "状态未知")):
+            if c.get(k):
+                extras.append("%s %d" % (lab, c[k]))
+        if extras:
+            bits += "；" + "、".join(extras)
+        bits += "；未部署 %d）" % (c.get("not_deployed") or 0)
+        return "%s %s" % (labels[key], bits)
+
+    summary_txt = "；".join(cov_txt(k) for k in ("vms", "hosts", "pods", "pod_nodes"))
+    if errors:
+        return ("unknown", "%s；已返回数据：%s。" % (err_txt, summary_txt),
+                "资源清单部分接口失败，无法完整判断采集覆盖；确认失败接口与云平台 / K8S 同步后复检。")
+    lost = sum((covs[k].get("lost") or 0) for k in covs)
+    disabled = sum((covs[k].get("disabled") or 0) for k in covs)
+    pending = sum((covs[k].get("pending") or 0) for k in covs)
+    unknown_n = sum((covs[k].get("unknown") or 0) for k in covs)
+    issues = []
+    if lost:
+        issues.append("已部署资源采集器失联 %d 个" % lost)
+    if disabled:
+        issues.append("已部署资源采集器禁用 %d 个" % disabled)
+    if pending:
+        issues.append("已部署资源采集器未注册 %d 个" % pending)
+    if unknown_n:
+        issues.append("已部署资源采集器状态未知 %d 个" % unknown_n)
+    for key, nm in (("pods", "Pod"), ("pod_nodes", "容器节点"), ("vms", "云主机"), ("hosts", "KVM 宿主机")):
+        c = covs[key]
+        if (c.get("total") or 0) > 0 and (c.get("deployed") or 0) == 0:
+            issues.append("%s 采集覆盖为 0（共 %d 个）" % (nm, c.get("total") or 0))
+    pod_pct = pct(covs["pods"])
+    if covs["pods"].get("total") and pod_pct is not None and pod_pct < 80:
+        issues.append("Pod 采集覆盖率 %.1f%%（<80%%）" % pod_pct)
+    if issues:
+        return ("warn", "采集覆盖提醒：%s。覆盖明细：%s。" % ("；".join(issues), summary_txt),
+                "到资源资产清单核对云主机 / Pod / 节点采集覆盖；失联采集器见「采集器状态、监控曲线」，未部署资源按需纳管。")
+    return ("ok", "采集覆盖正常：%s（未部署表示未关联采集器，不等同故障）。" % summary_txt, "")
+
+
 def _env_parse_day(s):
     try:
         return time.mktime(time.strptime(str(s)[:10], "%Y-%m-%d"))
@@ -8989,7 +9355,8 @@ def _env_date_after(base, days):
 
 def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps,
                           domains, clusters, nodes, pods_exc, licinfo, liccheck,
-                          agent_health=None, maintenance=None, include_checks=True):
+                          agent_health=None, maintenance=None, include_checks=True,
+                          resource_rows=None):
     """按客户巡检报告的「类型 / 检查项 / 状态 / 异常描述 / 异常处理」组织环境巡检。
 
     只对 DeepFlow 实际能提供的数据自动判定；平台不采集、未接入或接口失败的项必须
@@ -9990,6 +10357,27 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
         add("监控", "告警指标", "ok",
             "告警分析 %d 项异常指标窗口内均为 0。" % total_alerts)
 
+    if include_checks:
+        def add_extra(kind, name, fn):
+            try:
+                st, detail, action = fn()
+            except Exception as e:
+                st, detail, action = (
+                    "unknown", "检查执行失败：%s。" % _res_short(str(e), 160),
+                    "复检或查看服务日志。")
+            add(kind, name, st, detail, action)
+
+        add_extra("系统", "主机可用内存",
+                  lambda: _inspection_host_memory_check(servers))
+        add_extra("系统", "采集器主机资源",
+                  lambda: _inspection_agent_host_resources_check(agents))
+        add_extra("系统", "资源采集覆盖",
+                  lambda: _inspection_resource_coverage_check(resource_rows))
+        add_extra("监控", "采集器监控覆盖",
+                  lambda: _inspection_agent_monitor_coverage_check(vt_rows, agents))
+        add_extra("监控", "采集器异常状态",
+                  lambda: _inspection_agent_exception_check(vt_rows, agents))
+
     return {
         "checks": checks,
         "summary": _inspection_summary(checks),
@@ -10160,6 +10548,655 @@ def _build_agent_health(agents, vtap_rows, internal_drops, total_series,
     }
 
 
+# Draft external feature checks for 0.408 inspection expansion.
+_INSPECTION_PLATFORM_TASK_DEFS = (
+    ("使用统计数据源", "web"),
+    ("数据输出（Exporter / 队列）", "web"),
+    ("流量分发策略健康", "web"),
+    ("ClickHouse 容量与保留", "web"),
+    ("开源组件运行状态", "web"),
+    ("Server 队列与查询延迟", "监控"),
+)
+
+
+def _insp_fmt_bytes(n):
+    try:
+        return _ck_fmt_bytes(n)
+    except Exception:
+        try:
+            n = float(n or 0)
+            for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+                if abs(n) < 1024 or unit == "TiB":
+                    return ("%.1f %s" % (n, unit)) if unit != "B" else "%d B" % int(n)
+                n /= 1024.0
+        except Exception:
+            return "-"
+    return "-"
+
+
+def _inspection_ops_datasource_check(env):
+    kind, name = "web", "使用统计数据源"
+    try:
+        j = env_request(env, "/api/deepflow-server/v1/data-sources/")
+    except Exception as e:
+        return _insp_check(kind, name, "unknown",
+                           "无法查询数据源列表：%s。" % _res_short(e, 160),
+                           "确认 DeepFlow API 可用与环境 API Key / 权限。")
+    if isinstance(j, dict):
+        st = j.get("OPT_STATUS")
+        if st and st != "SUCCESS":
+            msg = j.get("DESCRIPTION") or j.get("ERROR_MESSAGE") or st
+            return _insp_check(kind, name, "unknown",
+                               "查询数据源失败：%s。" % _res_short(msg, 160),
+                               "确认 DeepFlow API 可用与环境 API Key / 权限。")
+        data = j.get("DATA")
+    else:
+        data = j
+    if not isinstance(data, list):
+        return _insp_check(kind, name, "unknown",
+                           "数据源接口返回格式异常（非数组）。",
+                           "确认 DeepFlow 版本与 data-sources 接口。")
+    admin = [x for x in data if isinstance(x, dict) and
+             "deepflow_admin" in str(x.get("DATA_TABLE_COLLECTION") or "")]
+    if not admin:
+        return _insp_check(kind, name, "unknown",
+                           "未配置 deepflow_admin 数据源（管理侧监控数据），平台使用统计与部分巡检指标不可用（共 %d 个数据源）。" % len(data),
+                           "在系统设置 → 环境管理确认 API Key 对应组织与数据源；Cloud 组织可切换到有管理侧数据源的环境。")
+    return _insp_check(kind, name, "ok",
+                       "管理侧数据源 deepflow_admin 可用（共 %d 个数据源）。" % len(data))
+
+
+def _inspection_ops_export_check(env, minutes=60, start_ts=None, end_ts=None):
+    kind, name = "web", "数据输出（Exporter / 队列）"
+    start, end, interval = _inspection_feature_window(minutes, start_ts, end_ts)
+    exp_metrics = [
+        ("Sum(`metrics.send_count`)", "c"),
+        ("Sum(`metrics.drop_count`)", "dr"),
+        ("Sum(`metrics.send_batch_count`)", "sb"),
+        ("Sum(`metrics.drop_batch_count`)", "db"),
+        ("Sum(`metrics.recv_count`)", "rc"),
+        ("Sum(`metrics.export_used_time_ns`)", "et"),
+        ("Count(row)", "rp"),
+    ]
+    que_metrics = [
+        ("Sum(`metrics.in`)", "c"),
+        ("Sum(`metrics.out`)", "out"),
+        ("Sum(`metrics.overwritten`)", "ov"),
+        ("Max(`metrics.pending`)", "pk"),
+    ]
+
+    def q_exp():
+        return _admin_top(
+            env, "deepflow_server_ingester_exporter", exp_metrics,
+            ["`tag.host`", "`tag.type`", "`tag.index`"], top="1000",
+            start=start, end=end, interval=interval, include_history=False)
+
+    def q_que():
+        return _admin_top(
+            env, "deepflow_server_ingester_queue", que_metrics,
+            ["`tag.host`", "`tag.module`", "`tag.index`"], top="1000",
+            where="`tag.module` REGEXP '^(prometheus|kafka|otlp|opentelemetry)_exporter_[0-9]+$'",
+            start=start, end=end, interval=interval, include_history=False)
+
+    exp_err = que_err = None
+    exp_rows, que_rows = [], []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(q_exp)
+        f2 = pool.submit(q_que)
+        try:
+            exp_rows = f1.result()
+        except Exception as e:
+            exp_err = _res_short(e, 200)
+        try:
+            que_rows = f2.result()
+        except Exception as e:
+            que_err = _res_short(e, 200)
+    if exp_err and que_err:
+        return _insp_check(
+            kind, name, "unknown",
+            "数据输出指标查询失败（exporter：%s；queue：%s）；可能未配置 deepflow_admin 数据源或查询失败。" % (
+                exp_err, que_err),
+            "确认环境 deepflow_admin 数据源与查询权限；确认平台使用统计页面可正常打开。")
+    mon = _build_export_monitor(start, end, exp_rows, que_rows, exp_err, que_err)
+    protos = [p for p in (mon.get("protocols") or []) if p.get("has_data")]
+    queues = mon.get("queues") or []
+    if exp_err or que_err:
+        known = "已返回导出配置 %d 个、队列 %d 条" % (len(protos), len(queues))
+        return _insp_check(
+            kind, name, "unknown",
+            "部分数据输出查询失败（%s）；%s。" % (
+                "exporter" if exp_err else "queue", known),
+            "确认 deepflow_admin 数据源与查询权限后复检。")
+    if not protos and not queues:
+        return _insp_check(
+            kind, name, "na",
+            "窗口内未发现 Exporter / 导出队列上报；未配置数据导出或窗口无导出数据，不能当作正常或 0。",
+            "如使用数据导出，请到平台使用统计确认导出配置 enabled、组织与时间范围；未使用可忽略。")
+    dropped = sum((p.get("dropped") or 0) for p in protos)
+    failed_batches = sum((p.get("failed_batches") or 0) for p in protos)
+    overwritten = sum((q.get("overwritten") or 0) for q in queues)
+    peak_pending = max([(q.get("peak_pending") or 0) for q in queues] or [0])
+    low = [p for p in protos if p.get("low_reports")]
+    batch_fail = [p for p in protos
+                  if p.get("batch_fail_rate") is not None and
+                  (p.get("batch_fail_rate") or 0) > 0]
+    warnings = mon.get("warnings") or []
+    bad, warns = [], []
+    if peak_pending >= 20000:
+        bad.append("导出队列峰值 pending %s（≥20000）" % int(peak_pending))
+    elif peak_pending >= 5000:
+        warns.append("导出队列峰值 pending %s（≥5000）" % int(peak_pending))
+    if dropped:
+        warns.append("Exporter 丢弃事件 %s" % int(dropped))
+    if failed_batches:
+        warns.append("导出失败批次 %s" % int(failed_batches))
+    if overwritten:
+        warns.append("导出队列覆盖 %s" % int(overwritten))
+    if batch_fail:
+        warns.append("批次失败率非零 %d 类" % len(batch_fail))
+    if low:
+        warns.append("上报次数偏少配置 %d 个" % len(low))
+    parts = ["导出配置 %d 个 / 队列 %d 条" % (len(protos), len(queues))]
+    if parts and warnings:
+        parts.append("说明：%s" % _res_short(warnings[0], 140))
+    if bad:
+        extra_warn = ("；提醒：" + "；".join(warns)) if warns else ""
+        return _insp_check(kind, name, "bad",
+                           "数据输出风险：%s%s；%s。" % ("；".join(bad), extra_warn, "，".join(parts)),
+                           "到平台使用统计 → 数据输出监控检查 Exporter / 队列积压与目标可达性。")
+    if warns:
+        return _insp_check(kind, name, "warn",
+                           "数据输出提醒：%s；%s。" % ("；".join(warns), "，".join(parts)),
+                           "到平台使用统计 → 数据输出监控查看具体协议 / 配置；确认目标可达、队列与重试情况。")
+    extra = ("；" + _res_short(warnings[0], 140)) if warnings else ""
+    return _insp_check(kind, name, "ok",
+                       "数据输出未发现丢弃 / 覆盖 / 失败批次：%s%s。" % ("，".join(parts), extra))
+
+
+def _inspection_npb_health_check(env, minutes=60, start_ts=None, end_ts=None):
+    kind, name = "web", "流量分发策略健康"
+    try:
+        ov = build_npb_overview(env, minutes, start_ts=start_ts, end_ts=end_ts)
+    except ApiError as e:
+        return _insp_check(kind, name, "unknown",
+                           "无法读取流量分发分析数据：%s。" % _res_short(str(e), 200),
+                           "确认流量分发 License / 策略接口与权限，或到流量分发分析页面确认可打开。")
+    except Exception as e:
+        return _insp_check(kind, name, "unknown",
+                           "读取流量分发分析失败：%s。" % _res_short(str(e), 200),
+                           "确认流量分发分析页面与接口可用性。")
+    s = ov.get("summary") or {}
+    total = int(s.get("policy_total") or 0)
+    if total == 0:
+        return _insp_check(kind, name, "na",
+                           "未配置流量分发策略（npb-policies 返回 0 条），无需检查。",
+                           "如需使用流量分发，请在 DeepFlow 配置分发策略后再复检。")
+    ic = s.get("issue_counts") or {}
+    invalid = int(ic.get("invalid") or 0)
+    tunnel_missing = int(ic.get("tunnel_missing") or 0)
+    no_traffic = int(ic.get("no_traffic") or 0)
+    dropped = int(ic.get("dropped_to_zero") or 0)
+    issues = ov.get("config_issues") or []
+    invalid_names = [str(x.get("name") or x.get("id") or "-")
+                     for x in issues if x.get("type") == "invalid"]
+    tunnel_names = [str(x.get("name") or x.get("id") or "-")
+                    for x in issues if x.get("type") == "tunnel_missing"]
+    no_traffic_names = [str(x.get("name") or x.get("id") or "-")
+                        for x in (ov.get("no_traffic") or [])]
+    dropped_names = [str(x.get("name") or x.get("id") or "-")
+                     for x in (ov.get("dropped_to_zero") or [])]
+    unknown_pkts = float(s.get("unknown_packets") or 0)
+    unknown_bytes = float(s.get("unknown_bytes") or 0)
+    matched_pkts = float(s.get("matched_agent_packets") or 0)
+    matched_active = int(s.get("matched_agent_active") or 0)
+    sender_pkts = float(s.get("sender_packets") or 0)
+    metric_errors = ov.get("metric_errors") or {}
+    resource_errors = ov.get("resource_errors") or {}
+
+    def err_keys(d):
+        if isinstance(d, dict):
+            return "、".join(str(k) for k in list(d.keys())[:4])
+        if isinstance(d, list):
+            return "、".join("失败项" for _ in d[:3])
+        return _res_short(str(d), 120) if d else ""
+
+    bad, warns = [], []
+    if invalid:
+        bad.append("启用策略配置无效 %d 条（%s）" % (
+            invalid, _env_join(invalid_names or ["未返回名称"])))
+    if tunnel_missing:
+        bad.append("启用分发策略未配置 / 分发点不存在 %d 条（%s）" % (
+            tunnel_missing, _env_join(tunnel_names or ["未返回名称"])))
+    if dropped:
+        warns.append("流量突然掉 0 %d 条（%s）" % (
+            dropped, _env_join(dropped_names or ["未返回名称"])))
+    if no_traffic:
+        warns.append("持续无流量 %d 条（%s）" % (
+            no_traffic, _env_join(no_traffic_names or ["未返回名称"])))
+    if unknown_pkts > 0:
+        warns.append("未知策略流量 %s 包 / %s" % (
+            _env_num(unknown_pkts), _insp_fmt_bytes(unknown_bytes)))
+    if matched_pkts > 0 and matched_active == 0:
+        warns.append("有策略匹配流量但无活跃采集器")
+    if matched_pkts > 0 and sender_pkts <= 0 and not (isinstance(metric_errors, dict) and metric_errors.get("sender")):
+        warns.append("有策略匹配流量但分发发送为 0")
+    err_txt = ""
+    if metric_errors:
+        err_txt = "部分流量指标查询失败（%s）" % err_keys(metric_errors)
+    if resource_errors:
+        err_txt = (err_txt + "；" if err_txt else "") + "部分资源 / 分发点查询失败（%s）" % err_keys(resource_errors)
+    parts = ["策略 %d 条（启用 %d / 有效 %d / 分发 %d），分发点 %d 个（被引用 %s）" % (
+        total, int(s.get("policy_enabled") or 0), int(s.get("policy_valid") or 0),
+        int(s.get("policy_distribute") or 0), int(s.get("tunnel_total") or 0),
+        str(s.get("tunnel_referenced") if s.get("tunnel_referenced") is not None else "—"))]
+    parts.append("匹配流量 %s 包，活跃采集器 %d，分发发送 %s 包" % (
+        _env_num(matched_pkts), matched_active, _env_num(sender_pkts)))
+    if err_txt:
+        parts.append(err_txt)
+    if bad:
+        extra_warn = ("；提醒：" + "；".join(warns)) if warns else ""
+        return _insp_check(kind, name, "bad",
+                           "流量分发策略异常：%s%s；%s。" % ("；".join(bad), extra_warn, "；".join(parts)),
+                           "到流量分发分析检查启用策略配置、分发点与采集器状态；无效策略先修正或禁用；消费方接收端需人工核对。")
+    if warns:
+        return _insp_check(kind, name, "warn",
+                           "流量分发策略提醒：%s；%s。" % ("；".join(warns), "；".join(parts)),
+                           "到流量分发分析核对无流量 / 掉零策略、未知策略流量与采集器发送；确认是业务变化还是配置问题。")
+    if err_txt:
+        return _insp_check(kind, name, "unknown",
+                           "流量分发数据不完整，无法完整判断：%s；%s。" % (err_txt, "；".join(parts)),
+                           "到流量分发分析确认页面数据与接口；确认后复检。")
+    return _insp_check(kind, name, "ok",
+                       "流量分发策略未发现配置 / 流量异常：%s。" % "；".join(parts))
+
+
+def _inspection_clickhouse_check(env):
+    kind, name = "web", "ClickHouse 容量与保留"
+    try:
+        view = _opt_ck_view(env)
+    except Exception as e:
+        return _insp_check(kind, name, "unknown",
+                           "读取 ClickHouse 容量结果失败：%s。" % _res_short(str(e), 160),
+                           "确认平台容量分析 ClickHouse 配置与本地数据文件可读。")
+    if not view.get("configured"):
+        return _insp_check(kind, name, "na",
+                           "ClickHouse 容量采集连接未配置；如需巡检容量 / 保留策略，请到「平台容量分析 → ClickHouse → 采集配置」配置连接并采集。",
+                           "配置 ClickHouse 连接并采集后复检；未使用 ClickHouse 可忽略。")
+    latest = view.get("latest") or None
+    meta = view.get("meta") or {}
+    if not latest:
+        err = str(meta.get("last_error") or "").strip()
+        if err:
+            return _insp_check(kind, name, "unknown",
+                               "ClickHouse 容量采集失败：%s。" % _res_short(err, 180),
+                               "到平台容量分析 → ClickHouse 检查连接与采集命令，修复后重新采集。")
+        return _insp_check(kind, name, "unknown",
+                           "尚未采集 ClickHouse 容量快照。",
+                           "到平台容量分析 → ClickHouse 点击「立即采集」或启用定时采集后复检。")
+    s = latest.get("summary") or {}
+    nodes = latest.get("nodes") or []
+    node_total = int(s.get("node_count") or len(nodes) or 0)
+    ok_nodes = int(s.get("ok_node_count") or 0)
+    if not node_total and nodes:
+        node_total = len(nodes)
+        ok_nodes = sum(1 for n in nodes if n.get("ok"))
+    failed_nodes = int(s.get("failed_node_count") or max(0, node_total - ok_nodes))
+    if node_total and ok_nodes == 0 and not latest.get("ok", True):
+        errs = latest.get("errors") or []
+        return _insp_check(kind, name, "unknown",
+                           "ClickHouse 容量采集全部节点失败%s。" % (
+                               ("：" + _res_short("；".join(str(x) for x in errs[:2]), 160)) if errs else ""),
+                           "到平台容量分析 → ClickHouse 检查连接、clickhouse-client 权限与节点可达性。")
+    disk_pct = s.get("disk_use_pct")
+    if disk_pct is None:
+        used = s.get("disk_used_bytes") or 0
+        total_d = s.get("disk_total_bytes") or 0
+        if used and total_d:
+            try:
+                disk_pct = round(float(used) * 100.0 / float(total_d), 1)
+            except Exception:
+                disk_pct = None
+    days_left = s.get("days_left")
+    overdue = int(s.get("ttl_overdue_count") or 0)
+    stale = int(s.get("ttl_stale_count") or 0)
+    no_ttl = int(s.get("no_ttl_table_count") or 0)
+    no_ttl_bytes = int(s.get("no_ttl_bytes") or 0)
+    ttl_unknown = int(s.get("ttl_unknown_table_count") or 0)
+    stale_snapshot = False
+    last_collect = meta.get("last_collect_at") or 0
+    age_h = None
+    if last_collect:
+        try:
+            age_h = max(0.0, (time.time() - float(last_collect) / 1000.0) / 3600.0)
+            stale_snapshot = age_h > 24.0
+        except Exception:
+            age_h = None
+    bad, warns = [], []
+    if disk_pct is not None:
+        if disk_pct >= 90:
+            bad.append("监控数据磁盘已用 %.1f%%（≥90%%）" % disk_pct)
+        elif disk_pct >= 80:
+            warns.append("监控数据磁盘已用 %.1f%%（≥80%%）" % disk_pct)
+    if days_left is not None:
+        try:
+            dl = float(days_left)
+            if dl < 7:
+                bad.append("按当前净增长预计 %.1f 天用满磁盘（<7 天）" % dl)
+            elif dl < 30:
+                warns.append("按当前净增长预计 %.1f 天用满磁盘（<30 天）" % dl)
+        except Exception:
+            pass
+    if failed_nodes:
+        warns.append("采集节点 %d/%d 失败，容量可能低估" % (failed_nodes, node_total))
+    if latest.get("config_stale"):
+        warns.append("节点配置已变更，当前为上次采集结果")
+    if latest.get("partial"):
+        warns.append("容量快照为部分采集结果")
+    if overdue:
+        warns.append("TTL 预计删除时间已过未清理 %d 个表" % overdue)
+    if stale:
+        warns.append("最早数据早于保留期 %d 个表（可能是整分区删除 / 历史遗留）" % stale)
+    if no_ttl and no_ttl_bytes >= 1024 ** 3:
+        warns.append("未设置 TTL %d 个表（合计 %s）" % (no_ttl, _insp_fmt_bytes(no_ttl_bytes)))
+    if stale_snapshot:
+        warns.append("容量快照已 %.1f 小时未更新（>24h）" % (age_h or 0))
+    last_err = str(meta.get("last_error") or "").strip()
+    if last_err:
+        warns.append("最近采集尝试失败：%s" % _res_short(last_err, 120))
+    lerrs = latest.get("errors") or []
+    if lerrs:
+        warns.append("采集错误 %d 条：%s" % (len(lerrs), _res_short("；".join(str(x) for x in lerrs[:2]), 120)))
+    parts = []
+    if node_total:
+        parts.append("节点 %d/%d 成功" % (ok_nodes, node_total))
+    if disk_pct is not None:
+        parts.append("磁盘已用 %s / %s（%.1f%%）" % (
+            _insp_fmt_bytes(s.get("disk_used_bytes")),
+            _insp_fmt_bytes(s.get("disk_total_bytes")), disk_pct))
+        if s.get("disk_free_bytes") is not None:
+            parts.append("剩余 %s" % _insp_fmt_bytes(s.get("disk_free_bytes")))
+    if s.get("total_bytes") is not None:
+        parts.append("ClickHouse 数据 %s" % _insp_fmt_bytes(s.get("total_bytes")))
+    ttl_bits = []
+    if s.get("ttl_table_count") is not None:
+        ttl_bits.append("有 TTL %d 表" % int(s.get("ttl_table_count") or 0))
+    if no_ttl:
+        ttl_bits.append("无 TTL %d 表（%s）" % (no_ttl, _insp_fmt_bytes(no_ttl_bytes)))
+    if ttl_unknown:
+        ttl_bits.append("TTL 未知 %d 表" % ttl_unknown)
+    if overdue:
+        ttl_bits.append("到期未清理 %d" % overdue)
+    if stale:
+        ttl_bits.append("早于保留期 %d" % stale)
+    if ttl_bits:
+        parts.append("TTL：" + "、".join(ttl_bits))
+    if age_h is not None:
+        parts.append("最近采集 %s（%.1f 小时前）" % (
+            time.strftime("%Y-%m-%d %H:%M", time.localtime(float(last_collect) / 1000.0)), age_h))
+    if days_left is not None:
+        parts.append("预计 %.1f 天用满" % float(days_left))
+    base = "；".join(parts)
+    if bad:
+        extra_warn = ("；提醒：" + "；".join(warns)) if warns else ""
+        return _insp_check(kind, name, "bad",
+                           "ClickHouse 容量风险：%s%s；%s。" % ("；".join(bad), extra_warn, base),
+                           "到平台容量分析 → ClickHouse 查看库表排行 / 磁盘与 TTL；清理过期分区、调整 TTL 或扩容磁盘。")
+    if warns:
+        return _insp_check(kind, name, "warn",
+                           "ClickHouse 容量 / 保留提醒：%s；%s。" % ("；".join(warns), base),
+                           "到平台容量分析 → ClickHouse 查看库表排行、TTL 与采集状态；确认过期分区清理、TTL 设置与采集时效。")
+    return _insp_check(kind, name, "ok", "ClickHouse 容量与保留正常：%s。" % base)
+
+
+def _inspection_component_check(env):
+    kind, name = "web", "开源组件运行状态"
+    try:
+        data = _cm_view(env, refresh=False, include_key_metrics=False)
+    except Exception as e:
+        return _insp_check(kind, name, "unknown",
+                           "读取开源组件监控结果失败：%s。" % _res_short(str(e), 160),
+                           "确认开源组件监控页面可打开、组件配置与依赖识别正常。")
+    comps = data.get("components") or []
+    kpis = data.get("kpis") or {}
+    dep_errs = data.get("dependency_errors") or []
+    if not comps:
+        if dep_errs:
+            return _insp_check(kind, name, "unknown",
+                               "未能识别 DeepFlow 管理组件：%s。" % _res_short("；".join(str(x) for x in dep_errs[:2]), 160),
+                               "确认 DeepFlow 管理集群 Pod / 节点资源同步与组件标签。")
+        return _insp_check(kind, name, "na",
+                           "未识别到 DeepFlow 管理的开源组件（MySQL / Redis / ClickHouse / RabbitMQ / Kubernetes 等），无需检查。",
+                           "确认 DeepFlow 管理集群资源同步与组件标签（app=deepflow, component=*）。")
+    bad, warns, unknown, unmon, ok = [], [], [], [], []
+    for c in comps:
+        label = c.get("label") or c.get("key") or "-"
+        overall = c.get("overall_state") or "unknown"
+        pod_state = c.get("pod_state") or "na"
+        result = c.get("result") or {}
+        analysis = c.get("analysis") or {}
+        res_ok = result.get("ok") if isinstance(result, dict) and result else None
+        summary = str(analysis.get("summary") or "").strip()
+        if pod_state == "bad":
+            bad.append("%s（Pod 异常）" % label)
+            continue
+        if result and res_ok is False:
+            unknown.append(label)
+            continue
+        if overall == "bad":
+            bad.append("%s%s" % (label, ("（%s）" % summary) if summary else ""))
+        elif overall == "warn":
+            warns.append("%s%s" % (label, ("（%s）" % summary) if summary else ""))
+        elif overall == "ok":
+            ok.append(label)
+        elif overall == "unknown":
+            if (analysis.get("status") or "") == "unmonitored" or not result:
+                unmon.append(label)
+            else:
+                unknown.append(label)
+        else:
+            unmon.append(label)
+    parts = [("异常 %d" % len(bad)) if bad else "", ("提醒 %d" % len(warns)) if warns else "",
+             ("正常 %d" % len(ok)) if ok else "", ("采集失败 %d" % len(unknown)) if unknown else "",
+             ("未采集 %d" % len(unmon)) if unmon else ""]
+    parts = [x for x in parts if x]
+    if bad:
+        return _insp_check(kind, name, "bad",
+                           "开源组件异常：%s；%s。" % ("；".join(bad[:4]), "，".join(parts)),
+                           "到开源组件监控查看组件 Pod 与内部指标告警，排查数据库 / 中间件 / K8S 状态。")
+    if warns:
+        return _insp_check(kind, name, "warn",
+                           "开源组件提醒：%s；%s。" % ("；".join(warns[:4]), "，".join(parts)),
+                           "到开源组件监控查看组件容量、连接、复制与告警详情，评估是否需要处理。")
+    if unknown:
+        return _insp_check(kind, name, "unknown",
+                           "开源组件采集失败：%s；%s。" % ("、".join(unknown[:4]), "，".join(parts)),
+                           "到开源组件监控查看原始输出与采集命令 / 访问配置；命令或权限失败不能当作组件异常或正常。")
+    if unmon and not ok:
+        return _insp_check(kind, name, "manual",
+                           "已识别 DeepFlow 组件，但尚未采集内部指标：%s。" % "、".join(unmon[:6]),
+                           "到开源组件监控确认组件配置与自动采集开关，启用采集后复检。")
+    extra = ("；未采集：" + "、".join(unmon[:4])) if unmon else ""
+    return _insp_check(kind, name, "ok",
+                       "开源组件运行正常（%s）%s。" % ("，".join(parts), extra))
+
+
+def _inspection_server_queue_check(env, minutes=60, start_ts=None, end_ts=None):
+    kind, name = "监控", "Server 队列与查询延迟"
+    start, end, interval = _inspection_feature_window(minutes, start_ts, end_ts)
+    q_metrics = [("Max(`metrics.pending`)", "c"),
+                 ("Sum(`metrics.overwritten`)", "ov")]
+    q_where = None
+
+    def q_ing():
+        return _admin_top(env, "deepflow_server_ingester_queue", q_metrics,
+                          ["`tag.host`", "`tag.module`", "`tag.index`"], top="1000",
+                          where=q_where, start=start, end=end, interval=interval,
+                          include_history=False)
+
+    def q_srv():
+        return _admin_top(env, "deepflow_server_queue", q_metrics,
+                          ["`tag.host`", "`tag.module`"], top="1000",
+                          where=q_where, start=start, end=end, interval=interval,
+                          include_history=False)
+
+    def q_quer():
+        return _admin_top(
+            env, "deepflow_server_querier_querier_count",
+            [("Max(`metrics.query_time_max`)", "c"),
+             ("Avg(`metrics.query_time_avg`)", "qavg"),
+             ("Max(`metrics.api_time_max`)", "amax")],
+            ["`tag.host`"], top="200", start=start, end=end, interval=interval,
+            include_history=False)
+
+    results = {}
+    errors = []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        fs = {"ingester": pool.submit(q_ing), "server": pool.submit(q_srv),
+              "querier": pool.submit(q_quer)}
+        for key, fut in fs.items():
+            try:
+                results[key] = fut.result()
+            except Exception as e:
+                results[key] = []
+                errors.append("%s 查询失败：%s" % (key, _res_short(e, 120)))
+    ing_rows = results.get("ingester") or []
+    srv_rows = results.get("server") or []
+    qry_rows = results.get("querier") or []
+    if not ing_rows and not srv_rows and not qry_rows:
+        if errors:
+            return _insp_check(kind, name, "unknown",
+                               "Server 队列 / 查询指标查询失败：%s。" % "；".join(errors[:3]),
+                               "确认 deepflow_admin 数据源与查询权限后复检。")
+        return _insp_check(kind, name, "unknown",
+                           "未获取到 Server 队列 / 查询监控数据。",
+                           "确认 deepflow_server_ingester_queue / deepflow_server_queue / deepflow_server_querier_querier_count 上报。")
+    bad, warns = [], []
+    peak = 0.0
+    peak_desc = ""
+    overwritten = 0.0
+    for rows in (ing_rows, srv_rows):
+        for r in rows:
+            try:
+                v = float(r.get("c") or 0)
+                ov = float(r.get("ov") or 0)
+            except Exception:
+                continue
+            if v > peak:
+                peak = v
+                peak_desc = "%s / %s" % (
+                    r.get("tag.host") or "-", r.get("tag.module") or "-")
+            overwritten += ov
+    if overwritten > 0:
+        bad.append("队列 overwritten %s" % int(overwritten))
+    if peak >= 20000:
+        bad.append("队列峰值 pending %s（%s，≥20000）" % (int(peak), peak_desc))
+    elif peak >= 5000:
+        warns.append("队列峰值 pending %s（%s，≥5000）" % (int(peak), peak_desc))
+    qavg_max = 0.0
+    qmax_max = 0.0
+    amax_max = 0.0
+    q_host = ""
+    for r in qry_rows:
+        try:
+            # deepflow_server_querier_querier_count 的耗时单位为纳秒。
+            qa = float(r.get("qavg") or 0) / 1000000.0
+            qm = float(r.get("c") or 0) / 1000000.0
+            am = float(r.get("amax") or 0) / 1000000.0
+        except Exception:
+            continue
+        if qa > qavg_max:
+            qavg_max = qa
+        if qm > qmax_max:
+            qmax_max = qm
+            q_host = r.get("tag.host") or "-"
+        if am > amax_max:
+            amax_max = am
+    if qavg_max >= 3000:
+        bad.append("查询平均耗时 %.0fms（≥3000ms）" % qavg_max)
+    elif qavg_max >= 1000:
+        warns.append("查询平均耗时 %.0fms（≥1000ms）" % qavg_max)
+    if qmax_max >= 15000:
+        bad.append("查询最大耗时 %.0fms（%s，≥15000ms）" % (qmax_max, q_host))
+    elif qmax_max >= 5000:
+        warns.append("查询最大耗时 %.0fms（%s，≥5000ms）" % (qmax_max, q_host))
+    if amax_max >= 15000:
+        bad.append("API 最大耗时 %.0fms（≥15000ms）" % amax_max)
+    elif amax_max >= 5000:
+        warns.append("API 最大耗时 %.0fms（≥5000ms）" % amax_max)
+    if errors and not (bad or warns):
+        return _insp_check(kind, name, "unknown",
+                           "Server 队列 / 查询数据不完整：%s。" % "；".join(errors[:3]),
+                           "确认 deepflow_admin 数据源与查询权限后复检。")
+    parts = []
+    if peak:
+        parts.append("队列峰值 pending %s（%s）" % (int(peak), peak_desc))
+    if overwritten:
+        parts.append("overwritten %s" % int(overwritten))
+    if qry_rows:
+        parts.append("查询平均最高 %.0fms、最大 %.0fms、API 最大 %.0fms" % (
+            qavg_max, qmax_max, amax_max))
+    if not qry_rows:
+        parts.append("未获取到查询延迟数据")
+    if errors:
+        parts.append("部分查询失败：%s" % "；".join(errors[:2]))
+    base = "；".join(parts)
+    if bad or warns:
+        extra = []
+        if qry_rows:
+            extra.append("查询平均最高 %.0fms、最大 %.0fms、API 最大 %.0fms" % (
+                qavg_max, qmax_max, amax_max))
+        else:
+            extra.append("未获取到查询延迟数据")
+        if errors:
+            extra.append("部分查询失败：%s" % "；".join(errors[:2]))
+        base_extra = "；".join(extra)
+    else:
+        base_extra = base
+    if bad:
+        return _insp_check(kind, name, "bad",
+                           "Server 队列 / 查询风险：%s；%s。" % ("；".join(bad), base_extra),
+                           "到平台容量分析 → Server 与平台运行状态 → 瓶颈提示排查队列积压、ClickHouse 写入与查询耗时；必要时扩容或降采集。")
+    if warns:
+        return _insp_check(kind, name, "warn",
+                           "Server 队列 / 查询提醒：%s；%s。" % ("；".join(warns), base_extra),
+                           "到平台容量分析 → Server 查看队列与查询延迟趋势，确认是否持续升高。")
+    return _insp_check(kind, name, "ok",
+                       "Server 队列与查询延迟正常：%s。" % base)
+
+
+def _run_platform_checks(env, minutes=60, start_ts=None, end_ts=None):
+    """运行平台各功能页数据源的扩展巡检项；单项失败不影响其他项。"""
+    tasks = [
+        ("使用统计数据源", "web", lambda: _inspection_ops_datasource_check(env)),
+        ("数据输出（Exporter / 队列）", "web",
+         lambda: _inspection_ops_export_check(env, minutes, start_ts, end_ts)),
+        ("流量分发策略健康", "web",
+         lambda: _inspection_npb_health_check(env, minutes, start_ts, end_ts)),
+        ("ClickHouse 容量与保留", "web", lambda: _inspection_clickhouse_check(env)),
+        ("开源组件运行状态", "web", lambda: _inspection_component_check(env)),
+        ("Server 队列与查询延迟", "监控",
+         lambda: _inspection_server_queue_check(env, minutes, start_ts, end_ts)),
+    ]
+    checks = []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [(kind, name, pool.submit(fn)) for name, kind, fn in tasks]
+        for kind, name, fut in futs:
+            try:
+                res = fut.result()
+            except Exception as e:
+                res = _insp_check(kind, name, "unknown",
+                                  "检查执行失败：%s。" % _res_short(str(e), 180),
+                                  "确认该项依赖的配置与接口后复检。")
+            if isinstance(res, list):
+                checks.extend(res)
+            elif isinstance(res, dict):
+                checks.append(res)
+            else:
+                checks.append(_insp_check(kind, name, "unknown",
+                                          "检查未返回结果。", "复检或查看服务日志。"))
+    return checks
+
+
 def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_checks=True):
     end = int(end_ts) if end_ts else int(time.time())
     start = int(start_ts) if start_ts else end - minutes * 60
@@ -10250,6 +11287,12 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
     pcl_f = T.submit(raw, "/api/deepflow-server/v2/pod-clusters")
     pnd_f = T.submit(raw, "/api/deepflow-server/v2/pod-nodes")
     pex_f = T.submit(raw, "/api/deepflow-server/v2/pods?state=0")
+    if include_checks:
+        vms_f = T.submit(raw, "/api/deepflow-server/v2/vms")
+        hosts_f = T.submit(raw, "/api/deepflow-server/v2/hosts")
+        pods_all_f = T.submit(raw, "/api/deepflow-server/v2/pods")
+    else:
+        vms_f = hosts_f = pods_all_f = None
     licinfo_f = T.submit(raw, "/api/warrant/license")
     liccheck_f = T.submit(raw, "/api/warrant/check/license")
     maint_f = T.submit(raw, "/api/warrant/maintenance")
@@ -10671,11 +11714,18 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
     for v in servers + agents:
         if v.get("cpu") is not None and (maxcpu is None or v["cpu"] > maxcpu):
             maxcpu = v["cpu"]; maxhost = v.get("host") or v.get("ip") or ""
+    resource_rows = None
+    if include_checks:
+        resource_rows = {
+            "vms": gres(vms_f), "hosts": gres(hosts_f),
+            "pods": gres(pods_all_f), "pod_nodes": gres(pnd_f),
+        }
     ins = _build_env_inspection(
         servers, agents, al,
         gres(ctl_f), gres(ana_f), gres(vtap_f), gres(dom_f),
         gres(pcl_f), gres(pnd_f), gres(pex_f), gres(licinfo_f), gres(liccheck_f),
-        agent_health, gres(maint_f), include_checks=include_checks)
+        agent_health, gres(maint_f), include_checks=include_checks,
+        resource_rows=resource_rows)
     T.shutdown(wait=True)
     out = {
         "generated_at": int(time.time() * 1000), "range_minutes": minutes,
@@ -10688,6 +11738,7 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
         "cloud": ins.get("cloud") or {}, "license": ins.get("license") or {},
     }
     if include_checks:
+        ins["_platform_ready"] = True
         out["inspection"] = ins
     return out
 
@@ -30740,7 +31791,7 @@ def _cap_mysql_run(env):
             out.update({
                 "ok": False,
                 "error": "未找到 MySQL 组件配置；请先在「开源组件监控」中配置 MySQL 连接与访问方式。",
-                "notes": ["MySQL 容量分析复用开源组件监控的 MySQL 配置，不在本页单独保存连接参数。"],
+                "notes": ["MySQL 平台容量分析复用开源组件监控的 MySQL 配置，不在本页单独保存连接参数。"],
             })
             return out
         _key, dep, cfg = matched
@@ -30807,7 +31858,7 @@ def _cap_mysql_run(env):
 
 
 def _cap_server_specs():
-    """Server 容量分析的监控查询清单；首列 metric 别名必须为 c（Top 排序键）。"""
+    """Server 平台容量分析的监控查询清单；首列 metric 别名必须为 c（Top 排序键）。"""
     return [
         ("monitor", "deepflow_admin", "deepflow_server_monitor", [
             ("Max(`metrics.cpu_percent`)", "c"),
@@ -31494,7 +32545,7 @@ def _cap_server_run(env, minutes=60):
     }
 
 
-# ---- ClickHouse 集群容量分析
+# ---- ClickHouse 集群平台容量分析
 # 通过各节点 HTTP 接口（默认 8123 / HTTPS 8443）读取 system.parts / system.tables /
 # system.disks，按 DeepFlow 分片部署把各节点数据相加；不支持 MySQL，也不依赖 SSH。
 # 配置、最近结果与容量快照写入 DATA_DIR/clickhouse_capacity.json（运行时数据，不打包）。
@@ -32153,13 +33204,13 @@ def _ck_cluster_context(env):
     mode = cfg.get("mode")
     if mode not in ("kubectl_exec", "ssh"):
         raise ApiError(
-            "ClickHouse 容量分析通过 clickhouse-client + cluster() 查询，"
+            "ClickHouse 平台容量分析通过 clickhouse-client + cluster() 查询，"
             "组件监控的 ClickHouse 执行方式需为 kubectl exec 或 SSH；"
             "当前为 %s" % (cfg.get("mode") or mode))
     if mode == "kubectl_exec":
         if not _inspection_kube_config(env).get("enabled"):
             raise ApiError(
-                "ClickHouse 容量分析需要 Kubernetes 执行通道："
+                "ClickHouse 平台容量分析需要 Kubernetes 执行通道："
                 "请先在自动定时巡检或连接管理中启用 Kubernetes（kubectl）")
         if not (cfg.get("pod") or cfg.get("pod_auto")):
             raise ApiError("没有可用的 ClickHouse Pod；请确认 DeepFlow 能发现 ClickHouse 组件，或在连接管理中指定 Pod")
@@ -32195,7 +33246,7 @@ def _ck_cluster_run(ctx, sql, params=None):
     exec_cfg = dict(ctx.get("cfg") or {})
     exec_cfg["exec_command"] = command
     exec_cfg["command"] = command
-    exec_cfg["command_display"] = "clickhouse-client --query <ClickHouse 容量分析 SQL>"
+    exec_cfg["command_display"] = "clickhouse-client --query <ClickHouse 平台容量分析 SQL>"
     res = _cm_execute(
         ctx.get("env"), "clickhouse", ctx.get("dep") or {}, exec_cfg,
         ctx.get("access") or {}, "clickhouse_capacity",

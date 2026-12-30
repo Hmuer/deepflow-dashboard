@@ -533,7 +533,7 @@ class InspectionCheckBehaviorTests(unittest.TestCase):
         self.assertEqual(mysql["method"], "local")
         self.assertEqual(mysql["state"], "ok")
         self.assertIn("每日均有 >1MB 主库备份", mysql["detail"])
-        self.assertEqual(len(ins["checks"]), 23)
+        self.assertEqual(len(ins["checks"]), 28)
 
     def test_data_loss_and_alert_metrics_are_warn(self):
         with mock.patch.object(server, "INSPECTION_MYSQL_BACKUP_DIR", self.dir):
@@ -1049,6 +1049,7 @@ class InspectionReportTests(unittest.TestCase):
         self.assertIn("最近 24 小时均值较前 24 小时均值", html)
         self.assertIn("检查未通过", html)
         self.assertIn("系统负载 / 磁盘使用率以巡检明细对应项", html)
+        self.assertIn("平台运行环境扩展项", html)
 
 
 class InspectionUiTextTests(unittest.TestCase):
@@ -1085,6 +1086,375 @@ class InspectionUiTextTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, html)
         self.assertNotIn("body.start = Math.floor(state.custom.start / 1000)", html)
+
+
+class InspectionExpansionInternalTests(unittest.TestCase):
+    def _build(self, servers=None, agents=None, vtaps=None, resource_rows=None):
+        raw = _raw_empty()
+        vt = ({"DATA": vtaps or []}, None)
+        with mock.patch.object(
+                server, "_inspection_mysql_backup_check",
+                return_value={"state": "ok", "detail": "mock", "action": ""}):
+            return server._build_env_inspection(
+                servers or [], agents or [], {"server": [], "agent": []},
+                raw, raw, vt, raw, raw, raw, raw, raw, raw, None, raw,
+                include_checks=True, resource_rows=resource_rows)
+
+    def test_internal_builder_adds_new_checks_and_orders_by_check_items(self):
+        ins = self._build(
+            servers=[{"host": "n1", "host_mem_avail_pct": 45.0}],
+            agents=[{"host": "agent-a", "ip": "10.0.0.1",
+                     "free_disk_pct": 50.0, "load15_ratio": 0.2,
+                     "sys_avail_pct": 50.0, "exceptions": []}],
+            vtaps=[{"NAME": "agent-a", "STATE": 1}])
+        names = [c["name"] for c in ins["checks"]]
+        self.assertEqual(len(ins["checks"]), 28)
+        for name in ("主机可用内存", "采集器主机资源", "资源采集覆盖",
+                     "采集器监控覆盖", "采集器异常状态"):
+            self.assertIn(name, names)
+        ordered = server._inspection_sort_checks(ins["checks"])
+        want = [name for _, name in server.INSPECTION_CHECK_ITEMS
+                if name in {c["name"] for c in ins["checks"]}]
+        self.assertEqual([c["name"] for c in ordered], want)
+
+    def test_host_memory_thresholds(self):
+        self.assertEqual(server._inspection_host_memory_check(
+            [{"host": "a", "host_mem_avail_pct": 8}])[0], "bad")
+        self.assertEqual(server._inspection_host_memory_check(
+            [{"host": "a", "host_mem_avail_pct": 15}])[0], "warn")
+        self.assertEqual(server._inspection_host_memory_check(
+            [{"host": "a", "host_mem_avail_pct": 40}])[0], "ok")
+        self.assertEqual(server._inspection_host_memory_check(
+            [{"host": "a"}])[0], "unknown")
+        st, detail, _ = server._inspection_host_memory_check(
+            [{"host": "a", "host_mem_avail_pct": 40}, {"host": "b"}])
+        self.assertEqual(st, "ok")
+        self.assertIn("缺少", detail)
+
+    def test_collector_host_resources(self):
+        self.assertEqual(server._inspection_agent_host_resources_check(
+            [{"host": "a", "free_disk_pct": 5, "load15_ratio": 0.2,
+              "sys_avail_pct": 50}])[0], "bad")
+        self.assertEqual(server._inspection_agent_host_resources_check(
+            [{"host": "a", "free_disk_pct": 50, "load15_ratio": 0.6,
+              "sys_avail_pct": 50}])[0], "warn")
+        self.assertEqual(server._inspection_agent_host_resources_check(
+            [{"host": "a", "free_disk_pct": 50, "load15_ratio": 0.2,
+              "sys_avail_pct": 50}])[0], "ok")
+        self.assertEqual(server._inspection_agent_host_resources_check(
+            [{"host": "a"}])[0], "unknown")
+
+    def test_collector_monitor_coverage(self):
+        vt = [{"NAME": "agent-a", "STATE": 1, "POD_IP": "10.0.0.1"}]
+        ag = [{"host": "agent-a", "ip": "10.0.0.1"}]
+        self.assertEqual(
+            server._inspection_agent_monitor_coverage_check(vt, ag)[0], "ok")
+        st, detail, _ = server._inspection_agent_monitor_coverage_check(
+            [{"NAME": "agent-b", "STATE": 1}], ag)
+        self.assertEqual(st, "warn")
+        self.assertIn("agent-b", detail)
+        self.assertEqual(
+            server._inspection_agent_monitor_coverage_check([], ag)[0],
+            "unknown")
+
+    def test_collector_exception_bits(self):
+        vt = [{"NAME": "agent-a", "STATE": 1}]
+        st, detail, _ = server._inspection_agent_exception_check(
+            vt, [{"host": "agent-a", "exceptions": [4096]}])
+        self.assertEqual(st, "warn")
+        self.assertIn("策略数过多", detail)
+        self.assertEqual(server._inspection_agent_exception_check(
+            vt, [{"host": "agent-a", "exceptions": [8, 8388608]}])[0], "ok")
+        self.assertEqual(server._inspection_agent_exception_check(
+            [], [{"host": "agent-a"}])[0], "unknown")
+
+    def test_resource_coverage(self):
+        def rows(items):
+            return ({"DATA": items}, None)
+        empty = rows([])
+        base = {
+            "vms": rows([{"VTAP_LCUUID": "x", "VTAP_STATE": 1}]),
+            "hosts": empty,
+            "pods": rows([{"VTAP_LCUUID": "a", "VTAP_STATE": 1},
+                          {"VTAP_LCUUID": "b", "VTAP_STATE": 1}]),
+            "pod_nodes": rows([{"VTAP_LCUUID": "n", "VTAP_STATE": 1}]),
+        }
+        st, detail, _ = server._inspection_resource_coverage_check(base)
+        self.assertEqual(st, "ok")
+        self.assertIn("Pod 2/2", detail)
+        lost = dict(base)
+        lost["pods"] = rows([{"VTAP_LCUUID": "a", "VTAP_STATE": 0},
+                             {"VTAP_LCUUID": "b", "VTAP_STATE": 1}])
+        self.assertEqual(
+            server._inspection_resource_coverage_check(lost)[0], "warn")
+        err = dict(base)
+        err["pods"] = (None, "boom")
+        st, detail, _ = server._inspection_resource_coverage_check(err)
+        self.assertEqual(st, "unknown")
+        self.assertIn("boom", detail)
+        all_empty = {"vms": empty, "hosts": empty, "pods": empty,
+                     "pod_nodes": empty}
+        self.assertEqual(
+            server._inspection_resource_coverage_check(all_empty)[0], "na")
+        no_pods = dict(base)
+        no_pods["pods"] = rows([{"VTAP_LCUUID": "", "VTAP_STATE": 0}])
+        self.assertEqual(
+            server._inspection_resource_coverage_check(no_pods)[0], "warn")
+
+    def test_all_na_summary_not_ok(self):
+        out = server._inspection_summary([{"state": "na"}, {"state": "na"}])
+        self.assertEqual(out["conclusion"]["level"], "manual")
+        self.assertIn("不适用", out["conclusion"]["text"])
+
+
+class InspectionExpansionExternalTests(unittest.TestCase):
+    ENV = {"id": "demo", "name": "demo"}
+
+    def test_ops_datasource(self):
+        with mock.patch.object(server, "env_request", return_value={
+                "DATA": [{"DATA_TABLE_COLLECTION": ["deepflow_admin"]}]}):
+            c = server._inspection_ops_datasource_check(self.ENV)
+        self.assertEqual(c["state"], "ok")
+        with mock.patch.object(server, "env_request", return_value={"DATA": []}):
+            c = server._inspection_ops_datasource_check(self.ENV)
+        self.assertEqual(c["state"], "unknown")
+        self.assertIn("deepflow_admin", c["detail"])
+        with mock.patch.object(server, "env_request", side_effect=RuntimeError("x")):
+            c = server._inspection_ops_datasource_check(self.ENV)
+        self.assertEqual(c["state"], "unknown")
+
+    def _fake_admin(self, exp_rows=None, que_rows=None, qry_rows=None):
+        def fn(env, table, metrics, group, top="20", where=None, start=None,
+               end=None, interval=60, include_history=True, db="deepflow_admin"):
+            if table == "deepflow_server_ingester_exporter":
+                return exp_rows or []
+            if table == "deepflow_server_ingester_queue":
+                return que_rows or []
+            if table == "deepflow_server_querier_querier_count":
+                return qry_rows or []
+            return []
+        return fn
+
+    def test_ops_export_warn_na_and_unknown(self):
+        exp = [{"tag.host": "h1", "tag.type": "kafka", "tag.index": "0",
+                "c": 100.0, "dr": 2.0, "sb": 10.0, "db": 0.0,
+                "rc": 5.0, "et": 1000.0, "rp": 360}]
+        que = [{"tag.host": "h1", "tag.module": "kafka_exporter_0",
+                "tag.index": "0", "c": 100.0, "out": 100.0, "ov": 3.0,
+                "pk": 6000.0}]
+        with mock.patch.object(server, "_admin_top",
+                               side_effect=self._fake_admin(exp, que)):
+            c = server._inspection_ops_export_check(self.ENV, 60)
+        self.assertEqual(c["state"], "warn")
+        self.assertIn("丢弃", c["detail"])
+        with mock.patch.object(server, "_admin_top", side_effect=self._fake_admin()):
+            c = server._inspection_ops_export_check(self.ENV, 60)
+        self.assertEqual(c["state"], "na")
+        with mock.patch.object(server, "_admin_top", side_effect=RuntimeError("boom")):
+            c = server._inspection_ops_export_check(self.ENV, 60)
+        self.assertEqual(c["state"], "unknown")
+
+    def test_npb_health_states(self):
+        base = {"summary": {"policy_total": 3, "policy_enabled": 2,
+                            "policy_valid": 2, "policy_distribute": 2,
+                            "tunnel_total": 2, "tunnel_referenced": 2,
+                            "issue_counts": {"invalid": 0, "tunnel_missing": 0,
+                                             "no_traffic": 1, "dropped_to_zero": 0},
+                            "unknown_packets": 0, "unknown_bytes": 0,
+                            "matched_agent_packets": 10, "matched_agent_active": 1,
+                            "sender_packets": 10},
+                "config_issues": [], "no_traffic": [{"name": "p1"}],
+                "dropped_to_zero": [], "metric_errors": {},
+                "resource_errors": {}}
+        with mock.patch.object(server, "build_npb_overview", return_value=base):
+            c = server._inspection_npb_health_check(self.ENV, 60)
+        self.assertEqual(c["state"], "warn")
+        self.assertIn("持续无流量", c["detail"])
+        bad = dict(base)
+        bad["summary"] = dict(base["summary"])
+        bad["summary"]["issue_counts"] = dict(base["summary"]["issue_counts"])
+        bad["summary"]["issue_counts"]["invalid"] = 1
+        bad["config_issues"] = [{"name": "bad-p", "type": "invalid"}]
+        with mock.patch.object(server, "build_npb_overview", return_value=bad):
+            c = server._inspection_npb_health_check(self.ENV, 60)
+        self.assertEqual(c["state"], "bad")
+        self.assertIn("bad-p", c["detail"])
+        na = {"summary": {"policy_total": 0}}
+        with mock.patch.object(server, "build_npb_overview", return_value=na):
+            c = server._inspection_npb_health_check(self.ENV, 60)
+        self.assertEqual(c["state"], "na")
+        with mock.patch.object(server, "build_npb_overview",
+                               side_effect=server.ApiError("无权限")):
+            c = server._inspection_npb_health_check(self.ENV, 60)
+        self.assertEqual(c["state"], "unknown")
+
+    def _ck_view(self, **kw):
+        now_ms = int(time.time() * 1000)
+        s = {"node_count": 2, "ok_node_count": 2, "failed_node_count": 0,
+             "disk_use_pct": 79.4, "disk_used_bytes": 100 * 1024 ** 3,
+             "disk_total_bytes": 200 * 1024 ** 3,
+             "disk_free_bytes": 100 * 1024 ** 3,
+             "total_bytes": 50 * 1024 ** 3, "ttl_table_count": 10,
+             "no_ttl_table_count": 0, "no_ttl_bytes": 0,
+             "ttl_overdue_count": 0, "ttl_stale_count": 0,
+             "ttl_unknown_table_count": 0, "days_left": None}
+        s.update(kw.pop("summary", {}))
+        latest = {"ok": True, "partial": False,
+                  "nodes": [{"ok": True}, {"ok": True}],
+                  "summary": s, "errors": [], "warnings": []}
+        latest.update(kw.pop("latest", {}))
+        out = {"configured": True, "latest": latest,
+               "meta": {"last_collect_at": now_ms - 60000, "last_error": ""}}
+        out.update(kw)
+        return out
+
+    def test_clickhouse_capacity_states(self):
+        with mock.patch.object(server, "_opt_ck_view", return_value=self._ck_view()):
+            c = server._inspection_clickhouse_check(self.ENV)
+        self.assertEqual(c["state"], "ok")
+        with mock.patch.object(server, "_opt_ck_view", return_value=self._ck_view(
+                summary={"ttl_overdue_count": 2})):
+            c = server._inspection_clickhouse_check(self.ENV)
+        self.assertEqual(c["state"], "warn")
+        self.assertIn("到期未清理", c["detail"])
+        with mock.patch.object(server, "_opt_ck_view", return_value=self._ck_view(
+                summary={"disk_use_pct": 95.0})):
+            c = server._inspection_clickhouse_check(self.ENV)
+        self.assertEqual(c["state"], "bad")
+        with mock.patch.object(server, "_opt_ck_view", return_value={"configured": False}):
+            c = server._inspection_clickhouse_check(self.ENV)
+        self.assertEqual(c["state"], "na")
+        with mock.patch.object(server, "_opt_ck_view", return_value={
+                "configured": True, "latest": None,
+                "meta": {"last_error": ""}}):
+            c = server._inspection_clickhouse_check(self.ENV)
+        self.assertEqual(c["state"], "unknown")
+
+    def test_component_states(self):
+        ok = {"key": "mysql", "label": "MySQL", "overall_state": "ok",
+              "pod_state": "ok", "result": {"ok": True},
+              "analysis": {"status": "ok", "summary": "MySQL 8"}}
+        warn = {"key": "clickhouse", "label": "ClickHouse",
+                "overall_state": "warn", "pod_state": "ok",
+                "result": {"ok": True},
+                "analysis": {"status": "warn", "summary": "磁盘 85%"}}
+        bad = {"key": "redis", "label": "Redis", "overall_state": "bad",
+               "pod_state": "bad", "result": {"ok": True},
+               "analysis": {"status": "bad", "summary": "连接失败"}}
+        unmon = {"key": "rabbitmq", "label": "RabbitMQ",
+                 "overall_state": "unknown", "pod_state": "ok",
+                 "result": None,
+                 "analysis": {"status": "unmonitored", "summary": ""}}
+        fail = {"key": "mysql", "label": "MySQL", "overall_state": "bad",
+                "pod_state": "ok", "result": {"ok": False},
+                "analysis": {"status": "bad", "summary": "命令失败"}}
+        with mock.patch.object(server, "_cm_view", return_value={
+                "components": [ok, warn], "kpis": {}, "dependency_errors": []}):
+            c = server._inspection_component_check(self.ENV)
+        self.assertEqual(c["state"], "warn")
+        self.assertIn("ClickHouse", c["detail"])
+        with mock.patch.object(server, "_cm_view", return_value={
+                "components": [ok, bad], "kpis": {}, "dependency_errors": []}):
+            c = server._inspection_component_check(self.ENV)
+        self.assertEqual(c["state"], "bad")
+        with mock.patch.object(server, "_cm_view", return_value={
+                "components": [fail], "kpis": {}, "dependency_errors": []}):
+            c = server._inspection_component_check(self.ENV)
+        self.assertEqual(c["state"], "unknown")
+        with mock.patch.object(server, "_cm_view", return_value={
+                "components": [unmon], "kpis": {}, "dependency_errors": []}):
+            c = server._inspection_component_check(self.ENV)
+        self.assertEqual(c["state"], "manual")
+        with mock.patch.object(server, "_cm_view", return_value={
+                "components": [], "kpis": {}, "dependency_errors": []}):
+            c = server._inspection_component_check(self.ENV)
+        self.assertEqual(c["state"], "na")
+
+    def test_server_queue_and_query_latency(self):
+        ing = [{"tag.host": "h1", "tag.module": "flow_log",
+                "tag.index": "0", "c": 6000.0, "ov": 0.0}]
+        qry = [{"tag.host": "h1", "c": 800.0, "qavg": 250.0, "amax": 300.0}]
+        with mock.patch.object(server, "_admin_top",
+                               side_effect=self._fake_admin(que_rows=ing, qry_rows=qry)):
+            c = server._inspection_server_queue_check(self.ENV, 60)
+        self.assertEqual(c["state"], "warn")
+        self.assertIn("pending", c["detail"])
+        ing_bad = [{"tag.host": "h1", "tag.module": "flow_log",
+                    "tag.index": "0", "c": 6000.0, "ov": 1.0}]
+        with mock.patch.object(server, "_admin_top",
+                               side_effect=self._fake_admin(que_rows=ing_bad, qry_rows=qry)):
+            c = server._inspection_server_queue_check(self.ENV, 60)
+        self.assertEqual(c["state"], "bad")
+        with mock.patch.object(server, "_admin_top", side_effect=self._fake_admin()):
+            c = server._inspection_server_queue_check(self.ENV, 60)
+        self.assertEqual(c["state"], "unknown")
+
+    def test_platform_checks_error_isolation(self):
+        checks = [
+            ("使用统计数据源", "web"), ("数据输出（Exporter / 队列）", "web"),
+            ("流量分发策略健康", "web"), ("ClickHouse 容量与保留", "web"),
+            ("开源组件运行状态", "web"), ("Server 队列与查询延迟", "监控"),
+        ]
+        with mock.patch.object(server, "_inspection_ops_datasource_check",
+                               return_value=server._insp_check("web", "使用统计数据源", "ok", "x")), \
+                mock.patch.object(server, "_inspection_ops_export_check",
+                                  return_value=server._insp_check("web", "数据输出（Exporter / 队列）", "na", "x")), \
+                mock.patch.object(server, "_inspection_npb_health_check",
+                                  return_value=server._insp_check("web", "流量分发策略健康", "bad", "x")), \
+                mock.patch.object(server, "_inspection_clickhouse_check",
+                                  return_value=server._insp_check("web", "ClickHouse 容量与保留", "warn", "x")), \
+                mock.patch.object(server, "_inspection_component_check",
+                                  side_effect=RuntimeError("boom")), \
+                mock.patch.object(server, "_inspection_server_queue_check",
+                                  return_value=server._insp_check("监控", "Server 队列与查询延迟", "ok", "x")):
+            out = server._run_platform_checks(self.ENV, 60)
+        self.assertEqual([x["name"] for x in out], [n for n, _ in checks])
+        self.assertEqual(out[4]["state"], "unknown")
+        self.assertIn("boom", out[4]["detail"])
+
+    def test_manual_run_merges_platform_checks_and_sorts(self):
+        base_checks = [
+            {"kind": "系统", "name": "主机可用内存", "state": "ok",
+             "detail": "x", "action": "", "method": "api"},
+        ]
+        platform = [server._insp_check("web", "流量分发策略健康", "warn", "x"),
+                    server._insp_check("web", "使用统计数据源", "ok", "x"),
+                    server._insp_check("系统", "资源采集覆盖", "ok", "x"),
+                    server._insp_check("web", "数据输出（Exporter / 队列）", "ok", "x"),
+                    server._insp_check("web", "ClickHouse 容量与保留", "ok", "x"),
+                    server._insp_check("web", "开源组件运行状态", "ok", "x"),
+                    server._insp_check("监控", "采集器监控覆盖", "ok", "x"),
+                    server._insp_check("监控", "采集器异常状态", "ok", "x"),
+                    server._insp_check("监控", "Server 队列与查询延迟", "ok", "x")]
+        overview = {
+            "servers": [], "window": {"start": 1798600000000, "end": 1798603600000},
+            "range_minutes": 60,
+            "inspection": {"checks": base_checks, "_platform_ready": True},
+        }
+        env = {"id": "env-x", "name": "x"}
+        with mock.patch.object(server, "build_env_overview", return_value=overview), \
+                mock.patch.object(server, "_run_platform_checks", return_value=platform) as pchk, \
+                mock.patch.object(server, "_inspection_config", return_value={"ssh_commands": []}), \
+                mock.patch.object(server, "_inspection_ssh_hosts", return_value=[]), \
+                mock.patch.object(server, "_run_ssh_inspection", return_value={
+                    "enabled": False, "attempted": False, "reason": "",
+                    "hosts": [], "ok_hosts": 0, "failed_hosts": 0,
+                    "skipped_hosts": 0}), \
+                mock.patch.object(server, "_run_kube_inspection", return_value={
+                    "enabled": False}), \
+                mock.patch.object(server, "_inspection_apply_server_checks", side_effect=lambda c, s: c), \
+                mock.patch.object(server, "_inspection_apply_kube_checks", side_effect=lambda c, k: c), \
+                mock.patch.object(server, "_inspection_check_settings", return_value={}), \
+                mock.patch.object(server, "_inspection_apply_check_settings",
+                                  side_effect=lambda c, e, o, s: (c, {})), \
+                mock.patch.object(server, "_inspection_put_run", return_value=True):
+            run = server._run_env_inspection(env, 60, trigger="manual")
+        self.assertEqual(pchk.call_count, 1)
+        names = [c["name"] for c in run["checks"]]
+        self.assertEqual(len(names), 10)
+        order = [n for _, n in server.INSPECTION_CHECK_ITEMS if n in set(names)]
+        self.assertEqual(names, order)
+        self.assertEqual(run["checks"][-1]["name"], "Server 队列与查询延迟")
 
 
 if __name__ == "__main__":
