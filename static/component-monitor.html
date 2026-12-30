@@ -2063,7 +2063,7 @@
       k.enabled ? "已启用" : "未启用",
       "执行节点 " + (k.host || "本机"),
       "kubectl " + (k.kubectl || "kubectl"),
-      "kubeconfig " + (k.kubeconfig || "KUBECONFIG / ~/.kube/config"),
+      "kubeconfig " + (k.kubeconfig || "kubectl 默认"),
     ];
     if (k.context) bits.push("Context " + k.context);
     if (k.host) bits.push("SSH " + (ssh.user || "root") + "@" + (ssh.port || 22));

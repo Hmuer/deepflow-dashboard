@@ -36,7 +36,7 @@ class LocalExecutionTests(unittest.TestCase):
         }, None, require=True)
         self.assertIsNone(err)
         self.assertEqual(fields["kubeHost"], "")
-        self.assertEqual(fields["kubeconfigPath"], "")
+        self.assertEqual(fields["kubeconfigPath"], server._default_kubeconfig_path())
         _, err = server._kube_env_fields(
             {"kubeconfigPath": "relative/path"}, None, require=True)
         self.assertIsNotNone(err)
@@ -88,8 +88,21 @@ class LocalExecutionTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertIn("本机", result["target"])
         cmd = local_exec.call_args[0][0]
-        self.assertIn("kubectl -n deepflow exec mysql-0 -- sh -c", cmd)
-        self.assertNotIn("--kubeconfig", cmd)
+        self.assertIn("kubectl", cmd)
+        self.assertIn("-n deepflow exec mysql-0 -- sh -c", cmd)
+        default = server._default_kubeconfig_path()
+        if default:
+            self.assertIn("--kubeconfig " + default, cmd)
+
+    def test_empty_kubeconfig_uses_explicit_default(self):
+        cfg = server._inspection_kube_config({"kubeconfigPath": ""})
+        default = server._default_kubeconfig_path()
+        self.assertEqual(cfg["kubeconfig"], default)
+        cmd = server._inspection_kube_command(cfg, ["get", "nodes"])
+        if default:
+            self.assertIn("--kubeconfig " + default, cmd)
+        else:
+            self.assertNotIn("--kubeconfig", cmd)
 
     def test_service_missing_home_is_filled_for_subprocesses(self):
         if os.name == "nt":
@@ -168,7 +181,12 @@ class LocalExecutionTests(unittest.TestCase):
                                   side_effect=AssertionError("must not SSH")):
             result = server._cm_kube_exec(env, ["get", "nodes", "-o", "name"])
         self.assertTrue(result["ok"])
-        self.assertIn("kubectl get nodes -o name", local_exec.call_args[0][0])
+        cmd = local_exec.call_args[0][0]
+        self.assertIn("kubectl", cmd)
+        self.assertIn("get nodes -o name", cmd)
+        default = server._default_kubeconfig_path()
+        if default:
+            self.assertIn("--kubeconfig " + default, cmd)
 
 
 class LegacySSHHostMigrationTests(unittest.TestCase):

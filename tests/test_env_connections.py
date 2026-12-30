@@ -214,9 +214,10 @@ class EnvConnectionTests(unittest.TestCase):
             "kube": {"enabled": True, "host": "", "kubeconfig": ""},
         })
         self.assertEqual(env["kubeHost"], "")
-        self.assertEqual(env["kubeconfigPath"], "")
+        self.assertEqual(env["kubeconfigPath"], server._default_kubeconfig_path())
         self.assertEqual(view_local["kube"]["host"], "")
-        self.assertEqual(view_local["kube"]["kubeconfig"], "")
+        self.assertEqual(view_local["kube"]["kubeconfig"],
+                         server._default_kubeconfig_path())
         with self.assertRaises(server.ApiError):
             server._env_connections_save(env, {
                 "section": "kube", "kube": {"kubeconfig": "relative/path"},
@@ -248,6 +249,15 @@ class EnvConnectionTests(unittest.TestCase):
         access2 = server._cm_access_view(env)
         self.assertFalse(access2["prom_password_set"])
         self.assertTrue(access2["prom_token_set"])
+
+    def test_blank_kubeconfig_uses_root_default_in_views(self):
+        env = self.env()
+        env["kubeconfigPath"] = ""
+        expected = server._default_kubeconfig_path()
+        self.assertEqual(server.public_env(env)["kubeconfigPath"], expected)
+        self.assertEqual(server._env_connections_view(env)["kube"]["kubeconfig"],
+                         expected)
+        self.assertEqual(server._inspection_kube_config(env)["kubeconfig"], expected)
 
     def test_invalid_section_and_unsupported_component(self):
         env = self.env()
@@ -289,7 +299,7 @@ class EnvConnectionsStaticTests(unittest.TestCase):
             '<label>执行方式<select id="ecMysqlMode">',
             "远程执行主机（可选；留空=本机）",
             "远程执行节点（可选；留空=本机）",
-            "kubeconfig 路径（留空=KUBECONFIG / ~/.kube/config）",
+            "kubeconfig 路径（Linux 留空=/root/.kube/config）",
             "「连接管理」标签页",
         ):
             with self.subTest(needle=needle):

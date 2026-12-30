@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.391 (2026-12-30)
+- **Kubernetes kubeconfig 默认路径改为 `/root/.kube/config`**：新增 `_default_kubeconfig_path()`；Linux 执行节点上环境未填写 kubeconfig 路径时，`_inspection_kube_config`、`public_env`、连接管理视图、`_kube_env_fields` 和 `_inspection_kube_command` 均使用该绝对路径，并显式传 `--kubeconfig`。Windows 仍保留 kubectl 默认解析，不改用 `/root`；非 root 执行节点应在连接管理中填写实际绝对路径。
+- **UI / 提示 / 文档**：连接管理、组件监控只读摘要、巡检设置说明与帮助手册统一改为「Linux 留空=/root/.kube/config；Windows 留空按 kubectl 默认解析」；kubectl 找不到 kubeconfig 的错误提示也改为指向该默认路径与连接管理修复入口。
+- **测试**：新增空 kubeconfig 显式默认、视图默认与命令拼装断言；`tests/test_local_execution.py` 10 项、`tests/test_env_connections.py` 12 项，全量 362 项通过；版本号 0.391。
+
 ## 0.390 (2026-12-29)
 - **开源组件监控总览布局重做**：放弃 0.376–0.388 的卡片网格（3+2 / 2+2+1），改为**每个组件一个全宽列表模块**，由上到下排列；模块内左侧为组件名称 / 摘要 / 整体状态，中间为 4 项当前指标，右侧为 Pod / 内部状态、最近采样时间与详情入口。宽屏单行排布，中屏（≤1199px）头部与状态在首行、4 项指标换到第二行，窄屏（≤759px）纵向堆叠、指标 2×2。
 - **异常提示收进组件模块**：移除模块外的总览告警列表 `#cmOverviewAlerts` 及其 DOM / CSS；后端 `alerts` 按 `key` 分组后直接渲染进对应组件模块的 `.cm-comp-alerts` 区域（显示级别、组件名与异常文本），不再在组件模块外出现异常条目；模块仍整行可点击进入组件标签页。

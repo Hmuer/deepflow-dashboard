@@ -61,6 +61,13 @@ def _ensure_service_home():
 _ensure_service_home()
 
 
+def _default_kubeconfig_path():
+    """Linux 默认显式使用 root 的 kubeconfig；Windows 保留 kubectl 默认解析。"""
+    if os.name == "nt":
+        return ""
+    return "/root/.kube/config"
+
+
 class ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
     # Python 3.6 兼容：标准库从 3.7 才提供同名类；该定义与 3.7+ 的实现等价。
     daemon_threads = True
@@ -365,11 +372,12 @@ def _inspection_ssh_config(env):
 
 def _inspection_kube_config(env):
     e = env if isinstance(env, dict) else {}
+    kubeconfig = str(e.get("kubeconfigPath") or "").strip() or _default_kubeconfig_path()
     return {
         "enabled": bool(e.get("kubeEnabled")),
         "host": str(e.get("kubeHost") or "").strip(),
         "kubectl": str(e.get("kubectlPath") or "kubectl").strip() or "kubectl",
-        "kubeconfig": str(e.get("kubeconfigPath") or "").strip(),
+        "kubeconfig": kubeconfig,
         "context": str(e.get("kubeContext") or "").strip(),
     }
 
@@ -805,9 +813,10 @@ def _kubectl_missing_config_hint(text):
     s = str(text or "").lower()
     if "localhost:8080" not in s:
         return ""
-    return ("。kubectl 没有读取到 kubeconfig（退回到 localhost:8080）；"
-            "请在「连接管理 → Kubernetes」填写执行节点上的 kubeconfig 绝对路径"
-            "（例如 /root/.kube/config），或确保运行用户存在 KUBECONFIG / ~/.kube/config。")
+    default_path = _default_kubeconfig_path() or "kubectl 默认路径"
+    return ("。kubectl 没有读取到 kubeconfig（退回到 localhost:8080；"
+            "当前默认 %s 不可用）；请在「连接管理 → Kubernetes」填写执行节点上的 "
+            "kubeconfig 绝对路径，或确认默认文件存在且运行用户可读。" % default_path)
 
 
 def _inspection_ssh_hosts(env, out):
@@ -1014,8 +1023,9 @@ def _inspection_kubectl_only(kube, args):
 
 def _inspection_kube_command(kube, args):
     parts = [shlex.quote(str(kube.get("kubectl") or "kubectl"))]
-    if kube.get("kubeconfig"):
-        parts += ["--kubeconfig", shlex.quote(str(kube.get("kubeconfig")))]
+    kubeconfig = str(kube.get("kubeconfig") or "").strip() or _default_kubeconfig_path()
+    if kubeconfig:
+        parts += ["--kubeconfig", shlex.quote(kubeconfig)]
     if kube.get("context"):
         parts += ["--context", shlex.quote(str(kube.get("context")))]
     parts += [shlex.quote(str(a)) for a in args]
@@ -1529,7 +1539,8 @@ def public_env(e):
         "kubeEnabled": bool(e.get("kubeEnabled")),
         "kubeHost": e.get("kubeHost") or "",
         "kubectlPath": e.get("kubectlPath") or "kubectl",
-        "kubeconfigPath": e.get("kubeconfigPath") or "",
+        "kubeconfigPath": (str(e.get("kubeconfigPath") or "").strip()
+                           or _default_kubeconfig_path()),
         "kubeContext": e.get("kubeContext") or "",
     }
 
@@ -1577,6 +1588,8 @@ def _kube_env_fields(b, cur=None, require=False):
     host = str(get("kubeHost", "") or "").strip()
     kubectl = str(get("kubectlPath", "kubectl") or "kubectl").strip() or "kubectl"
     kubeconfig = str(get("kubeconfigPath", "") or "").strip()
+    if not kubeconfig:
+        kubeconfig = _default_kubeconfig_path()
     context = str(get("kubeContext", "") or "").strip()
     if (len(host) > 253 or len(kubectl) > 500
             or len(kubeconfig) > 500 or len(context) > 200):
@@ -1586,7 +1599,7 @@ def _kube_env_fields(b, cur=None, require=False):
     if any("\n" in x or "\r" in x for x in (host, kubectl, kubeconfig, context)):
         return None, "kubeconfig 配置不能包含换行"
     # 执行节点留空 = 在 Dashboard 所在节点本机执行（无需 SSH）。
-    # kubeconfig 留空 = 使用 kubectl 默认解析（KUBECONFIG / ~/.kube/config）。
+    # kubeconfig 留空 = Linux 使用 /root/.kube/config；Windows 保留 kubectl 默认解析。
     if kubeconfig and not kubeconfig.startswith("/"):
         return None, "kubeconfig 路径必须是执行节点上的绝对路径"
     if kubeconfig == "/":
@@ -28540,7 +28553,8 @@ def _env_connections_view(env):
             "enabled": bool(e.get("kubeEnabled")),
             "host": str(e.get("kubeHost") or ""),
             "kubectl": str(e.get("kubectlPath") or "kubectl"),
-            "kubeconfig": str(e.get("kubeconfigPath") or ""),
+            "kubeconfig": (str(e.get("kubeconfigPath") or "").strip()
+                           or _default_kubeconfig_path()),
             "context": str(e.get("kubeContext") or ""),
         },
         "modes": [{"id": m, "label": _CM_MODE_LABELS.get(m, m)} for m in _CM_MODES],

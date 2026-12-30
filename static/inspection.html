@@ -592,7 +592,7 @@
           <button type="button" id="insKubeTestBtn" class="ev-logout-btn">测试 kubeconfig</button>
           <span id="insKubeMsg" class="ev-kube-msg"></span>
         </div>
-        <p class="ev-settings-note">测试使用当前已保存的 Kubernetes 配置；执行节点、kubectl、kubeconfig 和 Context 请在「连接管理」中修改。kubeconfig 路径留空时，执行节点上的 kubectl 先读 KUBECONFIG，未设置则用运行用户的 ~/.kube/config（Windows 为 %USERPROFILE%\\.kube\\config）；不保存 kubeconfig 内容 / 密码 / 私钥。</p>
+        <p class="ev-settings-note">测试使用当前已保存的 Kubernetes 配置；执行节点、kubectl、kubeconfig 和 Context 请在「连接管理」中修改。kubeconfig 路径留空时默认使用执行节点上的 /root/.kube/config（Windows 留空按 kubectl 默认解析，通常为 %USERPROFILE%\\.kube\\config）；不保存 kubeconfig 内容 / 密码 / 私钥。</p>
         </div>
         <div class="ev-set-pane" id="setChecksPane" role="tabpanel" aria-labelledby="setTabChecks" hidden>
         <div class="ev-settings-lead">
@@ -1502,7 +1502,7 @@
       kube.enabled ? "已启用 kubectl 巡检" : "未启用 kubectl 巡检",
       "执行节点 " + (kube.host || "本机"),
       "kubectl " + (kube.kubectl || "kubectl"),
-      "kubeconfig " + (kube.kubeconfig || "KUBECONFIG / ~/.kube/config"),
+      "kubeconfig " + (kube.kubeconfig || "kubectl 默认"),
     ];
     if (kube.context) kubeBits.push("Context " + kube.context);
     if (kube.host) kubeBits.push("SSH " + (ssh.user || "root") + "@" + (ssh.port || 22));
