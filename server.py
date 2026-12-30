@@ -34,6 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter, OrderedDict, defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -25135,6 +25136,1437 @@ def _opt_npb_template_csv():
     return _opt_npb_csv_build(header, [hint_row, row(pod), row(vm), row(ip)], comments)
 
 
+# ================= 分发策略 Excel（按资源类型分 Sheet，方案 B） =================
+_OPT_NPB_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+_OPT_NPB_XLSX_PREFILL_ROWS = 100
+_OPT_NPB_XLSX_VALIDATE_ROWS = 500
+_OPT_NPB_XLSX_MAX_BYTES = 10 * 1024 * 1024
+_OPT_NPB_XLSX_MAX_UNZIPPED = 30 * 1024 * 1024
+_OPT_NPB_XLSX_MAX_ENTRIES = 200
+_OPT_NPB_XLSX_MAX_ROWS = 5000
+_OPT_NPB_XLSX_CANDIDATE_MAX = 2000
+_OPT_NPB_XLSX_SHEET_GUIDE = "说明"
+_OPT_NPB_XLSX_SHEET_EXAMPLE = "示例"
+_OPT_NPB_XLSX_SHEET_ADV = "高级设置"
+_OPT_NPB_XLSX_SHEET_CAND = "候选项"
+_OPT_NPB_XLSX_TAP_DEFAULT = "云网络"
+_OPT_NPB_XLSX_DIRECTION_DEFAULT = "双方向"
+_OPT_NPB_XLSX_ACTION_DEFAULT = "分发"
+_OPT_NPB_XLSX_STATE_DEFAULT = "启用"
+
+# 六个采集点类型 Sheet：表头 + 对应的规范字段（Sheet 名本身隐含采集点类型，不再写类型/子类型列）。
+_OPT_NPB_XLSX_TYPE_SHEETS = OrderedDict((
+    ("工作负载", {
+        "src_type": 3, "src_sub": 32, "res_key": "pod_groups",
+        "cols": (("容器集群", "SRC_POD_CLUSTER_ID"),
+                 ("命名空间", "SRC_POD_NAMESPACE_ID"),
+                 ("工作负载", "SRC_POD_GROUP_ID")),
+    }),
+    ("云主机", {
+        "src_type": 1, "src_sub": 11, "res_key": "vms",
+        "cols": (("VPC", "SRC_EPC_ID"), ("云主机", "SRC_VM_ID")),
+    }),
+    ("IP地址", {
+        "src_type": 2, "src_sub": 22, "res_key": "ips",
+        "cols": (("IP", "SRC_IP"),),
+    }),
+    ("子网", {
+        "src_type": 2, "src_sub": 21, "res_key": "vl2s",
+        "cols": (("VPC", "SRC_EPC_ID"), ("子网", "SRC_VL2_ID")),
+    }),
+    ("容器服务", {
+        "src_type": 3, "src_sub": 31, "res_key": "pod_services",
+        "cols": (("容器集群", "SRC_POD_CLUSTER_ID"),
+                 ("命名空间", "SRC_POD_NAMESPACE_ID"),
+                 ("容器服务", "SRC_POD_SERVICE_ID")),
+    }),
+    ("容器POD", {
+        "src_type": 3, "src_sub": 33, "res_key": "pods",
+        "cols": (("容器集群", "SRC_POD_CLUSTER_ID"),
+                 ("命名空间", "SRC_POD_NAMESPACE_ID"),
+                 ("Pod", "SRC_POD_ID")),
+    }),
+))
+_OPT_NPB_XLSX_TAIL_COLS = (
+    ("对端类型", "__peer_type__"),
+    ("对端资源", "__peer_resource__"),
+    ("协议", "PROTOCOL"),
+    ("端口", "SRC_PORTS"),
+    ("对端端口", "DST_PORTS"),
+    ("分发点", "NPB_TUNNEL_ID"),
+    ("流量标签", "VNI"),
+)
+_OPT_NPB_XLSX_ADV_COLS = (
+    ("策略名称", "NAME"),
+    ("流量方向", "DIRECTION"),
+    ("流量处理", "DISTRIBUTE"),
+    ("状态", "STATE"),
+    ("采集器类型", "VTAP_TYPE"),
+    ("采集器", "VTAP_IDS"),
+    ("采集器组", "VTAP_GROUP_IDS"),
+    ("Payload截断(字节)", "PAYLOAD_SLICE"),
+    ("网络位置", "TAP_TYPE"),
+    ("团队ID", "TEAM_ID"),
+    ("业务ID", "BUSINESS_ID"),
+)
+_OPT_NPB_XLSX_PEER_TYPES = ("不限", "云主机", "IP地址", "子网", "工作负载", "容器服务", "容器POD")
+_OPT_NPB_XLSX_PEER_FIELDS = {
+    11: "DST_VM_ID", 21: "DST_VL2_ID", 22: "DST_IP",
+    31: "DST_POD_SERVICE_ID", 32: "DST_POD_GROUP_ID", 33: "DST_POD_ID",
+}
+_OPT_NPB_XLSX_PROTOCOLS = ("TCP", "UDP", "ICMP", "GRE", "ESP", "AH", "ICMPv6", "SCTP", "IPv6", "非IP", "任意")
+_OPT_NPB_XLSX_STATIC_LISTS = OrderedDict((
+    ("对端类型", _OPT_NPB_XLSX_PEER_TYPES),
+    ("协议", _OPT_NPB_XLSX_PROTOCOLS),
+    ("流量方向", ("双方向", "采集点→对端")),
+    ("流量处理", ("分发", "丢弃")),
+    ("状态", ("启用", "禁用")),
+    ("采集器类型", ("采集器", "采集器组")),
+))
+_OPT_NPB_XLSX_HEADER_CAND = {
+    "容器集群": "clusters", "命名空间": "namespaces", "工作负载": "workloads",
+    "VPC": "vpcs", "云主机": "vms", "子网": "subnets",
+    "容器服务": "services", "Pod": "pods", "分发点": "tunnels",
+    "采集器": "collectors", "采集器组": "collector_groups", "网络位置": "tap_types",
+}
+_OPT_NPB_XLSX_CAND_NAMES = OrderedDict((
+    ("clusters", "npb_clusters"), ("namespaces", "npb_namespaces"),
+    ("workloads", "npb_workloads"), ("vpcs", "npb_vpcs"), ("vms", "npb_vms"),
+    ("subnets", "npb_subnets"), ("services", "npb_services"), ("pods", "npb_pods"),
+    ("tunnels", "npb_tunnels"), ("collectors", "npb_collectors"),
+    ("collector_groups", "npb_collector_groups"), ("tap_types", "npb_tap_types"),
+))
+_OPT_NPB_XLSX_CAND_SOURCES = OrderedDict((
+    ("clusters", ("pod_clusters", "集群")),
+    ("namespaces", ("pod_namespaces", "命名空间")),
+    ("workloads", ("pod_groups", "工作负载")),
+    ("vpcs", ("epcs", "VPC")),
+    ("vms", ("vms", "云主机")),
+    ("subnets", ("vl2s", "子网")),
+    ("services", ("pod_services", "容器服务")),
+    ("pods", ("pods", "Pod")),
+    ("tunnels", ("tunnels", "分发点")),
+    ("collectors", ("vtaps", "采集器")),
+    ("collector_groups", ("vtap_groups", "采集器组")),
+    ("tap_types", ("tap_types", "网络位置")),
+))
+_OPT_NPB_XLSX_PROMPTS = OrderedDict((
+    ("策略名称", "必填。同一工作簿内策略名称不能重复；高级设置按策略名称合并。"),
+    ("容器集群", "必填。下拉为当前环境容器集群，可手填。"),
+    ("命名空间", "必填。与容器集群一起确定上下文；可手填。"),
+    ("工作负载", "必填。下拉为当前环境工作负载；重名时请同时填集群/命名空间，或手写 名称 (集群=… / 命名空间=…)。"),
+    ("VPC", "云主机必填、子网建议填写；下拉为当前环境 VPC，可手填。"),
+    ("云主机", "必填。下拉为当前环境云主机；重名/跨可用区时手写 名称 (VPC=… / 可用区=…)。"),
+    ("IP", "必填。单个 IP / CIDR / IP 范围均可，多个用分号 ; 分隔。"),
+    ("子网", "必填。下拉为当前环境子网；重名时手写 名称 (VPC=… / 可用区=…)。"),
+    ("容器服务", "必填。下拉为当前环境容器服务；重名时手写 名称 (集群=… / 命名空间=…)。"),
+    ("Pod", "必填。下拉为当前环境 Pod；重名时手写 名称 (集群=… / 命名空间=…)。"),
+    ("对端类型", "可选。不限=不限制对端；其余为具体资源类型。"),
+    ("对端资源", "可选。IP 直接填（多个用 ;）；容器/云主机/子网请写 名称 (上下文)，如 web (集群=prod / 命名空间=default)、vm1 (VPC=vpc1 / 可用区=az1)。"),
+    ("协议", "可选。TCP/UDP/ICMP/GRE 等；留空=任意；可手填协议数字。"),
+    ("端口", "可选。采集点过滤端口，如 80,443,8000-8080。"),
+    ("对端端口", "可选。对端过滤端口，如 80,443。"),
+    ("分发点", "必填。下拉为当前环境分发点，也可手填。"),
+    ("流量标签", "可选。VNI 0-16777215；默认 0。"),
+    ("流量方向", "可选。默认 双方向。"),
+    ("流量处理", "可选。默认 分发。"),
+    ("状态", "可选。默认 启用。"),
+    ("采集器类型", "可选。默认 采集器；按采集器组时选 采集器组。"),
+    ("采集器", "可选。默认 全部；可填采集器名称，多个用分号 ;。"),
+    ("采集器组", "可选。采集器组名称，多个用分号 ;；填此列时采集器类型应为 采集器组（留空会自动推断）。"),
+    ("Payload截断(字节)", "可选。0-65535；留空=完整 Payload。"),
+    ("网络位置", "可选。默认 云网络；下拉为当前环境网络位置。"),
+    ("团队ID", "可选。默认 1。"),
+    ("业务ID", "可选。默认 1。"),
+))
+_OPT_NPB_XLSX_STRICT_HEADERS = set(("对端类型", "流量方向", "流量处理", "状态", "采集器类型"))
+_OPT_NPB_XLSX_NUMERIC_HEADERS = set(("流量标签", "Payload截断(字节)", "团队ID", "业务ID"))
+_OPT_NPB_XLSX_COL_WIDTHS = {
+    "策略名称": 24, "容器集群": 18, "命名空间": 18, "工作负载": 24,
+    "VPC": 18, "云主机": 22, "IP": 28, "子网": 22, "容器服务": 24, "Pod": 24,
+    "对端类型": 14, "对端资源": 46, "协议": 12, "端口": 18, "对端端口": 14,
+    "分发点": 22, "流量标签": 10, "流量方向": 16, "流量处理": 12,
+    "状态": 10, "采集器类型": 14, "采集器": 26, "采集器组": 24,
+    "Payload截断(字节)": 18, "网络位置": 14, "团队ID": 10, "业务ID": 10,
+}
+
+
+def _opt_npb_xlsx_esc(value):
+    s = "" if value is None else str(value)
+    # XML 1.0 不允许的 ASCII 控制字符直接剔除，避免资源名 / 提示中的异常字符破坏工作簿。
+    s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", s)
+    return _html.escape(s, quote=True)
+
+
+def _opt_npb_xlsx_col(n):
+    s = ""
+    n = int(n)
+    while n > 0:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _opt_npb_xlsx_styles_xml():
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<fonts count="3">'
+        '<font><sz val="11"/><name val="Calibri"/></font>'
+        '<font><b/><sz val="11"/><name val="Calibri"/></font>'
+        '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'
+        '</fonts>'
+        '<fills count="3">'
+        '<fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FF1F4E79"/>'
+        '<bgColor indexed="64"/></patternFill></fill>'
+        '</fills>'
+        '<borders count="2">'
+        '<border><left/><right/><top/><bottom/><diagonal/></border>'
+        '<border><left style="thin"><color rgb="FFD9D9D9"/></left>'
+        '<right style="thin"><color rgb="FFD9D9D9"/></right>'
+        '<top style="thin"><color rgb="FFD9D9D9"/></top>'
+        '<bottom style="thin"><color rgb="FFD9D9D9"/></bottom><diagonal/></border>'
+        '</borders>'
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        '<cellXfs count="5">'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+        '<xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" '
+        'applyFill="1" applyBorder="1" applyAlignment="1">'
+        '<alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1">'
+        '<alignment vertical="top" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" '
+        'applyAlignment="1"><alignment vertical="center"/></xf>'
+        '</cellXfs>'
+        '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+        '</styleSheet>'
+    )
+
+
+def _opt_npb_xlsx_cell_xml(ref, value, style, numeric=False):
+    if value is None:
+        return ""
+    s = "" if value == "" else str(value)
+    if s == "":
+        return ""
+    if numeric and re.match(r"^-?\d+$", s):
+        return '<c r="%s" s="0"><v>%s</v></c>' % (ref, s)
+    style = 2 if style is None else int(style)
+    return ('<c r="%s" s="%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>'
+            % (ref, style, _opt_npb_xlsx_esc(s)))
+
+
+def _opt_npb_xlsx_validation_xml(v, last_row):
+    col = int(v.get("col") or 0)
+    if col <= 0:
+        return ""
+    letter = _opt_npb_xlsx_col(col)
+    sqref = "%s2:%s%d" % (letter, letter, max(2, int(last_row or _OPT_NPB_XLSX_VALIDATE_ROWS)))
+    prompt = _opt_text(v.get("prompt"), 255)
+    prompt_title = _opt_text(v.get("prompt_title"), 32)
+    vtype = v.get("type") or "none"
+    attrs = ['sqref="%s"' % sqref, 'allowBlank="1"', 'showInputMessage="1"']
+    if prompt:
+        attrs.append('promptTitle="%s"' % _opt_npb_xlsx_esc(prompt_title or "填写说明"))
+        attrs.append('prompt="%s"' % _opt_npb_xlsx_esc(prompt))
+    formula = ""
+    if vtype == "list":
+        formula = v.get("inline")
+        if v.get("named"):
+            formula = v.get("named")
+        if not formula:
+            vtype = "none"
+        else:
+            attrs.append('type="list"')
+            attrs.append('showErrorMessage="1"')
+            attrs.append('errorStyle="%s"' % ("stop" if v.get("strict") else "warning"))
+            attrs.append('errorTitle="输入有误"')
+            err = "请从下拉列表选择" if v.get("strict") else "不在候选列表也可直接填写，导入/演练时按目标环境校验"
+            attrs.append('error="%s"' % _opt_npb_xlsx_esc(err))
+    if vtype == "none":
+        attrs.append('type="none"')
+        attrs.append('showErrorMessage="0"')
+    if formula:
+        body = '<formula1>%s</formula1>' % _opt_npb_xlsx_esc(formula)
+    else:
+        body = ""
+    return "<dataValidation %s>%s</dataValidation>" % (" ".join(attrs), body)
+
+
+def _opt_npb_xlsx_worksheet_xml(sheet):
+    headers = list(sheet.get("headers") or [])
+    rows = list(sheet.get("rows") or [])
+    header_style = int(sheet.get("header_style", 1))
+    data_style = int(sheet.get("data_style", 2))
+    row_styles = sheet.get("row_styles")
+    row_heights = sheet.get("row_heights")
+    widths = sheet.get("col_widths") or []
+    col_styles = sheet.get("col_styles")
+    numeric_cols = set(sheet.get("numeric_cols") or ())
+    validations = sheet.get("validations") or []
+    freeze = bool(sheet.get("freeze", True))
+    data_start = 2 if headers else 1
+    max_cols = len(headers)
+    for r in rows:
+        max_cols = max(max_cols, len(r or []))
+    max_row = data_start - 1 + len(rows)
+    if headers:
+        max_row = max(max_row, 1)
+    dim = "A1:%s%d" % (_opt_npb_xlsx_col(max(1, max_cols)), max(1, max_row))
+    out = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+           '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+           '<dimension ref="%s"/>' % dim]
+    if freeze:
+        out.append('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" '
+                   'topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>')
+    else:
+        out.append('<sheetViews><sheetView workbookViewId="0"/></sheetViews>')
+    out.append('<sheetFormatPr defaultRowHeight="18"/>')
+    if widths:
+        cols = []
+        for idx, w in enumerate(widths, 1):
+            if w:
+                st = None
+                if col_styles is not None and idx - 1 < len(col_styles):
+                    st = col_styles[idx - 1]
+                elif headers:
+                    st = 0 if idx in numeric_cols else 2
+                style_attr = ' style="%d"' % int(st) if st is not None else ""
+                cols.append('<col min="%d" max="%d" width="%s"%s customWidth="1"/>'
+                            % (idx, idx, _opt_npb_xlsx_esc(w), style_attr))
+        if cols:
+            out.append("<cols>%s</cols>" % "".join(cols))
+    out.append("<sheetData>")
+    if headers:
+        cells = []
+        for idx, h in enumerate(headers, 1):
+            cells.append(_opt_npb_xlsx_cell_xml("%s1" % _opt_npb_xlsx_col(idx), h, header_style))
+        out.append('<row r="1" ht="24" customHeight="1">%s</row>' % "".join(cells))
+    for ridx, values in enumerate(rows):
+        excel_row = data_start + ridx
+        style = data_style
+        if row_styles is not None:
+            if isinstance(row_styles, (list, tuple)):
+                style = row_styles[ridx] if ridx < len(row_styles) else data_style
+            else:
+                style = row_styles
+        height = None
+        if row_heights is not None:
+            if isinstance(row_heights, (list, tuple)):
+                height = row_heights[ridx] if ridx < len(row_heights) else None
+            else:
+                height = row_heights
+        cells = []
+        for cidx, val in enumerate(list(values or []), 1):
+            cells.append(_opt_npb_xlsx_cell_xml(
+                "%s%d" % (_opt_npb_xlsx_col(cidx), excel_row), val, style,
+                numeric=(cidx in numeric_cols)))
+        if not cells:
+            continue
+        row_attr = ' r="%d"' % excel_row
+        if height:
+            row_attr += ' ht="%s" customHeight="1"' % _opt_npb_xlsx_esc(height)
+        out.append("<row%s>%s</row>" % (row_attr, "".join(cells)))
+    out.append("</sheetData>")
+    if validations:
+        last_row = sheet.get("validate_last_row") or _OPT_NPB_XLSX_VALIDATE_ROWS
+        vxml = []
+        for v in validations:
+            x = _opt_npb_xlsx_validation_xml(v, last_row)
+            if x:
+                vxml.append(x)
+        if vxml:
+            out.append('<dataValidations count="%d">%s</dataValidations>'
+                       % (len(vxml), "".join(vxml)))
+    out.append('<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" '
+               'header="0.3" footer="0.3"/>')
+    out.append("</worksheet>")
+    return "".join(out)
+
+
+def _opt_npb_xlsx_package(sheets, defined_names=None):
+    """把 sheet 规格列表写成最小 .xlsx（inlineStr + dataValidation + 隐藏候选项）。"""
+    defined_names = list(defined_names or [])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        n = len(sheets)
+        # Content types
+        ct = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+              '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+              '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+              '<Default Extension="xml" ContentType="application/xml"/>'
+              '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
+              '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>']
+        for i in range(1, n + 1):
+            ct.append('<Override PartName="/xl/worksheets/sheet%d.xml" '
+                      'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' % i)
+        ct.append("</Types>")
+        zf.writestr("[Content_Types].xml", "".join(ct))
+        zf.writestr("_rels/.rels",
+                    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+                    'Target="xl/workbook.xml"/></Relationships>')
+        wb = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+              '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+              'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+              '<bookViews><workbookView activeTab="0"/></bookViews><sheets>']
+        rels = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">']
+        for i, sheet in enumerate(sheets, 1):
+            name = _opt_text(sheet.get("name"), 80)
+            state = ' state="hidden"' if sheet.get("hidden") else ""
+            wb.append('<sheet name="%s" sheetId="%d"%s r:id="rId%d"/>'
+                      % (_opt_npb_xlsx_esc(name), i, state, i))
+            rels.append('<Relationship Id="rId%d" '
+                        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+                        'Target="worksheets/sheet%d.xml"/>' % (i, i))
+            zf.writestr("xl/worksheets/sheet%d.xml" % i,
+                        _opt_npb_xlsx_worksheet_xml(sheet))
+        rels.append('<Relationship Id="rId%d" '
+                    'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" '
+                    'Target="styles.xml"/>' % (n + 1))
+        rels.append("</Relationships>")
+        wb.append("</sheets>")
+        if defined_names:
+            dns = []
+            for name, formula in defined_names:
+                dns.append('<definedName name="%s">%s</definedName>'
+                           % (_opt_npb_xlsx_esc(name), _opt_npb_xlsx_esc(formula)))
+            wb.append("<definedNames>%s</definedNames>" % "".join(dns))
+        wb.append('<calcPr calcId="0"/></workbook>')
+        zf.writestr("xl/workbook.xml", "".join(wb))
+        zf.writestr("xl/_rels/workbook.xml.rels", "".join(rels))
+        zf.writestr("xl/styles.xml", _opt_npb_xlsx_styles_xml())
+    return buf.getvalue()
+
+
+def _opt_npb_xlsx_unique_names(entries, key):
+    names = []
+    seen = set()
+    for e in (entries or {}).get(key) or []:
+        if not isinstance(e, dict):
+            continue
+        name = _opt_text(e.get("name"), 300)
+        if not name:
+            continue
+        k = name.casefold()
+        if k in seen:
+            continue
+        seen.add(k)
+        names.append(name)
+    names.sort(key=lambda x: x.casefold())
+    return names
+
+
+def _opt_npb_xlsx_candidates(entries):
+    """从目标环境资源整理下拉候选；返回 (lists, notes)。资源过多时截断并提示。"""
+    entries = entries if isinstance(entries, dict) else {}
+    lists = OrderedDict()
+    notes = []
+    for key, (src, label) in _OPT_NPB_XLSX_CAND_SOURCES.items():
+        names = _opt_npb_xlsx_unique_names(entries, src)
+        if key == "collectors":
+            names = [n for n in names if n != "全部"]
+            names = ["全部"] + names
+        elif key == "tap_types":
+            names = [n for n in names if n != _OPT_NPB_XLSX_TAP_DEFAULT]
+            names = [_OPT_NPB_XLSX_TAP_DEFAULT] + names
+        if len(names) > _OPT_NPB_XLSX_CANDIDATE_MAX:
+            notes.append("%s候选共 %d 条，模板下拉仅列前 %d 条；其余请直接手填"
+                         % (label, len(names), _OPT_NPB_XLSX_CANDIDATE_MAX))
+            names = names[:_OPT_NPB_XLSX_CANDIDATE_MAX]
+        lists[key] = names
+    return lists, notes
+
+
+def _opt_npb_xlsx_sheet_headers(sheet):
+    if sheet == _OPT_NPB_XLSX_SHEET_ADV:
+        return [h for h, _f in _OPT_NPB_XLSX_ADV_COLS]
+    spec = _OPT_NPB_XLSX_TYPE_SHEETS.get(sheet)
+    if not spec:
+        return []
+    return (["策略名称"] + [h for h, _f in spec["cols"]]
+            + [h for h, _f in _OPT_NPB_XLSX_TAIL_COLS])
+
+
+def _opt_npb_xlsx_header_aliases():
+    aliases = {
+        "策略名称": ("名称", "NAME", "策略名"),
+        "容器集群": ("集群", "采集点过滤容器集群"),
+        "命名空间": ("采集点过滤命名空间",),
+        "工作负载": ("POD组", "采集点过滤工作负载"),
+        "VPC": ("VPC名称", "采集点过滤VPC"),
+        "云主机": ("云服务器", "采集点过滤云主机"),
+        "IP": ("IP地址", "IP/网段", "采集点过滤IP", "IP网段"),
+        "子网": ("采集点过滤子网",),
+        "容器服务": ("服务", "采集点过滤服务"),
+        "Pod": ("POD", "采集点过滤Pod", "容器POD"),
+        "对端类型": ("对端过滤类型",),
+        "对端资源": ("对端过滤资源",),
+        "端口": ("采集点端口", "采集点过滤端口", "本端端口", "源端口"),
+        "对端端口": ("对端过滤端口", "目的端口"),
+        "流量标签": ("VNI",),
+        "流量方向": ("方向",),
+        "流量处理": ("分发开关",),
+        "Payload截断(字节)": ("Payload截断", "负载切片"),
+        "网络位置": ("TAP类型",),
+    }
+    out = {}
+    for key in ("策略名称", "容器集群", "命名空间", "工作负载", "VPC", "云主机", "IP",
+                "子网", "容器服务", "Pod", "对端类型", "对端资源", "协议", "端口",
+                "对端端口", "分发点", "流量标签", "流量方向", "流量处理", "状态",
+                "采集器类型", "采集器", "采集器组", "Payload截断(字节)", "网络位置",
+                "团队ID", "业务ID"):
+        out[_opt_npb_norm_header(key)] = key
+    for key, vals in aliases.items():
+        out[_opt_npb_norm_header(key)] = key
+        for v in vals:
+            out[_opt_npb_norm_header(v)] = key
+    return out
+
+
+_OPT_NPB_XLSX_HEADER_ALIAS_MAP = _opt_npb_xlsx_header_aliases()
+
+
+def _opt_npb_xlsx_validations_for_sheet(sheet, headers, cand_lists, named_names):
+    validations = []
+    for idx, h in enumerate(headers, 1):
+        prompt = _OPT_NPB_XLSX_PROMPTS.get(h, "")
+        item = {"col": idx, "prompt_title": h, "prompt": prompt}
+        if h in _OPT_NPB_XLSX_STATIC_LISTS:
+            item["type"] = "list"
+            item["inline"] = "\"" + ",".join(_OPT_NPB_XLSX_STATIC_LISTS[h]) + "\""
+            item["strict"] = h in _OPT_NPB_XLSX_STRICT_HEADERS
+        elif h in _OPT_NPB_XLSX_HEADER_CAND:
+            key = _OPT_NPB_XLSX_HEADER_CAND[h]
+            if key in named_names and cand_lists.get(key):
+                item["type"] = "list"
+                item["named"] = named_names[key]
+                item["strict"] = False
+            else:
+                item["type"] = "none"
+        else:
+            item["type"] = "none"
+        validations.append(item)
+    return validations
+
+
+def _opt_npb_xlsx_col_widths(headers, default=16):
+    return [_OPT_NPB_XLSX_COL_WIDTHS.get(h, default) for h in headers]
+
+
+def _opt_npb_xlsx_candidate_sheet(cand_lists):
+    headers = [label for _key, (_src, label) in _OPT_NPB_XLSX_CAND_SOURCES.items()]
+    keys = list(_OPT_NPB_XLSX_CAND_SOURCES.keys())
+    rows = []
+    max_n = max([len(cand_lists.get(k) or []) for k in keys] + [0])
+    for i in range(max_n):
+        row = []
+        for k in keys:
+            vals = cand_lists.get(k) or []
+            row.append(vals[i] if i < len(vals) else "")
+        rows.append(row)
+    return {"name": _OPT_NPB_XLSX_SHEET_CAND, "hidden": True, "headers": headers,
+            "rows": rows, "data_style": 2, "freeze": True,
+            "col_widths": [24] * len(headers)}
+
+
+def _opt_npb_xlsx_named_ranges(cand_lists):
+    keys = list(_OPT_NPB_XLSX_CAND_SOURCES.keys())
+    dns = []
+    named_names = {}
+    for idx, key in enumerate(keys, 1):
+        n = len(cand_lists.get(key) or [])
+        if n <= 0:
+            continue
+        name = _OPT_NPB_XLSX_CAND_NAMES[key]
+        named_names[key] = name
+        col = _opt_npb_xlsx_col(idx)
+        dns.append((name, "'%s'!$%s$2:$%s$%d"
+                    % (_OPT_NPB_XLSX_SHEET_CAND, col, col, n + 1)))
+    return named_names, dns
+
+
+def _opt_npb_xlsx_default_type_row():
+    return {"对端类型": "不限", "流量标签": "0"}
+
+
+def _opt_npb_xlsx_default_adv_row():
+    return {
+        "流量方向": _OPT_NPB_XLSX_DIRECTION_DEFAULT,
+        "流量处理": _OPT_NPB_XLSX_ACTION_DEFAULT,
+        "状态": _OPT_NPB_XLSX_STATE_DEFAULT,
+        "网络位置": _OPT_NPB_XLSX_TAP_DEFAULT,
+        "团队ID": "1",
+        "业务ID": "1",
+    }
+
+
+def _opt_npb_xlsx_guide_sheet(env=None, cand_lists=None, notes=None, mode="template",
+                              data_count=0):
+    cand_lists = cand_lists or {}
+    lines = []
+    title = ("分发策略 Excel 导出（按类型分 Sheet）" if mode == "export"
+             else "分发策略 Excel 模板（按类型分 Sheet）")
+    lines.append((title, 4))
+    if mode == "export":
+        env_name = _opt_text((env or {}).get("name") or (env or {}).get("id") or "当前环境", 80)
+        lines.append(("本工作簿由环境「%s」导出，共 %d 条策略。可在对应类型 Sheet 修改或新增行，再上传导入；"
+                      "同名策略会被跳过，不会覆盖已有策略。" % (env_name, data_count), 3))
+        lines.append(("第 1 行为表头；「高级设置」当前包含所有策略的高级值，可按策略名称修改或补充；"
+                      "修改已有策略时请先修改策略名称或改用 CSV/DeepFlow 页面。", 3))
+    else:
+        lines.append(("填写步骤：", 4))
+        lines.append(("1. 按采集点过滤类型选择对应 Sheet：工作负载 / 云主机 / IP地址 / 子网 / 容器服务 / 容器POD。"
+                      "每个 Sheet 只保留本类型需要的核心列，不再需要类型 / 子类型列。", 3))
+        lines.append(("2. 第 1 行为表头；示例见「示例」Sheet（仅参考，不会被导入）；第 2 行起前 100 行已预填默认值"
+                      "（对端类型=不限、流量标签=0）。填「策略名称」、采集点资源列和「分发点」即可。", 3))
+        lines.append(("3. 要修改默认值（流量方向 / 流量处理 / 状态 / 采集器范围 / Payload 截断 / 网络位置 / 团队ID / 业务ID）时，"
+                      "到「高级设置」Sheet 按策略名称补一行；不需要修改则留空。", 3))
+        lines.append(("4. 保存为 .xlsx 后直接上传到「分发策略导入导出」页面；建议先勾选「仅演练」，确认后再正式导入。"
+                      "同名策略会跳过。", 3))
+    lines.append(("一、Sheet 与采集点过滤类型（每个 Sheet 隐含采集点类型）", 4))
+    lines.append(("工作负载：必填 容器集群、命名空间、工作负载。", 3))
+    lines.append(("云主机：必填 VPC、云主机。", 3))
+    lines.append(("IP地址：必填 IP（单个 IP / CIDR / IP 范围，多个用分号 ; 分隔）。", 3))
+    lines.append(("子网：必填 子网；VPC 建议填写（重名时由 VPC 区分）。", 3))
+    lines.append(("容器服务：必填 容器集群、命名空间、容器服务（协议 / 端口通常留空）。", 3))
+    lines.append(("容器POD：必填 容器集群、命名空间、Pod。", 3))
+    lines.append(("二、共同列与默认值", 4))
+    lines.append(("对端类型 + 对端资源：留空或「不限」= 不限制对端；对端资源：IP 直接填（多个用 ;）；"
+                  "工作负载 / 容器服务 / 容器POD 写 名称 (集群=… / 命名空间=…)，云主机 / 子网写 名称 (VPC=… / 可用区=…)，"
+                  "多个用分号 ;。", 3))
+    lines.append(("协议：TCP / UDP / ICMP / GRE 等，留空=任意；端口 / 对端端口：如 80,443 或 8000-8080；"
+                  "分发点：必填；流量标签：0-16777215，默认 0。", 3))
+    lines.append(("高级设置默认值（未填时生效）：流量方向=双方向；流量处理=分发；状态=启用；"
+                  "采集器留空或填「全部」=全部采集器；网络位置=云网络；团队ID=1；业务ID=1；"
+                  "Payload 截断留空=完整 Payload。", 3))
+    lines.append(("采集器范围：采集器列留空或填「全部」= 全部采集器；采集器列填名称 = 指定采集器；"
+                  "采集器组列填名称 = 按采集器组（多个用 ;）。填采集器组时采集器类型应为「采集器组」，留空会自动推断。", 3))
+    lines.append(("三、资源引用、下拉与上下文", 4))
+    if env:
+        env_name = _opt_text(env.get("name") or env.get("id") or "当前环境", 80)
+        counts = []
+        for key, (_src, label) in _OPT_NPB_XLSX_CAND_SOURCES.items():
+            n = len(cand_lists.get(key) or [])
+            if key in ("collectors", "tap_types") and n:
+                n = max(0, n - 1)
+            if n:
+                counts.append("%s %d" % (label, n))
+        lines.append(("已按当前环境「%s」加载资源候选：%s。下拉选项是下载时快照，可直接手填；"
+                      "导入/演练时会按目标环境重新校验。" % (env_name, "、".join(counts) or "暂无"), 3))
+    else:
+        lines.append(("未指定环境：资源与分发点下拉为空，采集器仅「全部」、网络位置仅「云网络」可选，"
+                      "固定枚举仍有下拉；请从页面选择环境后再下载模板，或直接手填资源名称并在导入时演练校验。", 3))
+    lines.append(("类型 Sheet 下拉为裸名称，需配合同侧上下文列（如 容器集群 / 命名空间 / VPC）；重名或需要精确指定时，"
+                  "可手写带括号上下文：web (集群=prod / 命名空间=default)、vm1 (VPC=vpc1 / 可用区=az1)、"
+                  "sub1 (VPC=vpc1 / 可用区=az1)。", 3))
+    lines.append(("对端资源因对端类型可跨类型，模板暂不做联动下拉，请按上面的写法手填；只填对端类型不填资源会报错。", 3))
+    lines.append(("四、校验与限制", 4))
+    lines.append(("每个策略只能出现在一个类型 Sheet；同一工作簿内策略名称不能重复；「高级设置」中的策略名称必须能在类型 Sheet 中找到。", 3))
+    lines.append(("不要修改 Sheet 名称与表头；不要使用公式、宏或 .xlsm（公式单元格会被拒绝，请改为数值）；"
+                  "仅支持 .xlsx（.xls 请先另存为 .xlsx）。"
+                  "模板下拉覆盖前 500 行，单文件最多 5000 行、10MB；更多行请拆分文件或使用 CSV 宽表。", 3))
+    lines.append(("策略名称、资源列、分发点为空的行会被跳过；只填了资源/端口/分发点但漏填策略名称的行会报错。", 3))
+    lines.append(("五、兼容", 4))
+    lines.append(("CSV 宽表模板 / 导出、旧 42 列 CSV、旧四列规则仍保留并可导入；本 Excel 工作簿按类型分 Sheet，"
+                  "适合人工填写与按类型批量准备。", 3))
+    for note in notes or []:
+        lines.append(("提示：" + str(note), 3))
+    rows = []
+    styles = []
+    heights = []
+    for text, style in lines:
+        rows.append([text])
+        styles.append(style)
+        # 说明列宽约 120，按 55 字符估算换行行数，避免打开时行高过小。
+        nlines = max(1, (len(text) + 54) // 55)
+        heights.append(max(18, 16 * nlines))
+    return {"name": _OPT_NPB_XLSX_SHEET_GUIDE, "headers": [], "rows": rows,
+            "row_styles": styles, "row_heights": heights,
+            "col_widths": [120], "freeze": False}
+
+
+def _opt_npb_xlsx_example_sheet():
+    headers = ["类型 Sheet", "策略名称", "采集点资源（按对应 Sheet 的列填写）", "对端类型",
+               "对端资源", "协议", "端口", "对端端口", "分发点", "流量标签", "高级设置 / 说明"]
+    rows = [
+        ["工作负载", "示例-工作负载分发", "容器集群=prod；命名空间=default；工作负载=web",
+         "不限", "", "TCP", "80,443", "", "tun1", "1", ""],
+        ["云主机", "示例-云主机分发", "VPC=vpc1；云主机=vm1; vm2", "IP地址", "10.0.0.0/8",
+         "TCP", "80", "", "tun1", "2", ""],
+        ["IP地址", "示例-IP丢弃", "IP=192.168.1.10; 192.168.1.11", "IP地址", "10.0.0.0/8",
+         "", "", "", "tun1", "0", "高级设置：流量处理=丢弃、状态=禁用"],
+        ["子网", "示例-子网分发", "VPC=vpc1；子网=sub1", "工作负载",
+         "web (集群=prod / 命名空间=default)", "TCP", "80", "", "tun1", "3", ""],
+        ["容器服务", "示例-服务分发", "容器集群=prod；命名空间=default；容器服务=web-svc",
+         "不限", "", "", "", "", "tun1", "4", "容器服务通常不填协议/端口"],
+        ["容器POD", "示例-POD分发", "容器集群=prod；命名空间=default；Pod=web-0",
+         "云主机", "vm1 (VPC=vpc1 / 可用区=az1)", "TCP", "80", "", "tun1", "5",
+         "对端云主机需写 VPC"],
+    ]
+    row_styles = [2] * len(rows)
+    rows.append(["高级设置示例（按策略名称合并，不需要时留空）", "", "", "", "", "", "", "", "", "", ""])
+    row_styles.append(4)
+    adv_headers = ["策略名称", "流量方向", "流量处理", "状态", "采集器类型", "采集器", "采集器组",
+                   "Payload截断(字节)", "网络位置", "团队ID", "业务ID"]
+    rows.append(adv_headers)
+    row_styles.append(1)
+    rows.append(["示例-IP丢弃", "采集点→对端", "丢弃", "禁用", "", "", "", "", "云网络", "1", "1"])
+    row_styles.append(2)
+    rows.append(["示例-服务分发", "双方向", "分发", "启用", "采集器组", "", "group1", "100", "云网络", "1", "1"])
+    row_styles.append(2)
+    return {"name": _OPT_NPB_XLSX_SHEET_EXAMPLE, "headers": headers, "rows": rows,
+            "row_styles": row_styles, "data_style": 2, "freeze": True,
+            "col_widths": [12, 22, 42, 14, 40, 10, 14, 12, 14, 10, 34]}
+
+
+def _opt_npb_xlsx_build_workbook(env=None, entries=None, resource_errors=None,
+                                 type_rows=None, adv_rows=None, prefill=False,
+                                 mode="template", data_count=0, notes=None):
+    cand_lists, cand_notes = _opt_npb_xlsx_candidates(entries)
+    all_notes = list(cand_notes) + list(notes or [])
+    for err in resource_errors or []:
+        if isinstance(err, dict):
+            all_notes.append("资源候选「%s」读取失败（%s）；该列仍可手填"
+                             % (err.get("resource") or "", _opt_text(err.get("error"), 160)))
+    named_names, defined_names = _opt_npb_xlsx_named_ranges(cand_lists)
+    sheets = []
+    sheets.append(_opt_npb_xlsx_guide_sheet(
+        env=env, cand_lists=cand_lists, notes=all_notes, mode=mode, data_count=data_count))
+    for sheet_name, spec in _OPT_NPB_XLSX_TYPE_SHEETS.items():
+        headers = _opt_npb_xlsx_sheet_headers(sheet_name)
+        if prefill or type_rows is None:
+            rows = []
+            for _ in range(_OPT_NPB_XLSX_PREFILL_ROWS):
+                d = _opt_npb_xlsx_default_type_row()
+                rows.append([d.get(h, "") for h in headers])
+        else:
+            rows = []
+            for d in (type_rows.get(sheet_name) or []):
+                rows.append([d.get(h, "") for h in headers])
+            rows = [r for r in rows if any(str(x).strip() for x in r)]
+        validations = _opt_npb_xlsx_validations_for_sheet(
+            sheet_name, headers, cand_lists, named_names)
+        numeric_cols = [i for i, h in enumerate(headers, 1)
+                        if h in _OPT_NPB_XLSX_NUMERIC_HEADERS]
+        sheets.append({
+            "name": sheet_name, "headers": headers, "rows": rows,
+            "validations": validations, "col_widths": _opt_npb_xlsx_col_widths(headers),
+            "numeric_cols": numeric_cols, "freeze": True,
+            "validate_last_row": max(_OPT_NPB_XLSX_VALIDATE_ROWS, len(rows) + 20),
+        })
+    adv_headers = _opt_npb_xlsx_sheet_headers(_OPT_NPB_XLSX_SHEET_ADV)
+    if prefill or adv_rows is None:
+        rows = []
+        for _ in range(_OPT_NPB_XLSX_PREFILL_ROWS):
+            d = _opt_npb_xlsx_default_adv_row()
+            rows.append([d.get(h, "") for h in adv_headers])
+    else:
+        rows = []
+        for d in adv_rows or []:
+            rows.append([d.get(h, "") for h in adv_headers])
+        rows = [r for r in rows if any(str(x).strip() for x in r)]
+    adv_validations = _opt_npb_xlsx_validations_for_sheet(
+        _OPT_NPB_XLSX_SHEET_ADV, adv_headers, cand_lists, named_names)
+    adv_numeric = [i for i, h in enumerate(adv_headers, 1)
+                   if h in _OPT_NPB_XLSX_NUMERIC_HEADERS]
+    sheets.append({
+        "name": _OPT_NPB_XLSX_SHEET_ADV, "headers": adv_headers, "rows": rows,
+        "validations": adv_validations, "col_widths": _opt_npb_xlsx_col_widths(adv_headers),
+        "numeric_cols": adv_numeric, "freeze": True,
+        "validate_last_row": max(_OPT_NPB_XLSX_VALIDATE_ROWS, len(rows) + 20),
+    })
+    sheets.append(_opt_npb_xlsx_example_sheet())
+    sheets.append(_opt_npb_xlsx_candidate_sheet(cand_lists))
+    return _opt_npb_xlsx_package(sheets, defined_names)
+
+
+def _opt_npb_template_xlsx(env=None):
+    entries = None
+    res_errors = []
+    if env:
+        rows, res_errors = _opt_npb_fetch_resources(env)
+        entries = _opt_npb_entries(rows)
+    return _opt_npb_xlsx_build_workbook(
+        env=env, entries=entries, resource_errors=res_errors,
+        type_rows=None, adv_rows=None, prefill=True, mode="template")
+
+
+def _opt_npb_xlsx_sheet_for_source_sub(sub_label):
+    code = _OPT_NPB_RES_SUB_TYPE_ALIASES.get(_opt_npb_norm_token(sub_label))
+    for sheet, spec in _OPT_NPB_XLSX_TYPE_SHEETS.items():
+        if spec["src_sub"] == code:
+            return sheet
+    return ""
+
+
+def _opt_npb_xlsx_merge_refs_text(raw, res_key, ctx, label):
+    raw = _opt_text(raw, 2000)
+    if not raw:
+        return ""
+    out = []
+    for token in _opt_npb_split_refs(raw):
+        if re.match(r"^ID:\d+$", token):
+            out.append(token)
+            continue
+        ref = _opt_npb_ref_from_text(token, res_key, label)
+        # 导出只补缺失上下文：若该引用自带不同上下文（同一条策略引用多个命名空间等），
+        # 保留原上下文，避免导出阶段误报不一致。
+        if isinstance(ref, dict) and ctx:
+            for k, v in ctx.items():
+                if v and not _opt_text(ref.get(k), 300):
+                    ref[k] = v
+        out.append(_opt_npb_ref_text(ref, res_key))
+    return "; ".join(out)
+
+
+def _opt_npb_xlsx_peer_from_canonical(crow):
+    """把规范宽表行中的对端字段还原成简表「对端类型 / 对端资源」。
+    类型 Sheet 没有对端上下文列，所以非 IP 对端必须把 VPC/可用区 或 集群/命名空间 写进括号。"""
+    sub_label = _opt_text(crow.get("对端过滤子类型"), 40)
+    code = _OPT_NPB_RES_SUB_TYPE_ALIASES.get(_opt_npb_norm_token(sub_label))
+    # 子类型缺失时按实际填写的对端资源列反推
+    if code not in (11, 21, 22, 31, 32, 33):
+        found = []
+        for c, field in _OPT_NPB_XLSX_PEER_FIELDS.items():
+            label = _OPT_NPB_CSV_COLUMN_LABELS.get(field)
+            if label and _opt_text(crow.get(label), 2000):
+                found.append(c)
+        if len(found) == 1:
+            code = found[0]
+        else:
+            return "不限", ""
+    sub_name = _OPT_NPB_RES_SUB_TYPES[code][0]
+    field = _OPT_NPB_XLSX_PEER_FIELDS[code]
+    label = _OPT_NPB_CSV_COLUMN_LABELS.get(field, field)
+    raw = _opt_text(crow.get(label), 4000)
+    if code == 22:
+        return sub_name, raw
+    if code in (11, 21):
+        epc = _opt_text(crow.get("对端过滤VPC"), 300)
+        ctx = {"epc": epc} if epc else {}
+    else:
+        cl = _opt_text(crow.get("对端过滤容器集群"), 300)
+        ns = _opt_text(crow.get("对端过滤命名空间"), 300)
+        ctx = {}
+        if cl:
+            ctx["cluster"] = cl
+        if ns:
+            ctx["namespace"] = ns
+    res_key = _OPT_NPB_REF_SPECS[field][0]
+    return sub_name, _opt_npb_xlsx_merge_refs_text(raw, res_key, ctx, label)
+
+
+def _opt_npb_xlsx_source_sheet_for_canonical(crow):
+    sheet = _opt_npb_xlsx_sheet_for_source_sub(crow.get("采集点过滤子类型"))
+    if sheet:
+        return sheet
+    # 子类型为空时按采集点资源列反推
+    found = []
+    for name, spec in _OPT_NPB_XLSX_TYPE_SHEETS.items():
+        for _header, field in spec["cols"]:
+            label = _OPT_NPB_CSV_COLUMN_LABELS.get(field)
+            if label and _opt_text(crow.get(label), 2000):
+                found.append(name)
+                break
+    if len(found) == 1:
+        return found[0]
+    return ""
+
+
+def _opt_npb_xlsx_export_row(crow):
+    name = _opt_text(crow.get("策略名称"), 300)
+    sheet = _opt_npb_xlsx_source_sheet_for_canonical(crow)
+    if not sheet:
+        raise ApiError("策略「%s」的采集点过滤类型无法识别，不能导出为 Excel；请改用 CSV 导出" % name)
+    spec = _OPT_NPB_XLSX_TYPE_SHEETS[sheet]
+    row = {"策略名称": name}
+    for header, field in spec["cols"]:
+        label = _OPT_NPB_CSV_COLUMN_LABELS.get(field)
+        row[header] = _opt_text(crow.get(label), 4000) if label else ""
+    ptype, pres = _opt_npb_xlsx_peer_from_canonical(crow)
+    row["对端类型"] = ptype
+    row["对端资源"] = pres
+    for header, label in (("协议", "协议"), ("端口", "采集点过滤端口"),
+                          ("对端端口", "对端过滤端口"), ("分发点", "分发点"),
+                          ("流量标签", "流量标签")):
+        row[header] = _opt_text(crow.get(label), 4000)
+    adv = {"策略名称": name}
+    for header, field in _OPT_NPB_XLSX_ADV_COLS:
+        if field == "NAME":
+            continue
+        label = _OPT_NPB_CSV_COLUMN_LABELS.get(field)
+        adv[header] = _opt_text(crow.get(label), 4000) if label else ""
+    return sheet, row, adv
+
+
+def _opt_npb_export_xlsx(env):
+    items, errors, entries = _opt_npb_export(env, with_entries=True)
+    tap_types = entries.get("tap_types") if isinstance(entries, dict) else None
+    header = [c[0] for c in _OPT_NPB_CSV_COLUMNS]
+    type_rows = OrderedDict((name, []) for name in _OPT_NPB_XLSX_TYPE_SHEETS)
+    adv_rows = []
+    for item in items or []:
+        vals = _opt_npb_csv_row(item, tap_types)
+        crow = dict(zip(header, vals))
+        sheet, row, adv = _opt_npb_xlsx_export_row(crow)
+        type_rows.setdefault(sheet, []).append(row)
+        adv_rows.append(adv)
+    return _opt_npb_xlsx_build_workbook(
+        env=env, entries=entries, resource_errors=errors,
+        type_rows=type_rows, adv_rows=adv_rows, prefill=False,
+        mode="export", data_count=len(items or []))
+
+
+def _opt_npb_xlsx_local(tag):
+    s = str(tag or "")
+    return s.rsplit("}", 1)[-1] if "}" in s else s
+
+
+def _opt_npb_xlsx_parse_xml_bytes(data, label):
+    if not data:
+        raise ApiError("Excel 文件损坏（%s 为空）" % label)
+    up = data.upper()
+    if b"<!DOCTYPE" in up or b"<!ENTITY" in up:
+        raise ApiError("Excel 文件包含不安全的 DTD / 实体定义，已拒绝")
+    try:
+        return ET.fromstring(data)
+    except Exception:
+        raise ApiError("Excel 文件损坏（%s 解析失败）" % label)
+
+
+def _opt_npb_xlsx_col_index(letters):
+    n = 0
+    for ch in str(letters or "").upper():
+        if "A" <= ch <= "Z":
+            n = n * 26 + (ord(ch) - 64)
+    return n
+
+
+def _opt_npb_xlsx_text_of(el):
+    """取 <si>/<is> 内的文本：兼容纯文本与富文本 run，忽略注音 rPh。"""
+    if el is None:
+        return ""
+    parts = []
+
+    def walk(node):
+        tag = _opt_npb_xlsx_local(node.tag)
+        if tag == "rPh":
+            return
+        if tag == "t":
+            parts.append(node.text or "")
+            return
+        for child in list(node):
+            walk(child)
+
+    walk(el)
+    return "".join(parts)
+
+
+def _opt_npb_xlsx_norm_num_text(raw):
+    s = str(raw if raw is not None else "").strip()
+    if not s:
+        return ""
+    if re.match(r"^-?\d+$", s):
+        return s
+    if re.match(r"^-?\d+\.0+$", s):
+        return s.split(".", 1)[0]
+    try:
+        f = float(s)
+        if f.is_integer():
+            return str(int(f))
+    except Exception:
+        pass
+    return s
+
+
+def _opt_npb_xlsx_cell_value(cell_el, shared):
+    ctype = str(cell_el.get("t") or "n").strip()
+    v_el = None
+    is_el = None
+    for child in list(cell_el):
+        tag = _opt_npb_xlsx_local(child.tag)
+        if tag == "v":
+            v_el = child
+        elif tag == "is":
+            is_el = child
+    if ctype == "inlineStr":
+        if is_el is not None:
+            return _opt_npb_xlsx_text_of(is_el)
+        return ""
+    if ctype == "s":
+        raw = (v_el.text or "").strip() if v_el is not None else ""
+        if not re.match(r"^\d+$", raw):
+            return ""
+        idx = int(raw)
+        return shared[idx] if 0 <= idx < len(shared) else ""
+    if ctype == "str":
+        return (v_el.text or "") if v_el is not None else ""
+    if ctype == "b":
+        raw = (v_el.text or "").strip().lower() if v_el is not None else ""
+        return "1" if raw in ("1", "true") else "0"
+    if ctype == "e":
+        return (v_el.text or "") if v_el is not None else ""
+    if ctype == "d":
+        return (v_el.text or "") if v_el is not None else ""
+    raw = (v_el.text or "") if v_el is not None else ""
+    return _opt_npb_xlsx_norm_num_text(raw)
+
+
+def _opt_npb_xlsx_sheet_rows(root, shared):
+    sheet_data = None
+    for el in list(root):
+        if _opt_npb_xlsx_local(el.tag) == "sheetData":
+            sheet_data = el
+            break
+    if sheet_data is None:
+        return []
+    rows = []
+    last_row = 0
+    for row_el in list(sheet_data):
+        if _opt_npb_xlsx_local(row_el.tag) != "row":
+            continue
+        r_attr = row_el.get("r")
+        try:
+            row_num = int(r_attr) if r_attr else last_row + 1
+        except Exception:
+            row_num = last_row + 1
+        last_row = row_num
+        cells = {}
+        max_col = 0
+        next_col = 1
+        for c in list(row_el):
+            if _opt_npb_xlsx_local(c.tag) != "c":
+                continue
+            ref = c.get("r") or ""
+            m = re.match(r"^([A-Za-z]+)\d+$", ref)
+            if m:
+                col = _opt_npb_xlsx_col_index(m.group(1))
+            else:
+                col = next_col
+            if col <= 0:
+                col = next_col
+            next_col = col + 1
+            val = _opt_npb_xlsx_cell_value(c, shared)
+            if val is None or val == "":
+                continue
+            cells[col] = val
+            if col > max_col:
+                max_col = col
+        if max_col:
+            rows.append((row_num, [cells.get(i, "") for i in range(1, max_col + 1)]))
+    rows.sort(key=lambda x: x[0])
+    return rows
+
+
+def _opt_npb_xlsx_standardize_target(target):
+    t = str(target or "").replace("\\", "/").strip().lstrip("/")
+    if not t:
+        return ""
+    if t.startswith("xl/"):
+        return t
+    return "xl/" + t
+
+
+def _opt_npb_xlsx_count_formulas(root):
+    n = 0
+    for el in root.iter():
+        if _opt_npb_xlsx_local(el.tag) == "f":
+            n += 1
+    return n
+
+
+def _opt_npb_xlsx_parse_workbook(data):
+    raw = bytes(data or b"")
+    if not raw:
+        raise ApiError("请上传 .xlsx 文件")
+    if len(raw) > _OPT_NPB_XLSX_MAX_BYTES:
+        raise ApiError("Excel 文件不能超过 %dMB" % (_OPT_NPB_XLSX_MAX_BYTES // (1024 * 1024)))
+    if not raw.startswith(b"PK\x03\x04"):
+        raise ApiError("不是有效的 .xlsx 文件（仅支持 .xlsx；.xls 请先另存为 .xlsx 后上传）")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw))
+    except Exception:
+        raise ApiError("无法读取 Excel 文件：文件损坏或不是有效的 .xlsx")
+    try:
+        infos = zf.infolist()
+        if len(infos) > _OPT_NPB_XLSX_MAX_ENTRIES:
+            raise ApiError("Excel 文件包含过多部件，已拒绝")
+        total = 0
+        for info in infos:
+            total += max(0, int(info.file_size or 0))
+        if total > _OPT_NPB_XLSX_MAX_UNZIPPED:
+            raise ApiError("Excel 文件解压后过大，已拒绝")
+        for info in infos:
+            name = str(info.filename or "")
+            low = name.lower()
+            if "vbaproject.bin" in low or low.startswith("xl/macrosheets/"):
+                raise ApiError("不支持含宏的 Excel 文件（.xlsm）；请另存为 .xlsx 后上传")
+            norm = name.replace("\\", "/")
+            if norm.startswith("/") or ".." in norm.split("/"):
+                raise ApiError("Excel 文件路径异常，已拒绝")
+
+        def read_part(name):
+            try:
+                info = zf.getinfo(name)
+            except KeyError:
+                return None
+            if int(info.file_size or 0) > _OPT_NPB_XLSX_MAX_UNZIPPED:
+                raise ApiError("Excel 部件过大，已拒绝")
+            try:
+                return zf.read(info)
+            except Exception:
+                raise ApiError("Excel 文件损坏（读取 %s 失败）" % name)
+
+        wb_data = read_part("xl/workbook.xml")
+        if not wb_data:
+            raise ApiError("Excel 文件缺少工作簿定义（xl/workbook.xml）")
+        wb_root = _opt_npb_xlsx_parse_xml_bytes(wb_data, "工作簿")
+        shared = []
+        ss_data = read_part("xl/sharedStrings.xml")
+        if ss_data:
+            ss_root = _opt_npb_xlsx_parse_xml_bytes(ss_data, "共享字符串")
+            for si in list(ss_root):
+                if _opt_npb_xlsx_local(si.tag) == "si":
+                    shared.append(_opt_npb_xlsx_text_of(si))
+        rel_map = {}
+        rels_data = read_part("xl/_rels/workbook.xml.rels")
+        if rels_data:
+            rels_root = _opt_npb_xlsx_parse_xml_bytes(rels_data, "工作簿关系")
+            for rel in list(rels_root):
+                if _opt_npb_xlsx_local(rel.tag) != "Relationship":
+                    continue
+                rid = rel.get("Id")
+                target = rel.get("Target")
+                if rid and target:
+                    rel_map[rid] = _opt_npb_xlsx_standardize_target(target)
+        sheets = []
+        seq = 0
+        for el in wb_root.iter():
+            if _opt_npb_xlsx_local(el.tag) != "sheet":
+                continue
+            seq += 1
+            name = _opt_text(el.get("name"), 80)
+            state = str(el.get("state") or "visible").strip().lower()
+            rid = ""
+            for k, v in el.attrib.items():
+                if str(k).rsplit("}", 1)[-1] == "id":
+                    rid = v
+                    break
+            target = rel_map.get(rid) or ("xl/worksheets/sheet%d.xml" % seq)
+            ws_data = read_part(target)
+            if not ws_data:
+                raise ApiError("Excel 工作表「%s」内容缺失" % name)
+            root = _opt_npb_xlsx_parse_xml_bytes(ws_data, "工作表「%s」" % name)
+            rows = _opt_npb_xlsx_sheet_rows(root, shared)
+            sheets.append({"name": name, "hidden": state in ("hidden", "veryhidden"),
+                           "rows": rows, "formulas": _opt_npb_xlsx_count_formulas(root)})
+        if not sheets:
+            raise ApiError("Excel 文件中没有工作表")
+        return sheets
+    finally:
+        try:
+            zf.close()
+        except Exception:
+            pass
+
+
+def _opt_npb_xlsx_sheet_name_map():
+    m = {}
+    for name in list(_OPT_NPB_XLSX_TYPE_SHEETS.keys()) + [
+            _OPT_NPB_XLSX_SHEET_GUIDE, _OPT_NPB_XLSX_SHEET_EXAMPLE,
+            _OPT_NPB_XLSX_SHEET_ADV, _OPT_NPB_XLSX_SHEET_CAND]:
+        m[_opt_npb_norm_header(name)] = name
+    m.update({
+        _opt_npb_norm_header("填写说明"): _OPT_NPB_XLSX_SHEET_GUIDE,
+        _opt_npb_norm_header("样例"): _OPT_NPB_XLSX_SHEET_EXAMPLE,
+        _opt_npb_norm_header("高级"): _OPT_NPB_XLSX_SHEET_ADV,
+        _opt_npb_norm_header("选项"): _OPT_NPB_XLSX_SHEET_CAND,
+        _opt_npb_norm_header("Pod"): "容器POD",
+        _opt_npb_norm_header("容器Pod"): "容器POD",
+        _opt_npb_norm_header("IP"): "IP地址",
+    })
+    return m
+
+
+_OPT_NPB_XLSX_SHEET_NAME_MAP = _opt_npb_xlsx_sheet_name_map()
+
+
+def _opt_npb_xlsx_parse_table(sheet_name, rows, allowed_headers):
+    allowed = {}
+    for h in allowed_headers:
+        allowed[_opt_npb_norm_header(h)] = h
+        allowed[h] = h
+    for pos, (row_num, cells) in enumerate(rows[:20]):
+        cols = {}
+        raw_by_col = {}
+        unknown = []
+        for cidx, rawv in enumerate(cells):
+            s = _opt_text(rawv, 200)
+            if not s:
+                continue
+            key = _OPT_NPB_XLSX_HEADER_ALIAS_MAP.get(_opt_npb_norm_header(s))
+            if key in allowed:
+                canon = allowed[key]
+                if canon in cols:
+                    old = raw_by_col.get(cols[canon], "")
+                    raise ApiError("工作表「%s」第 %d 行表头重复：「%s」与「%s」都对应「%s」"
+                                   % (sheet_name, row_num, old, s, canon))
+                cols[canon] = cidx
+                raw_by_col[cidx] = s
+            else:
+                unknown.append(s)
+        if "策略名称" in cols and len(cols) >= 2:
+            if unknown:
+                raise ApiError("工作表「%s」存在无法识别的列：%s；请使用模板中的 Sheet 与表头"
+                               % (sheet_name, "、".join(unknown)))
+            return {"header_row": row_num, "cols": cols, "data": rows[pos + 1:]}
+    raise ApiError("工作表「%s」未找到有效表头（需包含 策略名称 等列）；请使用模板中的 Sheet 与表头"
+                   % sheet_name)
+
+
+def _opt_npb_xlsx_table_value(table, header, cells, maxlen=4000):
+    idx = (table.get("cols") or {}).get(header)
+    if idx is None or idx >= len(cells):
+        return ""
+    return _opt_text(cells[idx], maxlen)
+
+
+def _opt_npb_xlsx_row_item(values, tap_types=None):
+    row = {}
+    hmap = {}
+    for field, val in (values or {}).items():
+        s = str(val if val is not None else "").strip()
+        if not s:
+            continue
+        row[field] = s
+        hmap[field] = field
+    return _opt_npb_csv_row_item(row, hmap, tap_types=tap_types)
+
+
+_OPT_NPB_XLSX_NO_PEER = set(_opt_npb_norm_token(x) for x in (
+    "", "不限", "不限制", "无", "任意", "none", "-", "不限制对端", "全部"))
+_OPT_NPB_XLSX_ADV_FIELD_MAP = dict(_OPT_NPB_XLSX_ADV_COLS)
+
+
+def _opt_npb_xlsx_adv_defaults():
+    return {
+        "流量方向": _OPT_NPB_XLSX_DIRECTION_DEFAULT,
+        "流量处理": _OPT_NPB_XLSX_ACTION_DEFAULT,
+        "状态": _OPT_NPB_XLSX_STATE_DEFAULT,
+        "网络位置": _OPT_NPB_XLSX_TAP_DEFAULT,
+        "团队ID": "1",
+        "业务ID": "1",
+    }
+
+
+def _opt_npb_xlsx_adv_row_is_default(rowvals):
+    defaults = _opt_npb_xlsx_adv_defaults()
+    for header in _opt_npb_xlsx_sheet_headers(_OPT_NPB_XLSX_SHEET_ADV):
+        if header == "策略名称":
+            continue
+        val = _opt_text(rowvals.get(header), 400)
+        if not val:
+            continue
+        exp = defaults.get(header, "")
+        if exp and val == exp:
+            continue
+        return False
+    return True
+
+
+def _opt_npb_xlsx_type_row_has_content(rowvals, spec):
+    for header, _field in spec["cols"]:
+        if _opt_text(rowvals.get(header), 400):
+            return True
+    pt = _opt_text(rowvals.get("对端类型"), 80)
+    if _opt_npb_norm_token(pt) not in _OPT_NPB_XLSX_NO_PEER:
+        return True
+    for header in ("对端资源", "协议", "端口", "对端端口", "分发点"):
+        if _opt_text(rowvals.get(header), 400):
+            return True
+    vni = _opt_text(rowvals.get("流量标签"), 40)
+    if vni and vni not in ("0",):
+        return True
+    return False
+
+
+def _opt_npb_xlsx_type_values(sheet, rowvals, spec, overrides):
+    name = _opt_text(rowvals.get("策略名称"), 300)
+    values = {
+        "NAME": name,
+        "SRC_TYPE": _OPT_NPB_RES_TYPES[spec["src_type"]],
+        "SRC_SUB_TYPE": _OPT_NPB_RES_SUB_TYPES[spec["src_sub"]][0],
+    }
+    for header, field in spec["cols"]:
+        v = _opt_text(rowvals.get(header), 4000)
+        if v:
+            values[field] = v
+    pt_raw = _opt_text(rowvals.get("对端类型"), 80)
+    pr_raw = _opt_text(rowvals.get("对端资源"), 4000)
+    pt_key = _opt_npb_norm_token(pt_raw)
+    if pt_key in _OPT_NPB_XLSX_NO_PEER:
+        if pr_raw:
+            raise ApiError("填写了「对端资源」但「对端类型」为空或「不限」；"
+                           "请填写具体对端类型（云主机 / IP地址 / 子网 / 工作负载 / 容器服务 / 容器POD）")
+    else:
+        code = _OPT_NPB_RES_SUB_TYPE_ALIASES.get(pt_key)
+        if code not in (11, 21, 22, 31, 32, 33):
+            if pt_key in _OPT_NPB_RES_TYPE_ALIASES:
+                raise ApiError("「对端类型」请填具体类型（云主机 / IP地址 / 子网 / 工作负载 / "
+                               "容器服务 / 容器POD），或留空 / 不限")
+            raise ApiError("「对端类型」无法识别：%s；可选 不限 / 云主机 / IP地址 / 子网 / "
+                           "工作负载 / 容器服务 / 容器POD" % pt_raw)
+        parent = _OPT_NPB_RES_SUB_TYPES[code][1]
+        values["DST_TYPE"] = _OPT_NPB_RES_TYPES[parent]
+        values["DST_SUB_TYPE"] = _OPT_NPB_RES_SUB_TYPES[code][0]
+        if pr_raw:
+            values[_OPT_NPB_XLSX_PEER_FIELDS[code]] = pr_raw
+    for header, field in (("协议", "PROTOCOL"), ("端口", "SRC_PORTS"),
+                          ("对端端口", "DST_PORTS"), ("分发点", "NPB_TUNNEL_ID"),
+                          ("流量标签", "VNI")):
+        v = _opt_text(rowvals.get(header), 2000)
+        if v:
+            values[field] = v
+    for field, val in (overrides or {}).items():
+        if field == "NAME":
+            continue
+        s = _opt_text(val, 4000)
+        if s:
+            values[field] = s
+    return values
+
+
+def _opt_npb_xlsx_records(data, tap_types=None):
+    sheets = _opt_npb_xlsx_parse_workbook(data)
+    by_name = OrderedDict()
+    visible_unknown = []
+    for s in sheets:
+        norm = _opt_npb_xlsx_sheet_name_map().get(_opt_npb_norm_header(s.get("name")))
+        if s.get("hidden"):
+            continue
+        if not norm:
+            if s.get("rows"):
+                visible_unknown.append(s.get("name") or "")
+            continue
+        by_name[norm] = s
+    if visible_unknown:
+        raise ApiError("Excel 中存在无法识别的工作表：%s；请使用模板中的六个类型 Sheet、"
+                       "高级设置、说明、示例（不要重命名类型 Sheet）"
+                       % "、".join(visible_unknown))
+    type_sheets = [s for s in _OPT_NPB_XLSX_TYPE_SHEETS if s in by_name]
+    if not type_sheets:
+        raise ApiError("Excel 中未找到可导入的类型 Sheet（工作负载 / 云主机 / IP地址 / 子网 / "
+                       "容器服务 / 容器POD）；请使用模板填写")
+    for sheet_name, s in by_name.items():
+        if sheet_name in _OPT_NPB_XLSX_TYPE_SHEETS or sheet_name == _OPT_NPB_XLSX_SHEET_ADV:
+            if s.get("formulas"):
+                raise ApiError("Excel 工作表「%s」包含公式单元格；不支持公式，"
+                               "请粘贴为值后再导入" % sheet_name)
+    total_rows = 0
+    for s in sheets:
+        if not s.get("hidden"):
+            total_rows += len(s.get("rows") or [])
+    if total_rows > _OPT_NPB_XLSX_MAX_ROWS + 1000:
+        raise ApiError("Excel 内容行数过多（上限约 %d 行）；请拆分文件或使用 CSV 宽表"
+                       % _OPT_NPB_XLSX_MAX_ROWS)
+
+    # 1) 高级设置：先按策略名称收集覆盖字段
+    adv_overrides = OrderedDict()
+    adv_meta = OrderedDict()
+    adv_extra_errors = []
+    adv_sheet = by_name.get(_OPT_NPB_XLSX_SHEET_ADV)
+    if adv_sheet and adv_sheet.get("rows"):
+        adv_headers = _opt_npb_xlsx_sheet_headers(_OPT_NPB_XLSX_SHEET_ADV)
+        table = _opt_npb_xlsx_parse_table(
+            _OPT_NPB_XLSX_SHEET_ADV, adv_sheet.get("rows") or [], adv_headers)
+        for row_num, cells in table.get("data") or []:
+            rowvals = {}
+            for h in adv_headers:
+                rowvals[h] = _opt_npb_xlsx_table_value(table, h, cells, 4000)
+            if not any(str(v or "").strip() for v in rowvals.values()):
+                continue
+            name = _opt_text(rowvals.get("策略名称"), 300)
+            loc = "工作表「%s」第 %d 行" % (_OPT_NPB_XLSX_SHEET_ADV, row_num)
+            if not name:
+                if _opt_npb_xlsx_adv_row_is_default(rowvals):
+                    continue
+                adv_extra_errors.append({
+                    "location": loc, "name": "", "error": "策略名称不能为空"})
+                continue
+            if name in adv_overrides:
+                adv_extra_errors.append({
+                    "location": loc, "name": name,
+                    "error": "「高级设置」中策略名称重复（首次出现于%s）" % adv_meta[name]})
+                continue
+            fields = {}
+            for header, field in _OPT_NPB_XLSX_ADV_COLS:
+                if field == "NAME":
+                    continue
+                v = _opt_text(rowvals.get(header), 4000)
+                if v:
+                    fields[field] = v
+            adv_overrides[name] = fields
+            adv_meta[name] = loc
+
+    # 2) 六个类型 Sheet：逐行转换为规范 item；解析错误逐行记录，不中断整批
+    records = []
+    seen_names = {}
+    all_names = set()
+    for sheet_name in _OPT_NPB_XLSX_TYPE_SHEETS:
+        sheet = by_name.get(sheet_name)
+        if not sheet or not sheet.get("rows"):
+            continue
+        spec = _OPT_NPB_XLSX_TYPE_SHEETS[sheet_name]
+        headers = _opt_npb_xlsx_sheet_headers(sheet_name)
+        table = _opt_npb_xlsx_parse_table(sheet_name, sheet.get("rows") or [], headers)
+        for row_num, cells in table.get("data") or []:
+            rowvals = {}
+            for h in headers:
+                rowvals[h] = _opt_npb_xlsx_table_value(table, h, cells, 4000)
+            if not any(str(v or "").strip() for v in rowvals.values()):
+                continue
+            loc = "工作表「%s」第 %d 行" % (sheet_name, row_num)
+            name = _opt_text(rowvals.get("策略名称"), 300)
+            if not name:
+                if _opt_npb_xlsx_type_row_has_content(rowvals, spec):
+                    records.append({
+                        "location": loc, "name": "", "error": "策略名称不能为空"})
+                continue
+            if name in seen_names:
+                records.append({
+                    "location": loc, "name": name,
+                    "error": "策略名称重复（首次出现于%s）；同一工作簿内策略名称必须唯一"
+                             % seen_names[name]})
+                continue
+            seen_names[name] = loc
+            all_names.add(name)
+            try:
+                values = _opt_npb_xlsx_type_values(
+                    sheet_name, rowvals, spec, adv_overrides.get(name) or {})
+                item = _opt_npb_xlsx_row_item(values, tap_types=tap_types)
+                records.append({"item": item, "name": name, "location": loc})
+            except ApiError as e:
+                records.append({"location": loc, "name": name, "error": str(e)})
+            except Exception as e:
+                records.append({"location": loc, "name": name,
+                                "error": "解析失败：%s" % str(e)[:300]})
+    for name, fields in adv_overrides.items():
+        if name not in all_names:
+            adv_extra_errors.append({
+                "location": adv_meta.get(name, _OPT_NPB_XLSX_SHEET_ADV),
+                "name": name, "error": "策略名称未在任意类型 Sheet 中找到"})
+    records.extend(adv_extra_errors)
+    if not records:
+        raise ApiError("Excel 中没有可导入的数据行；请填写策略名称、采集点过滤资源和分发点")
+    return records
+
+
 def _opt_npb_create(env, payload):
     j = env_request(env, "/api/talker/v1/deepflow/npb-policies/", payload, method="POST")
     if isinstance(j, dict):
@@ -25153,14 +26585,25 @@ def _opt_npb_policies(env):
 def _opt_npb_import_worker(job_id, env, text, dry_run=False, delay=0.2):
     rows, res_errors = _opt_npb_fetch_resources(env)
     entries = _opt_npb_entries(rows)
-    fmt, items = _opt_npb_import_payloads(text, tap_types=entries.get("tap_types"))
+    is_xlsx = isinstance(text, (bytes, bytearray))
+    if is_xlsx:
+        records = _opt_npb_xlsx_records(text, tap_types=entries.get("tap_types"))
+        fmt = "xlsx"
+    else:
+        fmt, items = _opt_npb_import_payloads(text, tap_types=entries.get("tap_types"))
+        records = [{"item": item} for item in items]
     existing = set(str(p.get("NAME") or "") for p in _opt_npb_policies(env))
-    _opt_job_set(job_id, total=len(items),
+    _opt_job_set(job_id, total=len(records),
                  meta={"format": fmt, "resource_errors": res_errors,
                        "dry_run": bool(dry_run)})
-    for item in items:
+    for rec in records:
         name = ""
+        loc = _opt_text(rec.get("location"), 120)
         try:
+            if rec.get("error"):
+                name = _opt_text(rec.get("name"), 300)
+                raise ApiError(rec.get("error") or "解析失败")
+            item = rec.get("item")
             if fmt == "legacy":
                 name = _opt_text((item or {}).get("名称"), 300)
                 payload = _opt_npb_csv_payload(item or {}, entries)
@@ -25181,7 +26624,10 @@ def _opt_npb_import_worker(job_id, env, text, dry_run=False, delay=0.2):
             if delay > 0:
                 time.sleep(min(2.0, delay))
         except Exception as e:
-            _opt_job_add(job_id, name or "未命名策略", "fail", str(e)[:400], "导入策略")
+            msg = str(e)
+            if loc and not msg.startswith(loc):
+                msg = loc + "：" + msg
+            _opt_job_add(job_id, name or "未命名策略", "fail", msg[:400], "导入策略")
 
 
 # ---- 云资源录入：只支持 CSV 全量导入；以下保留 MAC / IP 解析与 POST helper
@@ -33876,12 +35322,20 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/ops-tools/npb/export":
-            env = find_env(qs.get("env", [None])[0])
+            env_id = qs.get("env", [None])[0]
+            env = find_env(env_id)
             if not env:
                 self._send(400, json.dumps({"error": "还没有配置任何环境"}, ensure_ascii=False))
                 return
+            if env_id and str(env.get("id") or "") != str(env_id):
+                self._send(400, json.dumps({"error": "环境不存在或已删除"}, ensure_ascii=False))
+                return
+            fmt = str(qs.get("format", ["csv"])[0] or "csv").strip().lower()
             try:
-                payload = _opt_npb_export_csv(env)
+                if fmt in ("xlsx", "excel"):
+                    payload = _opt_npb_export_xlsx(env)
+                else:
+                    payload = _opt_npb_export_csv(env)
             except ApiError as e:
                 self._send(502, json.dumps({"error": str(e)}, ensure_ascii=False))
                 return
@@ -33889,12 +35343,38 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
                 return
             safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(env.get("id") or "env"))
+            if fmt in ("xlsx", "excel"):
+                fn = "npb-policies-%s-%s.xlsx" % (safe, time.strftime("%Y%m%d-%H%M"))
+                self._send(200, payload, _OPT_NPB_XLSX_MIME,
+                           extra_headers={"Content-Disposition": 'attachment; filename="%s"' % fn})
+                return
             fn = "npb-policies-%s-%s.csv" % (safe, time.strftime("%Y%m%d-%H%M"))
             self._send(200, payload, "text/csv; charset=utf-8",
                        extra_headers={"Content-Disposition": 'attachment; filename="%s"' % fn})
             return
 
         if path == "/api/ops-tools/npb/template":
+            fmt = str(qs.get("format", ["csv"])[0] or "csv").strip().lower()
+            if fmt in ("xlsx", "excel"):
+                env_id = qs.get("env", [None])[0]
+                env = None
+                if env_id:
+                    env = find_env(env_id)
+                    if not env or str(env.get("id") or "") != str(env_id):
+                        self._send(400, json.dumps({"error": "环境不存在或已删除"}, ensure_ascii=False))
+                        return
+                try:
+                    payload = _opt_npb_template_xlsx(env)
+                except ApiError as e:
+                    self._send(502, json.dumps({"error": str(e)}, ensure_ascii=False))
+                    return
+                except Exception as e:
+                    self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
+                    return
+                self._send(200, payload, _OPT_NPB_XLSX_MIME,
+                           extra_headers={"Content-Disposition":
+                                          'attachment; filename="npb-policies-template.xlsx"'})
+                return
             self._send(200, _opt_npb_template_csv(), "text/csv; charset=utf-8",
                        extra_headers={"Content-Disposition":
                                       'attachment; filename="npb-policies-template.csv"'})
@@ -34922,28 +36402,80 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/ops-tools/npb/import":
-            env = find_env(str((body or {}).get("env") or ""))
+            env_id = str((body or {}).get("env") or "")
+            env = find_env(env_id)
             if not env:
                 self._send(400, json.dumps({"ok": False, "error": "还没有配置任何环境"}, ensure_ascii=False))
                 return
-            raw = body.get("data")
-            if isinstance(raw, (dict, list)):
-                self._send(400, json.dumps({"ok": False, "error": "仅支持 CSV 文件，请上传 CSV 文件"}, ensure_ascii=False))
+            if env_id and str(env.get("id") or "") != env_id:
+                self._send(400, json.dumps(
+                    {"ok": False, "error": "环境不存在或已删除"}, ensure_ascii=False))
                 return
-            text = str(raw or "")
-            if not text.strip():
-                self._send(400, json.dumps({"ok": False, "error": "请上传 CSV 文件"}, ensure_ascii=False))
+            file_name = str((body or {}).get("file_name") or "")
+            low_name = file_name.strip().lower()
+            if low_name.endswith((".xls", ".xlsm")):
+                self._send(400, json.dumps(
+                    {"ok": False, "error": "不支持 .xls / .xlsm 文件；请另存为 .xlsx 后再上传"},
+                    ensure_ascii=False))
                 return
-            if len(text.encode("utf-8")) > 2 * 1024 * 1024:
-                self._send(400, json.dumps({"ok": False, "error": "导入文件不能超过 2MB"}, ensure_ascii=False))
-                return
+            raw_b64 = (body or {}).get("data_base64")
+            payload = None
+            if raw_b64 is not None:
+                if isinstance(raw_b64, (dict, list)):
+                    self._send(400, json.dumps(
+                        {"ok": False, "error": "Excel 文件上传数据无效，请重新选择文件"},
+                        ensure_ascii=False))
+                    return
+                b64 = re.sub(r"\s+", "", str(raw_b64 or ""))
+                if not b64:
+                    self._send(400, json.dumps(
+                        {"ok": False, "error": "请上传 .xlsx 文件"}, ensure_ascii=False))
+                    return
+                if len(b64) > (_OPT_NPB_XLSX_MAX_BYTES * 4 // 3) + 256:
+                    self._send(400, json.dumps(
+                        {"ok": False, "error": "Excel 文件不能超过 %dMB"
+                         % (_OPT_NPB_XLSX_MAX_BYTES // (1024 * 1024))}, ensure_ascii=False))
+                    return
+                try:
+                    payload = base64.b64decode(b64, validate=True)
+                except Exception:
+                    self._send(400, json.dumps(
+                        {"ok": False, "error": "Excel 文件上传数据无效，请重新选择文件"},
+                        ensure_ascii=False))
+                    return
+                if not payload or len(payload) > _OPT_NPB_XLSX_MAX_BYTES:
+                    self._send(400, json.dumps(
+                        {"ok": False, "error": "Excel 文件不能超过 %dMB"
+                         % (_OPT_NPB_XLSX_MAX_BYTES // (1024 * 1024))}, ensure_ascii=False))
+                    return
+                if not payload.startswith(b"PK\x03\x04"):
+                    self._send(400, json.dumps(
+                        {"ok": False, "error": "不是有效的 .xlsx 文件；请确认文件为 Excel 工作簿（.xlsx）"},
+                        ensure_ascii=False))
+                    return
+            else:
+                raw = (body or {}).get("data")
+                if isinstance(raw, (dict, list)):
+                    self._send(400, json.dumps(
+                        {"ok": False, "error": "仅支持 CSV 或 Excel（.xlsx）文件"}, ensure_ascii=False))
+                    return
+                text = str(raw or "")
+                if not text.strip():
+                    self._send(400, json.dumps(
+                        {"ok": False, "error": "请上传 CSV 或 Excel（.xlsx）文件"}, ensure_ascii=False))
+                    return
+                if len(text.encode("utf-8")) > 2 * 1024 * 1024:
+                    self._send(400, json.dumps(
+                        {"ok": False, "error": "导入文件不能超过 2MB"}, ensure_ascii=False))
+                    return
+                payload = text
             dry_run = _opt_as_bool(body.get("dry_run"), False)
             try:
                 job = _opt_job_start(
                     "npb_import", env,
                     ("演练导入分发策略" if dry_run else "导入分发策略"),
                     lambda jid: _opt_npb_import_worker(
-                        jid, env, text, dry_run=dry_run,
+                        jid, env, payload, dry_run=dry_run,
                         delay=float(body.get("delay_seconds") or 0.2)),
                     dry_run=dry_run)
                 self._send(200, json.dumps({"ok": True, "job": job}, ensure_ascii=False))

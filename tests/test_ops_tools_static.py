@@ -63,15 +63,20 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertIn('path == "/api/component-monitor/collect"', src)
         self.assertIn("def build_env_dependencies", src)
 
-    def test_npb_policy_tool_uses_csv_only(self):
+    def test_npb_policy_tool_supports_csv_and_excel(self):
         html = read_static("ops-tools.html")
         self.assertIn('href="/api/ops-tools/npb/template"', html)
-        self.assertIn('accept=".csv,text/csv"', html)
-        self.assertIn("仅支持 CSV", html)
+        self.assertIn('href="/api/ops-tools/npb/template?format=xlsx"', html)
+        self.assertIn(
+            'accept=".csv,.xlsx,text/csv,'
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"', html)
+        self.assertIn("Excel", html)
+        self.assertIn("CSV", html)
         self.assertNotIn("format=json", html)
         self.assertNotIn("JSON 模板", html)
         help_html = read_static("help-content.html")
         self.assertIn("导出当前环境全部分发策略为 CSV", help_html)
+        self.assertIn("Excel 工作簿模板（按类型分 Sheet）", help_html)
         self.assertNotIn("导出当前环境全部分发策略为 JSON", help_html)
 
     def test_npb_import_is_left_and_export_is_right(self):
@@ -100,6 +105,7 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertNotIn("粘贴", pane)
         self.assertNotIn("npbText", html)
         self.assertIn("上传 CSV 文件", pane)
+        self.assertIn("Excel（.xlsx）", pane)
 
     def test_home_navigation_landing_and_help_list_the_new_features(self):
         for href in (
@@ -215,7 +221,9 @@ class OpsToolsStaticTests(unittest.TestCase):
 
     def test_upload_controls_share_custom_component(self):
         cases = [
-            ("ops-npb.html", "npbFile", ".csv,text/csv"),
+            ("ops-npb.html", "npbFile",
+             ".csv,.xlsx,text/csv,"
+             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
             ("ops-cloud.html", "cloudCsvFile", ".csv,text/csv"),
             ("ops-key.html", "keyCaFile", ".crt,.pem,.txt"),
         ]

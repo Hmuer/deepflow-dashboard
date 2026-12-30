@@ -425,13 +425,33 @@
   }
   function syncNpbLinks() {
     const link = $("npbExportLink");
-    if (!link) return;
+    const xlsxLink = $("npbExportXlsxLink");
+    const tplXlsxLink = $("npbTemplateXlsxLink");
+    if (!link && !xlsxLink && !tplXlsxLink) return;
     if (!state.envId) {
-      link.href = "#";
-      link.setAttribute("aria-disabled", "true");
+      if (link) {
+        link.href = "#";
+        link.setAttribute("aria-disabled", "true");
+      }
+      if (xlsxLink) {
+        xlsxLink.href = "#";
+        xlsxLink.setAttribute("aria-disabled", "true");
+      }
+      if (tplXlsxLink) tplXlsxLink.href = "/api/ops-tools/npb/template?format=xlsx";
+      return;
     } else {
-      link.href = "/api/ops-tools/npb/export?env=" + enc(state.envId);
-      link.removeAttribute("aria-disabled");
+      if (link) {
+        link.href = "/api/ops-tools/npb/export?env=" + enc(state.envId);
+        link.removeAttribute("aria-disabled");
+      }
+      if (xlsxLink) {
+        xlsxLink.href = "/api/ops-tools/npb/export?env=" + enc(state.envId) + "&format=xlsx";
+        xlsxLink.removeAttribute("aria-disabled");
+      }
+      if (tplXlsxLink) {
+        tplXlsxLink.href = "/api/ops-tools/npb/template?format=xlsx&env=" + enc(state.envId);
+        tplXlsxLink.removeAttribute("aria-disabled");
+      }
     }
   }
   async function loadEnvs() {
@@ -515,35 +535,68 @@
       $("npbPolicyCount").textContent = "策略数量读取失败：" + e.message;
     }
   }
+  function npbFileExt(name) {
+    const n = String(name || "").toLowerCase();
+    const i = n.lastIndexOf(".");
+    return i >= 0 ? n.slice(i) : "";
+  }
+  function npbUnsupportedExcelMsg() {
+    return "不支持 .xls / .xlsm 文件，请在 Excel 中另存为 .xlsx 后再上传。";
+  }
   function npbImport() {
     const btn = $("npbImportBtn");
     (async () => {
       const file = $("npbFile").files && $("npbFile").files[0];
       if (!file) {
-        setMsg("npbMsg", "请选择 CSV 文件。", "err");
+        setMsg("npbMsg", "请选择 CSV 或 Excel（.xlsx）文件。", "err");
         return;
       }
-      let text;
-      try { text = await readFileText(file); }
-      catch (e) { setMsg("npbMsg", e.message, "err"); return; }
-      if (!String(text || "").trim()) {
-        setMsg("npbMsg", "CSV 文件内容为空。", "err");
+      const ext = npbFileExt(file.name);
+      if (ext === ".xls" || ext === ".xlsm") {
+        setMsg("npbMsg", npbUnsupportedExcelMsg(), "err");
         return;
+      }
+      const isXlsx = ext === ".xlsx";
+      let text = "";
+      let b64 = "";
+      if (isXlsx) {
+        if (!file.size) {
+          setMsg("npbMsg", "Excel 文件内容为空。", "err");
+          return;
+        }
+        try { b64 = await readFileBase64(file); }
+        catch (e) { setMsg("npbMsg", "读取 Excel 文件失败：" + e.message, "err"); return; }
+        if (!b64) {
+          setMsg("npbMsg", "Excel 文件内容为空。", "err");
+          return;
+        }
+      } else {
+        try { text = await readFileText(file); }
+        catch (e) { setMsg("npbMsg", e.message, "err"); return; }
+        if (!String(text || "").trim()) {
+          setMsg("npbMsg", "CSV 文件内容为空。", "err");
+          return;
+        }
       }
       const dry = $("npbDry").checked;
       const ok = await confirmAction(
         dry ? "演练导入分发策略" : "导入分发策略",
-        (dry ? "将只校验名称与资源引用，不创建策略。" : "将创建 CSV 文件中的分发策略；目标环境已有同名策略会跳过。") +
+        (dry ? "将只校验文件中的策略名称与资源引用，不创建策略。" : "将创建文件中的分发策略；目标环境已有同名策略会跳过。") +
           "\n\n环境：" + (state.envName || state.envId) +
-          "\n文件：" + file.name + "（" + fmtBytes(file.size) + "）",
+          "\n文件：" + file.name + "（" + fmtBytes(file.size) + "）" +
+          "\n格式：" + (isXlsx ? "Excel（.xlsx，按类型分 Sheet）" : "CSV（宽表 / 旧四列）"),
         dry ? "开始演练" : "开始导入");
       if (!ok) return;
       btn.disabled = true;
       setMsg("npbMsg", "");
       try {
-        const r = await postJSON("/api/ops-tools/npb/import", {
-          env: state.envId, data: text, dry_run: dry, delay_seconds: 0.2,
-        });
+        const payload = isXlsx
+          ? {
+            env: state.envId, data_base64: b64, file_name: file.name,
+            dry_run: dry, delay_seconds: 0.2,
+          }
+          : { env: state.envId, data: text, dry_run: dry, delay_seconds: 0.2 };
+        const r = await postJSON("/api/ops-tools/npb/import", payload);
         state.jobDone = () => loadNpb();
         await trackJob(r.job);
       } catch (e) {
@@ -5842,6 +5895,7 @@
       state.capSort.mysqlTable = { key: "total", dir: "desc" };
       if ($("capMysqlSearch")) $("capMysqlSearch").value = "";
       syncCapLinks();
+      syncNpbLinks();
       if ($("ckTestResult")) { $("ckTestResult").hidden = true; $("ckTestResult").innerHTML = ""; }
       if ($("ckNodeEmpty")) clearCkResultPanes();
       setMsg("ckMsg", "");
@@ -5876,6 +5930,11 @@
       $("npbImportBtn").addEventListener("click", npbImport);
       $("npbFile").addEventListener("change", () => {
         const f = $("npbFile").files && $("npbFile").files[0];
+        const ext = f ? npbFileExt(f.name) : "";
+        if (f && (ext === ".xls" || ext === ".xlsm")) {
+          setMsg("npbMsg", npbUnsupportedExcelMsg(), "err");
+          return;
+        }
         setMsg("npbMsg", f ? "已选择文件：" + f.name + "（" + fmtBytes(f.size) + "）" : "", "");
       });
     }
