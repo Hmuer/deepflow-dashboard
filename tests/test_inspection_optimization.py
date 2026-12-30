@@ -1111,6 +1111,19 @@ class InspectionUiTextTests(unittest.TestCase):
         self.assertNotIn("ev-ov-card result", html)
         self.assertNotIn('id="insConclusion"><span class="txt"', html)
 
+    def test_inspection_defaults_to_all_and_switch_hint(self):
+        with open(os.path.join(ROOT, "static", "inspection.html"),
+                  encoding="utf-8") as fh:
+            html = fh.read()
+        for snippet in (
+                "点击状态数字切换下方明细",
+                'class="ev-summary-chips-hint"',
+                "默认显示全部；点击上方状态数字筛选",
+                'state.insFilter = "all";'):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, html)
+        self.assertNotIn('insIssueCount(c) ? "issues" : "all"', html)
+
 
 class InspectionExpansionInternalTests(unittest.TestCase):
     def _build(self, servers=None, agents=None, vtaps=None, resource_rows=None):

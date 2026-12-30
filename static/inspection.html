@@ -406,6 +406,8 @@
   .ev-summary-mini.schedule.on .v { color: var(--green); }
   .ev-summary-mini.schedule:not(.on) .v { color: var(--muted); font-size: 15px; }
   .ev-summary-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 11px; padding-top: 10px; border-top: 1px dashed var(--line); }
+  .ev-summary-chips-hint { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; padding: 2px 8px 2px 7px; border-left: 2px solid var(--accent); background: var(--soft-fill); font-family: var(--sans); font-size: 11px; font-weight: 600; line-height: 1.6; color: var(--text); white-space: nowrap; }
+  .ev-summary-chips-hint .arr { color: var(--accent); font-family: var(--mono); font-size: 11px; }
   .ev-sum-chip { display: inline-flex; align-items: baseline; gap: 5px; border: 1px solid var(--line); background: transparent; padding: 2px 8px; cursor: pointer; font-family: var(--mono); font-size: 10px; line-height: 1.6; color: var(--muted); white-space: nowrap; }
   .ev-sum-chip .n { font-family: var(--display); font-size: 14px; font-weight: 600; color: var(--text); }
   .ev-sum-chip .l { font-family: var(--sans); font-size: 10.5px; }
@@ -467,6 +469,7 @@
     .ev-summary-title { font-size: 18px; }
     .ev-summary-side { width: 100%; }
     .ev-summary-mini { flex: 1 1 120px; }
+    .ev-summary-chips-hint { flex-basis: 100%; margin-right: 0; }
     .ev-check-main { align-items: flex-start; }
     .ev-check-main .ev-check-name { max-width: 100%; min-width: 0; flex: 1 1 160px; }
     .ev-check-brief { flex-basis: 100%; order: 5; white-space: normal; }
@@ -551,7 +554,7 @@
       <div class="ev-card-head">
         <h3>巡检结论</h3>
       </div>
-      <div class="desc">先看整体结论与优先处理项；点击状态数字筛选下方明细，健康度与定时计划供参考。</div>
+      <div class="desc">先看整体结论与优先处理项；点击状态数字切换下方明细，健康度与定时计划供参考。</div>
       <div class="ev-summary-wrap" id="insOverview"></div>
       <div class="ev-ins-meta" id="insMeta">正在加载巡检记录…</div>
     </div>
@@ -562,7 +565,7 @@
       </div>
       <div class="ev-detail-bar">
         <label class="ev-ins-search"><input id="insSearch" type="search" placeholder="搜索检查项 / 结果 / 建议" aria-label="搜索巡检项"></label>
-        <span class="ev-detail-hint">默认只显示需处理项；点击右侧「详情」展开证据与建议</span>
+        <span class="ev-detail-hint">默认显示全部；点击上方状态数字筛选，点击右侧「详情」展开证据与建议</span>
       </div>
       <div class="ev-ins-concl" id="insConclusion" hidden></div>
       <div class="ev-ins-list" id="insTable"></div>
@@ -1050,7 +1053,7 @@
     const concl = (run.summary || {}).conclusion || {};
     if (state.insRunId !== (run.id || "")) {
       state.insRunId = run.id || "";
-      state.insFilter = insIssueCount(c) ? "issues" : "all";
+      state.insFilter = "all";
       state.insQuery = "";
       state.groupOpen = {};
       const se = $("insSearch"); if (se) se.value = "";
@@ -1179,7 +1182,10 @@
         </div>
         <div class="ev-summary-side">${healthHtml}${scheduleHtml}</div>
       </div>
-      <div class="ev-summary-chips" role="group" aria-label="按状态筛选巡检项">${chips.join("")}</div>
+      <div class="ev-summary-chips" role="group" aria-label="点击状态数字切换下方巡检明细">
+        <span class="ev-summary-chips-hint">点击状态数字切换下方明细 <span class="arr" aria-hidden="true">↓</span></span>
+        ${chips.join("")}
+      </div>
     </div>`;
     if (sum) {
       const bits = [`共 ${total} 项`];
