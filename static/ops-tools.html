@@ -72,7 +72,7 @@
     <div class="npb-layout">
       <div class="ot-card npb-import">
         <h3>导入分发策略</h3>
-        <p class="ot-desc">上传 CSV 文件或 Excel（.xlsx）文件；CSV 为 38 列宽表（表头使用「采集点过滤 / 对端过滤」），Excel 模板按资源类型分 Sheet，一个工作簿可同时填写工作负载 / 云主机 / IP地址 / 子网 / 容器服务 / 容器POD 六类资源，高级项放在「高级设置」Sheet。采集点过滤 = 部署采集器的云内服务（DeepFlow 页面中的采集点），对端过滤 = 匹配的通信对端（留空表示不限制对端）；资源引用写名称，重名时用括号补充上下文，如 <code>名称 (集群=… / 命名空间=…)</code> 或 <code>名称 (VPC=… / 可用区=…)</code>。类型、子类型、协议、流量方向、流量处理、采集器类型、状态、网络位置可直接写中文名称（如 计算资源 / 云主机、TCP / 双方向 / 采集点→对端 / 分发 / 启用 / 云网络）；请先用右侧模板准备文件，导入时自动忽略 CSV 的 # 注释并按名称解析资源 ID。</p>
+        <p class="ot-desc">上传 CSV 文件或 Excel（.xlsx）文件；CSV 为 38 列宽表（完整格式），表头使用「采集点过滤 / 对端过滤」，支持对端过滤与全部高级字段；Excel 为按资源类型分 Sheet 的简表，只用于基础字段批量创建，不支持对端过滤与高级设置（对端默认不限制；需要这些字段请用 CSV 或创建后在 DeepFlow 页面调整）。CSV 中采集点过滤 = 部署采集器的云内服务（DeepFlow 采集点），对端过滤 = 匹配的通信对端（留空表示不限制对端）；资源引用写名称，重名时用括号补充上下文，如 <code>名称 (集群=… / 命名空间=…)</code> 或 <code>名称 (VPC=… / 可用区=…)</code>；请先用右侧模板准备文件；导入自动忽略 CSV 的 # 注释并按名称解析资源 ID。</p>
         <div class="ot-row">
           <label class="ot-upload" data-upload-empty="未选择 CSV / Excel 文件">
             <input type="file" id="npbFile" class="ot-upload-input" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
@@ -87,22 +87,22 @@
           <span class="ot-hint">仅支持 CSV / Excel（.xlsx）文件上传；同名策略默认跳过；导入结果会在上方任务区逐条列出。</span>
         </div>
         <div class="ot-msg" id="npbMsg"></div>
-        <div class="ot-note">Excel 模板含 <code>说明</code>、<code>工作负载</code>、<code>云主机</code>、<code>IP地址</code>、<code>子网</code>、<code>容器服务</code>、<code>容器POD</code>、<code>高级设置</code>、<code>示例</code> 与隐藏 <code>候选项</code>：类型 Sheet 只填核心列（策略名称、资源列、对端类型、对端资源、协议、端口、对端端口、分发点、流量标签），高级项放「高级设置」；<code>对端类型</code> 下拉为 不限 / 云主机 / IP地址 / 子网 / 工作负载 / 容器服务 / 容器POD，<code>对端资源</code> 暂为手填（IP 列表；重名或需上下文时写 <code>web (集群=prod / 命名空间=default)</code>、<code>vm1 (VPC=vpc1 / 可用区=az1)</code>，多个用 <code>;</code>）；资源下拉来自当前环境候选资源快照，允许手填；协议、流量方向、流量处理、状态、采集器类型为固定枚举下拉；各类型 Sheet 前 100 行预填 对端类型=不限、流量标签=0，高级设置 Sheet 前 100 行只预填 流量方向=双方向、流量处理=分发、状态=启用、网络位置=云网络、团队ID=1、业务ID=1（采集器类型 / 采集器 / 采集器组 / Payload截断(字节) 留空）；数据验证覆盖到 500 行；填写后直接上传 .xlsx，不支持 .xls / .xlsm（请另存为 .xlsx）；含公式的单元格会被拒绝（请复制后以数值形式填入）。<br>必填：策略名称、对应资源列（云主机需 VPC，子网建议填 VPC，容器资源需容器集群 + 命名空间）与分发点；对端类型=不限，或对端类型与对端资源都留空 = 不限制对端；只填对端类型（非「不限」）不填对端资源会报错。CSV 宽表仍按 38 列填写：以 <code>#</code> 开头的整行是注释，导入时自动忽略；表头下有一行首格为 <code>#填写说明：必填 / 策略名称</code> 的 38 格逐列提示，并含 3 条示例；旧版 42 列、0.399 版「本端*/对端*」列名与旧版四列 <code>名称,采集点过滤规则,分发点,流量标签</code> 仍可导入，旧列对应关系见右侧说明。<br>留空默认：流量方向=双方向、流量处理=分发、状态=启用、采集器类型=采集器、采集器留空或填「全部」=全部采集器、网络位置=云网络、流量标签=0、团队ID=1、业务ID=1、协议=任意、Payload 截断=完整 Payload；只填采集器组时采集器类型可留空（自动推断为采集器组）；同名策略默认跳过，可先演练再写入。</div>
+        <div class="ot-note">Excel 模板含 9 个 Sheet：<code>说明</code>、<code>工作负载</code>、<code>云主机</code>、<code>IP地址</code>、<code>子网</code>、<code>容器服务</code>、<code>容器POD</code>、<code>示例</code> 与隐藏 <code>候选项</code>（无「高级设置」Sheet、无对端列）：类型 Sheet 只填核心列（策略名称、对应资源列、协议、端口、分发点、流量标签；资源列：工作负载=容器集群 / 命名空间 / 工作负载，云主机=VPC / 云主机，IP地址=IP，子网=VPC / 子网，容器服务=容器集群 / 命名空间 / 容器服务，容器POD=容器集群 / 命名空间 / Pod）。类型 Sheet 前 100 行仅预填 <code>流量标签=0</code>，数据验证覆盖到 500 行；下拉来自当前环境源资源（容器集群、命名空间、工作负载、VPC、云主机、子网、容器服务、Pod）、分发点和协议（固定枚举）；无环境静态模板只保留协议下拉，其余手填。旧版 0.404 Excel 模板（含对端列 / 高级设置 Sheet）会被拒绝，请重新下载新模板；填写后直接上传 .xlsx，不支持 .xls / .xlsm（请另存为 .xlsx）。<br>必填：策略名称、对应资源列（云主机需 VPC，子网建议填 VPC，容器资源需容器集群 + 命名空间）与分发点。CSV 宽表仍按 38 列填写：支持对端与全部高级字段；以 <code>#</code> 开头的整行是注释，导入时自动忽略；表头下有一行首格为 <code>#填写说明：必填 / 策略名称</code> 的 38 格逐列提示，并含 3 条示例；旧版 42 列、0.399 版「本端*/对端*」列名与旧版四列 <code>名称,采集点过滤规则,分发点,流量标签</code> 仍可导入，旧列对应关系见右侧说明。<br>批量创建默认（Excel 不写入模板）：对端不限制；流量方向=双方向、流量处理=分发、状态=启用、采集器=全部、网络位置=云网络、团队ID=1、业务ID=1、Payload=完整；需要这些字段请用 CSV 导入，或创建后在 DeepFlow 页面调整。CSV 留空默认与上述一致（采集器类型=采集器、采集器留空或「全部」=全部采集器；只填采集器组时采集器类型可留空，自动推断为采集器组），另协议留空=任意、Payload 截断留空=完整 Payload、流量标签=0；同名策略默认跳过，可先演练再写入。</div>
       </div>
       <div class="ot-card npb-export">
         <h3>导出分发策略</h3>
-        <p class="ot-desc">导出当前环境全部分发策略为 CSV 或 Excel（按资源类型分 Sheet）：CSV 为 38 列宽表，表头使用「采集点过滤 / 对端过滤」；Excel 按工作负载 / 云主机 / IP地址 / 子网 / 容器服务 / 容器POD 分 Sheet，并附「高级设置」Sheet（流量方向、流量处理、状态、采集器、Payload截断(字节)、网络位置、团队ID、业务ID 等），可直接用 Excel 打开编辑，也可再导入到相同或另一个环境。资源引用写名称，重名时用括号补充上下文；枚举列导出为中文名称（如 计算资源 / 云主机 / TCP / 双方向 / 采集点→对端 / 分发 / 启用 / 云网络）。Excel 导出与模板结构一致，可直接修改后再上传导入；CSV 宽表与旧版四列规则仍兼容，也可继续用 CSV 模板导入。</p>
+        <p class="ot-desc">导出当前环境全部分发策略为 CSV 或 Excel（基础字段）：CSV 为 38 列宽表，完整导出所有策略字段（含对端过滤、方向 / 处理 / 状态、采集器、Payload 截断、网络位置、团队ID / 业务ID 等），导出完整策略与旧格式兼容都用 CSV；Excel 为「导出 Excel（基础字段）」，按工作负载 / 云主机 / IP地址 / 子网 / 容器服务 / 容器POD 分 Sheet，仅含策略名称、采集点资源、协议、端口、分发点、流量标签，不含对端与高级字段。资源引用写名称，重名时用括号补充上下文；CSV 枚举列导出为中文名称（如 计算资源 / 云主机 / TCP / 双方向 / 采集点→对端 / 分发 / 启用 / 云网络）。</p>
         <div class="ot-row">
-          <a class="ot-btn" id="npbTemplateXlsxLink" href="/api/ops-tools/npb/template?format=xlsx" title="下载 Excel 模板（按资源类型分 Sheet）">Excel 模板</a>
-          <a class="ot-btn" href="/api/ops-tools/npb/template" title="下载 CSV 模板">CSV 模板</a>
+          <a class="ot-btn" id="npbTemplateXlsxLink" href="/api/ops-tools/npb/template?format=xlsx" title="下载 Excel 模板（基础字段，按资源类型分 Sheet）">Excel 模板</a>
+          <a class="ot-btn" href="/api/ops-tools/npb/template" title="下载 CSV 模板（完整字段，38 列）">CSV 模板</a>
           <a class="ot-btn" href="/npb-check.html" title="打开流量分发分析">打开流量分发分析</a>
         </div>
         <div class="ot-row">
-          <a class="ot-btn primary" id="npbExportXlsxLink" href="#" title="导出当前环境的分发策略 Excel（按资源类型分 Sheet）">导出 Excel</a>
-          <a class="ot-btn" id="npbExportLink" href="#" title="下载当前环境的分发策略 CSV">导出当前环境策略（CSV）</a>
+          <a class="ot-btn primary" id="npbExportXlsxLink" href="#" title="导出当前环境的分发策略 Excel（仅基础字段；完整字段请用 CSV）">导出 Excel（基础字段）</a>
+          <a class="ot-btn" id="npbExportLink" href="#" title="下载当前环境的分发策略 CSV（完整字段）">导出当前环境策略（CSV）</a>
           <span class="ot-hint" id="npbPolicyCount">正在读取当前策略数…</span>
         </div>
-        <div class="ot-note">导出文件为 CSV 或 Excel：CSV 是 38 列宽表，带 BOM 和顶部 <code>#</code> 注释（环境 / 时间 / 条数 / 采集点过滤与对端过滤说明 / 注释会被忽略）；Excel 与模板同结构，按工作负载 / 云主机 / IP地址 / 子网 / 容器服务 / 容器POD 分 Sheet，并附「高级设置」Sheet（流量方向、流量处理、状态、采集器、Payload截断(字节)、网络位置、团队ID、业务ID），导出后可直接用 Excel 打开编辑、再上传导入。<br>采集点过滤 / 对端过滤的容器集群、命名空间、VPC 列会自动作为同侧资源上下文，导出时会省略与这些列相同的括号上下文，导入时自动补全；重名资源仍建议用括号补充上下文；Excel 的「对端资源」列按名称 / 上下文回填。<br>模板下拉来自当前环境资源快照（容器集群、命名空间、工作负载、VPC、云主机、子网、容器服务、Pod、分发点、采集器 / 采集器组、网络位置），允许手填；对端类型、协议、流量方向、流量处理、状态、采集器类型为固定枚举下拉。<br>兼容旧版 42 列宽表（源 / 目的列名 + 数字枚举）、0.399 版「本端*/对端*」列名（对应采集点过滤*/对端过滤*）与旧版四列规则；旧数字枚举与旧方向值（本端→对端、采集点->对端）仍可导入，旧列 方向 / 分发开关 / 负载切片 / TAP类型 分别对应 流量方向 / 流量处理 / Payload截断(字节) / 网络位置。<br>Excel 导出与模板使用同一套 Sheet 表头，6 个类型 Sheet 即使为空也会保留；「说明」Sheet 记录导出环境、条数与修改提示；个别采集点无法归入 6 类 Sheet 的策略请改用 CSV 导出。<br>源环境找不到名称的引用导出为 <code>ID:&lt;id&gt;</code> 占位，导入时会明确报错；跨环境导入前请确认目标环境存在同名资源。</div>
+        <div class="ot-note">导出文件为 CSV 或 Excel（基础字段）：CSV 是 38 列宽表，完整导出全部策略字段，带 BOM 和顶部 <code>#</code> 注释（环境 / 时间 / 条数 / 采集点过滤与对端过滤说明 / 注释会被忽略）；Excel 与模板同结构（9 个 Sheet，无高级设置 / 无对端列），只含策略名称、采集点资源、协议、端口、分发点、流量标签，不含对端、方向 / 处理 / 状态 / 采集器 / Payload / 网络位置 / 团队业务ID；需要完整字段导出请用 CSV，Excel 主要便于基础字段批量创建与再导入。<br>采集点过滤的容器集群、命名空间、VPC 列会自动作为同侧资源上下文，导出时会省略与这些列相同的括号上下文，导入时自动补全；重名资源仍建议用括号补充上下文。Excel 导出与模板使用同一套 Sheet 表头，<code>说明</code> Sheet 会提示基础字段限制与同名策略跳过；无法归入 6 类 Sheet 的策略请改用 CSV 导出。<br>模板下拉来自当前环境源资源快照（容器集群、命名空间、工作负载、VPC、云主机、子网、容器服务、Pod）与分发点，协议为固定枚举；无环境静态模板只保留协议下拉。<br>兼容旧版 42 列宽表（源 / 目的列名 + 数字枚举）、0.399 版「本端*/对端*」列名（对应采集点过滤*/对端过滤*）与旧版四列规则；旧数字枚举与旧方向值（本端→对端、采集点->对端）仍可导入，旧列 方向 / 分发开关 / 负载切片 / TAP类型 分别对应 流量方向 / 流量处理 / Payload截断(字节) / 网络位置。<br>源环境找不到名称的引用导出为 <code>ID:&lt;id&gt;</code> 占位，导入时会明确报错；跨环境导入前请确认目标环境存在同名资源。</div>
       </div>
     </div>
   </div>

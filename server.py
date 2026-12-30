@@ -25136,7 +25136,7 @@ def _opt_npb_template_csv():
     return _opt_npb_csv_build(header, [hint_row, row(pod), row(vm), row(ip)], comments)
 
 
-# ================= 分发策略 Excel（按资源类型分 Sheet，方案 B） =================
+# ================= 分发策略 Excel（按资源类型分 Sheet，简化批量创建） =================
 _OPT_NPB_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _OPT_NPB_XLSX_PREFILL_ROWS = 100
 _OPT_NPB_XLSX_VALIDATE_ROWS = 500
@@ -25147,12 +25147,7 @@ _OPT_NPB_XLSX_MAX_ROWS = 5000
 _OPT_NPB_XLSX_CANDIDATE_MAX = 2000
 _OPT_NPB_XLSX_SHEET_GUIDE = "说明"
 _OPT_NPB_XLSX_SHEET_EXAMPLE = "示例"
-_OPT_NPB_XLSX_SHEET_ADV = "高级设置"
 _OPT_NPB_XLSX_SHEET_CAND = "候选项"
-_OPT_NPB_XLSX_TAP_DEFAULT = "云网络"
-_OPT_NPB_XLSX_DIRECTION_DEFAULT = "双方向"
-_OPT_NPB_XLSX_ACTION_DEFAULT = "分发"
-_OPT_NPB_XLSX_STATE_DEFAULT = "启用"
 
 # 六个采集点类型 Sheet：表头 + 对应的规范字段（Sheet 名本身隐含采集点类型，不再写类型/子类型列）。
 _OPT_NPB_XLSX_TYPE_SHEETS = OrderedDict((
@@ -25188,53 +25183,25 @@ _OPT_NPB_XLSX_TYPE_SHEETS = OrderedDict((
     }),
 ))
 _OPT_NPB_XLSX_TAIL_COLS = (
-    ("对端类型", "__peer_type__"),
-    ("对端资源", "__peer_resource__"),
     ("协议", "PROTOCOL"),
     ("端口", "SRC_PORTS"),
-    ("对端端口", "DST_PORTS"),
     ("分发点", "NPB_TUNNEL_ID"),
     ("流量标签", "VNI"),
 )
-_OPT_NPB_XLSX_ADV_COLS = (
-    ("策略名称", "NAME"),
-    ("流量方向", "DIRECTION"),
-    ("流量处理", "DISTRIBUTE"),
-    ("状态", "STATE"),
-    ("采集器类型", "VTAP_TYPE"),
-    ("采集器", "VTAP_IDS"),
-    ("采集器组", "VTAP_GROUP_IDS"),
-    ("Payload截断(字节)", "PAYLOAD_SLICE"),
-    ("网络位置", "TAP_TYPE"),
-    ("团队ID", "TEAM_ID"),
-    ("业务ID", "BUSINESS_ID"),
-)
-_OPT_NPB_XLSX_PEER_TYPES = ("不限", "云主机", "IP地址", "子网", "工作负载", "容器服务", "容器POD")
-_OPT_NPB_XLSX_PEER_FIELDS = {
-    11: "DST_VM_ID", 21: "DST_VL2_ID", 22: "DST_IP",
-    31: "DST_POD_SERVICE_ID", 32: "DST_POD_GROUP_ID", 33: "DST_POD_ID",
-}
 _OPT_NPB_XLSX_PROTOCOLS = ("TCP", "UDP", "ICMP", "GRE", "ESP", "AH", "ICMPv6", "SCTP", "IPv6", "非IP", "任意")
 _OPT_NPB_XLSX_STATIC_LISTS = OrderedDict((
-    ("对端类型", _OPT_NPB_XLSX_PEER_TYPES),
     ("协议", _OPT_NPB_XLSX_PROTOCOLS),
-    ("流量方向", ("双方向", "采集点→对端")),
-    ("流量处理", ("分发", "丢弃")),
-    ("状态", ("启用", "禁用")),
-    ("采集器类型", ("采集器", "采集器组")),
 ))
 _OPT_NPB_XLSX_HEADER_CAND = {
     "容器集群": "clusters", "命名空间": "namespaces", "工作负载": "workloads",
     "VPC": "vpcs", "云主机": "vms", "子网": "subnets",
     "容器服务": "services", "Pod": "pods", "分发点": "tunnels",
-    "采集器": "collectors", "采集器组": "collector_groups", "网络位置": "tap_types",
 }
 _OPT_NPB_XLSX_CAND_NAMES = OrderedDict((
     ("clusters", "npb_clusters"), ("namespaces", "npb_namespaces"),
     ("workloads", "npb_workloads"), ("vpcs", "npb_vpcs"), ("vms", "npb_vms"),
     ("subnets", "npb_subnets"), ("services", "npb_services"), ("pods", "npb_pods"),
-    ("tunnels", "npb_tunnels"), ("collectors", "npb_collectors"),
-    ("collector_groups", "npb_collector_groups"), ("tap_types", "npb_tap_types"),
+    ("tunnels", "npb_tunnels"),
 ))
 _OPT_NPB_XLSX_CAND_SOURCES = OrderedDict((
     ("clusters", ("pod_clusters", "集群")),
@@ -25246,12 +25213,9 @@ _OPT_NPB_XLSX_CAND_SOURCES = OrderedDict((
     ("services", ("pod_services", "容器服务")),
     ("pods", ("pods", "Pod")),
     ("tunnels", ("tunnels", "分发点")),
-    ("collectors", ("vtaps", "采集器")),
-    ("collector_groups", ("vtap_groups", "采集器组")),
-    ("tap_types", ("tap_types", "网络位置")),
 ))
 _OPT_NPB_XLSX_PROMPTS = OrderedDict((
-    ("策略名称", "必填。同一工作簿内策略名称不能重复；高级设置按策略名称合并。"),
+    ("策略名称", "必填。同一工作簿内策略名称不能重复；空白 / 仅预填默认值的行会跳过。"),
     ("容器集群", "必填。下拉为当前环境容器集群，可手填。"),
     ("命名空间", "必填。与容器集群一起确定上下文；可手填。"),
     ("工作负载", "必填。下拉为当前环境工作负载；重名时请同时填集群/命名空间，或手写 名称 (集群=… / 命名空间=…)。"),
@@ -25261,34 +25225,25 @@ _OPT_NPB_XLSX_PROMPTS = OrderedDict((
     ("子网", "必填。下拉为当前环境子网；重名时手写 名称 (VPC=… / 可用区=…)。"),
     ("容器服务", "必填。下拉为当前环境容器服务；重名时手写 名称 (集群=… / 命名空间=…)。"),
     ("Pod", "必填。下拉为当前环境 Pod；重名时手写 名称 (集群=… / 命名空间=…)。"),
-    ("对端类型", "可选。不限=不限制对端；其余为具体资源类型。"),
-    ("对端资源", "可选。IP 直接填（多个用 ;）；容器/云主机/子网请写 名称 (上下文)，如 web (集群=prod / 命名空间=default)、vm1 (VPC=vpc1 / 可用区=az1)。"),
     ("协议", "可选。TCP/UDP/ICMP/GRE 等；留空=任意；可手填协议数字。"),
     ("端口", "可选。采集点过滤端口，如 80,443,8000-8080。"),
-    ("对端端口", "可选。对端过滤端口，如 80,443。"),
     ("分发点", "必填。下拉为当前环境分发点，也可手填。"),
     ("流量标签", "可选。VNI 0-16777215；默认 0。"),
-    ("流量方向", "可选。默认 双方向。"),
-    ("流量处理", "可选。默认 分发。"),
-    ("状态", "可选。默认 启用。"),
-    ("采集器类型", "可选。默认 采集器；按采集器组时选 采集器组。"),
-    ("采集器", "可选。默认 全部；可填采集器名称，多个用分号 ;。"),
-    ("采集器组", "可选。采集器组名称，多个用分号 ;；填此列时采集器类型应为 采集器组（留空会自动推断）。"),
-    ("Payload截断(字节)", "可选。0-65535；留空=完整 Payload。"),
-    ("网络位置", "可选。默认 云网络；下拉为当前环境网络位置。"),
-    ("团队ID", "可选。默认 1。"),
-    ("业务ID", "可选。默认 1。"),
 ))
-_OPT_NPB_XLSX_STRICT_HEADERS = set(("对端类型", "流量方向", "流量处理", "状态", "采集器类型"))
-_OPT_NPB_XLSX_NUMERIC_HEADERS = set(("流量标签", "Payload截断(字节)", "团队ID", "业务ID"))
+_OPT_NPB_XLSX_STRICT_HEADERS = set()
+_OPT_NPB_XLSX_NUMERIC_HEADERS = set(("流量标签",))
 _OPT_NPB_XLSX_COL_WIDTHS = {
     "策略名称": 24, "容器集群": 18, "命名空间": 18, "工作负载": 24,
     "VPC": 18, "云主机": 22, "IP": 28, "子网": 22, "容器服务": 24, "Pod": 24,
-    "对端类型": 14, "对端资源": 46, "协议": 12, "端口": 18, "对端端口": 14,
-    "分发点": 22, "流量标签": 10, "流量方向": 16, "流量处理": 12,
-    "状态": 10, "采集器类型": 14, "采集器": 26, "采集器组": 24,
-    "Payload截断(字节)": 18, "网络位置": 14, "团队ID": 10, "业务ID": 10,
+    "协议": 12, "端口": 18, "分发点": 22, "流量标签": 10,
 }
+_OPT_NPB_XLSX_REMOVED_ADV_NORMS = set(
+    _opt_npb_norm_header(x) for x in ("高级设置", "高级"))
+_OPT_NPB_XLSX_PEER_HEADER_NORMS = set(
+    _opt_npb_norm_header(x) for x in (
+        "对端类型", "对端过滤类型", "对端资源", "对端过滤资源",
+        "对端端口", "对端过滤端口",
+    ))
 
 
 def _opt_npb_xlsx_esc(value):
@@ -25569,12 +25524,6 @@ def _opt_npb_xlsx_candidates(entries):
     notes = []
     for key, (src, label) in _OPT_NPB_XLSX_CAND_SOURCES.items():
         names = _opt_npb_xlsx_unique_names(entries, src)
-        if key == "collectors":
-            names = [n for n in names if n != "全部"]
-            names = ["全部"] + names
-        elif key == "tap_types":
-            names = [n for n in names if n != _OPT_NPB_XLSX_TAP_DEFAULT]
-            names = [_OPT_NPB_XLSX_TAP_DEFAULT] + names
         if len(names) > _OPT_NPB_XLSX_CANDIDATE_MAX:
             notes.append("%s候选共 %d 条，模板下拉仅列前 %d 条；其余请直接手填"
                          % (label, len(names), _OPT_NPB_XLSX_CANDIDATE_MAX))
@@ -25584,8 +25533,6 @@ def _opt_npb_xlsx_candidates(entries):
 
 
 def _opt_npb_xlsx_sheet_headers(sheet):
-    if sheet == _OPT_NPB_XLSX_SHEET_ADV:
-        return [h for h, _f in _OPT_NPB_XLSX_ADV_COLS]
     spec = _OPT_NPB_XLSX_TYPE_SHEETS.get(sheet)
     if not spec:
         return []
@@ -25605,22 +25552,12 @@ def _opt_npb_xlsx_header_aliases():
         "子网": ("采集点过滤子网",),
         "容器服务": ("服务", "采集点过滤服务"),
         "Pod": ("POD", "采集点过滤Pod", "容器POD"),
-        "对端类型": ("对端过滤类型",),
-        "对端资源": ("对端过滤资源",),
         "端口": ("采集点端口", "采集点过滤端口", "本端端口", "源端口"),
-        "对端端口": ("对端过滤端口", "目的端口"),
         "流量标签": ("VNI",),
-        "流量方向": ("方向",),
-        "流量处理": ("分发开关",),
-        "Payload截断(字节)": ("Payload截断", "负载切片"),
-        "网络位置": ("TAP类型",),
     }
     out = {}
     for key in ("策略名称", "容器集群", "命名空间", "工作负载", "VPC", "云主机", "IP",
-                "子网", "容器服务", "Pod", "对端类型", "对端资源", "协议", "端口",
-                "对端端口", "分发点", "流量标签", "流量方向", "流量处理", "状态",
-                "采集器类型", "采集器", "采集器组", "Payload截断(字节)", "网络位置",
-                "团队ID", "业务ID"):
+                "子网", "容器服务", "Pod", "协议", "端口", "分发点", "流量标签"):
         out[_opt_npb_norm_header(key)] = key
     for key, vals in aliases.items():
         out[_opt_npb_norm_header(key)] = key
@@ -25692,89 +25629,75 @@ def _opt_npb_xlsx_named_ranges(cand_lists):
 
 
 def _opt_npb_xlsx_default_type_row():
-    return {"对端类型": "不限", "流量标签": "0"}
-
-
-def _opt_npb_xlsx_default_adv_row():
-    return {
-        "流量方向": _OPT_NPB_XLSX_DIRECTION_DEFAULT,
-        "流量处理": _OPT_NPB_XLSX_ACTION_DEFAULT,
-        "状态": _OPT_NPB_XLSX_STATE_DEFAULT,
-        "网络位置": _OPT_NPB_XLSX_TAP_DEFAULT,
-        "团队ID": "1",
-        "业务ID": "1",
-    }
+    return {"流量标签": "0"}
 
 
 def _opt_npb_xlsx_guide_sheet(env=None, cand_lists=None, notes=None, mode="template",
                               data_count=0):
     cand_lists = cand_lists or {}
     lines = []
-    title = ("分发策略 Excel 导出（按类型分 Sheet）" if mode == "export"
-             else "分发策略 Excel 模板（按类型分 Sheet）")
+    title = ("分发策略 Excel 导出（基础字段）" if mode == "export"
+             else "分发策略 Excel 模板（按类型分 Sheet · 批量创建）")
     lines.append((title, 4))
     if mode == "export":
         env_name = _opt_text((env or {}).get("name") or (env or {}).get("id") or "当前环境", 80)
-        lines.append(("本工作簿由环境「%s」导出，共 %d 条策略。可在对应类型 Sheet 修改或新增行，再上传导入；"
-                      "同名策略会被跳过，不会覆盖已有策略。" % (env_name, data_count), 3))
-        lines.append(("第 1 行为表头；「高级设置」当前包含所有策略的高级值，可按策略名称修改或补充；"
-                      "修改已有策略时请先修改策略名称或改用 CSV/DeepFlow 页面。", 3))
+        lines.append(("本工作簿由环境「%s」导出，共 %d 条策略；仅包含基础字段：策略名称、采集点资源、"
+                      "协议、端口、分发点、流量标签。" % (env_name, data_count), 3))
+        lines.append(("不含对端过滤、流量方向 / 处理、状态、采集器范围、Payload 截断、网络位置、团队 / 业务 ID；"
+                      "需要完整字段或完整备份 / 迁移，请使用「导出当前环境策略（CSV）」。", 3))
+        lines.append(("可在类型 Sheet 修改或新增行后再上传导入；同名策略会跳过，不会覆盖已有策略。"
+                      "导入本工作簿时未包含的字段按默认值创建：对端不限制、双方向、分发、启用、全部采集器、云网络。", 3))
     else:
-        lines.append(("填写步骤：", 4))
-        lines.append(("1. 按采集点过滤类型选择对应 Sheet：工作负载 / 云主机 / IP地址 / 子网 / 容器服务 / 容器POD。"
-                      "每个 Sheet 只保留本类型需要的核心列，不再需要类型 / 子类型列。", 3))
-        lines.append(("2. 第 1 行为表头；示例见「示例」Sheet（仅参考，不会被导入）；第 2 行起前 100 行已预填默认值"
-                      "（对端类型=不限、流量标签=0）。填「策略名称」、采集点资源列和「分发点」即可。", 3))
-        lines.append(("3. 要修改默认值（流量方向 / 流量处理 / 状态 / 采集器范围 / Payload 截断 / 网络位置 / 团队ID / 业务ID）时，"
-                      "到「高级设置」Sheet 按策略名称补一行；不需要修改则留空。", 3))
-        lines.append(("4. 保存为 .xlsx 后直接上传到「分发策略导入导出」页面；建议先勾选「仅演练」，确认后再正式导入。"
+        lines.append(("本模板用于简单批量创建分发策略：按采集点类型分 Sheet，只填基础字段。", 3))
+        lines.append(("1. 按采集点类型选择对应 Sheet（工作负载 / 云主机 / IP地址 / 子网 / 容器服务 / 容器POD），"
+                      "每个 Sheet 只填该类型资源列 + 协议、端口、分发点、流量标签。", 3))
+        lines.append(("2. 第 1 行为表头；示例见「示例」Sheet（不会被导入）；第 2 行起前 100 行已预填 流量标签=0。"
+                      "填「策略名称」、采集点资源列和「分发点」即可。", 3))
+        lines.append(("3. 保存为 .xlsx 后直接上传到「分发策略导入导出」页面；建议先勾选「仅演练」，确认后再正式导入；"
                       "同名策略会跳过。", 3))
-    lines.append(("一、Sheet 与采集点过滤类型（每个 Sheet 隐含采集点类型）", 4))
+    lines.append(("一、这个模板不支持什么（重要）", 4))
+    lines.append(("批量创建不支持对端过滤：Excel 创建的策略对端为「不限制」；需要设置对端过滤、对端端口等，"
+                  "请使用 CSV 宽表导入，或创建后在 DeepFlow 页面修改。", 3))
+    lines.append(("本模板没有「高级设置」：流量方向、流量处理、状态、采集器范围、Payload 截断、网络位置、"
+                  "团队ID / 业务ID 不在 Excel 中设置，导入时使用默认值：对端不限制；流量方向=双方向；"
+                  "流量处理=分发；状态=启用；采集器=全部；网络位置=云网络；团队ID=1；业务ID=1；Payload=完整。"
+                  "需要这些字段请使用 CSV 宽表导入，或创建后在 DeepFlow 页面调整。", 3))
+    lines.append(("二、Sheet 与采集点资源列", 4))
     lines.append(("工作负载：必填 容器集群、命名空间、工作负载。", 3))
     lines.append(("云主机：必填 VPC、云主机。", 3))
     lines.append(("IP地址：必填 IP（单个 IP / CIDR / IP 范围，多个用分号 ; 分隔）。", 3))
     lines.append(("子网：必填 子网；VPC 建议填写（重名时由 VPC 区分）。", 3))
     lines.append(("容器服务：必填 容器集群、命名空间、容器服务（协议 / 端口通常留空）。", 3))
     lines.append(("容器POD：必填 容器集群、命名空间、Pod。", 3))
-    lines.append(("二、共同列与默认值", 4))
-    lines.append(("对端类型 + 对端资源：留空或「不限」= 不限制对端；对端资源：IP 直接填（多个用 ;）；"
-                  "工作负载 / 容器服务 / 容器POD 写 名称 (集群=… / 命名空间=…)，云主机 / 子网写 名称 (VPC=… / 可用区=…)，"
-                  "多个用分号 ;。", 3))
-    lines.append(("协议：TCP / UDP / ICMP / GRE 等，留空=任意；端口 / 对端端口：如 80,443 或 8000-8080；"
-                  "分发点：必填；流量标签：0-16777215，默认 0。", 3))
-    lines.append(("高级设置默认值（未填时生效）：流量方向=双方向；流量处理=分发；状态=启用；"
-                  "采集器留空或填「全部」=全部采集器；网络位置=云网络；团队ID=1；业务ID=1；"
-                  "Payload 截断留空=完整 Payload。", 3))
-    lines.append(("采集器范围：采集器列留空或填「全部」= 全部采集器；采集器列填名称 = 指定采集器；"
-                  "采集器组列填名称 = 按采集器组（多个用 ;）。填采集器组时采集器类型应为「采集器组」，留空会自动推断。", 3))
-    lines.append(("三、资源引用、下拉与上下文", 4))
+    lines.append(("三、共同列", 4))
+    lines.append(("协议：TCP / UDP / ICMP / GRE 等，留空=任意，可手填协议数字；端口：采集点过滤端口，"
+                  "如 80,443 或 8000-8080；分发点：必填；流量标签：0-16777215，默认 0。", 3))
+    lines.append(("四、资源引用与下拉", 4))
     if env:
         env_name = _opt_text(env.get("name") or env.get("id") or "当前环境", 80)
         counts = []
         for key, (_src, label) in _OPT_NPB_XLSX_CAND_SOURCES.items():
             n = len(cand_lists.get(key) or [])
-            if key in ("collectors", "tap_types") and n:
-                n = max(0, n - 1)
             if n:
                 counts.append("%s %d" % (label, n))
-        lines.append(("已按当前环境「%s」加载资源候选：%s。下拉选项是下载时快照，可直接手填；"
+        lines.append(("已按当前环境「%s」加载资源候选：%s。下拉是下载时快照，可直接手填；"
                       "导入/演练时会按目标环境重新校验。" % (env_name, "、".join(counts) or "暂无"), 3))
     else:
-        lines.append(("未指定环境：资源与分发点下拉为空，采集器仅「全部」、网络位置仅「云网络」可选，"
-                      "固定枚举仍有下拉；请从页面选择环境后再下载模板，或直接手填资源名称并在导入时演练校验。", 3))
-    lines.append(("类型 Sheet 下拉为裸名称，需配合同侧上下文列（如 容器集群 / 命名空间 / VPC）；重名或需要精确指定时，"
+        lines.append(("未指定环境：源资源 / 分发点下拉为空，仅「协议」有固定下拉；请从页面选择环境后再下载模板，"
+                      "或直接手填资源名称并在导入时演练校验。", 3))
+    lines.append(("类型 Sheet 下拉为裸名称，需配合同侧上下文列（容器集群 / 命名空间 / VPC）；重名或需要精确指定时，"
                   "可手写带括号上下文：web (集群=prod / 命名空间=default)、vm1 (VPC=vpc1 / 可用区=az1)、"
                   "sub1 (VPC=vpc1 / 可用区=az1)。", 3))
-    lines.append(("对端资源因对端类型可跨类型，模板暂不做联动下拉，请按上面的写法手填；只填对端类型不填资源会报错。", 3))
-    lines.append(("四、校验与限制", 4))
-    lines.append(("每个策略只能出现在一个类型 Sheet；同一工作簿内策略名称不能重复；「高级设置」中的策略名称必须能在类型 Sheet 中找到。", 3))
+    lines.append(("五、校验与限制", 4))
+    lines.append(("每个策略只能出现在一个类型 Sheet；同一工作簿内策略名称不能重复。空白 / 仅保留预填默认值的行会跳过；"
+                  "只填了资源 / 协议 / 端口 / 分发点但漏填策略名称的行会报错。", 3))
     lines.append(("不要修改 Sheet 名称与表头；不要使用公式、宏或 .xlsm（公式单元格会被拒绝，请改为数值）；"
-                  "仅支持 .xlsx（.xls 请先另存为 .xlsx）。"
-                  "模板下拉覆盖前 500 行，单文件最多 5000 行、10MB；更多行请拆分文件或使用 CSV 宽表。", 3))
-    lines.append(("策略名称、资源列、分发点为空的行会被跳过；只填了资源/端口/分发点但漏填策略名称的行会报错。", 3))
-    lines.append(("五、兼容", 4))
-    lines.append(("CSV 宽表模板 / 导出、旧 42 列 CSV、旧四列规则仍保留并可导入；本 Excel 工作簿按类型分 Sheet，"
-                  "适合人工填写与按类型批量准备。", 3))
+                  "仅支持 .xlsx（.xls 请先另存为 .xlsx）。模板下拉覆盖前 500 行，单文件最多 5000 行、10MB；"
+                  "更多行请拆分文件或使用 CSV 宽表。", 3))
+    lines.append(("旧版 0.404 模板中的对端列与「高级设置」Sheet 不再支持，上传会被拒绝；请重新下载本模板。", 3))
+    lines.append(("六、CSV 兼容", 4))
+    lines.append(("CSV 38 列宽表模板 / 导出 / 导入仍完整支持对端过滤与高级字段，并兼容旧 42 列与旧四列规则；"
+                  "需要完整字段、完整导出或跨环境迁移时请使用 CSV。", 3))
     for note in notes or []:
         lines.append(("提示：" + str(note), 3))
     rows = []
@@ -25783,7 +25706,6 @@ def _opt_npb_xlsx_guide_sheet(env=None, cand_lists=None, notes=None, mode="templ
     for text, style in lines:
         rows.append([text])
         styles.append(style)
-        # 说明列宽约 120，按 55 字符估算换行行数，避免打开时行高过小。
         nlines = max(1, (len(text) + 54) // 55)
         heights.append(max(18, 16 * nlines))
     return {"name": _OPT_NPB_XLSX_SHEET_GUIDE, "headers": [], "rows": rows,
@@ -25792,41 +25714,31 @@ def _opt_npb_xlsx_guide_sheet(env=None, cand_lists=None, notes=None, mode="templ
 
 
 def _opt_npb_xlsx_example_sheet():
-    headers = ["类型 Sheet", "策略名称", "采集点资源（按对应 Sheet 的列填写）", "对端类型",
-               "对端资源", "协议", "端口", "对端端口", "分发点", "流量标签", "高级设置 / 说明"]
+    headers = ["类型 Sheet", "策略名称", "采集点资源（按对应 Sheet 的列填写）", "协议", "端口",
+               "分发点", "流量标签", "说明"]
     rows = [
         ["工作负载", "示例-工作负载分发", "容器集群=prod；命名空间=default；工作负载=web",
-         "不限", "", "TCP", "80,443", "", "tun1", "1", ""],
-        ["云主机", "示例-云主机分发", "VPC=vpc1；云主机=vm1; vm2", "IP地址", "10.0.0.0/8",
-         "TCP", "80", "", "tun1", "2", ""],
-        ["IP地址", "示例-IP丢弃", "IP=192.168.1.10; 192.168.1.11", "IP地址", "10.0.0.0/8",
-         "", "", "", "tun1", "0", "高级设置：流量处理=丢弃、状态=禁用"],
-        ["子网", "示例-子网分发", "VPC=vpc1；子网=sub1", "工作负载",
-         "web (集群=prod / 命名空间=default)", "TCP", "80", "", "tun1", "3", ""],
+         "TCP", "80,443", "tun1", "1", ""],
+        ["云主机", "示例-云主机分发", "VPC=vpc1；云主机=vm1; vm2", "TCP", "80", "tun1", "2", ""],
+        ["IP地址", "示例-IP分发", "IP=192.168.1.10; 192.168.1.11", "", "", "tun1", "0", ""],
+        ["子网", "示例-子网分发", "VPC=vpc1；子网=sub1", "TCP", "80", "tun1", "3", ""],
         ["容器服务", "示例-服务分发", "容器集群=prod；命名空间=default；容器服务=web-svc",
-         "不限", "", "", "", "", "tun1", "4", "容器服务通常不填协议/端口"],
+         "", "", "tun1", "4", "容器服务通常不填协议/端口"],
         ["容器POD", "示例-POD分发", "容器集群=prod；命名空间=default；Pod=web-0",
-         "云主机", "vm1 (VPC=vpc1 / 可用区=az1)", "TCP", "80", "", "tun1", "5",
-         "对端云主机需写 VPC"],
+         "TCP", "80", "tun1", "5", ""],
     ]
     row_styles = [2] * len(rows)
-    rows.append(["高级设置示例（按策略名称合并，不需要时留空）", "", "", "", "", "", "", "", "", "", ""])
+    rows.append(["说明", "", "Excel 批量创建不支持对端过滤与高级设置；默认：对端不限制、双方向、分发、启用、"
+                 "全部采集器、云网络、团队ID=1、业务ID=1、Payload完整。需要这些字段请使用 CSV。",
+                 "", "", "", "", ""])
     row_styles.append(4)
-    adv_headers = ["策略名称", "流量方向", "流量处理", "状态", "采集器类型", "采集器", "采集器组",
-                   "Payload截断(字节)", "网络位置", "团队ID", "业务ID"]
-    rows.append(adv_headers)
-    row_styles.append(1)
-    rows.append(["示例-IP丢弃", "采集点→对端", "丢弃", "禁用", "", "", "", "", "云网络", "1", "1"])
-    row_styles.append(2)
-    rows.append(["示例-服务分发", "双方向", "分发", "启用", "采集器组", "", "group1", "100", "云网络", "1", "1"])
-    row_styles.append(2)
     return {"name": _OPT_NPB_XLSX_SHEET_EXAMPLE, "headers": headers, "rows": rows,
             "row_styles": row_styles, "data_style": 2, "freeze": True,
-            "col_widths": [12, 22, 42, 14, 40, 10, 14, 12, 14, 10, 34]}
+            "col_widths": [12, 22, 42, 10, 14, 14, 10, 34]}
 
 
 def _opt_npb_xlsx_build_workbook(env=None, entries=None, resource_errors=None,
-                                 type_rows=None, adv_rows=None, prefill=False,
+                                 type_rows=None, prefill=False,
                                  mode="template", data_count=0, notes=None):
     cand_lists, cand_notes = _opt_npb_xlsx_candidates(entries)
     all_notes = list(cand_notes) + list(notes or [])
@@ -25860,27 +25772,6 @@ def _opt_npb_xlsx_build_workbook(env=None, entries=None, resource_errors=None,
             "numeric_cols": numeric_cols, "freeze": True,
             "validate_last_row": max(_OPT_NPB_XLSX_VALIDATE_ROWS, len(rows) + 20),
         })
-    adv_headers = _opt_npb_xlsx_sheet_headers(_OPT_NPB_XLSX_SHEET_ADV)
-    if prefill or adv_rows is None:
-        rows = []
-        for _ in range(_OPT_NPB_XLSX_PREFILL_ROWS):
-            d = _opt_npb_xlsx_default_adv_row()
-            rows.append([d.get(h, "") for h in adv_headers])
-    else:
-        rows = []
-        for d in adv_rows or []:
-            rows.append([d.get(h, "") for h in adv_headers])
-        rows = [r for r in rows if any(str(x).strip() for x in r)]
-    adv_validations = _opt_npb_xlsx_validations_for_sheet(
-        _OPT_NPB_XLSX_SHEET_ADV, adv_headers, cand_lists, named_names)
-    adv_numeric = [i for i, h in enumerate(adv_headers, 1)
-                   if h in _OPT_NPB_XLSX_NUMERIC_HEADERS]
-    sheets.append({
-        "name": _OPT_NPB_XLSX_SHEET_ADV, "headers": adv_headers, "rows": rows,
-        "validations": adv_validations, "col_widths": _opt_npb_xlsx_col_widths(adv_headers),
-        "numeric_cols": adv_numeric, "freeze": True,
-        "validate_last_row": max(_OPT_NPB_XLSX_VALIDATE_ROWS, len(rows) + 20),
-    })
     sheets.append(_opt_npb_xlsx_example_sheet())
     sheets.append(_opt_npb_xlsx_candidate_sheet(cand_lists))
     return _opt_npb_xlsx_package(sheets, defined_names)
@@ -25894,7 +25785,7 @@ def _opt_npb_template_xlsx(env=None):
         entries = _opt_npb_entries(rows)
     return _opt_npb_xlsx_build_workbook(
         env=env, entries=entries, resource_errors=res_errors,
-        type_rows=None, adv_rows=None, prefill=True, mode="template")
+        type_rows=None, prefill=True, mode="template")
 
 
 def _opt_npb_xlsx_sheet_for_source_sub(sub_label):
@@ -25905,68 +25796,10 @@ def _opt_npb_xlsx_sheet_for_source_sub(sub_label):
     return ""
 
 
-def _opt_npb_xlsx_merge_refs_text(raw, res_key, ctx, label):
-    raw = _opt_text(raw, 2000)
-    if not raw:
-        return ""
-    out = []
-    for token in _opt_npb_split_refs(raw):
-        if re.match(r"^ID:\d+$", token):
-            out.append(token)
-            continue
-        ref = _opt_npb_ref_from_text(token, res_key, label)
-        # 导出只补缺失上下文：若该引用自带不同上下文（同一条策略引用多个命名空间等），
-        # 保留原上下文，避免导出阶段误报不一致。
-        if isinstance(ref, dict) and ctx:
-            for k, v in ctx.items():
-                if v and not _opt_text(ref.get(k), 300):
-                    ref[k] = v
-        out.append(_opt_npb_ref_text(ref, res_key))
-    return "; ".join(out)
-
-
-def _opt_npb_xlsx_peer_from_canonical(crow):
-    """把规范宽表行中的对端字段还原成简表「对端类型 / 对端资源」。
-    类型 Sheet 没有对端上下文列，所以非 IP 对端必须把 VPC/可用区 或 集群/命名空间 写进括号。"""
-    sub_label = _opt_text(crow.get("对端过滤子类型"), 40)
-    code = _OPT_NPB_RES_SUB_TYPE_ALIASES.get(_opt_npb_norm_token(sub_label))
-    # 子类型缺失时按实际填写的对端资源列反推
-    if code not in (11, 21, 22, 31, 32, 33):
-        found = []
-        for c, field in _OPT_NPB_XLSX_PEER_FIELDS.items():
-            label = _OPT_NPB_CSV_COLUMN_LABELS.get(field)
-            if label and _opt_text(crow.get(label), 2000):
-                found.append(c)
-        if len(found) == 1:
-            code = found[0]
-        else:
-            return "不限", ""
-    sub_name = _OPT_NPB_RES_SUB_TYPES[code][0]
-    field = _OPT_NPB_XLSX_PEER_FIELDS[code]
-    label = _OPT_NPB_CSV_COLUMN_LABELS.get(field, field)
-    raw = _opt_text(crow.get(label), 4000)
-    if code == 22:
-        return sub_name, raw
-    if code in (11, 21):
-        epc = _opt_text(crow.get("对端过滤VPC"), 300)
-        ctx = {"epc": epc} if epc else {}
-    else:
-        cl = _opt_text(crow.get("对端过滤容器集群"), 300)
-        ns = _opt_text(crow.get("对端过滤命名空间"), 300)
-        ctx = {}
-        if cl:
-            ctx["cluster"] = cl
-        if ns:
-            ctx["namespace"] = ns
-    res_key = _OPT_NPB_REF_SPECS[field][0]
-    return sub_name, _opt_npb_xlsx_merge_refs_text(raw, res_key, ctx, label)
-
-
 def _opt_npb_xlsx_source_sheet_for_canonical(crow):
     sheet = _opt_npb_xlsx_sheet_for_source_sub(crow.get("采集点过滤子类型"))
     if sheet:
         return sheet
-    # 子类型为空时按采集点资源列反推
     found = []
     for name, spec in _OPT_NPB_XLSX_TYPE_SHEETS.items():
         for _header, field in spec["cols"]:
@@ -25980,6 +25813,7 @@ def _opt_npb_xlsx_source_sheet_for_canonical(crow):
 
 
 def _opt_npb_xlsx_export_row(crow):
+    """导出只写基础字段：策略名称、采集点资源、协议、端口、分发点、流量标签。"""
     name = _opt_text(crow.get("策略名称"), 300)
     sheet = _opt_npb_xlsx_source_sheet_for_canonical(crow)
     if not sheet:
@@ -25989,20 +25823,10 @@ def _opt_npb_xlsx_export_row(crow):
     for header, field in spec["cols"]:
         label = _OPT_NPB_CSV_COLUMN_LABELS.get(field)
         row[header] = _opt_text(crow.get(label), 4000) if label else ""
-    ptype, pres = _opt_npb_xlsx_peer_from_canonical(crow)
-    row["对端类型"] = ptype
-    row["对端资源"] = pres
     for header, label in (("协议", "协议"), ("端口", "采集点过滤端口"),
-                          ("对端端口", "对端过滤端口"), ("分发点", "分发点"),
-                          ("流量标签", "流量标签")):
+                          ("分发点", "分发点"), ("流量标签", "流量标签")):
         row[header] = _opt_text(crow.get(label), 4000)
-    adv = {"策略名称": name}
-    for header, field in _OPT_NPB_XLSX_ADV_COLS:
-        if field == "NAME":
-            continue
-        label = _OPT_NPB_CSV_COLUMN_LABELS.get(field)
-        adv[header] = _opt_text(crow.get(label), 4000) if label else ""
-    return sheet, row, adv
+    return sheet, row
 
 
 def _opt_npb_export_xlsx(env):
@@ -26010,17 +25834,15 @@ def _opt_npb_export_xlsx(env):
     tap_types = entries.get("tap_types") if isinstance(entries, dict) else None
     header = [c[0] for c in _OPT_NPB_CSV_COLUMNS]
     type_rows = OrderedDict((name, []) for name in _OPT_NPB_XLSX_TYPE_SHEETS)
-    adv_rows = []
     for item in items or []:
         vals = _opt_npb_csv_row(item, tap_types)
         crow = dict(zip(header, vals))
-        sheet, row, adv = _opt_npb_xlsx_export_row(crow)
+        sheet, row = _opt_npb_xlsx_export_row(crow)
         type_rows.setdefault(sheet, []).append(row)
-        adv_rows.append(adv)
     return _opt_npb_xlsx_build_workbook(
         env=env, entries=entries, resource_errors=errors,
-        type_rows=type_rows, adv_rows=adv_rows, prefill=False,
-        mode="export", data_count=len(items or []))
+        type_rows=type_rows, prefill=False, mode="export",
+        data_count=len(items or []))
 
 
 def _opt_npb_xlsx_local(tag):
@@ -26280,12 +26102,11 @@ def _opt_npb_xlsx_sheet_name_map():
     m = {}
     for name in list(_OPT_NPB_XLSX_TYPE_SHEETS.keys()) + [
             _OPT_NPB_XLSX_SHEET_GUIDE, _OPT_NPB_XLSX_SHEET_EXAMPLE,
-            _OPT_NPB_XLSX_SHEET_ADV, _OPT_NPB_XLSX_SHEET_CAND]:
+            _OPT_NPB_XLSX_SHEET_CAND]:
         m[_opt_npb_norm_header(name)] = name
     m.update({
         _opt_npb_norm_header("填写说明"): _OPT_NPB_XLSX_SHEET_GUIDE,
         _opt_npb_norm_header("样例"): _OPT_NPB_XLSX_SHEET_EXAMPLE,
-        _opt_npb_norm_header("高级"): _OPT_NPB_XLSX_SHEET_ADV,
         _opt_npb_norm_header("选项"): _OPT_NPB_XLSX_SHEET_CAND,
         _opt_npb_norm_header("Pod"): "容器POD",
         _opt_npb_norm_header("容器Pod"): "容器POD",
@@ -26323,6 +26144,13 @@ def _opt_npb_xlsx_parse_table(sheet_name, rows, allowed_headers):
                 unknown.append(s)
         if "策略名称" in cols and len(cols) >= 2:
             if unknown:
+                peer_unknown = [x for x in unknown
+                                if _opt_npb_norm_header(x) in _OPT_NPB_XLSX_PEER_HEADER_NORMS]
+                if peer_unknown:
+                    raise ApiError(
+                        "Excel 批量创建不支持对端过滤；请删除「%s」列后重试"
+                        "（可重新下载新的简化模板；需要设置对端请使用 CSV 导入）"
+                        % "、".join(peer_unknown))
                 raise ApiError("工作表「%s」存在无法识别的列：%s；请使用模板中的 Sheet 与表头"
                                % (sheet_name, "、".join(unknown)))
             return {"header_row": row_num, "cols": cols, "data": rows[pos + 1:]}
@@ -26349,45 +26177,11 @@ def _opt_npb_xlsx_row_item(values, tap_types=None):
     return _opt_npb_csv_row_item(row, hmap, tap_types=tap_types)
 
 
-_OPT_NPB_XLSX_NO_PEER = set(_opt_npb_norm_token(x) for x in (
-    "", "不限", "不限制", "无", "任意", "none", "-", "不限制对端", "全部"))
-_OPT_NPB_XLSX_ADV_FIELD_MAP = dict(_OPT_NPB_XLSX_ADV_COLS)
-
-
-def _opt_npb_xlsx_adv_defaults():
-    return {
-        "流量方向": _OPT_NPB_XLSX_DIRECTION_DEFAULT,
-        "流量处理": _OPT_NPB_XLSX_ACTION_DEFAULT,
-        "状态": _OPT_NPB_XLSX_STATE_DEFAULT,
-        "网络位置": _OPT_NPB_XLSX_TAP_DEFAULT,
-        "团队ID": "1",
-        "业务ID": "1",
-    }
-
-
-def _opt_npb_xlsx_adv_row_is_default(rowvals):
-    defaults = _opt_npb_xlsx_adv_defaults()
-    for header in _opt_npb_xlsx_sheet_headers(_OPT_NPB_XLSX_SHEET_ADV):
-        if header == "策略名称":
-            continue
-        val = _opt_text(rowvals.get(header), 400)
-        if not val:
-            continue
-        exp = defaults.get(header, "")
-        if exp and val == exp:
-            continue
-        return False
-    return True
-
-
 def _opt_npb_xlsx_type_row_has_content(rowvals, spec):
     for header, _field in spec["cols"]:
         if _opt_text(rowvals.get(header), 400):
             return True
-    pt = _opt_text(rowvals.get("对端类型"), 80)
-    if _opt_npb_norm_token(pt) not in _OPT_NPB_XLSX_NO_PEER:
-        return True
-    for header in ("对端资源", "协议", "端口", "对端端口", "分发点"):
+    for header in ("协议", "端口", "分发点"):
         if _opt_text(rowvals.get(header), 400):
             return True
     vni = _opt_text(rowvals.get("流量标签"), 40)
@@ -26396,7 +26190,7 @@ def _opt_npb_xlsx_type_row_has_content(rowvals, spec):
     return False
 
 
-def _opt_npb_xlsx_type_values(sheet, rowvals, spec, overrides):
+def _opt_npb_xlsx_type_values(sheet, rowvals, spec):
     name = _opt_text(rowvals.get("策略名称"), 300)
     values = {
         "NAME": name,
@@ -26407,38 +26201,11 @@ def _opt_npb_xlsx_type_values(sheet, rowvals, spec, overrides):
         v = _opt_text(rowvals.get(header), 4000)
         if v:
             values[field] = v
-    pt_raw = _opt_text(rowvals.get("对端类型"), 80)
-    pr_raw = _opt_text(rowvals.get("对端资源"), 4000)
-    pt_key = _opt_npb_norm_token(pt_raw)
-    if pt_key in _OPT_NPB_XLSX_NO_PEER:
-        if pr_raw:
-            raise ApiError("填写了「对端资源」但「对端类型」为空或「不限」；"
-                           "请填写具体对端类型（云主机 / IP地址 / 子网 / 工作负载 / 容器服务 / 容器POD）")
-    else:
-        code = _OPT_NPB_RES_SUB_TYPE_ALIASES.get(pt_key)
-        if code not in (11, 21, 22, 31, 32, 33):
-            if pt_key in _OPT_NPB_RES_TYPE_ALIASES:
-                raise ApiError("「对端类型」请填具体类型（云主机 / IP地址 / 子网 / 工作负载 / "
-                               "容器服务 / 容器POD），或留空 / 不限")
-            raise ApiError("「对端类型」无法识别：%s；可选 不限 / 云主机 / IP地址 / 子网 / "
-                           "工作负载 / 容器服务 / 容器POD" % pt_raw)
-        parent = _OPT_NPB_RES_SUB_TYPES[code][1]
-        values["DST_TYPE"] = _OPT_NPB_RES_TYPES[parent]
-        values["DST_SUB_TYPE"] = _OPT_NPB_RES_SUB_TYPES[code][0]
-        if pr_raw:
-            values[_OPT_NPB_XLSX_PEER_FIELDS[code]] = pr_raw
     for header, field in (("协议", "PROTOCOL"), ("端口", "SRC_PORTS"),
-                          ("对端端口", "DST_PORTS"), ("分发点", "NPB_TUNNEL_ID"),
-                          ("流量标签", "VNI")):
+                          ("分发点", "NPB_TUNNEL_ID"), ("流量标签", "VNI")):
         v = _opt_text(rowvals.get(header), 2000)
         if v:
             values[field] = v
-    for field, val in (overrides or {}).items():
-        if field == "NAME":
-            continue
-        s = _opt_text(val, 4000)
-        if s:
-            values[field] = s
     return values
 
 
@@ -26447,9 +26214,15 @@ def _opt_npb_xlsx_records(data, tap_types=None):
     by_name = OrderedDict()
     visible_unknown = []
     for s in sheets:
-        norm = _opt_npb_xlsx_sheet_name_map().get(_opt_npb_norm_header(s.get("name")))
         if s.get("hidden"):
             continue
+        raw_key = _opt_npb_norm_header(s.get("name"))
+        if raw_key in _OPT_NPB_XLSX_REMOVED_ADV_NORMS:
+            raise ApiError(
+                "Excel 模板已删除「高级设置」Sheet；批量创建仅使用默认高级值"
+                "（双方向 / 分发 / 启用 / 全部采集器 / 云网络 / 团队ID=1 / 业务ID=1）；"
+                "需要设置这些字段请使用 CSV 导入，或创建后在 DeepFlow 页面调整")
+        norm = _opt_npb_xlsx_sheet_name_map().get(raw_key)
         if not norm:
             if s.get("rows"):
                 visible_unknown.append(s.get("name") or "")
@@ -26457,17 +26230,16 @@ def _opt_npb_xlsx_records(data, tap_types=None):
         by_name[norm] = s
     if visible_unknown:
         raise ApiError("Excel 中存在无法识别的工作表：%s；请使用模板中的六个类型 Sheet、"
-                       "高级设置、说明、示例（不要重命名类型 Sheet）"
+                       "说明、示例（不要重命名类型 Sheet）"
                        % "、".join(visible_unknown))
     type_sheets = [s for s in _OPT_NPB_XLSX_TYPE_SHEETS if s in by_name]
     if not type_sheets:
         raise ApiError("Excel 中未找到可导入的类型 Sheet（工作负载 / 云主机 / IP地址 / 子网 / "
                        "容器服务 / 容器POD）；请使用模板填写")
     for sheet_name, s in by_name.items():
-        if sheet_name in _OPT_NPB_XLSX_TYPE_SHEETS or sheet_name == _OPT_NPB_XLSX_SHEET_ADV:
-            if s.get("formulas"):
-                raise ApiError("Excel 工作表「%s」包含公式单元格；不支持公式，"
-                               "请粘贴为值后再导入" % sheet_name)
+        if sheet_name in _OPT_NPB_XLSX_TYPE_SHEETS and s.get("formulas"):
+            raise ApiError("Excel 工作表「%s」包含公式单元格；不支持公式，"
+                           "请粘贴为值后再导入" % sheet_name)
     total_rows = 0
     for s in sheets:
         if not s.get("hidden"):
@@ -26476,48 +26248,8 @@ def _opt_npb_xlsx_records(data, tap_types=None):
         raise ApiError("Excel 内容行数过多（上限约 %d 行）；请拆分文件或使用 CSV 宽表"
                        % _OPT_NPB_XLSX_MAX_ROWS)
 
-    # 1) 高级设置：先按策略名称收集覆盖字段
-    adv_overrides = OrderedDict()
-    adv_meta = OrderedDict()
-    adv_extra_errors = []
-    adv_sheet = by_name.get(_OPT_NPB_XLSX_SHEET_ADV)
-    if adv_sheet and adv_sheet.get("rows"):
-        adv_headers = _opt_npb_xlsx_sheet_headers(_OPT_NPB_XLSX_SHEET_ADV)
-        table = _opt_npb_xlsx_parse_table(
-            _OPT_NPB_XLSX_SHEET_ADV, adv_sheet.get("rows") or [], adv_headers)
-        for row_num, cells in table.get("data") or []:
-            rowvals = {}
-            for h in adv_headers:
-                rowvals[h] = _opt_npb_xlsx_table_value(table, h, cells, 4000)
-            if not any(str(v or "").strip() for v in rowvals.values()):
-                continue
-            name = _opt_text(rowvals.get("策略名称"), 300)
-            loc = "工作表「%s」第 %d 行" % (_OPT_NPB_XLSX_SHEET_ADV, row_num)
-            if not name:
-                if _opt_npb_xlsx_adv_row_is_default(rowvals):
-                    continue
-                adv_extra_errors.append({
-                    "location": loc, "name": "", "error": "策略名称不能为空"})
-                continue
-            if name in adv_overrides:
-                adv_extra_errors.append({
-                    "location": loc, "name": name,
-                    "error": "「高级设置」中策略名称重复（首次出现于%s）" % adv_meta[name]})
-                continue
-            fields = {}
-            for header, field in _OPT_NPB_XLSX_ADV_COLS:
-                if field == "NAME":
-                    continue
-                v = _opt_text(rowvals.get(header), 4000)
-                if v:
-                    fields[field] = v
-            adv_overrides[name] = fields
-            adv_meta[name] = loc
-
-    # 2) 六个类型 Sheet：逐行转换为规范 item；解析错误逐行记录，不中断整批
     records = []
     seen_names = {}
-    all_names = set()
     for sheet_name in _OPT_NPB_XLSX_TYPE_SHEETS:
         sheet = by_name.get(sheet_name)
         if not sheet or not sheet.get("rows"):
@@ -26545,10 +26277,8 @@ def _opt_npb_xlsx_records(data, tap_types=None):
                              % seen_names[name]})
                 continue
             seen_names[name] = loc
-            all_names.add(name)
             try:
-                values = _opt_npb_xlsx_type_values(
-                    sheet_name, rowvals, spec, adv_overrides.get(name) or {})
+                values = _opt_npb_xlsx_type_values(sheet_name, rowvals, spec)
                 item = _opt_npb_xlsx_row_item(values, tap_types=tap_types)
                 records.append({"item": item, "name": name, "location": loc})
             except ApiError as e:
@@ -26556,12 +26286,6 @@ def _opt_npb_xlsx_records(data, tap_types=None):
             except Exception as e:
                 records.append({"location": loc, "name": name,
                                 "error": "解析失败：%s" % str(e)[:300]})
-    for name, fields in adv_overrides.items():
-        if name not in all_names:
-            adv_extra_errors.append({
-                "location": adv_meta.get(name, _OPT_NPB_XLSX_SHEET_ADV),
-                "name": name, "error": "策略名称未在任意类型 Sheet 中找到"})
-    records.extend(adv_extra_errors)
     if not records:
         raise ApiError("Excel 中没有可导入的数据行；请填写策略名称、采集点过滤资源和分发点")
     return records

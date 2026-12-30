@@ -1,4 +1,4 @@
-"""NPB Excel workbook (Plan B: one .xlsx, one sheet per resource type) tests."""
+"""NPB simplified Excel workbook (one .xlsx, one sheet per resource type) tests."""
 
 import base64
 import io
@@ -64,31 +64,30 @@ ENTRIES = {
 }
 
 TYPE_HEADERS = {
-    "工作负载": ["策略名称", "容器集群", "命名空间", "工作负载", "对端类型",
-                 "对端资源", "协议", "端口", "对端端口", "分发点", "流量标签"],
-    "云主机": ["策略名称", "VPC", "云主机", "对端类型", "对端资源", "协议",
-               "端口", "对端端口", "分发点", "流量标签"],
-    "IP地址": ["策略名称", "IP", "对端类型", "对端资源", "协议", "端口",
-               "对端端口", "分发点", "流量标签"],
-    "子网": ["策略名称", "VPC", "子网", "对端类型", "对端资源", "协议", "端口",
-             "对端端口", "分发点", "流量标签"],
-    "容器服务": ["策略名称", "容器集群", "命名空间", "容器服务", "对端类型",
-                 "对端资源", "协议", "端口", "对端端口", "分发点", "流量标签"],
-    "容器POD": ["策略名称", "容器集群", "命名空间", "Pod", "对端类型",
-                "对端资源", "协议", "端口", "对端端口", "分发点", "流量标签"],
+    "工作负载": ["策略名称", "容器集群", "命名空间", "工作负载", "协议", "端口",
+                 "分发点", "流量标签"],
+    "云主机": ["策略名称", "VPC", "云主机", "协议", "端口", "分发点", "流量标签"],
+    "IP地址": ["策略名称", "IP", "协议", "端口", "分发点", "流量标签"],
+    "子网": ["策略名称", "VPC", "子网", "协议", "端口", "分发点", "流量标签"],
+    "容器服务": ["策略名称", "容器集群", "命名空间", "容器服务", "协议", "端口",
+                 "分发点", "流量标签"],
+    "容器POD": ["策略名称", "容器集群", "命名空间", "Pod", "协议", "端口",
+                "分发点", "流量标签"],
 }
-ADV_HEADERS = ["策略名称", "流量方向", "流量处理", "状态", "采集器类型", "采集器",
-               "采集器组", "Payload截断(字节)", "网络位置", "团队ID", "业务ID"]
+SHEETS = ["说明", "工作负载", "云主机", "IP地址", "子网", "容器服务", "容器POD",
+          "示例", "候选项"]
+CAND_HEADERS = ["集群", "命名空间", "工作负载", "VPC", "云主机", "子网",
+                "容器服务", "Pod", "分发点"]
 
 
-def make_workbook(type_rows=None, adv_rows=None, prefill=False, entries=ENTRIES):
+def make_workbook(type_rows=None, prefill=False, entries=None):
     return server._opt_npb_xlsx_build_workbook(
-        env=None, entries=entries, type_rows=type_rows or {},
-        adv_rows=adv_rows or [], prefill=prefill)
+        env=None, entries=entries if entries is not None else ENTRIES,
+        type_rows=type_rows or {}, prefill=prefill)
 
 
 def row_for(sheet, **kw):
-    base = {h: "" for h in TYPE_HEADERS[sheet]}
+    base = dict((h, "") for h in TYPE_HEADERS[sheet])
     base.update(kw)
     return base
 
@@ -99,13 +98,10 @@ def parse_records(data, tap_types=None):
 
 
 def sheet_xml(data, name):
-    """Return parsed worksheet XML for sheet name using workbook rels."""
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
         wb = ET.fromstring(zf.read("xl/workbook.xml"))
         rels = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
-        by_id = {}
-        for r in rels:
-            by_id[r.get("Id")] = r.get("Target")
+        by_id = dict((r.get("Id"), r.get("Target")) for r in rels)
         for s in wb.iter():
             if s.tag.endswith("}sheet") and s.get("name") == name:
                 rid = None
@@ -119,151 +115,133 @@ def sheet_xml(data, name):
         raise AssertionError("sheet not found: %s" % name)
 
 
+def sheet_names(data):
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        wb = ET.fromstring(zf.read("xl/workbook.xml"))
+        return [(s.get("name"), s.get("state")) for s in wb.iter()
+                if s.tag.endswith("}sheet")]
+
+
 class NpbXlsxTemplateTests(unittest.TestCase):
     def test_sheet_order_headers_and_hidden_candidate(self):
         data = server._opt_npb_template_xlsx()
         self.assertTrue(data.startswith(b"PK\x03\x04"))
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            wb = ET.fromstring(zf.read("xl/workbook.xml"))
-            sheets = [(s.get("name"), s.get("state")) for s in wb.iter()
-                      if s.tag.endswith("}sheet")]
-        self.assertEqual([x[0] for x in sheets], [
-            "说明", "工作负载", "云主机", "IP地址", "子网", "容器服务", "容器POD",
-            "高级设置", "示例", "候选项"])
-        self.assertEqual(dict(sheets)["候选项"], "hidden")
-        for name, headers in TYPE_HEADERS.items():
-            rows = server._opt_npb_xlsx_parse_workbook(data)
-            sheet = [s for s in rows if s["name"] == name][0]
-            self.assertEqual(sheet["rows"][0][1], headers, name)
+        self.assertEqual([x[0] for x in sheet_names(data)], SHEETS)
+        self.assertEqual(dict(sheet_names(data))["候选项"], "hidden")
         parsed = server._opt_npb_xlsx_parse_workbook(data)
-        adv = [s for s in parsed if s["name"] == "高级设置"][0]
-        self.assertEqual(adv["rows"][0][1], ADV_HEADERS)
+        by = dict((s["name"], s) for s in parsed)
+        for name, headers in TYPE_HEADERS.items():
+            self.assertEqual(by[name]["rows"][0][1], headers, name)
+        self.assertEqual(by["候选项"]["rows"][0][1], CAND_HEADERS)
+        for absent in ("高级设置", "对端类型", "对端资源", "对端端口"):
+            self.assertNotIn(absent, [h for h in TYPE_HEADERS["工作负载"]])
+        self.assertNotIn("高级设置", [x[0] for x in sheet_names(data)])
 
-    def test_prefilled_rows_and_defaults(self):
+    def test_prefilled_rows_only_vni_zero(self):
         data = server._opt_npb_template_xlsx()
         parsed = server._opt_npb_xlsx_parse_workbook(data)
-        wl = [s for s in parsed if s["name"] == "工作负载"][0]
-        self.assertEqual(len(wl["rows"]), 1 + server._OPT_NPB_XLSX_PREFILL_ROWS)
-        for row_num, cells in wl["rows"][1:]:
-            self.assertEqual(cells[4], "不限")
-            self.assertEqual(cells[10], "0")
-            self.assertEqual(cells[0], "")
-            self.assertEqual(cells[9], "")
-        adv = [s for s in parsed if s["name"] == "高级设置"][0]
-        row2 = adv["rows"][1][1]
-        self.assertEqual(row2[1:6], ["双方向", "分发", "启用", "", ""])
-        self.assertEqual(row2[8:11], ["云网络", "1", "1"])
-        self.assertEqual(row2[6], "")
-        self.assertEqual(row2[7], "")
+        by = dict((s["name"], s) for s in parsed)
+        for name, headers in TYPE_HEADERS.items():
+            rows = by[name]["rows"]
+            self.assertEqual(len(rows), 1 + server._OPT_NPB_XLSX_PREFILL_ROWS)
+            vni_idx = headers.index("流量标签")
+            for _row_num, cells in rows[1:]:
+                for idx, val in enumerate(cells):
+                    if idx == vni_idx:
+                        self.assertEqual(val, "0")
+                    else:
+                        self.assertEqual(val, "")
+        example = by["示例"]["rows"]
+        self.assertEqual(len(example), 8)  # 表头 + 6 示例 + 1 说明行
+        self.assertIn("不支持对端过滤与高级设置", example[-1][1][2])
 
-    def test_validations_and_defined_names(self):
-        env = {"id": "demo", "name": "Demo"}
-        with mock.patch.object(server, "_opt_npb_fetch_resources",
-                               return_value=({}, [])), \
-                mock.patch.object(server, "_opt_npb_entries", return_value=ENTRIES):
-            data = server._opt_npb_template_xlsx(env)
+    def test_static_and_env_validations(self):
+        data = server._opt_npb_template_xlsx()
         root = sheet_xml(data, "工作负载")
-        dvs = [el for el in root.iter() if el.tag.endswith("}dataValidation")]
+        dvs = dict((d.get("sqref").split(":")[0][0], d) for d in root.iter()
+                   if d.tag.endswith("}dataValidation"))
         self.assertEqual(len(dvs), len(TYPE_HEADERS["工作负载"]))
-        by_col = dict((d.get("sqref").split(":")[0][0], d) for d in dvs)
-        self.assertEqual(by_col["B"].find("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}formula1").text,
-                         "npb_clusters")
-        self.assertEqual(by_col["E"].find("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}formula1").text,
-                         '"不限,云主机,IP地址,子网,工作负载,容器服务,容器POD"')
-        self.assertEqual(by_col["E"].get("errorStyle"), "stop")
-        self.assertEqual(by_col["G"].get("errorStyle"), "warning")
-        self.assertEqual(by_col["A"].get("type"), "none")
-        self.assertTrue(by_col["A"].get("promptTitle"))
-        self.assertTrue(by_col["A"].get("prompt"))
+        ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+        self.assertEqual(dvs["E"].find(ns + "formula1").text,
+                         '"TCP,UDP,ICMP,GRE,ESP,AH,ICMPv6,SCTP,IPv6,非IP,任意"')
+        self.assertEqual(dvs["E"].get("errorStyle"), "warning")
+        self.assertEqual(dvs["A"].get("type"), "none")
+        self.assertTrue(dvs["A"].get("promptTitle"))
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             wb = ET.fromstring(zf.read("xl/workbook.xml"))
-            dns = dict((d.get("name"), d.text) for d in wb.iter()
-                       if d.tag.endswith("}definedName"))
-            cand = ET.fromstring(zf.read("xl/worksheets/sheet10.xml"))
-        self.assertIn("npb_clusters", dns)
-        self.assertIn("'候选项'!$A$2:$A$", dns["npb_clusters"])
-        self.assertIn("npb_collectors", dns)
-        self.assertIn("npb_tap_types", dns)
-        # 候选项为隐藏 Sheet，含所有列表头与值
-        headers = [el.text for el in cand.iter() if el.tag.endswith("}t")]
-        self.assertIn("集群", headers)
-        self.assertIn("采集器组", headers)
+            dns = [d.get("name") for d in wb.iter()
+                   if d.tag.endswith("}definedName")]
+            cand = ET.fromstring(zf.read("xl/worksheets/sheet9.xml"))
+        # 静态模板无环境资源候选，只有协议固定下拉，无命名区域。
+        self.assertEqual(dns, [])
+        spar = server._opt_npb_xlsx_parse_workbook(data)
+        sc = [x for x in spar if x["name"] == "候选项"][0]
+        self.assertEqual(sc["rows"][0][1], CAND_HEADERS)
+        self.assertEqual(len(sc["rows"]), 1)  # 静态模板无环境资源候选，仅表头
 
-    def test_env_aware_template_candidates(self):
         env = {"id": "demo", "name": "Demo 环境"}
         with mock.patch.object(server, "_opt_npb_fetch_resources",
                                return_value=({}, [])), \
                 mock.patch.object(server, "_opt_npb_entries", return_value=ENTRIES):
-            data = server._opt_npb_template_xlsx(env)
-        parsed = server._opt_npb_xlsx_parse_workbook(data)
-        cand = [s for s in parsed if s["name"] == "候选项"][0]
-        flat = [c for _r, cells in cand["rows"] for c in cells]
-        for expected in ("prod", "staging", "default", "web", "vpc1", "vm1",
-                         "sub1", "web-svc", "web-0", "tun1", "agent1",
-                         "group1", "waf"):
+            edata = server._opt_npb_template_xlsx(env)
+        with zipfile.ZipFile(io.BytesIO(edata)) as zf:
+            wb = ET.fromstring(zf.read("xl/workbook.xml"))
+            dns = dict((d.get("name"), d.text) for d in wb.iter()
+                       if d.tag.endswith("}definedName"))
+            cand = ET.fromstring(zf.read("xl/worksheets/sheet9.xml"))
+        self.assertEqual(sorted(dns), sorted([
+            "npb_clusters", "npb_namespaces", "npb_workloads", "npb_vpcs",
+            "npb_vms", "npb_subnets", "npb_services", "npb_pods", "npb_tunnels"]))
+        self.assertNotIn("npb_collectors", dns)
+        self.assertNotIn("npb_tap_types", dns)
+        flat = [t.text for t in cand.iter() if t.tag.endswith("}t")]
+        for expected in ("prod", "default", "web", "vpc1", "vm1", "sub1",
+                         "web-svc", "web-0", "tun1"):
             self.assertIn(expected, flat)
-        # 候选区间来自隐藏页，且资源列有下拉公式
-        root = sheet_xml(data, "云主机")
+        root = sheet_xml(edata, "工作负载")
         dvs = dict((d.get("sqref").split(":")[0][0], d) for d in root.iter()
                    if d.tag.endswith("}dataValidation"))
-        self.assertEqual(dvs["B"].find("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}formula1").text,
-                         "npb_vpcs")
-        self.assertEqual(dvs["C"].find("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}formula1").text,
-                         "npb_vms")
-        # 说明里应提到环境与候选
+        self.assertEqual(dvs["B"].find(ns + "formula1").text, "npb_clusters")
+        self.assertEqual(dvs["G"].find(ns + "formula1").text, "npb_tunnels")
+        parsed = server._opt_npb_xlsx_parse_workbook(edata)
         guide = [s for s in parsed if s["name"] == "说明"][0]
         text = "\n".join(c[0] for _r, c in guide["rows"])
         self.assertIn("Demo 环境", text)
-        self.assertIn("资源候选", text)
+        self.assertIn("不支持对端过滤", text)
+        self.assertIn("高级设置", text)
 
-    def test_static_template_without_env_only_static_lists(self):
-        data = server._opt_npb_template_xlsx(None)
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            wb = ET.fromstring(zf.read("xl/workbook.xml"))
-            dns = [d.get("name") for d in wb.iter() if d.tag.endswith("}definedName")]
-        self.assertNotIn("npb_clusters", dns)
-        self.assertIn("npb_collectors", dns)
-        self.assertIn("npb_tap_types", dns)
-        root = sheet_xml(data, "工作负载")
-        dvs = dict((d.get("sqref").split(":")[0][0], d) for d in root.iter()
-                   if d.tag.endswith("}dataValidation"))
-        self.assertEqual(dvs["B"].get("type"), "none")
-        self.assertTrue(dvs["B"].get("prompt"))
-
-    def test_guide_and_example_sheets(self):
+    def test_guide_and_example_content(self):
         data = server._opt_npb_template_xlsx()
         parsed = server._opt_npb_xlsx_parse_workbook(data)
-        guide = [s for s in parsed if s["name"] == "说明"][0]
-        gtext = "\n".join(c[0] for _r, c in guide["rows"])
-        for phrase in ("按采集点过滤类型选择对应 Sheet", "高级设置", "对端资源",
-                       "CSV 宽表", "500 行"):
+        by = dict((s["name"], s) for s in parsed)
+        gtext = "\n".join(c[0] for _r, c in by["说明"]["rows"])
+        for phrase in ("批量创建", "不支持对端过滤", "没有「高级设置」", "默认值",
+                       "CSV 38 列", "500 行", "旧版 0.404"):
             self.assertIn(phrase, gtext)
-        example = [s for s in parsed if s["name"] == "示例"][0]
-        etext = "\n".join(" ".join(c) for _r, c in example["rows"])
-        for phrase in ("示例-工作负载分发", "示例-IP丢弃", "高级设置示例"):
+        etext = "\n".join(" ".join(c) for _r, c in by["示例"]["rows"])
+        for phrase in ("示例-工作负载分发", "示例-IP分发", "不支持对端过滤与高级设置"):
             self.assertIn(phrase, etext)
+        for absent in ("示例-IP丢弃", "高级设置示例", "对端类型", "对端资源"):
+            self.assertNotIn(absent, etext)
 
 
 class NpbXlsxImportTests(unittest.TestCase):
-    def test_import_all_six_type_sheets(self):
+    def test_import_all_six_type_sheets_and_defaults(self):
         rows = {
             "工作负载": [row_for("工作负载", 策略名称="wl-1", 容器集群="prod",
-                               命名空间="default", 工作负载="web", 对端类型="不限",
-                               对端资源="", 协议="TCP", 端口="80", 对端端口="443",
-                               分发点="tun1", 流量标签="1")],
+                               命名空间="default", 工作负载="web", 协议="TCP",
+                               端口="80", 分发点="tun1", 流量标签="1")],
             "云主机": [row_for("云主机", 策略名称="vm-1", VPC="vpc1", 云主机="vm1",
-                              对端类型="不限", 协议="UDP", 端口="53", 分发点="tun1",
-                              流量标签="2")],
+                              协议="UDP", 端口="53", 分发点="tun1", 流量标签="2")],
             "IP地址": [row_for("IP地址", 策略名称="ip-1", IP="10.0.0.1; 10.0.0.2",
-                             对端类型="不限", 分发点="tun1")],
+                             分发点="tun1")],
             "子网": [row_for("子网", 策略名称="sub-1", VPC="vpc1", 子网="sub1",
-                           对端类型="不限", 分发点="tun1")],
+                           分发点="tun1")],
             "容器服务": [row_for("容器服务", 策略名称="svc-1", 容器集群="prod",
                               命名空间="default", 容器服务="web-svc",
-                              对端类型="不限", 分发点="tun1")],
-            "容器POD": [row_for("容器POD", 策略名称="pod-1", 容器集群="prod",
-                              命名空间="default", Pod="web-0", 对端类型="不限",
                               分发点="tun1")],
+            "容器POD": [row_for("容器POD", 策略名称="pod-1", 容器集群="prod",
+                              命名空间="default", Pod="web-0", 分发点="tun1")],
         }
         records = parse_records(make_workbook(rows))
         ok = dict((r["name"], r["item"]) for r in records if r.get("item"))
@@ -276,96 +254,48 @@ class NpbXlsxImportTests(unittest.TestCase):
         self.assertEqual((ok["svc-1"]["SRC_TYPE"], ok["svc-1"]["SRC_SUB_TYPE"]), (3, 31))
         self.assertEqual((ok["pod-1"]["SRC_TYPE"], ok["pod-1"]["SRC_SUB_TYPE"]), (3, 33))
         self.assertEqual(ok["wl-1"]["PROTOCOL"], 6)
-        self.assertEqual(ok["wl-1"]["DST_PORTS"], "443")
         self.assertEqual(ok["vm-1"]["PROTOCOL"], 17)
-        self.assertEqual(ok["ip-1"]["VNI"], "0")
-        for name in ("wl-1", "vm-1", "ip-1", "sub-1", "svc-1", "pod-1"):
-            self.assertIn("工作表「", records[[r.get("name") for r in records].index(name)]["location"])
+        self.assertEqual(ok["wl-1"]["VNI"], "1")
+        for name in ok:
+            it = ok[name]
+            # 批量创建不写对端、方向/处理/状态/采集器/网络位置等使用默认值。
+            self.assertIsNone(it.get("DST_TYPE"))
+            self.assertIsNone(it.get("DST_SUB_TYPE"))
+            self.assertEqual(it["DIRECTION"], 1)
+            self.assertEqual(it["DISTRIBUTE"], 1)
+            self.assertEqual(it["STATE"], 1)
+            self.assertEqual(it["VTAP_TYPE"], 1)
+            self.assertEqual(it["TAP_TYPE"], 3)
+            self.assertEqual(it["TEAM_ID"], 1)
+            self.assertEqual(it["BUSINESS_ID"], 1)
+            self.assertIsNone(it.get("PAYLOAD_SLICE"))
+            rec = [r for r in records if r.get("name") == name][0]
+            self.assertIn("工作表「", rec["location"])
 
-    def test_import_peer_types_and_contexts(self):
+    def test_multi_values_and_contexts(self):
         rows = {
-            "工作负载": [
-                row_for("工作负载", 策略名称="peer-ip", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="IP地址",
-                        对端资源="10.0.0.0/8; 10.1.1.1", 分发点="tun1"),
-                row_for("工作负载", 策略名称="peer-svc", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="容器服务",
-                        对端资源="web-svc (集群=prod / 命名空间=default)", 分发点="tun1"),
-                row_for("工作负载", 策略名称="peer-pod", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="容器POD",
-                        对端资源="web-0 (集群=prod / 命名空间=default)", 分发点="tun1"),
-            ],
-            "云主机": [
-                row_for("云主机", 策略名称="peer-sub", VPC="vpc1", 云主机="vm1",
-                        对端类型="子网", 对端资源="sub1 (VPC=vpc1 / 可用区=az1)",
-                        分发点="tun1"),
-            ],
-            "子网": [
-                row_for("子网", 策略名称="peer-vm", VPC="vpc1", 子网="sub1",
-                        对端类型="云主机",
-                        对端资源="vm2 (VPC=vpc1 / 可用区=az1); vm1 (VPC=vpc1 / 可用区=az1)",
-                        分发点="tun1"),
-            ],
+            "工作负载": [row_for("工作负载", 策略名称="wl-multi",
+                                容器集群="prod", 命名空间="default",
+                                工作负载="web; web", 端口="80,443",
+                                分发点="tun1", 流量标签="7")],
+            "IP地址": [row_for("IP地址", 策略名称="ip-multi",
+                              IP="192.168.0.0/16; 10.0.0.1", 分发点="tun1")],
         }
         records = parse_records(make_workbook(rows))
         by = dict((r["name"], r["item"]) for r in records if r.get("item"))
-        self.assertEqual(len(by), 5)
-        self.assertEqual(by["peer-ip"]["DST_IP"], ["10.0.0.0/8", "10.1.1.1"])
-        self.assertEqual((by["peer-svc"]["DST_TYPE"], by["peer-svc"]["DST_SUB_TYPE"]), (3, 31))
-        self.assertEqual(by["peer-pod"]["ref_names"]["DST_POD_ID"][0]["cluster"], "prod")
-        self.assertEqual(by["peer-sub"]["ref_names"]["DST_VL2_ID"][0]["epc"], "vpc1")
-        self.assertEqual(len(by["peer-vm"]["ref_names"]["DST_VM_ID"]), 2)
-        self.assertEqual(by["peer-vm"]["ref_names"]["DST_VM_ID"][1]["az"], "az1")
-
-    def test_advanced_settings_merge_and_defaults(self):
-        rows = {
-            "工作负载": [
-                row_for("工作负载", 策略名称="adv-1", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="不限",
-                        分发点="tun1", 流量标签="7"),
-                row_for("工作负载", 策略名称="default-1", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="不限",
-                        分发点="tun1"),
-            ],
-        }
-        adv = [{
-            "策略名称": "adv-1", "流量方向": "采集点→对端", "流量处理": "丢弃",
-            "状态": "禁用", "采集器类型": "采集器组", "采集器": "",
-            "采集器组": "group1; group2", "Payload截断(字节)": "100",
-            "网络位置": "waf", "团队ID": "2", "业务ID": "3",
-        }]
-        records = parse_records(make_workbook(rows, adv))
-        by = dict((r["name"], r["item"]) for r in records if r.get("item"))
-        it = by["adv-1"]
-        self.assertEqual(it["DIRECTION"], 2)
-        self.assertEqual(it["DISTRIBUTE"], 0)
-        self.assertEqual(it["STATE"], 0)
-        self.assertEqual(it["VTAP_TYPE"], 2)
-        self.assertEqual(it["ref_names"]["VTAP_GROUP_IDS"],
-                         [{"name": "group1"}, {"name": "group2"}])
-        resolved = server._opt_npb_resolve_policy(it, ENTRIES)
-        self.assertEqual(resolved["VTAP_GROUP_IDS"], [95, 96])
-        self.assertEqual(it["PAYLOAD_SLICE"], 100)
-        self.assertEqual(it["TAP_TYPE"], 66)
-        self.assertEqual(it["TEAM_ID"], 2)
-        self.assertEqual(it["BUSINESS_ID"], 3)
-        d = by["default-1"]
-        self.assertEqual(d["DIRECTION"], 1)
-        self.assertEqual(d["DISTRIBUTE"], 1)
-        self.assertEqual(d["STATE"], 1)
-        self.assertEqual(d["VNI"], "0")
-        self.assertEqual(d["TAP_TYPE"], 3)
-        self.assertEqual(d["TEAM_ID"], 1)
+        self.assertEqual(len(by["wl-multi"]["ref_names"]["SRC_POD_GROUP_ID"]), 2)
+        self.assertEqual(by["wl-multi"]["SRC_PORTS"], "80,443")
+        self.assertEqual(by["wl-multi"]["ref_names"]["NPB_TUNNEL_ID"],
+                         {"name": "tun1"})
+        self.assertEqual(by["ip-multi"]["SRC_IP"], ["192.168.0.0/16", "10.0.0.1"])
 
     def test_blank_and_prefilled_rows_are_skipped(self):
         default = server._opt_npb_xlsx_default_type_row()
         good = row_for("工作负载", 策略名称="only-row", 容器集群="prod",
-                       命名空间="default", 工作负载="web", 对端类型="不限",
-                       分发点="tun1")
+                       命名空间="default", 工作负载="web", 分发点="tun1")
         rows = {"工作负载": [dict(default), good, dict(default)]}
         records = parse_records(make_workbook(rows))
         self.assertEqual([r["name"] for r in records], ["only-row"])
-        # 空工作簿 / 未填写模板应给出明确错误
         with self.assertRaises(server.ApiError) as ctx:
             parse_records(server._opt_npb_template_xlsx())
         self.assertIn("没有可导入的数据行", str(ctx.exception))
@@ -376,73 +306,57 @@ class NpbXlsxImportTests(unittest.TestCase):
             "工作负载": [
                 dict(default),
                 row_for("工作负载", 策略名称="", 容器集群="prod", 命名空间="default",
-                        工作负载="web", 对端类型="不限", 分发点="tun1"),
+                        工作负载="web", 分发点="tun1"),
                 row_for("工作负载", 策略名称="bad-tunnel", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="不限",
-                        分发点=""),
-                row_for("工作负载", 策略名称="bad-peer", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="计算资源",
-                        对端资源="x", 分发点="tun1"),
-                row_for("工作负载", 策略名称="peer-missing", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="云主机",
-                        对端资源="", 分发点="tun1"),
-                row_for("工作负载", 策略名称="res-without-type", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="不限",
-                        对端资源="vm1", 分发点="tun1"),
+                        命名空间="default", 工作负载="web", 分发点=""),
+                row_for("工作负载", 策略名称="missing-cluster", 容器集群="",
+                        命名空间="", 工作负载="web", 分发点="tun1"),
+            ],
+            "云主机": [
+                row_for("云主机", 策略名称="vm-no-vpc", VPC="", 云主机="vm1",
+                        分发点="tun1"),
+            ],
+            "子网": [
+                row_for("子网", 策略名称="sub-no-res", VPC="vpc1",
+                        子网="", 分发点="tun1"),
             ],
         }
         records = parse_records(make_workbook(rows))
         errs = dict((r.get("location"), r.get("error")) for r in records if r.get("error"))
         self.assertEqual(len(errs), 5)
-        self.assertIn("工作表「工作负载」第 3 行", errs)
         self.assertIn("策略名称不能为空", errs["工作表「工作负载」第 3 行"])
-        self.assertIn("第 4 行", "\n".join(errs))
         self.assertIn("分发点不能为空", errs["工作表「工作负载」第 4 行"])
-        self.assertIn("对端类型", errs["工作表「工作负载」第 5 行"])
-        self.assertIn("对端过滤云主机", errs["工作表「工作负载」第 6 行"])
-        self.assertIn("对端类型", errs["工作表「工作负载」第 7 行"])
+        self.assertIn("容器集群", errs["工作表「工作负载」第 5 行"])
+        self.assertIn("VPC", errs["工作表「云主机」第 2 行"])
+        self.assertIn("子网", errs["工作表「子网」第 2 行"])
 
-    def test_duplicate_names_and_advanced_errors(self):
+    def test_duplicate_names_rejected(self):
         rows = {
             "工作负载": [
                 row_for("工作负载", 策略名称="same", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="不限",
-                        分发点="tun1"),
+                        命名空间="default", 工作负载="web", 分发点="tun1"),
                 row_for("工作负载", 策略名称="same", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="不限",
-                        分发点="tun1"),
-                row_for("工作负载", 策略名称="good", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="不限",
-                        分发点="tun1"),
+                        命名空间="default", 工作负载="web", 分发点="tun1"),
             ],
             "云主机": [
                 row_for("云主机", 策略名称="same", VPC="vpc1", 云主机="vm1",
-                        对端类型="不限", 分发点="tun1"),
+                        分发点="tun1"),
             ],
         }
-        adv = [
-            {"策略名称": "ghost", "状态": "禁用"},
-            {"策略名称": "good", "状态": "禁用"},
-        ]
-        records = parse_records(make_workbook(rows, adv))
+        records = parse_records(make_workbook(rows))
         valid = [r["name"] for r in records if r.get("item")]
-        self.assertEqual(valid, ["same", "good"])
         errs = [r for r in records if r.get("error")]
-        self.assertTrue(any("策略名称重复" in r["error"] for r in errs))
-        self.assertTrue(any("未在任意类型 Sheet 中找到" in r["error"] for r in errs))
+        self.assertEqual(valid, ["same"])
+        self.assertEqual(len(errs), 2)
+        self.assertTrue(all("策略名称重复" in r["error"] for r in errs))
 
-    def test_header_aliases_optional_columns_and_multi_values(self):
+    def test_header_aliases_and_reordered_columns(self):
         rows = {"工作负载": [row_for(
             "工作负载", 策略名称="alias-1", 容器集群="prod", 命名空间="default",
-            工作负载="web; web", 对端类型="IP", 对端资源="192.168.0.0/16",
-            协议="", 端口="80,443", 对端端口="", 分发点="tun1", 流量标签="0")]}
+            工作负载="web", 协议="", 端口="80,443", 分发点="tun1", 流量标签="0")]}
         src = make_workbook(rows)
-        # 把表头替换为别名，验证导入仍识别；并删除协议列验证可选列缺失仍可导入
-        repl = {
-            "策略名称": "名称", "容器集群": "集群",
-            "工作负载": "采集点过滤工作负载", "对端类型": "对端过滤类型",
-            "对端资源": "对端过滤资源", "协议": "协议",
-        }
+        repl = {"策略名称": "名称", "容器集群": "集群",
+                "工作负载": "采集点过滤工作负载"}
         buf = io.BytesIO()
         with zipfile.ZipFile(io.BytesIO(src)) as zin, \
                 zipfile.ZipFile(buf, "w") as zout:
@@ -459,33 +373,65 @@ class NpbXlsxImportTests(unittest.TestCase):
         it = records[0]["item"]
         self.assertEqual(it["NAME"], "alias-1")
         self.assertEqual(it["ref_names"]["SRC_POD_GROUP_ID"][0]["name"], "web")
-        self.assertEqual(it["DST_IP"], ["192.168.0.0/16"])
         self.assertEqual(it["SRC_PORTS"], "80,443")
         self.assertIsNone(it.get("PROTOCOL"))
 
-    def test_bad_headers_and_unknown_sheet_are_rejected(self):
-        # unknown column
+    def test_old_peer_columns_and_advanced_sheet_rejected(self):
+        src = make_workbook({"工作负载": [
+            row_for("工作负载", 策略名称="old", 容器集群="prod", 命名空间="default",
+                    工作负载="web", 协议="TCP", 端口="80", 分发点="tun1",
+                    流量标签="0")]})
+        # 把协议/端口/分发点表头替换为旧对端列，模拟 0.404 模板
+        buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(src)) as zin, \
+                zipfile.ZipFile(buf, "w") as zout:
+            for info in zin.infolist():
+                content = zin.read(info.filename)
+                if info.filename == "xl/worksheets/sheet2.xml":
+                    text = content.decode("utf-8")
+                    text = text.replace(">协议<", ">对端类型<")
+                    text = text.replace(">端口<", ">对端资源<")
+                    text = text.replace(">分发点<", ">对端端口<")
+                    content = text.encode("utf-8")
+                zout.writestr(info, content)
+        with self.assertRaises(server.ApiError) as ctx:
+            parse_records(buf.getvalue())
+        self.assertIn("对端", str(ctx.exception))
+        self.assertIn("不支持对端过滤", str(ctx.exception))
+
+        # 把 示例 sheet 改名为 高级设置，模拟 0.404 高级设置 Sheet
+        buf2 = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(src)) as zin, \
+                zipfile.ZipFile(buf2, "w") as zout:
+            for info in zin.infolist():
+                content = zin.read(info.filename)
+                if info.filename == "xl/workbook.xml":
+                    content = content.replace("示例".encode("utf-8"),
+                                              "高级设置".encode("utf-8"))
+                zout.writestr(info, content)
+        with self.assertRaises(server.ApiError) as ctx:
+            parse_records(buf2.getvalue())
+        self.assertIn("高级设置", str(ctx.exception))
+
+    def test_bad_headers_unknown_sheet_and_missing_header(self):
         with self.assertRaises(server.ApiError) as ctx:
             server._opt_npb_xlsx_parse_table(
                 "工作负载", [(1, ["策略名称", "容器集群", "未知列"])],
                 TYPE_HEADERS["工作负载"])
         self.assertIn("无法识别的列", str(ctx.exception))
-        # duplicate mapped column
         with self.assertRaises(server.ApiError) as ctx:
             server._opt_npb_xlsx_parse_table(
                 "工作负载", [(1, ["策略名称", "容器集群", "集群", "命名空间",
                                  "工作负载", "分发点"])], TYPE_HEADERS["工作负载"])
         self.assertIn("表头重复", str(ctx.exception))
-        # missing header row
         with self.assertRaises(server.ApiError) as ctx:
             server._opt_npb_xlsx_parse_table(
                 "工作负载", [(1, ["随便", "写点"]), (2, ["a", "b"])],
                 TYPE_HEADERS["工作负载"])
         self.assertIn("未找到有效表头", str(ctx.exception))
-        # unknown visible sheet with rows -> rename sheet in workbook.xml only
         src = make_workbook({"工作负载": [
             row_for("工作负载", 策略名称="x", 容器集群="prod", 命名空间="default",
-                    工作负载="web", 对端类型="不限", 分发点="tun1")]})
+                    工作负载="web", 分发点="tun1")]})
         buf = io.BytesIO()
         with zipfile.ZipFile(io.BytesIO(src)) as zin, \
                 zipfile.ZipFile(buf, "w") as zout:
@@ -498,6 +444,26 @@ class NpbXlsxImportTests(unittest.TestCase):
         with self.assertRaises(server.ApiError) as ctx:
             parse_records(buf.getvalue())
         self.assertIn("无法识别的工作表", str(ctx.exception))
+
+    def test_formula_cells_rejected(self):
+        src = make_workbook({"IP地址": [
+            row_for("IP地址", 策略名称="f-1", IP="10.0.0.1", 分发点="tun1")]})
+        buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(src)) as zin, \
+                zipfile.ZipFile(buf, "w") as zout:
+            for info in zin.infolist():
+                content = zin.read(info.filename)
+                if info.filename == "xl/worksheets/sheet4.xml":
+                    text = content.decode("utf-8")
+                    text = text.replace(
+                        '<c r="A2" s="2" t="inlineStr"><is><t xml:space="preserve">f-1</t></is></c>',
+                        '<c r="A2" s="2"><f>1+1</f><v>2</v></c>')
+                    content = text.encode("utf-8")
+                zout.writestr(info, content)
+        with self.assertRaises(server.ApiError) as ctx:
+            parse_records(buf.getvalue())
+        self.assertIn("公式", str(ctx.exception))
+        self.assertIn("IP地址", str(ctx.exception))
 
     def test_bad_files_macros_and_dtd_rejected(self):
         for label, payload in (("empty", b""), ("not-zip", b"hello"),
@@ -528,93 +494,59 @@ class NpbXlsxImportTests(unittest.TestCase):
             parse_records(buf2.getvalue())
         self.assertIn("DTD", str(ctx.exception))
 
-    def test_formula_cells_are_rejected(self):
-        # 含公式（<f>）的单元格不允许按缓存值导入，避免误用公式结果。
-        src = make_workbook({"IP地址": [
-            row_for("IP地址", 策略名称="f-1", IP="10.0.0.1", 对端类型="不限",
-                    分发点="tun1")]})
-        buf = io.BytesIO()
-        with zipfile.ZipFile(io.BytesIO(src)) as zin, \
-                zipfile.ZipFile(buf, "w") as zout:
-            for info in zin.infolist():
-                content = zin.read(info.filename)
-                if info.filename == "xl/worksheets/sheet4.xml":
-                    text = content.decode("utf-8")
-                    text = text.replace(
-                        '<c r="A2" s="2" t="inlineStr"><is><t xml:space="preserve">f-1</t></is></c>',
-                        '<c r="A2" s="2"><f>1+1</f><v>2</v></c>')
-                    content = text.encode("utf-8")
-                zout.writestr(info, content)
-        with self.assertRaises(server.ApiError) as ctx:
-            parse_records(buf.getvalue())
-        self.assertIn("公式", str(ctx.exception))
-        self.assertIn("IP地址", str(ctx.exception))
-
 
 class NpbXlsxExportTests(unittest.TestCase):
     def _items(self):
         rows = {
-            "工作负载": [
-                row_for("工作负载", 策略名称="exp-wl", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="工作负载",
-                        对端资源="web (集群=staging / 命名空间=prod)", 协议="TCP",
-                        端口="80", 对端端口="8080", 分发点="tun1", 流量标签="5"),
-            ],
-            "云主机": [
-                row_for("云主机", 策略名称="exp-vm", VPC="vpc1", 云主机="vm1",
-                        对端类型="云主机",
-                        对端资源="vm2 (VPC=vpc1 / 可用区=az1)", 对端端口="443",
-                        分发点="tun2", 流量标签="6"),
-            ],
+            "工作负载": [row_for("工作负载", 策略名称="exp-wl", 容器集群="prod",
+                                命名空间="default", 工作负载="web", 协议="TCP",
+                                端口="80", 分发点="tun1", 流量标签="5")],
+            "云主机": [row_for("云主机", 策略名称="exp-vm", VPC="vpc1", 云主机="vm1",
+                              分发点="tun2", 流量标签="6")],
         }
-        adv = [{
-            "策略名称": "exp-wl", "流量方向": "采集点→对端", "流量处理": "丢弃",
-            "状态": "禁用", "采集器类型": "采集器组", "采集器": "",
-            "采集器组": "group1", "Payload截断(字节)": "128",
-            "网络位置": "waf", "团队ID": "2", "业务ID": "3",
-        }]
-        records = parse_records(make_workbook(rows, adv))
-        return [r["item"] for r in records if r.get("item")]
+        items = [r["item"] for r in parse_records(make_workbook(rows)) if r.get("item")]
+        # 人为加上对端与高级字段，验证 Excel 导出会丢弃（仅基础字段）
+        for it in items:
+            if it["NAME"] == "exp-wl":
+                it["DIRECTION"] = 2
+                it["DISTRIBUTE"] = 0
+                it["STATE"] = 0
+                it["VTAP_TYPE"] = 2
+                it["PAYLOAD_SLICE"] = 128
+                it["ref_names"]["DST_POD_GROUP_ID"] = [
+                    {"name": "web", "cluster": "protocol", "namespace": "default"}]
+                it["ref_names"]["VTAP_GROUP_IDS"] = [{"name": "group1"}]
+        return items
 
-    def test_export_groups_by_type_and_roundtrips(self):
+    def test_export_base_fields_only_and_reimport_defaults(self):
         items = self._items()
-        env = {"id": "demo", "name": "Demo"}
         with mock.patch.object(server, "_opt_npb_export",
                                return_value=(items, [], ENTRIES)):
-            data = server._opt_npb_export_xlsx(env)
+            data = server._opt_npb_export_xlsx({"id": "demo", "name": "Demo"})
         parsed = server._opt_npb_xlsx_parse_workbook(data)
-        by_name = dict((s["name"], s) for s in parsed)
-        self.assertEqual([r[1][0] for r in by_name["工作负载"]["rows"][1:]],
-                         ["exp-wl"])
-        self.assertEqual([r[1][0] for r in by_name["云主机"]["rows"][1:]],
-                         ["exp-vm"])
-        wl_row = by_name["工作负载"]["rows"][1][1]
-        self.assertEqual(wl_row[4:6], [
-            "工作负载", "web (集群=staging / 命名空间=prod)"])
-        vm_row = by_name["云主机"]["rows"][1][1]
-        self.assertEqual(vm_row[3:5], ["云主机", "vm2 (VPC=vpc1 / 可用区=az1)"])
-        adv = by_name["高级设置"]["rows"][1][1]
-        self.assertEqual(adv[0], "exp-wl")
-        self.assertEqual(adv[1:9], ["采集点→对端", "丢弃", "禁用", "采集器组", "",
-                                   "group1", "128", "waf"])
-        # 导出结果可再次解析并解析为 payload
-        items2 = [r["item"] for r in parse_records(data)]
-        self.assertEqual(len(items2), 2)
-        payloads = dict((it["NAME"], server._opt_npb_resolve_policy(it, ENTRIES))
-                        for it in items2)
-        self.assertEqual(payloads["exp-wl"]["DST_POD_GROUP_ID"], [32])
-        self.assertEqual(payloads["exp-wl"]["DIRECTION"], 2)
-        self.assertEqual(payloads["exp-wl"]["DISTRIBUTE"], 0)
-        self.assertEqual(payloads["exp-wl"]["STATE"], 0)
-        self.assertEqual(payloads["exp-wl"]["VTAP_TYPE"], 2)
-        self.assertEqual(payloads["exp-wl"]["VTAP_GROUP_IDS"], [95])
-        self.assertEqual(payloads["exp-wl"]["PAYLOAD_SLICE"], 128)
-        self.assertEqual(payloads["exp-wl"]["TAP_TYPE"], 66)
-        self.assertEqual(payloads["exp-wl"]["TEAM_ID"], 2)
-        self.assertEqual(payloads["exp-wl"]["BUSINESS_ID"], 3)
-        self.assertEqual(payloads["exp-wl"]["DST_PORTS"], "8080")
-        self.assertEqual(payloads["exp-vm"]["DST_VM_ID"], [42])
-        self.assertEqual(payloads["exp-vm"]["DST_EPC_ID"], 51)
+        by = dict((s["name"], s) for s in parsed)
+        self.assertEqual([r[1][0] for r in by["工作负载"]["rows"][1:]], ["exp-wl"])
+        self.assertEqual([r[1][0] for r in by["云主机"]["rows"][1:]], ["exp-vm"])
+        wl_row = by["工作负载"]["rows"][1][1]
+        self.assertEqual(wl_row, ["exp-wl", "prod", "default", "web", "TCP", "80",
+                                  "tun1", "5"])
+        vm_row = by["云主机"]["rows"][1][1]
+        self.assertEqual(vm_row, ["exp-vm", "vpc1", "vm1", "", "", "tun2", "6"])
+        self.assertNotIn("高级设置", [s for s, _st in sheet_names(data)])
+        guide = "\n".join(c[0] for _r, c in by["说明"]["rows"])
+        self.assertIn("基础字段", guide)
+        self.assertIn("仅包含基础字段", guide)
+        self.assertIn("导出当前环境策略（CSV）", guide)
+        self.assertIn("不含对端过滤", guide)
+        # 再导入只恢复基础字段，其余为默认值
+        recs = parse_records(data)
+        by2 = dict((r["name"], r["item"]) for r in recs if r.get("item"))
+        self.assertIsNone(by2["exp-wl"].get("DST_TYPE"))
+        self.assertEqual(by2["exp-wl"]["DIRECTION"], 1)
+        self.assertEqual(by2["exp-wl"]["DISTRIBUTE"], 1)
+        self.assertEqual(by2["exp-wl"]["STATE"], 1)
+        self.assertEqual(by2["exp-wl"]["VTAP_TYPE"], 1)
+        self.assertIsNone(by2["exp-wl"].get("PAYLOAD_SLICE"))
 
     def test_export_unknown_source_type_raises(self):
         item = {"NAME": "bad", "ref_names": {"NPB_TUNNEL_ID": {"name": "tun1"}}}
@@ -638,21 +570,17 @@ class NpbXlsxWorkerTests(unittest.TestCase):
 
         return events, set_job, add_job
 
-    def test_worker_xlsx_dry_run_reports_skip_ok_fail_with_sheet_row(self):
+    def test_worker_xlsx_dry_run_skip_ok_fail_with_sheet_row(self):
         rows = {
             "工作负载": [
                 row_for("工作负载", 策略名称="existing", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="不限",
-                        分发点="tun1"),
+                        命名空间="default", 工作负载="web", 分发点="tun1"),
                 row_for("工作负载", 策略名称="new-1", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="不限",
-                        分发点="tun1"),
+                        命名空间="default", 工作负载="web", 分发点="tun1"),
                 row_for("工作负载", 策略名称="missing-tunnel", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="不限",
-                        分发点="missing"),
+                        命名空间="default", 工作负载="web", 分发点="missing"),
                 row_for("工作负载", 策略名称="", 容器集群="prod",
-                        命名空间="default", 工作负载="web", 对端类型="不限",
-                        分发点="tun1"),
+                        命名空间="default", 工作负载="web", 分发点="tun1"),
             ],
         }
         data = make_workbook(rows)
@@ -679,10 +607,9 @@ class NpbXlsxWorkerTests(unittest.TestCase):
         self.assertIn("工作表「工作负载」第 5 行", got["未命名策略"][1])
         self.assertIn("策略名称不能为空", got["未命名策略"][1])
 
-    def test_worker_xlsx_create_path(self):
+    def test_worker_xlsx_create_path_defaults(self):
         rows = {"IP地址": [row_for("IP地址", 策略名称="new-ip",
-                                   IP="10.1.2.3/32", 对端类型="不限",
-                                   分发点="tun1")]}
+                                   IP="10.1.2.3/32", 分发点="tun1")]}
         data = make_workbook(rows)
         events, set_job, add_job = self._fake_jobs()
         with mock.patch.object(server, "_opt_npb_fetch_resources",
@@ -698,6 +625,10 @@ class NpbXlsxWorkerTests(unittest.TestCase):
         payload = create_mock.call_args[0][1]
         self.assertEqual(payload["NAME"], "new-ip")
         self.assertEqual(payload["SRC_IP"], ["10.1.2.3/32"])
+        self.assertEqual(payload["DIRECTION"], 1)
+        self.assertEqual(payload["DISTRIBUTE"], 1)
+        self.assertEqual(payload["STATE"], 1)
+        self.assertIsNone(payload.get("DST_TYPE"))
         self.assertEqual(events["jid"]["items"][0][1], "ok")
 
 
@@ -756,7 +687,7 @@ class NpbXlsxRouteTests(unittest.TestCase):
         sent = self._get("/api/ops-tools/npb/template?format=xlsx&env=ghost")
         self.assertEqual(sent[0][0], 400)
 
-    def test_export_route_defaults_to_csv_and_supports_xlsx(self):
+    def test_export_route_defaults_to_csv_and_xlsx_is_base_only(self):
         with mock.patch.object(server, "_opt_npb_export_csv",
                                return_value="a,b\n1,2\n"):
             sent = self._get("/api/ops-tools/npb/export?env=demo")
@@ -769,15 +700,13 @@ class NpbXlsxRouteTests(unittest.TestCase):
         self.assertEqual(sent[0][0], 200)
         self.assertEqual(sent[0][2], server._OPT_NPB_XLSX_MIME)
         self.assertIn(".xlsx", sent[0][3]["Content-Disposition"])
-        # 显式传入不存在的环境时不能回退到第一个环境
         sent = self._get("/api/ops-tools/npb/export?env=ghost")
         self.assertEqual(sent[0][0], 400)
         self.assertIn("环境不存在", json.loads(sent[0][1])["error"])
 
     def test_import_route_accepts_xlsx_base64_and_csv(self):
         data = make_workbook({"IP地址": [
-            row_for("IP地址", 策略名称="r-1", IP="10.0.0.1", 对端类型="不限",
-                    分发点="tun1")]})
+            row_for("IP地址", 策略名称="r-1", IP="10.0.0.1", 分发点="tun1")]})
         captured = {}
 
         def fake_start(kind, env, title, fn, dry_run=False):
@@ -803,7 +732,6 @@ class NpbXlsxRouteTests(unittest.TestCase):
         self.assertIsInstance(args[2], bytes)
         self.assertTrue(args[2].startswith(b"PK\x03\x04"))
         self.assertEqual(captured["dry_run"], True)
-        # CSV 仍走文本路径
         with mock.patch.object(server, "_opt_npb_import_worker") as worker2, \
                 mock.patch.object(server, "_opt_job_start",
                                   side_effect=fake_start):
@@ -811,7 +739,6 @@ class NpbXlsxRouteTests(unittest.TestCase):
                                "dry_run": True, "delay_seconds": 0})
         self.assertEqual(sent[0][0], 200)
         self.assertIsInstance(worker2.call_args[0][2], str)
-        # 显式传入不存在的环境时不能回退到第一个环境
         with mock.patch.object(server, "_opt_job_start") as js:
             sent = self._post({"env": "ghost", "data": "a,b\n1,2\n"})
         self.assertEqual(sent[0][0], 400)
@@ -836,6 +763,26 @@ class NpbXlsxRouteTests(unittest.TestCase):
                 payload = json.loads(sent[0][1])
                 self.assertIn(expected, payload["error"])
                 js.assert_not_called()
+
+
+class NpbXlsxCsvCompatTests(unittest.TestCase):
+    def test_csv_template_and_peer_import_still_supported(self):
+        csv_text = server._opt_npb_template_csv()
+        self.assertIn("对端过滤类型", csv_text)
+        self.assertIn("流量处理", csv_text)
+        text = (
+            "策略名称,采集点过滤子类型,采集点过滤容器集群,采集点过滤命名空间,"
+            "采集点过滤工作负载,对端过滤子类型,对端过滤IP,分发点,流量处理,状态\n"
+            "csv-peer,工作负载,prod,default,web,IP地址,10.0.0.0/8,tun1,丢弃,禁用\n"
+        )
+        fmt, items = server._opt_npb_import_payloads(text)
+        self.assertEqual(fmt, "csv")
+        self.assertEqual(len(items), 1)
+        it = items[0]
+        self.assertEqual(it["NAME"], "csv-peer")
+        self.assertEqual(it["DISTRIBUTE"], 0)
+        self.assertEqual(it["STATE"], 0)
+        self.assertEqual(it["DST_IP"], ["10.0.0.0/8"])
 
 
 if __name__ == "__main__":

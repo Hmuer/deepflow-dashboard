@@ -584,7 +584,8 @@
         (dry ? "将只校验文件中的策略名称与资源引用，不创建策略。" : "将创建文件中的分发策略；目标环境已有同名策略会跳过。") +
           "\n\n环境：" + (state.envName || state.envId) +
           "\n文件：" + file.name + "（" + fmtBytes(file.size) + "）" +
-          "\n格式：" + (isXlsx ? "Excel（.xlsx，按类型分 Sheet）" : "CSV（宽表 / 旧四列）"),
+          "\n格式：" + (isXlsx ? "Excel（.xlsx，按类型分 Sheet 简表，基础字段）" : "CSV（宽表 / 旧四列，完整字段）") +
+          (isXlsx ? "\n说明：Excel 简表仅基础字段，对端不限制；高级字段使用默认值，需要时请用 CSV。" : ""),
         dry ? "开始演练" : "开始导入");
       if (!ok) return;
       btn.disabled = true;
