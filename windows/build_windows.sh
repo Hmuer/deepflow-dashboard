@@ -53,7 +53,7 @@ mkdir -p "$APP/windows" "$APP/python"
 cp "$ROOT/server.py" "$ROOT/report_render.py" "$ROOT/VERSION" "$APP/"
 cp "$ROOT/settings.json.example" "$ROOT/environments.json.example" "$APP/"
 cp -a "$ROOT/static" "$APP/static"
-for doc in README.md DEPLOY.md export-monitoring.md AGENTS.md; do
+for doc in README.md DEPLOY.md export-monitoring.md AGENTS.md CHANGELOG.md; do
   [ -f "$ROOT/$doc" ] && cp "$ROOT/$doc" "$APP/"
 done
 

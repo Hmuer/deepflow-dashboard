@@ -113,7 +113,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $Root $name) -Destination $App -Force
   }
   Copy-Item -LiteralPath (Join-Path $Root "static") -Destination (Join-Path $App "static") -Recurse -Force
-  foreach ($doc in @("README.md", "DEPLOY.md", "export-monitoring.md", "AGENTS.md")) {
+  foreach ($doc in @("README.md", "DEPLOY.md", "export-monitoring.md", "AGENTS.md", "CHANGELOG.md")) {
     $docPath = Join-Path $Root $doc
     if (Test-Path -LiteralPath $docPath) { Copy-Item -LiteralPath $docPath -Destination $App -Force }
   }

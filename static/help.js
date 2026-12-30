@@ -6,8 +6,19 @@
     guide: "功能指南",
     setup: "配置与口径",
     ops: "部署与排障",
+    changelog: "版本更新",
     other: "其他",
   };
+  const GROUP_ORDER = ["start", "guide", "setup", "ops", "changelog", "other"];
+  const GROUP_DESC = {
+    start: "手册范围、首页入口与登录会话",
+    guide: "每个功能页怎么用、数据来自哪里",
+    setup: "阈值、环境与指标口径",
+    ops: "部署、安全、备份与排障",
+    changelog: "每个版本的更新内容与更新时间",
+    other: "其余章节",
+  };
+  const CHANGELOG_TITLE = "版本更新说明";
   const GROUP_OTHER = "other";
   const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -15,13 +26,17 @@
   let dialog = null;
   let content = null;
   let sectionsEl = null;
+  let homeEl = null;
+  let resultsEl = null;
   let toc = null;
+  let homeLink = null;
   let searchInput = null;
   let searchClear = null;
   let searchStatus = null;
   let searchSummary = null;
   let searchReset = null;
   let hitNext = null;
+  let resultsBtn = null;
   let emptyEl = null;
   let emptyTitle = null;
   let side = null;
@@ -40,13 +55,19 @@
   let terms = [];
   let hits = [];
   let hitIndex = -1;
+  let searchResults = [];
   let activeItem = null;
+  let currentItem = null;
+  let view = "home";
+  let viewBeforeSearch = "home";
+  let chapterBeforeSearch = null;
+  let scrollBeforeSearch = 0;
   let searchTimer = 0;
-  let scrollBeforeSearch = null;
   let lastFocus = null;
   let sideLastFocus = null;
   let frame = 0;
   let versionLoaded = false;
+  let changelogMeta = null;
 
   const $ = (sel) => modal.querySelector(sel);
 
@@ -130,10 +151,13 @@
               <div class="help-search-status" id="helpSearchStatus" role="status" hidden>
                 <span id="helpSearchSummary"></span>
                 <span class="help-search-actions">
+                  <button type="button" id="helpSearchResults" title="返回搜索结果">结果</button>
                   <button type="button" id="helpHitNext" title="下一处匹配 (Enter)">下一处</button>
                   <button type="button" id="helpSearchReset" title="清除搜索 (Esc)">清除</button>
                 </span>
               </div>
+              <div class="help-home" id="helpHome" hidden></div>
+              <div class="help-results" id="helpResults" hidden></div>
               <div class="help-sections" id="helpSections">
                 <div class="help-loading">正在加载帮助手册…</div>
               </div>
@@ -153,6 +177,8 @@
     dialog = $(".help-modal");
     content = $("#helpContent");
     sectionsEl = $("#helpSections");
+    homeEl = $("#helpHome");
+    resultsEl = $("#helpResults");
     toc = $("#helpToc");
     searchInput = $("#helpSearch");
     searchClear = $("#helpSearchClear");
@@ -160,6 +186,7 @@
     searchSummary = $("#helpSearchSummary");
     searchReset = $("#helpSearchReset");
     hitNext = $("#helpHitNext");
+    resultsBtn = $("#helpSearchResults");
     emptyEl = $("#helpEmpty");
     emptyTitle = $("#helpEmptyTitle");
     side = $("#helpSide");
@@ -190,6 +217,9 @@
       clearSearch(true);
       searchInput.focus();
     });
+    resultsBtn.addEventListener("click", () => {
+      if (terms.length) showResults(true);
+    });
     $("#helpEmptyReset").addEventListener("click", () => {
       clearSearch(true);
       searchInput.focus();
@@ -197,18 +227,83 @@
     hitNext.addEventListener("click", () => nextHit(1));
 
     toc.addEventListener("click", (e) => {
+      if (e.target.closest("[data-toc-home]")) {
+        e.preventDefault();
+        clearSearch(false);
+        showHome(true);
+        closeSide(false);
+        return;
+      }
       const link = e.target.closest("a[data-index]");
       if (!link) return;
       e.preventDefault();
       const item = items[Number(link.dataset.index)];
       if (!item) return;
       closeSide(false);
-      const heading = item.el.querySelector("h3");
-      if (heading && heading.focus) heading.focus({ preventScroll: true });
-      content.scrollTo({
-        top: sectionTop(item),
-        behavior: reducedMotion() ? "auto" : "smooth",
-      });
+      clearSearch(false);
+      openChapter(item, { focus: true });
+    });
+
+    homeEl.addEventListener("click", (e) => {
+      if (e.target.closest("[data-help-latest]")) {
+        const changelogItem = findItemByTitle(CHANGELOG_TITLE);
+        if (changelogItem) {
+          clearSearch(false);
+          openChapter(changelogItem, { focus: true });
+        }
+        return;
+      }
+      const link = e.target.closest("[data-index]");
+      if (!link) return;
+      const item = items[Number(link.dataset.index)];
+      if (!item) return;
+      clearSearch(false);
+      openChapter(item, { focus: true });
+    });
+
+    resultsEl.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-index]");
+      if (!btn) return;
+      const item = items[Number(btn.dataset.index)];
+      if (!item) return;
+      openChapter(item, { focus: true, jumpHit: true });
+    });
+
+    sectionsEl.addEventListener("click", (e) => {
+      const tool = e.target.closest("[data-help-release]");
+      if (tool) {
+        const section = tool.closest(".help-section");
+        const open = tool.dataset.helpRelease === "open";
+        if (section) {
+          section.querySelectorAll("details.help-release").forEach((el) => {
+            el.open = open;
+          });
+        }
+        return;
+      }
+      const homeBtn = e.target.closest("[data-help-home]");
+      if (homeBtn) {
+        clearSearch(false);
+        showHome(true);
+        return;
+      }
+      const prevBtn = e.target.closest("[data-help-prev]");
+      if (prevBtn && currentItem) {
+        const target = items[currentItem.index - 1];
+        if (target) {
+          clearSearch(false);
+          openChapter(target, { focus: true });
+        }
+        return;
+      }
+      const nextBtn = e.target.closest("[data-help-next]");
+      if (nextBtn && currentItem) {
+        const target = items[currentItem.index + 1];
+        if (target) {
+          clearSearch(false);
+          openChapter(target, { focus: true });
+        }
+      }
     });
 
     tocBtn.addEventListener("click", () => {
@@ -261,7 +356,8 @@
     tocBtn.setAttribute("aria-expanded", "true");
     sideScrim.hidden = false;
     syncSideState();
-    const target = toc.querySelector("a.active") || toc.querySelector("a[data-index]:not([hidden])") || sideClose;
+    const target = toc.querySelector("a.active") || toc.querySelector(".help-toc-home.active") ||
+      toc.querySelector("a[data-index]") || sideClose;
     if (target) target.focus({ preventScroll: true });
   }
 
@@ -312,7 +408,7 @@
       sectionsEl.replaceChildren(frag);
     }
 
-    const secNodes = Array.from(sectionsEl.children).filter((el) => el.classList.contains("help-section"));
+    const secNodes = Array.from(sectionsEl.querySelectorAll(".help-section"));
     items = [];
 
     secNodes.forEach((sec, i) => {
@@ -378,68 +474,237 @@
       items.push({
         el: sec,
         num,
+        index: items.length,
         title,
         group,
         searchText: (title + " " + bodyText).toLowerCase(),
+        bodyText: bodyText.replace(/\s+/g, " ").trim(),
         origHTML: sec.innerHTML,
         link: null,
         hit: null,
       });
     });
 
+    decorateChapters();
     buildToc();
+    buildHome();
     searchStatus.hidden = true;
     emptyEl.hidden = true;
     content.scrollTop = 0;
     scrollBeforeSearch = null;
+    showHome(false);
     scheduleUpdate();
+  }
+
+  function decorateChapters() {
+    items.forEach((item, i) => {
+      const bar = document.createElement("div");
+      bar.className = "help-chapter-bar";
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "help-chapter-back";
+      back.dataset.helpHome = "";
+      back.textContent = "← 目录";
+      const meta = document.createElement("span");
+      meta.className = "help-chapter-meta";
+      meta.textContent = (GROUPS[item.group] || GROUPS[GROUP_OTHER]) + " · " + pad(item.num) + " / " + pad(items.length);
+      bar.append(back, meta);
+      item.el.insertBefore(bar, item.el.firstChild);
+
+      const nav = document.createElement("div");
+      nav.className = "help-chapter-nav";
+      if (i > 0) {
+        nav.appendChild(chapterNavButton(items[i - 1], "prev"));
+      }
+      if (i < items.length - 1) {
+        nav.appendChild(chapterNavButton(items[i + 1], "next"));
+      }
+      item.el.appendChild(nav);
+      item.origHTML = item.el.innerHTML;
+    });
+  }
+
+  function chapterNavButton(item, dir) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "help-chapter-nav-btn help-chapter-nav-" + dir;
+    btn.dataset[dir === "prev" ? "helpPrev" : "helpNext"] = "";
+    const kicker = document.createElement("span");
+    kicker.className = "help-chapter-nav-kicker";
+    kicker.textContent = dir === "prev" ? "← 上一章" : "下一章 →";
+    const title = document.createElement("span");
+    title.className = "help-chapter-nav-title";
+    title.textContent = item.title;
+    btn.append(kicker, title);
+    return btn;
+  }
+
+  function orderedGroups() {
+    const map = new Map();
+    items.forEach((item) => {
+      if (!map.has(item.group)) map.set(item.group, []);
+      map.get(item.group).push(item);
+    });
+    const order = [];
+    GROUP_ORDER.forEach((key) => {
+      if (map.has(key)) order.push(key);
+    });
+    Array.from(map.keys()).forEach((key) => {
+      if (order.indexOf(key) < 0) order.push(key);
+    });
+    return order.map((key) => ({ key, label: GROUPS[key] || GROUPS[GROUP_OTHER], items: map.get(key) }));
+  }
+
+  function findItemByTitle(title) {
+    return items.find((item) => item.title === title) || null;
   }
 
   function buildToc() {
     toc.innerHTML = "";
     groups = [];
-    const map = new Map();
+    const home = document.createElement("button");
+    home.type = "button";
+    home.className = "help-toc-home";
+    home.dataset.tocHome = "";
+    const homeIdx = document.createElement("span");
+    homeIdx.className = "help-toc-idx";
+    homeIdx.textContent = "00";
+    const homeTitle = document.createElement("span");
+    homeTitle.className = "help-toc-title";
+    homeTitle.textContent = "目录首页";
+    home.append(homeIdx, homeTitle);
+    toc.appendChild(home);
+    homeLink = home;
 
-    items.forEach((item, i) => {
-      let g = map.get(item.group);
-      if (!g) {
-        const el = document.createElement("div");
-        el.className = "help-toc-group";
-        el.dataset.group = item.group;
-        const label = document.createElement("div");
-        label.className = "help-toc-label";
-        label.textContent = GROUPS[item.group] || GROUPS[GROUP_OTHER];
-        const list = document.createElement("div");
-        list.className = "help-toc-items";
-        el.append(label, list);
-        toc.appendChild(el);
-        g = { el, links: [] };
-        map.set(item.group, g);
-        groups.push(g);
-      }
+    orderedGroups().forEach((group) => {
+      const el = document.createElement("div");
+      el.className = "help-toc-group";
+      el.dataset.group = group.key;
+      const label = document.createElement("div");
+      label.className = "help-toc-label";
+      label.textContent = group.label;
+      const list = document.createElement("div");
+      list.className = "help-toc-items";
+      el.append(label, list);
+      toc.appendChild(el);
 
-      const a = document.createElement("a");
-      a.href = "#help-sec-" + item.num;
-      a.dataset.index = String(i);
-      a.title = item.title;
-      const idx = document.createElement("span");
-      idx.className = "help-toc-idx";
-      idx.textContent = pad(item.num);
-      const title = document.createElement("span");
-      title.className = "help-toc-title";
-      title.textContent = item.title;
-      const hit = document.createElement("span");
-      hit.className = "help-toc-hit";
-      hit.hidden = true;
-      a.append(idx, title, hit);
-      g.el.querySelector(".help-toc-items").appendChild(a);
+      group.items.forEach((item) => {
+        const a = document.createElement("a");
+        a.href = "#help-sec-" + item.num;
+        a.dataset.index = String(item.index);
+        a.title = item.title;
+        const idx = document.createElement("span");
+        idx.className = "help-toc-idx";
+        idx.textContent = pad(item.num);
+        const title = document.createElement("span");
+        title.className = "help-toc-title";
+        title.textContent = item.title;
+        const hit = document.createElement("span");
+        hit.className = "help-toc-hit";
+        hit.hidden = true;
+        a.append(idx, title, hit);
+        list.appendChild(a);
 
-      item.link = a;
-      item.hit = hit;
-      g.links.push(a);
+        item.link = a;
+        item.hit = hit;
+      });
+      groups.push({ key: group.key, label: group.label, el });
     });
 
     updateSideCount();
+    setActive(activeItem);
+  }
+
+  function buildHome() {
+    homeEl.replaceChildren();
+    const head = document.createElement("div");
+    head.className = "help-home-head";
+    const kicker = document.createElement("div");
+    kicker.className = "help-home-kicker";
+    kicker.textContent = "DeepFlow Dashboard · 使用文档";
+    const title = document.createElement("h3");
+    title.className = "help-home-title";
+    title.id = "helpHomeTitle";
+    title.tabIndex = -1;
+    title.textContent = "目录";
+    const desc = document.createElement("p");
+    desc.className = "help-home-desc";
+    desc.textContent = "共 " + items.length + " 章，按主题分组。点击章节进入单独页面阅读；可随时返回本目录，或用顶部搜索框检索全部章节。";
+    head.append(kicker, title, desc);
+    homeEl.appendChild(head);
+
+    if (changelogMeta && (changelogMeta.latest || changelogMeta.current)) {
+      const latest = changelogMeta.latest || {};
+      const banner = document.createElement("button");
+      banner.type = "button";
+      banner.className = "help-home-latest";
+      banner.dataset.helpLatest = "";
+      const main = document.createElement("span");
+      main.className = "help-home-latest-main";
+      const latestKicker = document.createElement("span");
+      latestKicker.className = "help-home-latest-kicker";
+      latestKicker.textContent = "最新更新";
+      const ver = document.createElement("span");
+      ver.className = "help-home-latest-ver";
+      const latestVersion = latest.version || changelogMeta.current || "";
+      ver.textContent = latestVersion ? (latestVersion.charAt(0).toLowerCase() === "v" ? latestVersion : "v" + latestVersion) : "";
+      const date = document.createElement("span");
+      date.className = "help-home-latest-date";
+      date.textContent = latest.date || "更新时间未记录";
+      main.append(latestKicker, ver, date);
+      const go = document.createElement("span");
+      go.className = "help-home-latest-go";
+      go.textContent = "查看版本更新说明 →";
+      banner.append(main, go);
+      homeEl.appendChild(banner);
+    }
+
+    const groupWrap = document.createElement("div");
+    groupWrap.className = "help-home-groups";
+    orderedGroups().forEach((group, gi) => {
+      const block = document.createElement("section");
+      block.className = "help-home-group";
+      const headEl = document.createElement("div");
+      headEl.className = "help-home-group-head";
+      const idx = document.createElement("span");
+      idx.className = "help-home-group-idx";
+      idx.textContent = pad(gi + 1);
+      const name = document.createElement("h4");
+      name.textContent = group.label;
+      const count = document.createElement("span");
+      count.className = "help-home-group-count";
+      count.textContent = group.items.length + " 章";
+      headEl.append(idx, name, count);
+      block.appendChild(headEl);
+      if (GROUP_DESC[group.key]) {
+        const groupDesc = document.createElement("p");
+        groupDesc.className = "help-home-group-desc";
+        groupDesc.textContent = GROUP_DESC[group.key];
+        block.appendChild(groupDesc);
+      }
+      const list = document.createElement("div");
+      list.className = "help-home-items";
+      group.items.forEach((item) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "help-home-item";
+        btn.dataset.index = String(item.index);
+        const itemIdx = document.createElement("span");
+        itemIdx.className = "help-home-item-idx";
+        itemIdx.textContent = pad(item.num);
+        const itemTitle = document.createElement("span");
+        itemTitle.className = "help-home-item-title";
+        itemTitle.textContent = item.title;
+        const arrow = document.createElement("span");
+        arrow.className = "help-home-item-arrow";
+        arrow.textContent = "→";
+        btn.append(itemIdx, itemTitle, arrow);
+        list.appendChild(btn);
+      });
+      block.appendChild(list);
+      groupWrap.appendChild(block);
+    });
+    homeEl.appendChild(groupWrap);
   }
 
   function updateSideCount(filtered) {
@@ -491,57 +756,32 @@
     });
   }
 
-  function sectionTop(item) {
-    const cr = content.getBoundingClientRect();
-    const sr = item.el.getBoundingClientRect();
-    const sticky = searchStatus && !searchStatus.hidden ? searchStatus.offsetHeight + 14 : 0;
-    return Math.max(0, content.scrollTop + (sr.top - cr.top) - sticky - 14);
-  }
-
   function scheduleUpdate() {
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      updateActive();
       updateProgress();
       updateTopBtn();
     });
   }
 
-  function updateActive() {
-    if (!items.length) {
-      setActive(null);
-      return;
-    }
-    const cr = content.getBoundingClientRect();
-    const visible = items.filter((it) => !it.el.hidden);
-    if (!visible.length) {
-      setActive(null);
-      return;
-    }
-    let act = null;
-    for (const it of visible) {
-      if (it.el.getBoundingClientRect().top - cr.top <= 120) act = it;
-    }
-    if (content.scrollTop + content.clientHeight >= content.scrollHeight - 2) {
-      act = visible[visible.length - 1];
-    }
-    if (!act) act = visible[0];
-    setActive(act);
-  }
-
   function setActive(item) {
-    if (activeItem === item) return;
-    if (activeItem && activeItem.link) {
-      activeItem.link.classList.remove("active");
-      activeItem.link.removeAttribute("aria-current");
-    }
-    activeItem = item;
-    if (item && item.link) {
+    if (activeItem !== item) {
+      if (activeItem && activeItem.link) {
+        activeItem.link.classList.remove("active");
+        activeItem.link.removeAttribute("aria-current");
+      }
+      activeItem = item;
+      if (item && item.link) {
+        item.link.classList.add("active");
+        item.link.setAttribute("aria-current", "location");
+        ensureTocVisible(item.link);
+      }
+    } else if (item && item.link) {
       item.link.classList.add("active");
       item.link.setAttribute("aria-current", "location");
-      ensureTocVisible(item.link);
     }
+    if (homeLink) homeLink.classList.toggle("active", view === "home");
   }
 
   function ensureTocVisible(link) {
@@ -554,6 +794,10 @@
 
   function updateProgress() {
     if (!progressBar) return;
+    if (view !== "chapter") {
+      progressBar.style.width = "0%";
+      return;
+    }
     const max = content.scrollHeight - content.clientHeight;
     const pct = max > 0 ? Math.min(100, Math.max(0, (content.scrollTop / max) * 100)) : 100;
     progressBar.style.width = pct.toFixed(2) + "%";
@@ -561,7 +805,86 @@
 
   function updateTopBtn() {
     if (!topBtn) return;
-    topBtn.hidden = content.scrollTop < 320;
+    topBtn.hidden = view !== "chapter" || content.scrollTop < 320;
+  }
+
+  function setView(name) {
+    view = name;
+    homeEl.hidden = name !== "home";
+    resultsEl.hidden = name !== "results";
+    sectionsEl.hidden = name !== "chapter";
+    if (name !== "results") emptyEl.hidden = true;
+    if (resultsBtn) resultsBtn.hidden = !terms.length || name === "results";
+    updateProgress();
+    updateTopBtn();
+  }
+
+  function showHome(focusHome) {
+    setView("home");
+    emptyEl.hidden = true;
+    content.scrollTop = 0;
+    setActive(null);
+    updateProgress();
+    updateTopBtn();
+    if (focusHome) {
+      const title = homeEl.querySelector("#helpHomeTitle");
+      if (title) title.focus({ preventScroll: true });
+    }
+  }
+
+  function showResults(focusResults) {
+    setView("results");
+    emptyEl.hidden = true;
+    content.scrollTop = 0;
+    setActive(null);
+    updateProgress();
+    updateTopBtn();
+    if (focusResults) {
+      const title = resultsEl.querySelector("h3");
+      if (title) title.focus({ preventScroll: true });
+    }
+  }
+
+  function activateChapter(item, opts) {
+    opts = opts || {};
+    setView("chapter");
+    items.forEach((it) => {
+      it.el.hidden = it !== item;
+    });
+    currentItem = item;
+    if (opts.scroll !== false) content.scrollTop = 0;
+    setActive(item);
+    updateProgress();
+    updateTopBtn();
+    if (opts.focus !== false) {
+      const heading = item.el.querySelector("h3");
+      if (heading && heading.focus) heading.focus({ preventScroll: true });
+    }
+  }
+
+  function openChapter(item, opts) {
+    opts = opts || {};
+    activateChapter(item, opts);
+    if (opts.jumpHit) jumpToFirstHit(item);
+  }
+
+  function revealHit(el, smooth) {
+    let node = el;
+    while (node) {
+      if (node.nodeName === "DETAILS") node.open = true;
+      node = node.parentElement;
+    }
+    el.scrollIntoView({ block: "center", behavior: smooth === false || reducedMotion() ? "auto" : "smooth" });
+  }
+
+  function jumpToFirstHit(item) {
+    if (!item || !hits.length) return;
+    const mark = item.el.querySelector("mark.help-hit");
+    if (!mark) return;
+    if (hits[hitIndex]) hits[hitIndex].classList.remove("is-current");
+    hitIndex = hits.indexOf(mark);
+    mark.classList.add("is-current");
+    revealHit(mark, false);
   }
 
   function onSearchInput() {
@@ -575,6 +898,68 @@
     searchTimer = window.setTimeout(applySearch, 130);
   }
 
+  function makeSnippet(item, words) {
+    const raw = (item.title + " · " + item.bodyText).replace(/\s+/g, " ").trim();
+    const lower = raw.toLowerCase();
+    let at = -1;
+    words.forEach((word) => {
+      const idx = lower.indexOf(word);
+      if (idx >= 0 && (at < 0 || idx < at)) at = idx;
+    });
+    if (at < 0) at = 0;
+    const start = Math.max(0, at - 46);
+    const end = Math.min(raw.length, at + 110);
+    return (start > 0 ? "…" : "") + raw.slice(start, end) + (end < raw.length ? "…" : "");
+  }
+
+  function buildResults(raw, results, total, visible) {
+    resultsEl.replaceChildren();
+    const head = document.createElement("div");
+    head.className = "help-results-head";
+    const title = document.createElement("h3");
+    title.textContent = "搜索结果";
+    title.tabIndex = -1;
+    const desc = document.createElement("p");
+    desc.className = "help-results-desc";
+    desc.textContent = "“" + raw + "” · 命中 " + visible + " 章 / " + total + " 处";
+    head.append(title, desc);
+    resultsEl.appendChild(head);
+    if (!results.length) return;
+    const list = document.createElement("div");
+    list.className = "help-results-list";
+    results.forEach((entry) => {
+      const item = entry.item;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "help-result";
+      btn.dataset.index = String(item.index);
+      const idx = document.createElement("span");
+      idx.className = "help-result-idx";
+      idx.textContent = pad(item.num);
+      const body = document.createElement("span");
+      body.className = "help-result-body";
+      const row = document.createElement("span");
+      row.className = "help-result-row";
+      const itemTitle = document.createElement("span");
+      itemTitle.className = "help-result-title";
+      itemTitle.textContent = item.title;
+      const group = document.createElement("span");
+      group.className = "help-result-group";
+      group.textContent = GROUPS[item.group] || GROUPS[GROUP_OTHER];
+      const count = document.createElement("span");
+      count.className = "help-result-count";
+      count.textContent = entry.count ? entry.count + " 处" : "标题命中";
+      row.append(itemTitle, group, count);
+      const snippet = document.createElement("span");
+      snippet.className = "help-result-snippet";
+      snippet.textContent = makeSnippet(item, terms);
+      body.append(row, snippet);
+      btn.append(idx, body);
+      list.appendChild(btn);
+    });
+    resultsEl.appendChild(list);
+  }
+
   function applySearch() {
     const raw = searchInput.value.trim();
     const words = Array.from(new Set(raw.toLowerCase().split(/\s+/).filter(Boolean)));
@@ -582,21 +967,24 @@
       clearSearch(true);
       return;
     }
-    if (!terms.length) scrollBeforeSearch = content.scrollTop;
+    if (!terms.length) {
+      viewBeforeSearch = view;
+      chapterBeforeSearch = currentItem;
+      scrollBeforeSearch = content.scrollTop;
+    }
     terms = words;
     hitIndex = -1;
-    setActive(null);
-
+    searchResults = [];
     let visible = 0;
     let total = 0;
 
     items.forEach((item) => {
       restoreMarks(item);
       const found = terms.every((t) => item.searchText.indexOf(t) >= 0);
-      item.el.hidden = !found;
       if (!found) {
         item.hit.hidden = true;
         item.hit.textContent = "";
+        item.el.hidden = true;
         return;
       }
       visible += 1;
@@ -605,13 +993,15 @@
         count += countOccurrences(item.searchText, t);
       });
       total += count;
+      searchResults.push({ item, count });
       item.hit.textContent = count ? String(count) : "";
       item.hit.hidden = !count;
       highlightSection(item.el, terms);
-    });
-
-    groups.forEach((g) => {
-      g.el.hidden = !g.links.some((link) => !link.hidden);
+      if (count) {
+        item.el.querySelectorAll("details.help-release").forEach((details) => {
+          if (details.querySelector("mark.help-hit")) details.open = true;
+        });
+      }
     });
 
     hits = Array.from(sectionsEl.querySelectorAll("mark.help-hit"));
@@ -620,19 +1010,20 @@
       ? "找到 " + visible + " 个章节 · " + total + " 处匹配"
       : "没有找到「" + raw + "」";
     hitNext.hidden = hits.length === 0;
-    emptyEl.hidden = visible !== 0;
-    if (!visible) emptyTitle.textContent = "没有找到「" + raw + "」";
+    resultsBtn.hidden = !terms.length;
+    emptyEl.hidden = true;
     updateSideCount(visible);
-
-    if (visible) {
-      const first = items.find((it) => !it.el.hidden);
-      if (first) content.scrollTop = sectionTop(first);
+    buildResults(raw, searchResults, total, visible);
+    showResults(false);
+    if (!visible) {
+      resultsEl.hidden = true;
+      emptyEl.hidden = false;
+      emptyTitle.textContent = "没有找到「" + raw + "」";
     }
-
     scheduleUpdate();
   }
 
-  function clearSearch(restoreScroll) {
+  function clearSearch(restoreView) {
     if (searchTimer) {
       clearTimeout(searchTimer);
       searchTimer = 0;
@@ -643,30 +1034,36 @@
       emptyEl.hidden = true;
       return;
     }
+    const currentView = view;
+    const keepItem = currentItem;
     searchInput.value = "";
     searchClear.hidden = true;
     searchStatus.hidden = true;
+    resultsBtn.hidden = true;
     emptyEl.hidden = true;
     terms = [];
     hits = [];
     hitIndex = -1;
+    searchResults = [];
     items.forEach((item) => {
       restoreMarks(item);
-      item.el.hidden = false;
-      if (item.hit) {
-        item.hit.hidden = true;
-        item.hit.textContent = "";
-      }
-    });
-    groups.forEach((g) => {
-      g.el.hidden = false;
+      item.hit.hidden = true;
+      item.hit.textContent = "";
     });
     updateSideCount();
-    if (restoreScroll !== false && scrollBeforeSearch != null) {
-      content.scrollTop = scrollBeforeSearch;
+    if (restoreView !== false) {
+      if (currentView === "chapter" && keepItem) {
+        activateChapter(keepItem, { focus: false, scroll: false });
+      } else if (viewBeforeSearch === "chapter" && chapterBeforeSearch) {
+        activateChapter(chapterBeforeSearch, { focus: false, scroll: true });
+        content.scrollTop = scrollBeforeSearch || 0;
+      } else {
+        showHome(false);
+      }
     }
-    scrollBeforeSearch = null;
-    setActive(null);
+    viewBeforeSearch = "home";
+    chapterBeforeSearch = null;
+    scrollBeforeSearch = 0;
     scheduleUpdate();
   }
 
@@ -678,8 +1075,13 @@
     if (hits[hitIndex]) hits[hitIndex].classList.remove("is-current");
     hitIndex = idx;
     const el = hits[idx];
+    const section = el.closest(".help-section");
+    const item = items.find((it) => it.el === section);
+    if (item && item !== currentItem) {
+      activateChapter(item, { focus: false, scroll: false });
+    }
     el.classList.add("is-current");
-    el.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
+    revealHit(el);
   }
 
   async function load() {
@@ -687,9 +1089,22 @@
     if (loading) return loading;
     loading = (async () => {
       try {
-        const r = await fetch("/static/help-content.html", { cache: "no-store" });
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        const html = await r.text();
+        const [response, changelogResponse] = await Promise.all([
+          fetch("/static/help-content.html", { cache: "no-store" }),
+          fetch("/api/help-changelog", { cache: "no-store" }).catch(() => null),
+        ]);
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        let html = await response.text();
+        let payload = null;
+        if (changelogResponse && changelogResponse.ok) {
+          try {
+            payload = await changelogResponse.json();
+          } catch (e) {
+            payload = null;
+          }
+        }
+        if (payload && payload.chapter) html += "\n" + payload.chapter;
+        changelogMeta = payload;
         buildContent(html);
         loaded = true;
         searchInput.disabled = false;
@@ -703,6 +1118,10 @@
 
   function showLoadError(e) {
     searchInput.disabled = true;
+    homeEl.hidden = true;
+    resultsEl.hidden = true;
+    emptyEl.hidden = true;
+    sectionsEl.hidden = false;
     sectionsEl.innerHTML =
       '<div class="help-error"><b>帮助手册加载失败</b>' +
       '<p class="help-error-msg"></p>' +
@@ -746,8 +1165,9 @@
       dialog.focus({ preventScroll: true });
     }
     await load();
+    if (!loaded) return;
+    showHome(true);
     requestAnimationFrame(() => {
-      updateActive();
       updateProgress();
       updateTopBtn();
     });
@@ -756,7 +1176,7 @@
   function closeHelp() {
     if (!modal || modal.hidden) return;
     closeSide(false);
-    if (searchInput.value) clearSearch(true);
+    if (searchInput.value || terms.length) clearSearch(true);
     modal.hidden = true;
     document.body.classList.remove("help-open");
     if (lastFocus && document.contains(lastFocus)) lastFocus.focus({ preventScroll: true });

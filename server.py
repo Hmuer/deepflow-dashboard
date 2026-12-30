@@ -13,6 +13,7 @@ import csv
 import datetime
 import fnmatch
 import hashlib
+import html as _html
 import io
 import ipaddress
 import json
@@ -21470,6 +21471,166 @@ def _app_version():
         return ""
 
 
+_HELP_CHANGELOG_LOCK = threading.Lock()
+_HELP_CHANGELOG_CACHE = {"key": None, "chapter": "", "latest": None, "total": 0}
+
+
+def _help_md_inline(text):
+    """把 CHANGELOG 行内 Markdown 转成安全 HTML（目前只有行内代码与加粗）。"""
+    tokens = []
+
+    def _stash(value):
+        tokens.append(value)
+        return "\x00%d\x00" % (len(tokens) - 1)
+
+    def _code(match):
+        return _stash("<code>" + _html.escape(match.group(1), quote=False) + "</code>")
+
+    value = re.sub(r"`([^`]+)`", _code, text or "")
+    value = _html.escape(value, quote=False)
+
+    def _bold(match):
+        return _stash("<strong>" + match.group(1) + "</strong>")
+
+    value = re.sub(r"\*\*(.+?)\*\*", _bold, value, flags=re.S)
+    previous = None
+    while "\x00" in value and previous != value:
+        previous = value
+        value = re.sub(r"\x00(\d+)\x00",
+                       lambda m: tokens[int(m.group(1))] if int(m.group(1)) < len(tokens) else "",
+                       value)
+    return value
+
+
+def _parse_help_changelog(text):
+    """解析 CHANGELOG.md 为 [{version, date, items}]，保留两层列表。"""
+    entries = []
+    current = None
+    item = None
+    for raw in (text or "").replace("\r\n", "\n").split("\n"):
+        line = raw.rstrip()
+        if line.startswith("## "):
+            head = line[3:].strip()
+            match = re.match(r"^(\S+?)(?:\s*\(([^()]*)\))?$", head)
+            version = match.group(1) if match else head
+            date = (match.group(2) or "").strip() if match else ""
+            current = {"version": version, "date": date, "items": []}
+            entries.append(current)
+            item = None
+            continue
+        if current is None:
+            continue
+        if line.startswith("- "):
+            item = {"text": line[2:].strip(), "children": []}
+            current["items"].append(item)
+        elif line.startswith("  - ") and item is not None:
+            item["children"].append({"text": line[4:].strip(), "children": []})
+        elif line.startswith("  ") and line.strip() and item is not None:
+            target = item["children"][-1] if item["children"] else item
+            target["text"] = (target["text"] + " " + line.strip()).strip()
+    return entries
+
+
+def _help_changelog_item_html(item):
+    out = ["<li>", _help_md_inline(item.get("text") or "")]
+    children = item.get("children") or []
+    if children:
+        out.append('<ul class="help-release-sub">')
+        for child in children:
+            out.append(_help_changelog_item_html(child))
+        out.append("</ul>")
+    out.append("</li>")
+    return "".join(out)
+
+
+def _help_changelog_chapter(entries):
+    intro = (
+        '<h3 data-group="changelog">版本更新说明</h3>'
+        "<p>按版本倒序记录每个版本更新了什么、更新时间。每次发布都会在 "
+        "<code>CHANGELOG.md</code> 顶部追加版本条目，本页直接读取该文件，"
+        "无需在帮助手册里另行维护。</p>"
+    )
+    if not entries:
+        return intro + '<p class="help-changelog-empty">未找到 <code>CHANGELOG.md</code> 或文件不可读，暂时无法显示版本更新记录。</p>'
+    out = [intro]
+    out.append(
+        '<div class="help-release-tools">'
+        '<button type="button" data-help-release="open">展开全部版本</button>'
+        '<button type="button" data-help-release="close">收起全部版本</button>'
+        '<span class="help-release-count">共 %d 个版本</span>'
+        "</div>" % len(entries)
+    )
+    out.append('<div class="help-changelog">')
+    for idx, entry in enumerate(entries):
+        version = entry.get("version") or ""
+        label = version if version.lower().startswith("v") else ("v" + version if version else "")
+        date = entry.get("date") or "更新时间未记录"
+        items = entry.get("items") or []
+        opened = " open" if idx < 3 else ""
+        out.append('<details class="help-release" data-version="%s"%s>' % (
+            _html.escape(version, quote=True), opened))
+        out.append(
+            "<summary>"
+            '<span class="help-release-ver">%s</span>'
+            '<span class="help-release-date">%s</span>'
+            '<span class="help-release-note">%d 项变更</span>'
+            "</summary>" % (_html.escape(label, quote=False), _html.escape(date, quote=False), len(items))
+        )
+        if items:
+            out.append('<ul class="help-release-list">')
+            for item in items:
+                out.append(_help_changelog_item_html(item))
+            out.append("</ul>")
+        else:
+            out.append('<p class="help-release-empty">该版本没有记录具体变更。</p>')
+        out.append("</details>")
+    out.append("</div>")
+    out.append(
+        '<p class="help-changelog-foot">早期版本仅保留 v1 基线说明；更早的逐版本更新记录未留存，未补录。</p>'
+    )
+    return "".join(out)
+
+
+def _help_changelog_payload():
+    """帮助手册的版本更新说明：直接读取 CHANGELOG.md（按文件变更缓存）。"""
+    path = os.path.join(ROOT, "CHANGELOG.md")
+    try:
+        stat = os.stat(path)
+        key = (stat.st_mtime, stat.st_size)
+    except Exception:
+        key = None
+    cached_key = None
+    with _HELP_CHANGELOG_LOCK:
+        cached_key = _HELP_CHANGELOG_CACHE.get("key")
+        cached = _HELP_CHANGELOG_CACHE.get("chapter")
+        latest = _HELP_CHANGELOG_CACHE.get("latest")
+        total = _HELP_CHANGELOG_CACHE.get("total") or 0
+    if key is not None and cached_key == key:
+        return {"available": True, "current": _app_version(), "latest": latest,
+                "chapter": cached, "total": total}
+    if key is None:
+        chapter = _help_changelog_chapter([])
+        return {"available": False, "current": _app_version(), "latest": None,
+                "chapter": chapter, "total": 0}
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            entries = _parse_help_changelog(handle.read())
+    except Exception:
+        chapter = _help_changelog_chapter([])
+        return {"available": False, "current": _app_version(), "latest": None,
+                "chapter": chapter, "total": 0}
+    chapter = _help_changelog_chapter(entries)
+    latest = None
+    if entries:
+        latest = {"version": entries[0].get("version") or "",
+                  "date": entries[0].get("date") or ""}
+    with _HELP_CHANGELOG_LOCK:
+        _HELP_CHANGELOG_CACHE.update({"key": key, "chapter": chapter,
+                                      "latest": latest, "total": len(entries)})
+    return {"available": True, "current": _app_version(), "latest": latest,
+            "chapter": chapter, "total": len(entries)}
+
+
 # ---------------------------------------------------- 平台运维工具箱
 # 分发策略备份 / 云资源录入 / 采集器批量升级与安装 / 开源组件监控 /
 # 数据盘与数据库表容量 / 云平台密钥解密。后台批量动作使用统一任务记录，
@@ -31243,7 +31404,8 @@ class Handler(BaseHTTPRequestHandler):
                 path = "/landing.html"
             elif not (path == "/landing.html"
                       or path.startswith("/static/") or path == "/favicon.ico"
-                      or path in ("/api/landing", "/api/download-package", "/api/online", "/install.sh")):
+                      or path in ("/api/landing", "/api/download-package", "/api/online", "/install.sh")
+                      or path == "/api/help-changelog"):
                 if path.startswith("/api/"):
                     self._send(401, json.dumps({"error": "未登录", "login": True}, ensure_ascii=False))
                 else:
@@ -31258,6 +31420,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/version":
             self._send(200, json.dumps({"version": _app_version()}, ensure_ascii=False))
+            return
+        if path == "/api/help-changelog":
+            self._send(200, json.dumps(_help_changelog_payload(), ensure_ascii=False))
             return
         if _change_handle_get(self, path, qs):
             return

@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.392 (2026-12-30)
+- **帮助手册改为「目录页 + 单章页面」**：打开帮助手册先显示按主题分组的目录（章节编号、分组、章节数，目录页顶部显示当前版本的最新更新时间入口），点击章节进入单独页面，只显示该章；章节页提供「← 目录」、上一章 / 下一章，左侧目录仍可跳转，移动端目录抽屉不变。搜索改为全局搜索结果页（章节 + 命中次数 + 摘要），点击结果进入对应章节并定位第一个命中，支持跨章节「下一处」、返回结果与清除。原先一次把所有章节堆在同一滚动页的实现已移除。
+- **新增「版本更新说明」章节**：帮助手册末尾新增按版本倒序的更新记录，显示每个版本更新了什么与更新时间，支持按版本折叠 / 展开、展开全部 / 收起全部；直接读取仓库 `CHANGELOG.md`（`GET /api/help-changelog`，公开、按文件 mtime 缓存），后续只需在 `CHANGELOG.md` 顶部追加条目即可自动出现在帮助手册，不在帮助手册里重复维护。已回填 `CHANGELOG.md` 现有的 0.180–0.392 记录与 v1 基线；更早的逐版本记录未留存，页内明确标注未补录，不编造日期。
+- **发布纪律与测试**：`AGENTS.md` / `skills/SKILL.md` 明确每次版本更新必须在 `CHANGELOG.md` 顶部写 `## <版本> (YYYY-MM-DD)` 及更新内容，否则 `tests/test_help_manual.py` 会校验失败；Windows 打包脚本补入 `CHANGELOG.md`，避免安装后版本更新说明缺失。新增 9 项测试（目录 / 单章视图、搜索结果、CSS、路由与 CHANGELOG 解析、Markdown 转义）；全量 371 项测试通过；`node --check static/help.js` 通过。Playwright 验证 1440 / 600px：目录 → 单章 → 返回目录、搜索 → 结果 → 跨章下一处 → 清除、版本更新展开 / 收起、搜索自动展开折叠版本、移动端目录抽屉、无 console error 与无整页横向溢出。
+
 ## 0.391 (2026-12-30)
 - **Kubernetes kubeconfig 默认路径改为 `/root/.kube/config`**：新增 `_default_kubeconfig_path()`；Linux 执行节点上环境未填写 kubeconfig 路径时，`_inspection_kube_config`、`public_env`、连接管理视图、`_kube_env_fields` 和 `_inspection_kube_command` 均使用该绝对路径，并显式传 `--kubeconfig`。Windows 仍保留 kubectl 默认解析，不改用 `/root`；非 root 执行节点应在连接管理中填写实际绝对路径。
 - **UI / 提示 / 文档**：连接管理、组件监控只读摘要、巡检设置说明与帮助手册统一改为「Linux 留空=/root/.kube/config；Windows 留空按 kubectl 默认解析」；kubectl 找不到 kubeconfig 的错误提示也改为指向该默认路径与连接管理修复入口。

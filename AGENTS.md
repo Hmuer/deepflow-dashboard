@@ -21,3 +21,9 @@
 ## 环境同步规则
 
 - **所有涉及按环境保存的改动，必须同时同步到 `environments.json` 中 `id=demo` 的 DeepFlow Demo 环境**（2026-12-28 用户明确要求，后续所有改动有效）。适用于巡检项执行设置 `checkSettings`、SSH / kubeconfig、开源组件监控、ClickHouse 容量采集、探针任务等；纯页面 / 后端代码改动本身对所有环境生效，无需重复写入。同步后切换到 demo 环境验证对应页面 / 接口。
+
+## 版本更新说明（每次发版必做）
+
+- 每次更新版本前，必须在 `CHANGELOG.md` **顶部**追加一条 `## <VERSION> (YYYY-MM-DD)`，日期写实际发版日期，并在下面写清「这个版本更新了什么」。只改 `VERSION` 不写 CHANGELOG 不算完成。
+- 帮助手册的「版本更新说明」章节由 `GET /api/help-changelog` 直接读取 `CHANGELOG.md`（按文件修改时间缓存），**不需要也不应该**再复制一份到 `static/help-content.html`。
+- `tests/test_help_manual.py` 会校验最新 CHANGELOG 条目的版本等于 `VERSION`、带 `YYYY-MM-DD` 日期；提交前跑全量测试。历史版本能补的已补在 `CHANGELOG.md`（从 0.180 起及 v1 基线），更早没有逐版本记录的不编造日期。
