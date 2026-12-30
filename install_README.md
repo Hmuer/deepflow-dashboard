@@ -139,7 +139,7 @@ curl -fsSL http://<本系统地址>/install.sh | sudo bash
 | `static/` | 前端：landing（未登录产品介绍页）、index（功能首页）、dashboard（业务健康看板）、business-wall（业务全景状态）、service-wall（服务墙）、operations（运营数据总览）、environment（运行环境总览）、inspection（自动定时巡检）、resource（资源资产清单）、probe（链路主动拨测）、npb-check（流量分发分析）、changes（版本变更比对）、ops-tools 六个独立运维工具页、component-monitor（开源组件监控）、login、style.css、app.js、home-settings.js、help.js、help-content.html、logout.js、logo、loading.gif 等 |
 | `environments.json.example` | DeepFlow 环境配置模板（复制为 `environments.json` 使用） |
 | `settings.json.example` | 平台配置模板：异常阈值、资源过滤、登录 auth、邮件推送 alert_push、报表推送 report_mail、巡检配置 inspection |
-| `CHANGELOG.md` | 版本更新记录（每次发布在顶部追加 `## <版本> (YYYY-MM-DD)` 与变更内容）；帮助手册「版本更新说明」直接读取本文件 |
+| `CHANGELOG.md` | 版本更新记录（每次发布在顶部追加 `## <版本> (YYYY-MM-DD HH:MM)` 与变更内容，发布时间为本地时间）；帮助手册「版本更新说明」直接读取本文件 |
 | `install.sh` | 本地安装包的一键安装脚本（root / 非 root；不用于在线升级） |
 | `online-install.sh` | 在线安装 / 升级引导脚本（由公开的 `GET /install.sh` 提供） |
 | `install_README.md` | 本文件 |

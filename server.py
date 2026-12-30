@@ -23583,7 +23583,11 @@ def _help_md_inline(text):
 
 
 def _parse_help_changelog(text):
-    """解析 CHANGELOG.md 为 [{version, date, items}]，保留两层列表。"""
+    """解析 CHANGELOG.md 为 [{version, date, items}]，保留两层列表。
+
+    date 兼容仅日期（YYYY-MM-DD）与具体发布时间（YYYY-MM-DD HH:MM），
+    历史条目没有分钟级记录时保持原样，不补造时间。
+    """
     entries = []
     current = None
     item = None
@@ -23626,7 +23630,7 @@ def _help_changelog_item_html(item):
 def _help_changelog_chapter(entries):
     intro = (
         '<h3 data-group="changelog">版本更新说明</h3>'
-        "<p>按版本倒序记录每个版本更新了什么、更新时间。每次发布都会在 "
+        "<p>按版本倒序记录每个版本更新了什么、发布时间（本地时间，精确到分钟）。每次发布都会在 "
         "<code>CHANGELOG.md</code> 顶部追加版本条目，本页直接读取该文件，"
         "无需在帮助手册里另行维护。</p>"
     )
@@ -23644,7 +23648,7 @@ def _help_changelog_chapter(entries):
     for idx, entry in enumerate(entries):
         version = entry.get("version") or ""
         label = version if version.lower().startswith("v") else ("v" + version if version else "")
-        date = entry.get("date") or "更新时间未记录"
+        date = entry.get("date") or "发布时间未记录"
         items = entry.get("items") or []
         opened = " open" if idx < 3 else ""
         out.append('<details class="help-release" data-version="%s"%s>' % (

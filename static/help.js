@@ -15,7 +15,7 @@
     guide: "每个功能页怎么用、数据来自哪里",
     setup: "阈值、环境与指标口径",
     ops: "部署、安全、备份与排障",
-    changelog: "每个版本的更新内容与更新时间",
+    changelog: "每个版本的更新内容与发布时间",
     other: "其余章节",
   };
   const CHANGELOG_TITLE = "版本更新说明";
@@ -650,7 +650,7 @@
       ver.textContent = latestVersion ? (latestVersion.charAt(0).toLowerCase() === "v" ? latestVersion : "v" + latestVersion) : "";
       const date = document.createElement("span");
       date.className = "help-home-latest-date";
-      date.textContent = latest.date || "更新时间未记录";
+      date.textContent = latest.date || "发布时间未记录";
       main.append(latestKicker, ver, date);
       const go = document.createElement("span");
       go.className = "help-home-latest-go";

@@ -103,12 +103,12 @@ class HelpChangelogTests(unittest.TestCase):
         cls.payload = server._help_changelog_payload()
         cls.entries = server._parse_help_changelog(read("CHANGELOG.md"))
 
-    def test_latest_changelog_entry_matches_version_with_date(self):
+    def test_latest_changelog_entry_matches_version_with_datetime(self):
         self.assertTrue(self.payload.get("available"))
         self.assertGreater(self.payload.get("total"), 100)
         self.assertEqual(self.entries[0]["version"], self.version)
         self.assertEqual(self.payload["latest"]["version"], self.version)
-        self.assertRegex(self.entries[0]["date"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertRegex(self.entries[0]["date"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
         self.assertEqual(self.payload["current"], self.version)
 
     def test_every_version_entry_has_a_release_date(self):
@@ -116,7 +116,14 @@ class HelpChangelogTests(unittest.TestCase):
             if entry["version"].lower().startswith("v"):
                 continue
             with self.subTest(version=entry["version"]):
-                self.assertRegex(entry["date"], r"^\d{4}-\d{2}-\d{2}$")
+                self.assertRegex(entry["date"], r"^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$")
+
+    def test_parse_changelog_accepts_release_datetime(self):
+        entries = self.server._parse_help_changelog(
+            "## 0.999 (2026-12-31 00:31)\n- 新功能\n"
+            "## 0.998 (2026-12-30)\n- 历史版本\n")
+        self.assertEqual(entries[0]["date"], "2026-12-31 00:31")
+        self.assertEqual(entries[1]["date"], "2026-12-30")
 
     def test_changelog_chapter_has_groups_release_tools_and_entries(self):
         chapter = self.payload["chapter"]
@@ -132,7 +139,9 @@ class HelpChangelogTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, chapter)
         self.assertEqual(chapter.count('<details class="help-release"'), self.payload["total"])
-        self.assertIn("更新时间未记录", chapter)  # v1 基线没有日期，不编造日期
+        self.assertIn("发布时间未记录", chapter)  # v1 基线没有日期，不编造日期
+        self.assertIn(self.payload["latest"]["date"], chapter)
+        self.assertIn("发布时间（本地时间，精确到分钟）", chapter)
 
     def test_changelog_markdown_inline_is_escaped_and_formatted(self):
         value = self.server._help_md_inline("**粗体 `code`** <tag>")

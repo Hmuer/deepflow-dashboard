@@ -24,6 +24,6 @@
 
 ## 版本更新说明（每次发版必做）
 
-- 每次更新版本前，必须在 `CHANGELOG.md` **顶部**追加一条 `## <VERSION> (YYYY-MM-DD)`，日期写实际发版日期，并在下面写清「这个版本更新了什么」。只改 `VERSION` 不写 CHANGELOG 不算完成。
+- 每次更新版本前，必须在 `CHANGELOG.md` **顶部**追加一条 `## <VERSION> (YYYY-MM-DD HH:MM)`，写实际发版时间（本地时间，精确到分钟），并在下面写清「这个版本更新了什么」。只改 `VERSION` 不写 CHANGELOG 不算完成。
 - 帮助手册的「版本更新说明」章节由 `GET /api/help-changelog` 直接读取 `CHANGELOG.md`（按文件修改时间缓存），**不需要也不应该**再复制一份到 `static/help-content.html`。
-- `tests/test_help_manual.py` 会校验最新 CHANGELOG 条目的版本等于 `VERSION`、带 `YYYY-MM-DD` 日期；提交前跑全量测试。历史版本能补的已补在 `CHANGELOG.md`（从 0.180 起及 v1 基线），更早没有逐版本记录的不编造日期。
+- `tests/test_help_manual.py` 会校验最新 CHANGELOG 条目的版本等于 `VERSION`、带 `YYYY-MM-DD HH:MM` 发布时间；提交前跑全量测试。历史版本能补的已补在 `CHANGELOG.md`（从 0.180 起及 v1 基线），更早没有逐版本记录的不编造日期，没有分钟级记录的历史条目保持仅日期。
