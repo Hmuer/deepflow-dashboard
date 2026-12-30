@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>DeepFlow · 容量分析</title>
+<title>DeepFlow · 平台容量分析</title>
 <script>
 (function () {
   var c = "auto";
@@ -29,7 +29,7 @@
           <a class="crumb-home" href="/" title="返回工作台">工作台</a>
           <span class="crumb-sep" aria-hidden="true">/</span>
         </nav>
-        <h1 class="feature-title" data-feature-nav>容量分析</h1>
+        <h1 class="feature-title" data-feature-nav>平台容量分析</h1>
       </div>
     </div>
     <div class="ot-ctl">
@@ -42,7 +42,7 @@
   <div class="ot-sub">在一个功能内完成三类容量分析：Server 利用既有监控判断 CPU / 内存 / 队列瓶颈并给出扩容依据；ClickHouse 保持节点 / 库表 / 保存时长 / TTL / 增长分析；MySQL 通过后台只读命令查询库表数据量。</div>
 
   <div class="ot-pane" id="pane-storage" data-pane="storage">
-    <div class="cap-modes" id="capModes" role="tablist" aria-label="容量分析对象">
+    <div class="cap-modes" id="capModes" role="tablist" aria-label="平台容量分析对象">
       <button type="button" class="cap-mode-btn active" id="capModeServer" data-cap-mode="server" role="tab" aria-selected="true" aria-controls="capPaneServer">
         <span class="cap-mode-mark">S</span>
         <span class="cap-mode-copy"><b>Server 容量分析</b><span>CPU / 内存 / 队列 / 扩容建议</span></span>
@@ -360,7 +360,7 @@
     <div class="df-pane" id="ckPaneConfig" data-ck-pane="config" role="tabpanel" aria-labelledby="ckTabConfig" hidden>
       <div class="ot-card" id="ckCfgCard">
         <h3>ClickHouse 容量分析设置</h3>
-        <p class="ot-desc">容量分析复用「开源组件监控 → ClickHouse」的连接：平台在一个 ClickHouse Pod 或 SSH 执行节点上运行 <code>clickhouse-client</code>，通过 <code>cluster()</code> 逐个分片查询并汇总，每个分片只取一个副本；不需要 HTTP 8123、NodePort、Ingress 或 Pod hostNetwork。ClickHouse 连接在开源组件监控中配置，这里只保存采集计划、历史保留和 system 库开关。</p>
+        <p class="ot-desc">平台容量分析复用「开源组件监控 → ClickHouse」的连接：平台在一个 ClickHouse Pod 或 SSH 执行节点上运行 <code>clickhouse-client</code>，通过 <code>cluster()</code> 逐个分片查询并汇总，每个分片只取一个副本；不需要 HTTP 8123、NodePort、Ingress 或 Pod hostNetwork。ClickHouse 连接在开源组件监控中配置，这里只保存采集计划、历史保留和 system 库开关。</p>
         <p class="ot-note" id="ckConnNote">连接来源：开源组件监控 → ClickHouse</p>
         <div class="ot-grid3 ck-conn-grid">
           <label class="ot-check"><input type="checkbox" id="ckIncludeSystem"> 包含 system 库（查询日志等）</label>
@@ -396,7 +396,7 @@
           </div>
         <div class="ot-note">定时采集由平台后台执行，支持按间隔、每天定时或每周指定星期定时（时间按服务器本地时区）；每个环境独立保存最近结果和容量快照；快照从首次采集开始积累，用于计算 24 小时 / 7 天净增长与剩余天数估算。</div>
         </details>
-        <div class="ot-note">需要先配置开源组件监控的 ClickHouse 连接（连接管理 → ClickHouse，或开源组件监控页）。容量分析不再单独保存用户名 / 密码 / HTTP 节点，也不需要各节点开放 8123。</div>
+        <div class="ot-note">需要先配置开源组件监控的 ClickHouse 连接（连接管理 → ClickHouse，或开源组件监控页）。平台容量分析不再单独保存用户名 / 密码 / HTTP 节点，也不需要各节点开放 8123。</div>
         <div class="ot-row">
           <button type="button" class="ot-btn" id="ckSaveBtn">保存配置</button>
           <button type="button" class="ot-btn" id="ckTestBtn">测试连接</button>
@@ -410,7 +410,7 @@
     </div>
   </div>
 
-  <div class="ot-foot">DeepFlow · 容量分析 · <span class="js-app-version"></span></div>
+  <div class="ot-foot">DeepFlow · 平台容量分析 · <span class="js-app-version"></span></div>
 </div>
 
 <div class="modal-mask" id="otModal" hidden>

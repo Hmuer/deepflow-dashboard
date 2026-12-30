@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""把平台运营分析的数据用 Pillow 画成一张 PNG（服务端已安装 Pillow 与 Noto CJK 字体）。"""
+"""把平台使用统计的数据用 Pillow 画成一张 PNG（服务端已安装 Pillow 与 Noto CJK 字体）。"""
 import io
 import html
 import time
@@ -104,7 +104,7 @@ def render_operations_png(d):
 
     # ----------------------------------------------------------- header
     y = 28
-    t(M, y, "DeepFlow · 平台运营分析", 34, True, TEXT)
+    t(M, y, "DeepFlow · 平台使用统计", 34, True, TEXT)
     meta = "生成于 " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime((d.get("generated_at") or 0) / 1000))
     right(W - M, y + 16, meta, 14, False, DIM)
     y += 54
@@ -205,7 +205,7 @@ def render_operations_png(d):
         right(W - M - 24, ry, (f"{float(share) * 100:.2f}%" if share is not None else "--"), 12, False, DIM)
     y += ah + 16
 
-    t(M, y, "DeepFlow · 平台运营分析 · 数据源 deepflow_admin（apientry / deepflow_*_active / exporter / queue）", 12, False, DIM)
+    t(M, y, "DeepFlow · 平台使用统计 · 数据源 deepflow_admin（apientry / deepflow_*_active / exporter / queue）", 12, False, DIM)
     y += 32
 
     img = img.crop((0, 0, W, min(3000, y + M)))
@@ -242,7 +242,7 @@ def render_operations_html(d):
     h = []
     h.append('<div style="font-family:Arial,Helvetica,\'Microsoft YaHei\',sans-serif;background:#f2f5f8;padding:20px;">')
     h.append('<div style="max-width:980px;margin:0 auto;background:#ffffff;border:1px solid #d9e1ea;padding:22px 26px;">')
-    h.append('<div style="font-size:22px;font-weight:700;color:#16283a;">DeepFlow · 平台运营分析</div>')
+    h.append('<div style="font-size:22px;font-weight:700;color:#16283a;">DeepFlow · 平台使用统计</div>')
     h.append('<div style="font-size:12px;color:#6b7a8c;margin-top:4px;">环境：%s · 最近 %s 分钟 · 生成于 %s</div>' % (esc(env), esc(d.get("range_minutes", 0)), esc(at)))
     # KPI
     defs = [("api_calls", "API 调用次数"), ("active_users", "活跃用户"), ("teams", "活跃团队"), ("new_users", "新增用户"), ("new_teams", "新增团队"), ("modules_used", "使用模块")]
@@ -437,7 +437,7 @@ def render_operations_html(d):
     if not exp_has and not qs and not ex.get("errors"):
         h.append('<div style="font-size:11px;color:#8a97a6;margin:4px 0 0 4px;">窗口内没有 exporter / 导出队列表上报记录；无记录不能当作 0，请确认导出配置 enabled、组织和时间范围。</div>')
     h.append('<div style="font-size:11px;color:#8a97a6;margin:6px 0 0 4px;">说明：速率 = 窗口内 Sum ÷ 窗口秒数；批次失败率 = 失败批次 ÷（成功批次 + 失败批次），分母为 0 时显示「无发送批次」。OpenTelemetry Exporter 当前版本不上报失败批次（drop_batch_count），批次失败率显示「未上报」；失败事件计数不是 Span 数，也不能与成功 Span 数计算丢弃率。队列 overwritten 与 drop_count 单位不同，不能相加。</div>')
-    h.append('<div style="border-top:1px solid #d9e1ea;margin-top:18px;padding-top:8px;font-size:11px;color:#8a97a6;">DeepFlow · 平台运营分析 · 数据源 deepflow_admin（apientry / deepflow_*_active / exporter / queue）</div>')
+    h.append('<div style="border-top:1px solid #d9e1ea;margin-top:18px;padding-top:8px;font-size:11px;color:#8a97a6;">DeepFlow · 平台使用统计 · 数据源 deepflow_admin（apientry / deepflow_*_active / exporter / queue）</div>')
     h.append('</div></div>')
     return "".join(h)
 
@@ -687,7 +687,7 @@ pre.out{background:#f7f9fb;border:1px solid #d9e1ea;padding:8px 10px;margin:8px 
 
 
 def render_inspection_html(run):
-    """运行环境 / DeepFlow 系统状态巡检记录 -> 可打印、可另存的独立 HTML 报告。"""
+    """运行环境 / DeepFlow 自动定时巡检记录 -> 可打印、可另存的独立 HTML 报告。"""
     run = run if isinstance(run, dict) else {}
     checks = run.get("checks") or []
     summary = run.get("summary") or {}
@@ -722,7 +722,7 @@ def render_inspection_html(run):
     h = []
     h.append('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">')
     h.append('<meta name="viewport" content="width=device-width,initial-scale=1">')
-    h.append('<title>DeepFlow 系统状态巡检报告 · %s</title>' % esc(env_name))
+    h.append('<title>DeepFlow 自动定时巡检报告 · %s</title>' % esc(env_name))
     h.append("""<style>
 *{box-sizing:border-box}
 body{margin:0;background:#eef2f6;color:#16283a;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",Arial,sans-serif;font-size:13px;line-height:1.6}
@@ -759,7 +759,7 @@ td.kind{white-space:nowrap}td.name{font-weight:600}td.method{white-space:nowrap;
 .foot{color:#6b7a8c;font-size:11px;margin-top:16px;line-height:1.7}
 @media print{body{background:#fff}.wrap{max-width:none;padding:0}.toolbar{display:none}.card,.host{break-inside:avoid}}
 </style></head><body><div class="wrap">""")
-    h.append('<div class="head"><h1>DeepFlow 系统状态巡检报告</h1><div class="sub">'
+    h.append('<div class="head"><h1>DeepFlow 自动定时巡检报告</h1><div class="sub">'
              '环境：<b>%s</b> · %s · 巡检窗口 %s → %s · 记录 %s</div></div>' % (
                  esc(env_name), esc(trigger), esc(ts(win.get("start"))),
                  esc(ts(win.get("end"))), esc(generated)))
@@ -840,7 +840,7 @@ td.kind{white-space:nowrap}td.name{font-weight:600}td.method{white-space:nowrap;
         if not hosts and server.get("enabled"):
             h.append('<div class="meta">没有执行任何服务器命令。</div>')
     h.append('</div>')
-    h.append('<div class="foot">说明：本报告由 DeepFlow Dashboard 系统状态巡检记录生成。采集丢包取 <code>deepflow_agent_net</code> 的 net drop_in/drop_out；数据丢包取告警分析-Agent 的丢弃类指标，不含告警分析-Server 口径（数据丢包、告警指标为提醒级别）。'
+    h.append('<div class="foot">说明：本报告由 DeepFlow Dashboard 自动定时巡检记录生成。采集丢包取 <code>deepflow_agent_net</code> 的 net drop_in/drop_out；数据丢包取告警分析-Agent 的丢弃类指标，不含告警分析-Server 口径（数据丢包、告警指标为提醒级别）。'
              'MySQL 备份在 Dashboard 运行节点本机按「每日备份、保留最近 7 天」检查 <code>/usr/local/deepflow/mysql/</code>（主库备份每份需大于 1MB、最新备份需在 26 小时内），结果同时列在服务器命令巡检的「本机检查」区；采集器内存增长按最近 3 个完整小时每小时最大值的连续上升（累计 ≥ max(10MiB, 起点值 1%%)）判异常，并保留最近 24 小时均值较前 24 小时均值（日环比）作为慢增长提醒；3 小时内缺样本或重启不参与短时判断。系统负载 / 磁盘使用率以巡检明细对应项（窗口指标）为准，服务器命令巡检不再默认重复检查系统负载，避免大窗口巡检查询期间瞬时 load 误报。'
              '服务器命令巡检需提前在运行 Dashboard 的机器上为目标服务器配置当前运行用户的免密 SSH；未配置 / 连接失败会跳过，不会把服务器命令步骤当作异常。'
              '<br>版本：v%s · 生成于 %s</div>' % (

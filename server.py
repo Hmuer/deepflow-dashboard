@@ -4551,7 +4551,7 @@ def build_http_resources(env, minutes=60, start_ts=None, end_ts=None, biz=None, 
             "buckets": buckets, "bucket_top": bucket_top}
 
 
-# ---------------------------------------------------- 平台运营分析 (deepflow_admin)
+# ---------------------------------------------------- 平台使用统计 (deepflow_admin)
 _OPS_MODULES = [
     ("业务观测", r"/universal-map/"),
     ("仪表盘", r"/dashboards/"),
@@ -5642,7 +5642,7 @@ def _report_mail_send():
     msg["Subject"] = subject
     msg["From"] = sm.get("from")
     msg["To"] = ", ".join(r.get("email") for r in targets if r.get("email"))
-    msg.set_content("DeepFlow 平台运营分析（%s，环境：%s）\n请在支持 HTML 的邮件客户端查看本邮件。\n" % (label, env.get("name", env.get("id"))))
+    msg.set_content("DeepFlow 平台使用统计（%s，环境：%s）\n请在支持 HTML 的邮件客户端查看本邮件。\n" % (label, env.get("name", env.get("id"))))
     msg.add_alternative(html_body, subtype="html")
     host = sm.get("host")
     try:
@@ -11312,13 +11312,13 @@ def _cm_execute(env, key, dep, cfg, access, source,
         kube = None
         use_kube = mode in ("kubectl", "kubectl_exec")
         if use_kube:
-            # 与系统状态巡检共用同一份 DeepFlow 集群 kubeconfig：执行节点、
+            # 与自动定时巡检共用同一份 DeepFlow 集群 kubeconfig：执行节点、
             # kubectl、kubeconfig、context 来自环境设置。执行节点留空时在
             # Dashboard 本机执行，无需 SSH；填写时 SSH 身份复用服务器登录配置。
             kube = _inspection_kube_config(env)
             if not kube.get("enabled"):
                 raise ApiError(
-                    "未启用 DeepFlow 集群 kubectl 配置（与系统状态巡检共用）；"
+                    "未启用 DeepFlow 集群 kubectl 配置（与自动定时巡检共用）；"
                     "请在「Kubernetes 配置」中启用")
             kube_ssh = _inspection_ssh_config(env)
             host = _cm_txt(kube.get("host"), 253)
@@ -13713,7 +13713,7 @@ def _cm_view(env, refresh=False, include_key_metrics=True):
             "Pod 状态仍来自 DeepFlow 资源清单（app:deepflow 标签，限定 DeepFlow 管理集群 / 命名空间）；它不依赖下面的命令访问方式。",
             "内部状态来自页面配置的连接参数与命令行结果，平台对 MySQL / Redis / ClickHouse / RabbitMQ / Kubernetes 等的默认命令做结构化解析：运行状态、容量与高可用项会分别给出结论；未知或自定义命令仍保留退出码与原始输出。Grafana 与 Kube State Metrics 不再纳入监控。",
             "默认阈值：连接数 ≥75% 提醒 / ≥90% 异常，磁盘使用率 ≥80% 提醒 / ≥90% 异常，复制延迟 ≥60 秒提醒 / ≥300 秒异常，复制队列 ≥100 提醒 / ≥1000 异常；未识别的字段不会当成异常。",
-            "Kubernetes 配置与环境设置共用（即系统状态巡检的 DeepFlow 集群 kubeconfig）：kubectl / kubectl exec 使用这里的执行节点、kubectl、kubeconfig、context，SSH 用户 / 端口复用系统状态巡检的服务器登录配置；关闭启用开关后系统状态巡检的 K8S / POD 检查走 Web API，组件监控的 kubectl / kubectl exec 采集也不可用。",
+            "Kubernetes 配置与环境设置共用（即自动定时巡检的 DeepFlow 集群 kubeconfig）：kubectl / kubectl exec 使用这里的执行节点、kubectl、kubeconfig、context，SSH 用户 / 端口复用自动定时巡检的服务器登录配置；关闭启用开关后自动定时巡检的 K8S / POD 检查走 Web API，组件监控的 kubectl / kubectl exec 采集也不可用。",
             "SSH 模式直接使用「SSH 直连」配置或组件级 SSH 覆盖，在执行主机执行完整 shell 命令；组件级 SSH 覆盖不影响 kubectl / kubectl exec。",
             "连接密码只保存在运行时 component_monitor.json（0600），接口不回显；命令执行前才替换占位符，结果中的命令会脱敏。后台自动采集默认开启（默认 60 秒），只采集「启用采集」且开启「自动刷新」的组件。",
             "Grafana 风格面板：指标来源默认是「命令采集」，不访问 Prometheus——Kubernetes / 组件 Pod 资源由 kubectl 与 kubelet summary 采样，MySQL / Redis / ClickHouse / RabbitMQ 按组件命令采集历史绘制；在配置里切换为「Prometheus」后，Kubernetes / 容器资源改走 Prometheus，并可按 exporter 显示 Grafana 官方模板（Kubernetes / Views / Global 15757、MySQL Overview 7362、Redis Dashboard 763、RabbitMQ-Overview 10991）。",
@@ -30547,7 +30547,7 @@ def _opt_storage_run(env, cfg):
 
 
 
-# ---- 容量分析：Server 资源/队列 + MySQL 库表 ----
+# ---- 平台容量分析：Server 资源/队列 + MySQL 库表 ----
 # Server 容量只用 deepflow_admin 既有监控数据做聚合与瓶颈判断；MySQL 容量复用
 # 开源组件监控的 MySQL 连接（kubectl exec / SSH 后台只读查询 information_schema）。
 _CAP_SERVER_RANGES = (60, 360, 1440, 10080)
@@ -31873,7 +31873,7 @@ def _opt_ck_stored_config(env):
 
 
 def _ck_component_source_view(env):
-    """容量分析复用来源：开源组件监控里的 ClickHouse 连接。"""
+    """平台容量分析复用来源：开源组件监控里的 ClickHouse 连接。"""
     rec = _cm_env_record((env or {}).get("id"))
     stored = ((rec.get("components") or {}).get("clickhouse")
               if isinstance(rec.get("components"), dict) else {})
@@ -32160,7 +32160,7 @@ def _ck_cluster_context(env):
         if not _inspection_kube_config(env).get("enabled"):
             raise ApiError(
                 "ClickHouse 容量分析需要 Kubernetes 执行通道："
-                "请先在系统状态巡检或连接管理中启用 Kubernetes（kubectl）")
+                "请先在自动定时巡检或连接管理中启用 Kubernetes（kubectl）")
         if not (cfg.get("pod") or cfg.get("pod_auto")):
             raise ApiError("没有可用的 ClickHouse Pod；请确认 DeepFlow 能发现 ClickHouse 组件，或在连接管理中指定 Pod")
     conn = _cm_conn_values(stored, "clickhouse")
@@ -32220,7 +32220,7 @@ def _ck_cluster_meta(ctx):
         "FROM system.clusters ORDER BY cluster, shard_num, replica_num FORMAT JSON"))
     rows = [r for r in (j.get("data") or []) if isinstance(r, dict)]
     if not rows:
-        raise ApiError("ClickHouse 未配置集群（system.clusters 为空）；容量分析需要通过 cluster() 汇总分片")
+        raise ApiError("ClickHouse 未配置集群（system.clusters 为空）；平台容量分析需要通过 cluster() 汇总分片")
     names = []
     for r in rows:
         name = str(r.get("cluster") or "")

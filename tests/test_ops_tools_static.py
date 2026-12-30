@@ -122,8 +122,8 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertIn("开源组件监控", read_static("landing.html"))
         self.assertIn("开源组件监控", read_static("help-content.html"))
         self.assertIn("共 16 项功能", read_static("landing.html"))
-        # 数据盘 / 库表容量页面已升级为容量分析（Server / ClickHouse / MySQL）
-        for text in ("容量分析",):
+        # 数据盘 / 库表容量页面已升级为平台容量分析（Server / ClickHouse / MySQL）
+        for text in ("平台容量分析",):
             self.assertIn(text, read_static("index.html"))
             self.assertIn(text, read_static("landing.html"))
             self.assertIn(text, read_static("help-content.html"))
@@ -140,7 +140,7 @@ class OpsToolsStaticTests(unittest.TestCase):
             ("ops-cloud.html", "云资源录入", "cloud"),
             ("ops-agents.html", "采集器批量升级", "agents"),
             ("ops-install.html", "采集器安装", "install"),
-            ("ops-storage.html", "容量分析", "storage"),
+            ("ops-storage.html", "平台容量分析", "storage"),
             ("ops-key.html", "云平台密钥解密", "key"),
         ]
         for filename, title, tool in tools:
@@ -200,7 +200,7 @@ class OpsToolsStaticTests(unittest.TestCase):
 
         runtime = section("home-type-runtime")
         assure = section("home-type-assure")
-        moved = ("流量分发分析", "容量分析", "系统状态巡检", "开源组件监控")
+        moved = ("流量分发分析", "平台容量分析", "自动定时巡检", "开源组件监控")
         for title in moved:
             with self.subTest(title=title):
                 self.assertIn("<h4>%s</h4>" % title, runtime)
@@ -215,9 +215,35 @@ class OpsToolsStaticTests(unittest.TestCase):
             with self.subTest(nav=title):
                 self.assertIn('label: "%s", group: "运营观测"' % title, nav)
         self.assertIn(
-            '<b>运营观测</b>（平台运营分析、平台运行状态、资源资产清单、流量分发分析、容量分析、系统状态巡检、开源组件监控）',
+            '<b>运营观测</b>（流量分发分析、资源资产清单、平台容量分析、平台使用统计、平台运行状态、开源组件监控、自动定时巡检）',
             read_static("help-content.html"),
         )
+
+    def test_home_and_nav_follow_configured_feature_order(self):
+        html = read_static("index.html")
+
+        def section(section_id):
+            start = html.index('id="%s"' % section_id)
+            return html[start:html.index("</section>", start)]
+
+        runtime_order = [
+            "流量分发分析", "资源资产清单", "平台容量分析", "平台使用统计",
+            "平台运行状态", "开源组件监控", "自动定时巡检",
+        ]
+        assure_order = [
+            "分发策略导入导出", "云资源录入", "云平台密钥解密",
+            "采集器安装", "采集器批量升级", "版本变更比对",
+        ]
+        runtime = section("home-type-runtime")
+        assure = section("home-type-assure")
+        self.assertEqual(re.findall(r"<h4>([^<]+)</h4>", runtime), runtime_order)
+        self.assertEqual(re.findall(r"<h4>([^<]+)</h4>", assure), assure_order)
+
+        nav = read_static("feature-nav.js")
+        self.assertEqual(
+            re.findall(r'label: "([^"]+)", group: "运营观测"', nav), runtime_order)
+        self.assertEqual(
+            re.findall(r'label: "([^"]+)", group: "运维工具"', nav), assure_order)
 
     def test_upload_controls_share_custom_component(self):
         cases = [
@@ -273,7 +299,7 @@ class OpsToolsStaticTests(unittest.TestCase):
     def test_capacity_page_has_expected_ui_and_apis(self):
         page = read_static("ops-storage.html")
         for snippet in (
-            "容量分析", "Server 容量分析", "ClickHouse 容量分析", "MySQL 容量分析",
+            "平台容量分析", "Server 容量分析", "ClickHouse 容量分析", "MySQL 容量分析",
             "capModes", "capPaneServer", "capPaneClickhouse", "capPaneMysql",
             "capModeServer", "capModeClickhouse", "capModeMysql",
             "capServerRunBtn", "capServerTable", "capIngesterQueueTable",

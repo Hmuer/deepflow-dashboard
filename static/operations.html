@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>DeepFlow · 平台运营分析</title>
+<title>DeepFlow · 平台使用统计</title>
 <script>
 (function () {
   var c = "auto";
@@ -146,7 +146,7 @@
           <a class="crumb-home" href="/" title="返回工作台">工作台</a>
           <span class="crumb-sep" aria-hidden="true">/</span>
         </nav>
-        <h1 class="feature-title" data-feature-nav>平台运营分析</h1>
+        <h1 class="feature-title" data-feature-nav>平台使用统计</h1>
       </div>
     </div>
     <div class="ops-ctl">
@@ -257,7 +257,7 @@
   </div>
 
   <div class="ops-foot" id="opsFoot">
-    <span id="opsFootText">DeepFlow · 平台运营分析</span>
+    <span id="opsFootText">DeepFlow · 平台使用统计</span>
     <span class="js-app-version"></span>
   </div>
 </div>
@@ -268,7 +268,7 @@
       <h2>报表推送</h2>
       <button class="x" id="opsSetClose">×</button>
     </div>
-    <p class="modal-tip">每周定时把「平台运营分析」按所选环境和数据范围生成 HTML 邮件正文报表（含页面上的全部数据：KPI、用户活跃度、功能使用情况、API 调用 Top、数据输出监控），通过首页「邮件推送」配置的 SMTP 发件邮箱发送给所选接收人。</p>
+    <p class="modal-tip">每周定时把「平台使用统计」按所选环境和数据范围生成 HTML 邮件正文报表（含页面上的全部数据：KPI、用户活跃度、功能使用情况、API 调用 Top、数据输出监控），通过首页「邮件推送」配置的 SMTP 发件邮箱发送给所选接收人。</p>
     <form id="rptForm" autocomplete="off">
       <div class="row2">
         <label>启用报表发送
@@ -648,7 +648,7 @@
     renderExports(d.exports);
     const at = new Date(d.generated_at || Date.now()).toLocaleString();
     $("opsSub").textContent = `环境：${d.environment?.name || ""} · ${$("timeLabel").textContent} · 生成于 ${at}`;
-    $("opsFootText").textContent = "DeepFlow · 平台运营分析 · 数据源 deepflow_admin（apientry / deepflow_*_active / exporter / queue）";
+    $("opsFootText").textContent = "DeepFlow · 平台使用统计 · 数据源 deepflow_admin（apientry / deepflow_*_active / exporter / queue）";
   }
 
   function syncApiHeight() {

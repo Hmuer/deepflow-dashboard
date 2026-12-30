@@ -48,7 +48,7 @@ class MoreTabsStaticTests(unittest.TestCase):
                 self.assertIn('role="tab"', page)
                 self.assertIn('role="tabpanel"', page)
                 self.assertIn("hashchange", page if name != "ops-storage" else self.ck_js + page)
-        # 平台运营分析已在 0.342 回退为原单页 + 报表推送弹窗，不使用共享标签组件
+        # 平台使用统计已在 0.342 回退为原单页 + 报表推送弹窗，不使用共享标签组件
         self.assertNotIn("df-tabbar", self.ops)
         self.assertNotIn("df-pane", self.ops)
 
@@ -185,10 +185,10 @@ class MoreTabsStaticTests(unittest.TestCase):
                         "function syncMetricSourceFields", "function testProm",
                         "CENTRAL_CONN_KEYS", "cmCentralConnNote", "connLink(",
                         "/api/env-inspection/kube/test", "/api/component-monitor/prometheus/test",
-                        "与系统状态巡检共用"):
+                        "与自动定时巡检共用"):
             with self.subTest(snippet=snippet):
                 self.assertTrue(snippet in page, "组件监控页缺少：" + snippet)
-        # Kubernetes 配置不再在组件监控里维护第二份；字段只来自系统状态巡检
+        # Kubernetes 配置不再在组件监控里维护第二份；字段只来自自动定时巡检
         for old_id in ("cmKubectl", "cmKubeconfig", "cmContext"):
             with self.subTest(old_id=old_id):
                 self.assertNotIn('id="%s"' % old_id, page)
@@ -285,7 +285,7 @@ class MoreTabsStaticTests(unittest.TestCase):
             "巡检结果", "巡检明细", "服务器命令巡检", "巡检历史", "巡检设置", "巡检项执行",
             "用户活跃度", "功能使用", "API 调用 Top", "数据输出", "报表推送",
             "组件标签页", "Kubernetes 配置", "SSH 直连", "容量总览", "库表排行", "分区分布", "采集配置",
-            ".df-tabbar", "df-tabs", "0.342", "验证要点", "平台运营分析已回退单页",
+            ".df-tabbar", "df-tabs", "0.342", "验证要点", "平台使用统计已回退单页",
         ):
             with self.subTest(where="skill", text=text):
                 self.assertTrue(text in self.skill, "SKILL 缺少：" + text)

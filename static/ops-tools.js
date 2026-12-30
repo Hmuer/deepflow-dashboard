@@ -381,7 +381,7 @@
       location.href = "/ops-install.html";
       return;
     } else if (name === "storage") {
-      // 旧聚合页的 #storage 入口跳到独立的容量分析页
+      // 旧聚合页的 #storage 入口跳到独立的平台容量分析页
       location.href = "/ops-storage.html";
       return;
     } else if (!TOOL_IDS.includes(name)) {
@@ -3868,7 +3868,7 @@
       clearCkResultPanes();
       $("ckEmpty").hidden = false;
       if (!view.configured) {
-        $("ckEmptyText").textContent = "尚未配置开源组件监控的 ClickHouse 连接。请先到「开源组件监控 → ClickHouse」或「连接管理 → ClickHouse」完成连接；容量分析会复用该连接。";
+        $("ckEmptyText").textContent = "尚未配置开源组件监控的 ClickHouse 连接。请先到「开源组件监控 → ClickHouse」或「连接管理 → ClickHouse」完成连接；平台容量分析会复用该连接。";
       } else {
         const err = (view.meta && view.meta.last_error) ? "上次采集失败：" + view.meta.last_error : "";
         $("ckEmptyText").textContent = "使用开源组件监控的 ClickHouse 连接，尚未采集。" + (err || "点击「立即采集」开始采集。");
@@ -4721,7 +4721,7 @@
     }
   }
 
-  // ---------------- 容量分析：Server / MySQL ----------------
+  // ---------------- 平台容量分析：Server / MySQL ----------------
   const CAP_MODE_PANES = { server: "capPaneServer", clickhouse: "capPaneClickhouse", mysql: "capPaneMysql" };
   const CAP_DEFAULT_MODE = "server";
 

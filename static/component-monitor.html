@@ -734,7 +734,7 @@
   <div class="df-pane" id="cmPaneConfig" role="tabpanel" aria-labelledby="cmTabConfig" hidden>
     <div class="cm-card">
       <h3>Kubernetes 配置（只读）</h3>
-      <p class="cm-desc">与系统状态巡检共用同一份 kubeconfig。连接配置在「系统设置 → 连接管理 → Kubernetes」统一维护；本页只读显示，用于组件监控的 kubectl / kubectl exec 执行。关闭后 kubectl 采集不可用，组件执行主机与后台采集不受影响。</p>
+      <p class="cm-desc">与自动定时巡检共用同一份 kubeconfig。连接配置在「系统设置 → 连接管理 → Kubernetes」统一维护；本页只读显示，用于组件监控的 kubectl / kubectl exec 执行。关闭后 kubectl 采集不可用，组件执行主机与后台采集不受影响。</p>
       <div class="cm-note" id="cmKubeSummary"></div>
       <div class="cm-row">
         <a id="cmKubeConnLink" class="cm-btn small" href="/?settings=conn&amp;conn=kube">去连接管理修改</a>
@@ -831,7 +831,7 @@
       <div class="cm-grid3" id="cmSshOverrideRow" style="margin-top:10px">
         <label class="cm-field"><span>远程 SSH 用户（仅 Shell 模式，留空继承）</span><input type="text" id="cmCompUser" placeholder="留空继承"></label>
         <label class="cm-field"><span>远程 SSH 端口（仅 Shell 模式，留空继承）</span><input type="number" id="cmCompPort" min="1" max="65535" placeholder="留空继承"></label>
-        <label class="cm-field"><span>kubectl / kubeconfig 来源</span><input type="text" value="使用「Kubernetes 配置」（与系统状态巡检共用）" disabled></label>
+        <label class="cm-field"><span>kubectl / kubeconfig 来源</span><input type="text" value="使用「Kubernetes 配置」（与自动定时巡检共用）" disabled></label>
       </div>
 
       <div class="cm-row" id="cmConnParamsHint" style="margin-top:14px"><span class="cm-hint">组件连接参数（用于默认命令中的占位符；不适用于无需连接的组件）</span></div>
@@ -2234,9 +2234,9 @@
         ? "Pod 内的 shell 命令（后端通过 kubectl exec ... -- sh -c 执行）"
         : "SSH 主机上的 shell 命令");
     $("cmCommandHint").textContent = mode === "kubectl"
-      ? "这里填写 kubectl 后面的参数；远程执行节点 / kubectl / kubeconfig / context 来自「Kubernetes 配置」（与系统状态巡检共用）。远程执行节点留空时在本机执行，填写后复用巡检 SSH 身份。"
+      ? "这里填写 kubectl 后面的参数；远程执行节点 / kubectl / kubeconfig / context 来自「Kubernetes 配置」（与自动定时巡检共用）。远程执行节点留空时在本机执行，填写后复用巡检 SSH 身份。"
       : (mode === "kubectl_exec"
-        ? "这里填写 Pod 内执行的命令；可留空 Pod 名，后端会从 DeepFlow 当前发现的运行中 Pod 自动选择。远程执行节点与 kubeconfig 来自「Kubernetes 配置」（与系统状态巡检共用）；远程执行节点留空时在本机执行。"
+        ? "这里填写 Pod 内执行的命令；可留空 Pod 名，后端会从 DeepFlow 当前发现的运行中 Pod 自动选择。远程执行节点与 kubeconfig 来自「Kubernetes 配置」（与自动定时巡检共用）；远程执行节点留空时在本机执行。"
         : "这里填写完整 shell 命令；不会自动进入 Pod，请自行写 mysql / redis-cli 等。Shell 模式默认在本机执行（无需 SSH）；远程执行主机 / 用户 / 端口使用上方组件监控远程执行主机与环境 SSH，组件级覆盖可单独指定。") +
       (central ? " 连接配置由「系统设置 → 连接管理」统一维护。" : "");
   }
@@ -2279,7 +2279,7 @@
       (pods.length ? "<br>当前发现：" + esc(pods.slice(0, 8).join("、") + (pods.length > 8 ? " 等" : "")) : "") +
       (item.detail ? "<br>" + esc(item.detail) : "") +
       "<br>Kubernetes 配置：" + (kube.enabled ? "已启用" : "未启用") +
-      " · 执行节点 " + esc(kube.host || "本机") + "（与系统状态巡检共用）";
+      " · 执行节点 " + esc(kube.host || "本机") + "（与自动定时巡检共用）";
     fillModeOptions(item, cfg.mode || cfg.mode_default);
     state.configMode = $("cmMode").value;
     state.configDefault = ((item.default_commands || {})[state.configMode]) || cfg.command_default || "";

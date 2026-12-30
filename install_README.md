@@ -136,7 +136,7 @@ curl -fsSL http://<本系统地址>/install.sh | sudo bash
 |---|---|
 | `server.py` | 后端（标准库：http.server / urllib / ssl / smtplib / email / json / threading ...，单文件约 2.5 万行） |
 | `report_render.py` | 报表渲染：`render_operations_html`（HTML 邮件正文）、`render_probe_html`（拨测 HTML 报告）；旧 PNG 函数仅备用 |
-| `static/` | 前端：landing（未登录产品介绍页）、index（功能首页）、dashboard（业务健康看板）、business-wall（业务全景状态）、service-wall（服务墙）、operations（运营数据总览）、environment（运行环境总览）、inspection（系统状态巡检）、resource（资源资产清单）、probe（链路主动拨测）、npb-check（流量分发分析）、changes（版本变更比对）、ops-tools 六个独立运维工具页、component-monitor（开源组件监控）、login、style.css、app.js、home-settings.js、help.js、help-content.html、logout.js、logo、loading.gif 等 |
+| `static/` | 前端：landing（未登录产品介绍页）、index（功能首页）、dashboard（业务健康看板）、business-wall（业务全景状态）、service-wall（服务墙）、operations（运营数据总览）、environment（运行环境总览）、inspection（自动定时巡检）、resource（资源资产清单）、probe（链路主动拨测）、npb-check（流量分发分析）、changes（版本变更比对）、ops-tools 六个独立运维工具页、component-monitor（开源组件监控）、login、style.css、app.js、home-settings.js、help.js、help-content.html、logout.js、logo、loading.gif 等 |
 | `environments.json.example` | DeepFlow 环境配置模板（复制为 `environments.json` 使用） |
 | `settings.json.example` | 平台配置模板：异常阈值、资源过滤、登录 auth、邮件推送 alert_push、报表推送 report_mail、巡检配置 inspection |
 | `CHANGELOG.md` | 版本更新记录（每次发布在顶部追加 `## <版本> (YYYY-MM-DD)` 与变更内容）；帮助手册「版本更新说明」直接读取本文件 |
@@ -221,8 +221,8 @@ curl -fsSL http://<本系统地址>/install.sh | sudo bash
 - **无 DeepFlow 环境时仍可上传安装包**：安装页「上传安装包」弹窗（`#installPkgModal`）`z-index:48` 高于空环境引导层（45），空环境下可正常打开上传 / 管理安装包；环境引导层仍会显示并引导配置环境，同时提供「先管理安装包（无需环境）」按钮（`[data-env-guide-install-pkgs]`），点击直接打开安装包弹窗，无需控制台或先建环境；确认框仍在最上层（50）。
 - **报表推送接收人**：如 4.4 所述，新增「发送给全部启用的接收人」与逐个勾选两种模式，前后端均校验；`selected` 且无接收人时启用保存 / 测试被拦截、仅关闭报表时保存允许。
 - **组件监控**：复制 stdout 在 Clipboard 不可用 / 失败时降级为 `execCommand` 并给出失败提示；切换环境立即清空旧数据，加载失败显示错误 / 空态，切回成功会清除旧错误；配置 / 输出弹窗与轮询逻辑不变。
-- **平台运营分析**：查询失败的错误态会同时清空 `searchSummary` / `searchNotes` / `apiMeta` / `userUsageErr`，不残留上一个窗口的数据。页面仍为单页（0.341 的五标签页已在 0.342 回退）。
-- **系统状态巡检**：加载失败时在跨标签页可见位置显示错误提示（`#insLoadError`，`role="alert"`），同时清空当前选中记录并禁用「导出报告」；重新加载成功后恢复。
+- **平台使用统计**：查询失败的错误态会同时清空 `searchSummary` / `searchNotes` / `apiMeta` / `userUsageErr`，不残留上一个窗口的数据。页面仍为单页（0.341 的五标签页已在 0.342 回退）。
+- **自动定时巡检**：加载失败时在跨标签页可见位置显示错误提示（`#insLoadError`，`role="alert"`），同时清空当前选中记录并禁用「导出报告」；重新加载成功后恢复。
 
 ## 5. nginx 反向代理示例（推荐）
 
