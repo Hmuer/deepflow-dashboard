@@ -11,6 +11,7 @@ smoke-checked here and fully covered by the existing CSV test modules.
 
 import base64
 import csv
+import html as html_lib
 import http.client
 import inspect
 import io
@@ -507,6 +508,34 @@ def xlsx_b64(data):
     return base64.b64encode(bytes(data)).decode("ascii")
 
 
+def _strip_tags_lines(fragment):
+    """Return visible, non-empty text lines of an HTML fragment."""
+    s = re.sub(r"<script.*?</script>", "", fragment, flags=re.S | re.I)
+    s = re.sub(r"<style.*?</style>", "", s, flags=re.S | re.I)
+    s = re.sub(r"<br\s*/?>", "\n", s, flags=re.I)
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = html_lib.unescape(s)
+    lines = [re.sub(r"\s+", " ", ln).strip() for ln in s.splitlines()]
+    return [ln for ln in lines if ln]
+
+
+def _npb_pane(html):
+    """Slice the NPB pane out of ops-npb.html / ops-tools.html."""
+    start = html.index('id="pane-npb"')
+    ends = [p for p in (html.find('id="pane-', start + 10),
+                        html.find('<div class="ot-foot"', start))
+            if p > start]
+    end = min(ends) if ends else len(html)
+    return html[start:end]
+
+
+def _npb_cards(pane):
+    """Return (import_card, export_card) slices for minimal-layout checks."""
+    idx_imp = pane.index('class="ot-card npb-import"')
+    idx_exp = pane.index('class="ot-card npb-export"')
+    return pane[idx_imp:idx_exp], pane[idx_exp:]
+
+
 # ---------------------------------------------------------------------------
 # Validation helpers
 # ---------------------------------------------------------------------------
@@ -731,7 +760,9 @@ class NpbXlsxTemplateTests(NpbXlsxHumanTestCase):
                      for c in range(1, cand["max_col"] + 1)],
                     list(CANDIDATE_HEADERS))
 
-    def test_template_prefills_only_vni_zero_first_100_rows(self):
+    def test_template_has_no_prefilled_rows_and_validations_cover_500(self):
+        # 0.407: 模板不再写入 流量标签=0 预填行；类型 Sheet 只有表头，
+        # 第 2 行起为空，但数据验证仍覆盖第 2~500 行。
         for label, data in (("static", server._opt_npb_template_xlsx()),
                             ("env", self._env_template_xlsx())):
             wb = read_xlsx(data)
@@ -739,20 +770,32 @@ class NpbXlsxTemplateTests(NpbXlsxHumanTestCase):
                 sh = sheet_by_name(wb, sheet_name)
                 headers = list(expected)
                 with self.subTest(variant=label, sheet=sheet_name):
-                    for row in range(2, 102):
+                    self.assertLessEqual(
+                        sh["max_row"], 2,
+                        "type sheet must only contain header row")
+                    for row in range(2, 103):
                         for idx, header in enumerate(headers, 1):
-                            cell = sheet_cell(sh, row, idx)
-                            if header == "流量标签":
-                                self.assertEqual(str(cell), "0",
-                                                 "row %d" % row)
-                            else:
-                                self.assertEqual(str(cell).strip(), "",
-                                                 "%s row %d" % (header, row))
-                    for idx in range(1, len(headers) + 1):
-                        self.assertEqual(
-                            str(sheet_cell(sh, 102, idx)).strip(), "")
+                            self.assertEqual(
+                                str(sheet_cell(sh, row, idx)).strip(), "",
+                                "%s row %d must be empty" % (header, row))
                     _h, rows = sheet_table(sh)
-                    self.assertEqual(len(rows), 100)
+                    self.assertEqual(rows, [])
+                    for idx, header in enumerate(headers, 1):
+                        matches = [
+                            dv for dv in sh["validations"]
+                            if validation_covers(dv, 2, idx)
+                            and validation_covers(dv, 500, idx)]
+                        self.assertTrue(
+                            matches,
+                            "validation must cover rows 2..500 for %s!%s"
+                            % (sheet_name, header))
+                        self.assertTrue(
+                            any(any(r2 >= 500 for _r1, c1, r2, c2
+                                    in parse_sqref(dv.get("sqref"))
+                                    if c1 <= idx <= c2)
+                                for dv in matches),
+                            "sqref must reach row 500 for %s!%s"
+                            % (sheet_name, header))
 
     def test_example_instruction_and_hidden_candidate_sheets(self):
         wb = read_xlsx(server._opt_npb_template_xlsx())
@@ -771,8 +814,12 @@ class NpbXlsxTemplateTests(NpbXlsxHumanTestCase):
                                if str(v).strip())
         for keyword in ("基础字段", "不支持对端过滤", "没有「高级设置」",
                         "CSV", "默认", "公式", "5000", "10MB", "0.404",
-                        "重新下载"):
+                        "重新下载", "第 2 行", "流量标签留空"):
             self.assertIn(keyword, instr_text)
+        self.assertRegex(instr_text, r"从第\s*2\s*行开始填写|第\s*2\s*行起填写")
+        self.assertRegex(instr_text, r"流量标签留空\s*=\s*0")
+        for stale in ("前 100 行预填", "第 2–101 行", "第 2-101 行"):
+            self.assertNotIn(stale, instr_text)
 
         cand = sheet_by_name(wb, HIDDEN_SHEET)
         self.assertIn(cand["state"], ("hidden", "veryHidden"))
@@ -1239,9 +1286,10 @@ class NpbXlsxSecurityAndLimitTests(NpbXlsxHumanTestCase):
         extra = {"xl/media/f%03d.bin" % i: b"x" for i in range(210)}
         self._parse_error(mutate_xlsx(tpl, add_entries=extra), contains="部件")
 
-        pad = [{"流量标签": "0"} for _ in range(5500)]
+        # 0.407 模板不再预填 6×100 行，需要写入超过约 6000 个可见行才会触发限制。
+        pad = [{"流量标签": "0"} for _ in range(6100)]
         big_rows = build_policy_workbook(
-            {"工作负载": pad}, template=tpl, type_start_row=102)
+            {"工作负载": pad}, template=tpl, type_start_row=2)
         self._parse_error(big_rows, contains="行数")
 
         bloated = mutate_xlsx(
@@ -1504,28 +1552,93 @@ class NpbXlsxStaticTests(unittest.TestCase):
         with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
             return fh.read()
 
-    def test_pages_accept_xlsx_and_describe_basic_field_simplification(self):
+    def test_pages_are_minimal_and_keep_required_controls(self):
         for rel in ("static/ops-npb.html", "static/ops-tools.html"):
             with self.subTest(page=rel):
                 html = self._read(rel)
-                m = re.search(r'id="npbFile"[^>]*\baccept="([^"]+)"', html)
+                pane = _npb_pane(html)
+                lines = _strip_tags_lines(pane)
+                visible = "\n".join(lines)
+                # 极简 pane：0.406 旧版可见文字约 2500 字 / 60+ 行；新版应明显更短。
+                self.assertLessEqual(sum(len(x) for x in lines), 750, rel)
+                self.assertLessEqual(len(lines), 35, rel)
+
+                imp, exp = _npb_cards(pane)
+                # 两张卡：各 2 行 .ot-row、1 个 .ot-note，数量相等。
+                self.assertEqual(imp.count('class="ot-row"'), 2)
+                self.assertEqual(exp.count('class="ot-row"'), 2)
+                self.assertEqual(imp.count('class="ot-note"'), 1)
+                self.assertEqual(exp.count('class="ot-note"'), 1)
+                self.assertEqual(imp.count('class="ot-row"'),
+                                 exp.count('class="ot-row"'))
+                self.assertEqual(imp.count('class="ot-note"'),
+                                 exp.count('class="ot-note"'))
+                # 每卡 1 句短 desc（<=80 字、单句、单行）。
+                for label, card in (("import", imp), ("export", exp)):
+                    descs = re.findall(
+                        r'<p class="ot-desc">(.*?)</p>', card, re.S)
+                    self.assertEqual(len(descs), 1, label)
+                    desc_text = "\n".join(_strip_tags_lines(descs[0]))
+                    self.assertLessEqual(len(desc_text), 80, (label, desc_text))
+                    self.assertEqual(desc_text.count("。"), 1, desc_text)
+                    self.assertNotIn("<br", descs[0].lower())
+                # 短 note：每卡 1 个，单条 <=180 字、<=3 行；总量 <=300 字。
+                notes = re.findall(
+                    r'<div class="ot-note">(.*?)</div>', pane, re.S)
+                self.assertEqual(len(notes), 2)
+                note_lines = [_strip_tags_lines(n) for n in notes]
+                note_texts = ["\n".join(ls) for ls in note_lines]
+                for text, ls in zip(note_texts, note_lines):
+                    self.assertLessEqual(len(text), 180, text)
+                    self.assertGreaterEqual(len(ls), 1, text)
+                    self.assertLessEqual(len(ls), 3, text)
+                self.assertLessEqual(sum(len(t) for t in note_texts), 300)
+                self.assertLessEqual(sum(len(ls) for ls in note_lines), 5)
+
+                # 导出卡：模板行 3 按钮；导出行 2 按钮 + 策略数量 hint。
+                exp_rows = re.findall(
+                    r'<div class="ot-row">(.*?)</div>', exp, re.S)
+                self.assertEqual(len(exp_rows), 2)
+                self.assertEqual(
+                    len(re.findall(r'<a class="ot-btn', exp_rows[0])), 3)
+                self.assertEqual(
+                    len(re.findall(r'<a class="ot-btn', exp_rows[1])), 2)
+                self.assertIn('id="npbPolicyCount"', exp_rows[1])
+
+                # 控件、链接、accept 保留。
+                self.assertIn('id="npbFile"', imp)
+                m = re.search(r'id="npbFile"[^>]*\baccept="([^"]+)"', imp)
                 self.assertIsNotNone(m, "npbFile accept missing in " + rel)
                 accept = m.group(1)
-                self.assertIn(".csv", accept)
-                self.assertIn(".xlsx", accept)
-                self.assertIn(
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    accept)
-                self.assertIn('id="npbTemplateXlsxLink"', html)
-                self.assertIn("format=xlsx", html)
-                self.assertIn('id="npbExportXlsxLink"', html)
-                for keyword in ("基础字段", "不支持对端过滤", "无「高级设置」",
-                                "重新下载", "0.404", "CSV", "示例", "候选项"):
-                    self.assertIn(keyword, html)
-                # 0.404 的「带高级设置/对端类型」Excel 模板文案必须移除。
-                self.assertNotIn("并带高级设置", html)
-                self.assertNotIn("高级项放在「高级设置」Sheet", html)
-                self.assertNotIn("前 100 行预填 对端类型=不限", html)
+                for token in (
+                        ".csv", ".xlsx", "text/csv",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"):
+                    self.assertIn(token, accept)
+                self.assertIn('id="npbImportBtn"', imp)
+                self.assertIn('id="npbDry"', imp)
+                self.assertIn('id="npbMsg"', imp)
+                self.assertIn('id="npbTemplateXlsxLink"', exp)
+                self.assertIn('href="/api/ops-tools/npb/template?format=xlsx"', exp)
+                self.assertIn('id="npbExportXlsxLink"', exp)
+                self.assertIn('id="npbExportLink"', exp)
+                self.assertIn('href="/api/ops-tools/npb/template"', pane)
+                self.assertIn("上传 CSV 文件", pane)
+                self.assertNotIn("npbText", pane)
+
+                # 精简后必须保留的关键词（不要求旧版长文细节）。
+                for keyword in ("Excel 简表", "基础字段", "不支持对端过滤",
+                                "高级设置", "CSV 完整字段", "9 个 Sheet",
+                                "模板内「说明」Sheet", "旧版 0.404",
+                                "上传会被拒绝", "重新下载", "第 2 行",
+                                "流量标签留空=0"):
+                    self.assertIn(keyword, visible)
+                self.assertRegex(
+                    visible, r"旧版\s*0\.404[^。]*上传会被拒绝[^。]*重新下载")
+                # 长段细节（38 列 / 旧列对照 / 详细步骤 / 旧预填 / 粘贴）不再在 pane。
+                for stale in ("前 100 行预填", "粘贴", "38 列",
+                              "旧版 42 列", "本端*/对端*", "逐列提示",
+                              "旧列对应关系", "旧版四列"):
+                    self.assertNotIn(stale, pane)
 
     def test_js_reads_xlsx_base64_and_builds_env_links(self):
         js = self._read("static/ops-tools.js")
@@ -1545,14 +1658,30 @@ class NpbXlsxStaticTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, js)
 
-    def test_help_manual_describes_simplified_excel_and_full_csv(self):
+    def test_help_manual_and_skill_describe_blank_template_and_full_csv(self):
         html = self._read("static/help-content.html")
-        for snippet in ("0.406", "9 个 Sheet", "已删除「高级设置」Sheet 与对端列",
-                        "基础字段", "CSV", "重新下载", "候选项", "流量标签=0",
+        for snippet in ("0.407", "9 个 Sheet", "已删除「高级设置」Sheet 与对端列",
+                        "基础字段", "CSV", "重新下载", "候选项",
                         "format=xlsx", ".xlsm", "工作表「X」第 N 行",
-                        "不支持对端", "无高级设置"):
+                        "不支持对端", "无高级设置",
+                        "导出当前环境全部分发策略为 CSV",
+                        "Excel 工作簿模板（按类型分 Sheet）",
+                        "第 2 行起填写", "数据验证下拉覆盖到 500 行"):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, html)
+        self.assertRegex(html, r"流量标签留空\s*=\s*0")
+        for stale in ("前 100 行预填", "第 2–101 行", "第 2-101 行"):
+            self.assertNotIn(stale, html)
+
+        skill = self._read("skills/SKILL.md")
+        for snippet in ("0.407", "第 2 行起填写", "流量标签留空=0",
+                        "无对端", "高级设置", "基础字段"):
+            with self.subTest(file="SKILL", snippet=snippet):
+                self.assertIn(snippet, skill)
+        self.assertRegex(
+            skill, r"第 2 行起填写[^\n]{0,80}流量标签留空=0")
+        for stale in ("前 100 行预填", "第 2–101 行", "第 2-101 行"):
+            self.assertNotIn(stale, skill)
 
 
 class NpbXlsxRouteTests(unittest.TestCase):

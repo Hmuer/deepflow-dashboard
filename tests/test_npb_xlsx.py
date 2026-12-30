@@ -80,10 +80,10 @@ CAND_HEADERS = ["集群", "命名空间", "工作负载", "VPC", "云主机", "�
                 "容器服务", "Pod", "分发点"]
 
 
-def make_workbook(type_rows=None, prefill=False, entries=None):
+def make_workbook(type_rows=None, entries=None):
     return server._opt_npb_xlsx_build_workbook(
         env=None, entries=entries if entries is not None else ENTRIES,
-        type_rows=type_rows or {}, prefill=prefill)
+        type_rows=type_rows or {})
 
 
 def row_for(sheet, **kw):
@@ -137,23 +137,23 @@ class NpbXlsxTemplateTests(unittest.TestCase):
             self.assertNotIn(absent, [h for h in TYPE_HEADERS["工作负载"]])
         self.assertNotIn("高级设置", [x[0] for x in sheet_names(data)])
 
-    def test_prefilled_rows_only_vni_zero(self):
+    def test_type_sheets_start_blank_without_prefill(self):
         data = server._opt_npb_template_xlsx()
         parsed = server._opt_npb_xlsx_parse_workbook(data)
         by = dict((s["name"], s) for s in parsed)
         for name, headers in TYPE_HEADERS.items():
             rows = by[name]["rows"]
-            self.assertEqual(len(rows), 1 + server._OPT_NPB_XLSX_PREFILL_ROWS)
-            vni_idx = headers.index("流量标签")
-            for _row_num, cells in rows[1:]:
-                for idx, val in enumerate(cells):
-                    if idx == vni_idx:
-                        self.assertEqual(val, "0")
-                    else:
-                        self.assertEqual(val, "")
+            # 类型 Sheet 只有表头，第 2 行起为空；不再预填 流量标签=0。
+            self.assertEqual(len(rows), 1, name)
+            self.assertEqual(rows[0][1], headers)
         example = by["示例"]["rows"]
         self.assertEqual(len(example), 8)  # 表头 + 6 示例 + 1 说明行
         self.assertIn("不支持对端过滤与高级设置", example[-1][1][2])
+        guide = "\n".join(c[0] for _r, c in by["说明"]["rows"])
+        self.assertIn("从第 2 行开始填写", guide)
+        self.assertIn("流量标签留空=0", guide)
+        self.assertNotIn("前 100 行", guide)
+        self.assertNotIn("预填", guide)
 
     def test_static_and_env_validations(self):
         data = server._opt_npb_template_xlsx()
@@ -289,19 +289,20 @@ class NpbXlsxImportTests(unittest.TestCase):
                          {"name": "tun1"})
         self.assertEqual(by["ip-multi"]["SRC_IP"], ["192.168.0.0/16", "10.0.0.1"])
 
-    def test_blank_and_prefilled_rows_are_skipped(self):
-        default = server._opt_npb_xlsx_default_type_row()
+    def test_blank_and_default_only_rows_are_skipped(self):
+        default = row_for("工作负载", 流量标签="0")
         good = row_for("工作负载", 策略名称="only-row", 容器集群="prod",
                        命名空间="default", 工作负载="web", 分发点="tun1")
         rows = {"工作负载": [dict(default), good, dict(default)]}
         records = parse_records(make_workbook(rows))
         self.assertEqual([r["name"] for r in records], ["only-row"])
+        self.assertEqual(records[0]["location"], "工作表「工作负载」第 3 行")
         with self.assertRaises(server.ApiError) as ctx:
             parse_records(server._opt_npb_template_xlsx())
         self.assertIn("没有可导入的数据行", str(ctx.exception))
 
     def test_row_errors_include_sheet_and_excel_row(self):
-        default = server._opt_npb_xlsx_default_type_row()
+        default = row_for("工作负载", 流量标签="0")
         rows = {
             "工作负载": [
                 dict(default),

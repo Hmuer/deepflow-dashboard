@@ -25138,7 +25138,6 @@ def _opt_npb_template_csv():
 
 # ================= 分发策略 Excel（按资源类型分 Sheet，简化批量创建） =================
 _OPT_NPB_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-_OPT_NPB_XLSX_PREFILL_ROWS = 100
 _OPT_NPB_XLSX_VALIDATE_ROWS = 500
 _OPT_NPB_XLSX_MAX_BYTES = 10 * 1024 * 1024
 _OPT_NPB_XLSX_MAX_UNZIPPED = 30 * 1024 * 1024
@@ -25215,7 +25214,7 @@ _OPT_NPB_XLSX_CAND_SOURCES = OrderedDict((
     ("tunnels", ("tunnels", "分发点")),
 ))
 _OPT_NPB_XLSX_PROMPTS = OrderedDict((
-    ("策略名称", "必填。同一工作簿内策略名称不能重复；空白 / 仅预填默认值的行会跳过。"),
+    ("策略名称", "必填。同一工作簿内策略名称不能重复；空行会跳过。"),
     ("容器集群", "必填。下拉为当前环境容器集群，可手填。"),
     ("命名空间", "必填。与容器集群一起确定上下文；可手填。"),
     ("工作负载", "必填。下拉为当前环境工作负载；重名时请同时填集群/命名空间，或手写 名称 (集群=… / 命名空间=…)。"),
@@ -25628,10 +25627,6 @@ def _opt_npb_xlsx_named_ranges(cand_lists):
     return named_names, dns
 
 
-def _opt_npb_xlsx_default_type_row():
-    return {"流量标签": "0"}
-
-
 def _opt_npb_xlsx_guide_sheet(env=None, cand_lists=None, notes=None, mode="template",
                               data_count=0):
     cand_lists = cand_lists or {}
@@ -25651,8 +25646,8 @@ def _opt_npb_xlsx_guide_sheet(env=None, cand_lists=None, notes=None, mode="templ
         lines.append(("本模板用于简单批量创建分发策略：按采集点类型分 Sheet，只填基础字段。", 3))
         lines.append(("1. 按采集点类型选择对应 Sheet（工作负载 / 云主机 / IP地址 / 子网 / 容器服务 / 容器POD），"
                       "每个 Sheet 只填该类型资源列 + 协议、端口、分发点、流量标签。", 3))
-        lines.append(("2. 第 1 行为表头；示例见「示例」Sheet（不会被导入）；第 2 行起前 100 行已预填 流量标签=0。"
-                      "填「策略名称」、采集点资源列和「分发点」即可。", 3))
+        lines.append(("2. 第 1 行为表头；示例见「示例」Sheet（不会被导入）；请从第 2 行开始填写。"
+                      "填「策略名称」、采集点资源列和「分发点」即可；流量标签留空=0。", 3))
         lines.append(("3. 保存为 .xlsx 后直接上传到「分发策略导入导出」页面；建议先勾选「仅演练」，确认后再正式导入；"
                       "同名策略会跳过。", 3))
     lines.append(("一、这个模板不支持什么（重要）", 4))
@@ -25689,7 +25684,7 @@ def _opt_npb_xlsx_guide_sheet(env=None, cand_lists=None, notes=None, mode="templ
                   "可手写带括号上下文：web (集群=prod / 命名空间=default)、vm1 (VPC=vpc1 / 可用区=az1)、"
                   "sub1 (VPC=vpc1 / 可用区=az1)。", 3))
     lines.append(("五、校验与限制", 4))
-    lines.append(("每个策略只能出现在一个类型 Sheet；同一工作簿内策略名称不能重复。空白 / 仅保留预填默认值的行会跳过；"
+    lines.append(("每个策略只能出现在一个类型 Sheet；同一工作簿内策略名称不能重复。空行会跳过；"
                   "只填了资源 / 协议 / 端口 / 分发点但漏填策略名称的行会报错。", 3))
     lines.append(("不要修改 Sheet 名称与表头；不要使用公式、宏或 .xlsm（公式单元格会被拒绝，请改为数值）；"
                   "仅支持 .xlsx（.xls 请先另存为 .xlsx）。模板下拉覆盖前 500 行，单文件最多 5000 行、10MB；"
@@ -25738,8 +25733,8 @@ def _opt_npb_xlsx_example_sheet():
 
 
 def _opt_npb_xlsx_build_workbook(env=None, entries=None, resource_errors=None,
-                                 type_rows=None, prefill=False,
-                                 mode="template", data_count=0, notes=None):
+                                 type_rows=None, mode="template",
+                                 data_count=0, notes=None):
     cand_lists, cand_notes = _opt_npb_xlsx_candidates(entries)
     all_notes = list(cand_notes) + list(notes or [])
     for err in resource_errors or []:
@@ -25752,11 +25747,8 @@ def _opt_npb_xlsx_build_workbook(env=None, entries=None, resource_errors=None,
         env=env, cand_lists=cand_lists, notes=all_notes, mode=mode, data_count=data_count))
     for sheet_name, spec in _OPT_NPB_XLSX_TYPE_SHEETS.items():
         headers = _opt_npb_xlsx_sheet_headers(sheet_name)
-        if prefill or type_rows is None:
+        if type_rows is None:
             rows = []
-            for _ in range(_OPT_NPB_XLSX_PREFILL_ROWS):
-                d = _opt_npb_xlsx_default_type_row()
-                rows.append([d.get(h, "") for h in headers])
         else:
             rows = []
             for d in (type_rows.get(sheet_name) or []):
@@ -25785,7 +25777,7 @@ def _opt_npb_template_xlsx(env=None):
         entries = _opt_npb_entries(rows)
     return _opt_npb_xlsx_build_workbook(
         env=env, entries=entries, resource_errors=res_errors,
-        type_rows=None, prefill=True, mode="template")
+        type_rows=None, mode="template")
 
 
 def _opt_npb_xlsx_sheet_for_source_sub(sub_label):
@@ -25841,7 +25833,7 @@ def _opt_npb_export_xlsx(env):
         type_rows.setdefault(sheet, []).append(row)
     return _opt_npb_xlsx_build_workbook(
         env=env, entries=entries, resource_errors=errors,
-        type_rows=type_rows, prefill=False, mode="export",
+        type_rows=type_rows, mode="export",
         data_count=len(items or []))
 
 
