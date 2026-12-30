@@ -467,7 +467,7 @@
           <h4>服务器命令巡检</h4>
           <span class="ev-fold-meta" id="insServerSummary">加载中…</span>
         </div>
-        <div class="desc">通过免密 SSH 登录 DeepFlow 上报的 server 主机执行巡检命令；需提前在运行 Dashboard 的机器上配置当前运行用户的免密 SSH（BatchMode，不保存密码 / 私钥），未配置或连接失败会跳过，不影响 Web API 巡检。默认命令含跨系统时间同步与 DeepFlow K8s 服务（namespace deepflow 的 Pod 状态）；MySQL 备份默认不在本区执行，而是在 Dashboard 运行节点本机检查 <code>/usr/local/deepflow/mysql/</code>。</div>
+        <div class="desc">通过免密 SSH 登录 DeepFlow 上报的 server 主机执行巡检命令；需提前在运行 Dashboard 的机器上配置当前运行用户的免密 SSH（BatchMode，不保存密码 / 私钥），未配置或连接失败会跳过，不影响 Web API 巡检。默认命令含跨系统时间同步、K8S 基础服务（kubelet / 容器运行时 / 节点上已安装的 systemd 控制面服务）与 K8S 集群健康（apiserver readyz、节点 Ready、componentstatuses）；MySQL 备份默认不在本区执行，而是在 Dashboard 运行节点本机检查 <code>/usr/local/deepflow/mysql/</code>（每日备份、保留最近 7 天、每份大于 1MB）。</div>
         <div id="insServer"></div>
       </div>
     </div>
@@ -577,7 +577,7 @@
         <p class="ev-settings-note">免密 SSH 要求：在运行 Dashboard 的机器上，用当前运行用户执行 <code>ssh root@目标IP true</code> 能直接成功（BatchMode，不需要输入密码）。默认巡检目标为 controller / data node 的 server 主机。</p>
         <h4 class="ev-settings-subtitle">巡检命令（所有环境）</h4>
         <div class="ev-field-grid ev-grid-1">
-          <label class="ev-field"><span>每行一条，格式：<code>名称 | 命令</code>；命令退出码 0 视为通过，非 0 视为失败。默认命令覆盖时间同步（兼容新旧 systemd / chrony / ntpd）/ 根分区 / 系统负载 / DeepFlow K8s 服务（<code>namespace deepflow</code> 的 Pod 状态）/ 内核版本；MySQL 备份由平台在 Dashboard 运行节点本机自动检查，无需在此配置。单检查项的节点 / 目录 / 命令可在「巡检项执行」中单独设置。</span>
+          <label class="ev-field"><span>每行一条，格式：<code>名称 | 命令</code>；命令退出码 0 视为通过，非 0 视为失败。默认命令覆盖时间同步（兼容新旧 systemd / chrony / ntpd）/ 根分区 / 系统负载 / K8S 基础服务（kubelet、容器运行时与节点上的 systemd 控制面服务）/ K8S 集群健康（apiserver readyz、节点 Ready、componentstatuses）/ 内核版本；MySQL 备份由平台在 Dashboard 运行节点本机自动检查（每日备份、保留最近 7 天、每份大于 1MB），无需在此配置。单检查项的节点 / 目录 / 命令可在「巡检项执行」中单独设置。</span>
             <textarea id="sshCommands" spellcheck="false"></textarea>
           </label>
         </div>
@@ -598,7 +598,7 @@
         <div class="ev-set-pane" id="setChecksPane" role="tabpanel" aria-labelledby="setTabChecks" hidden>
         <div class="ev-settings-lead">
           <h3>巡检项执行 <span class="ev-scope-tag">当前环境</span></h3>
-          <p class="ev-settings-desc">默认「自动」按平台内置方式检查；可把任一项改为「SSH 命令」，指定目标节点、检查目录与执行命令，或改为「人工确认」。目标节点留空 = 使用 DeepFlow 上报的全部 server 主机 + 额外主机。检查目录填写绝对路径；命令可用 <code>{path}</code> 引用目录，留空命令时默认检查目录下 24 小时内是否有文件更新。MySQL 备份的自动检查固定在本机（Dashboard 运行节点）检查 <code>/usr/local/deepflow/mysql/</code> 下最近 7 天、大于 1KB 的备份文件；时间同步的自动检查由服务器命令巡检中名称含「时间同步 / NTP」的命令判定。配置按当前环境保存。</p>
+          <p class="ev-settings-desc">默认「自动」按平台内置方式检查；可把任一项改为「SSH 命令」，指定目标节点、检查目录与执行命令，或改为「人工确认」。目标节点留空 = 使用 DeepFlow 上报的全部 server 主机 + 额外主机。检查目录填写绝对路径；命令可用 <code>{path}</code> 引用目录，留空命令时默认检查目录下 24 小时内是否有文件更新。MySQL 备份的自动检查固定在本机（Dashboard 运行节点）检查 <code>/usr/local/deepflow/mysql/</code> 最近 7 天是否每日都有大于 1MB 的主库备份（默认每日备份、保留最近 7 天）；时间同步的自动检查由服务器命令巡检中名称含「时间同步 / NTP」的命令判定。配置按当前环境保存。</p>
         </div>
         <div id="insCheckList" class="ev-checkcfg-list"></div>
         <datalist id="insHostOptions"></datalist>

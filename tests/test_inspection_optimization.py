@@ -1,5 +1,6 @@
 """System inspection optimizations (local MySQL backup, time sync, K8s, severities, memory window)."""
 
+import datetime
 import os
 import shutil
 import sys
@@ -28,7 +29,7 @@ def _raw_empty():
 
 
 class InspectionCommandDefaultsTests(unittest.TestCase):
-    def test_default_commands_portable_time_sync_and_k8s(self):
+    def test_default_commands_include_portable_time_sync_and_k8s_basics(self):
         cmds = {c["name"]: c["command"] for c in server.DEFAULT_INSPECTION_SSH_COMMANDS}
         ts = cmds.get("时间同步") or ""
         for snippet in ("timedatectl show", "timedatectl status",
@@ -36,27 +37,47 @@ class InspectionCommandDefaultsTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, ts)
         self.assertNotIn("grep -qx yes", ts)
-        self.assertNotIn("systemctl is-active deepflow-server",
-                         " ".join(cmds.values()))
-        k8s = cmds.get(server.INSPECTION_K8S_SERVICE_NAME) or ""
-        self.assertIn("kubectl -n deepflow get pods", k8s)
+        self.assertEqual(server.INSPECTION_K8S_NODE_SERVICE_NAME, "K8S 基础服务")
+        self.assertEqual(server.INSPECTION_K8S_CLUSTER_SERVICE_NAME, "K8S 集群健康")
+        node = cmds.get(server.INSPECTION_K8S_NODE_SERVICE_NAME) or ""
+        cluster = cmds.get(server.INSPECTION_K8S_CLUSTER_SERVICE_NAME) or ""
+        for snippet in ("systemctl is-active kubelet", "containerd docker crio",
+                        "kube-apiserver kube-controller-manager kube-scheduler etcd kube-proxy"):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, node)
+        for snippet in ("kubectl get --raw=/readyz", "get nodes --no-headers",
+                        "get componentstatuses --no-headers"):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, cluster)
+        all_cmds = " ".join(cmds.values())
+        self.assertNotIn("systemctl is-active deepflow-server", all_cmds)
+        self.assertNotIn("DeepFlow pods Running and Ready", all_cmds)
+        self.assertNotIn("DeepFlow K8s 服务", cmds)
         for name, cmd in cmds.items():
             self.assertLessEqual(len(cmd), 1000, name)
 
-    def test_legacy_default_commands_migrated_custom_preserved(self):
+    def test_legacy_default_commands_migrated_and_expanded(self):
         env = {"ssh_commands": [
             {"name": "时间同步",
              "command": "timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -qx yes"},
             {"name": "DeepFlow 服务", "command": "systemctl is-active deepflow-server"},
+            {"name": "DeepFlow K8s 服务",
+             "command": server._LEGACY_INSPECTION_K8S_0393_COMMAND},
             {"name": "自定义检查", "command": "echo custom"},
         ]}
         cfg = server._inspection_normalize(env)
+        names = [c["name"] for c in cfg["ssh_commands"]]
+        self.assertEqual(names.count(server.INSPECTION_K8S_NODE_SERVICE_NAME), 1)
+        self.assertEqual(names.count(server.INSPECTION_K8S_CLUSTER_SERVICE_NAME), 1)
         got = {c["name"]: c["command"] for c in cfg["ssh_commands"]}
         self.assertEqual(got.get("时间同步"), server.INSPECTION_TIME_SYNC_COMMAND)
-        self.assertEqual(got.get(server.INSPECTION_K8S_SERVICE_NAME),
-                         server.INSPECTION_K8S_SERVICE_COMMAND)
+        self.assertEqual(got.get(server.INSPECTION_K8S_NODE_SERVICE_NAME),
+                         server.INSPECTION_K8S_NODE_SERVICE_COMMAND)
+        self.assertEqual(got.get(server.INSPECTION_K8S_CLUSTER_SERVICE_NAME),
+                         server.INSPECTION_K8S_CLUSTER_SERVICE_COMMAND)
         self.assertEqual(got.get("自定义检查"), "echo custom")
         self.assertNotIn("DeepFlow 服务", got)
+        self.assertNotIn("DeepFlow K8s 服务", got)
 
     def test_empty_ssh_commands_kept_empty(self):
         cfg = server._inspection_normalize({"ssh_commands": []})
@@ -66,109 +87,283 @@ class InspectionCommandDefaultsTests(unittest.TestCase):
         cfg = server._inspection_normalize({})
         names = [c["name"] for c in cfg["ssh_commands"]]
         self.assertIn("时间同步", names)
-        self.assertIn(server.INSPECTION_K8S_SERVICE_NAME, names)
+        self.assertIn(server.INSPECTION_K8S_NODE_SERVICE_NAME, names)
+        self.assertIn(server.INSPECTION_K8S_CLUSTER_SERVICE_NAME, names)
 
-    @unittest.skipIf(os.name == "nt", "POSIX shell behavior")
-    def test_k8s_command_fake_kubectl(self):
-        tmp = tempfile.mkdtemp(prefix="df-fake-kubectl-")
+
+def _write_exe(path, body):
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("#!/bin/sh\n" + body + "\n")
+    os.chmod(path, 0o755)
+
+
+@unittest.skipIf(os.name == "nt", "POSIX shell behavior")
+class InspectionK8sNodeCommandTests(unittest.TestCase):
+    def _run(self, states=None, exists=(), with_systemctl=True):
+        tmp = tempfile.mkdtemp(prefix="df-fake-systemctl-")
         try:
-            def run_with(output, rc=0):
-                fake = os.path.join(tmp, "kubectl")
-                with open(fake, "w", encoding="utf-8") as fh:
-                    fh.write("#!/bin/sh\ncat <<'OUT'\n%s\nOUT\nexit %d\n" % (output, rc))
-                os.chmod(fake, 0o755)
-                with mock.patch.dict(os.environ, {"PATH": tmp + os.pathsep + os.environ.get("PATH", "")}):
-                    return server._local_exec(server.INSPECTION_K8S_SERVICE_COMMAND)
-
-            res = run_with("a 1/1 Running 0 1d\nb 2/2 Running 0 1d")
-            self.assertTrue(res["ok"], res)
-            self.assertIn("OK: 2/2 DeepFlow pods Running and Ready", res["stdout"])
-
-            # Completed/Succeeded Pod（Job）忽略，不计入未就绪。
-            res = run_with("a 1/1 Running 0 1d\njob 0/1 Completed 0 1m")
-            self.assertTrue(res["ok"], res)
-            self.assertIn("OK: 1/1 DeepFlow pods Running and Ready", res["stdout"])
-
-            res = run_with("a 1/1 Running 0 1d\nb 0/1 Pending 0 1m")
-            self.assertFalse(res["ok"])
-            self.assertIn("BAD pod", res["stdout"])
-
-            res = run_with("a 1/1 Running 0 1d\nb 0/1 Running 0 1m")
-            self.assertFalse(res["ok"])
-            self.assertIn("NOT READY pod", res["stdout"])
-
-            res = run_with("")
-            self.assertFalse(res["ok"])
-            self.assertIn("no active DeepFlow pods", res["stdout"])
-
-            res = run_with("The connection to the server was refused", rc=1)
-            self.assertFalse(res["ok"])
-            self.assertEqual(res["exit_code"], 1)
-            self.assertIn("connection to the server was refused", res["stdout"])
+            if with_systemctl:
+                st = {"kubelet": "active", "containerd": "active",
+                      "docker": "inactive", "crio": "inactive"}
+                st.update(states or {})
+                parts = []
+                if exists:
+                    parts.append('if [ "$1" = cat ]; then case "$2" in %s) exit 0;; *) exit 1;; esac; fi' %
+                                 "|".join(exists))
+                else:
+                    parts.append('if [ "$1" = cat ]; then exit 1; fi')
+                cases = " ".join(
+                    "%s) echo %s; %s;;" % (u, s, "exit 0" if s == "active" else "exit 3")
+                    for u, s in st.items())
+                parts.append('if [ "$1" = is-active ]; then case "$2" in %s *) echo inactive; exit 3;; esac; fi' % cases)
+                parts.append("exit 1")
+                _write_exe(os.path.join(tmp, "systemctl"), "\n".join(parts))
+                path = tmp + os.pathsep + os.environ.get("PATH", "")
+            else:
+                path = tmp
+            with mock.patch.dict(os.environ, {"PATH": path}):
+                return server._local_exec(server.INSPECTION_K8S_NODE_SERVICE_COMMAND)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_kubelet_and_containerd_ok(self):
+        res = self._run()
+        self.assertTrue(res["ok"], res)
+        self.assertIn("OK: kubelet=active runtime=containerd", res["stdout"])
+
+    def test_docker_runtime_fallback(self):
+        res = self._run({"containerd": "inactive", "docker": "active"})
+        self.assertTrue(res["ok"], res)
+        self.assertIn("runtime=docker", res["stdout"])
+
+    def test_kubelet_inactive_fails(self):
+        res = self._run({"kubelet": "failed"})
+        self.assertFalse(res["ok"])
+        self.assertIn("kubelet=failed", res["stdout"])
+
+    def test_no_runtime_active_fails(self):
+        res = self._run({"containerd": "inactive", "docker": "inactive",
+                         "crio": "inactive"})
+        self.assertFalse(res["ok"])
+        self.assertIn("runtime=none-active", res["stdout"])
+
+    def test_optional_etcd_unit_checked(self):
+        res = self._run({"etcd": "active"}, exists=("etcd",))
+        self.assertTrue(res["ok"], res)
+        self.assertIn("etcd=active", res["stdout"])
+        res = self._run({"etcd": "inactive"}, exists=("etcd",))
+        self.assertFalse(res["ok"])
+        self.assertIn("etcd=inactive", res["stdout"])
+
+    def test_missing_systemctl_fails(self):
+        res = self._run(with_systemctl=False)
+        self.assertFalse(res["ok"])
+        self.assertIn("systemctl not found", res["stdout"])
+
+
+@unittest.skipIf(os.name == "nt", "POSIX shell behavior")
+class InspectionK8sClusterCommandTests(unittest.TestCase):
+    def _run(self, readyz="ok", readyz_rc=0, nodes=None, nodes_rc=0,
+             cs=None, cs_rc=0, with_kubectl=True):
+        tmp = tempfile.mkdtemp(prefix="df-fake-kubectl2-")
+        try:
+            if nodes is None:
+                nodes = "n1 Ready <none> 1d v1.24\nn2 Ready <none> 1d v1.24"
+            if cs is None:
+                cs = "etcd-0 Healthy\nscheduler Healthy"
+            if with_kubectl:
+                body = (
+                    'if [ "$1" = "get" ] && [ "$2" = "--raw=/readyz" ]; then printf \'%s\\n\' "$READYZ"; exit "$READYZ_RC"; fi\n'
+                    'if [ "$1" = "get" ] && [ "$2" = "nodes" ]; then printf \'%s\\n\' "$NODES"; exit "$NODES_RC"; fi\n'
+                    'if [ "$1" = "get" ] && [ "$2" = "componentstatuses" ]; then printf \'%s\\n\' "$CS"; exit "$CS_RC"; fi\n'
+                    'echo "unexpected kubectl args: $*" >&2; exit 1')
+                _write_exe(os.path.join(tmp, "kubectl"), body)
+                path = tmp + os.pathsep + os.environ.get("PATH", "")
+            else:
+                path = tmp
+            env = {"PATH": path, "READYZ": readyz, "READYZ_RC": str(readyz_rc),
+                   "NODES": nodes, "NODES_RC": str(nodes_rc),
+                   "CS": cs, "CS_RC": str(cs_rc)}
+            with mock.patch.dict(os.environ, env):
+                return server._local_exec(server.INSPECTION_K8S_CLUSTER_SERVICE_COMMAND)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_cluster_healthy(self):
+        res = self._run()
+        self.assertTrue(res["ok"], res)
+        self.assertIn("OK: apiserver readyz=ok; nodes=2/2 Ready; componentstatuses=healthy",
+                      res["stdout"])
+
+    def test_componentstatuses_skipped_when_empty(self):
+        res = self._run(cs="")
+        self.assertTrue(res["ok"], res)
+        self.assertIn("componentstatuses=skipped", res["stdout"])
+
+    def test_not_ready_node_fails(self):
+        res = self._run(nodes="n1 Ready <none> 1d v1.24\nn2 NotReady <none> 1d v1.24")
+        self.assertFalse(res["ok"])
+        self.assertIn("nodes not Ready: n2", res["stdout"])
+
+    def test_no_nodes_fails(self):
+        res = self._run(nodes="")
+        self.assertFalse(res["ok"])
+        self.assertIn("no nodes found", res["stdout"])
+
+    def test_readyz_not_ok_fails(self):
+        res = self._run(readyz="not ok")
+        self.assertFalse(res["ok"])
+        self.assertIn("apiserver readyz: not ok", res["stdout"])
+
+    def test_readyz_command_error_fails(self):
+        res = self._run(readyz="connection refused", readyz_rc=1)
+        self.assertFalse(res["ok"])
+        self.assertIn("apiserver readyz: connection refused", res["stdout"])
+
+    def test_unhealthy_component_fails(self):
+        res = self._run(cs="etcd-0 Healthy\nscheduler Unhealthy")
+        self.assertFalse(res["ok"])
+        self.assertIn("control plane unhealthy: scheduler=Unhealthy", res["stdout"])
+
+    def test_missing_kubectl_fails(self):
+        res = self._run(with_kubectl=False)
+        self.assertFalse(res["ok"])
+        self.assertIn("kubectl not found", res["stdout"])
 
 
 class InspectionMysqlBackupTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="df-mysql-backup-")
-        self.now = 1798610000.0
+        self.now = time.mktime((2026, 12, 30, 15, 0, 0, 0, 0, -1))
+        self.today = datetime.date(2026, 12, 30)
 
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
 
-    def write(self, name, size, age_sec=3600):
-        path = os.path.join(self.dir, name)
+    def write_day(self, day, size=2 * 1024 * 1024, prefix="backup-deepflow-",
+                  mtime=None):
+        path = os.path.join(self.dir, "%s%s.sql.gz" % (prefix, day.isoformat()))
         with open(path, "wb") as fh:
-            fh.write(b"x" * size)
-        t = self.now - age_sec
-        os.utime(path, (t, t))
+            fh.truncate(size)
+        if mtime is None:
+            mtime = time.mktime((day.year, day.month, day.day, 0, 0, 56,
+                                 0, 0, -1))
+        os.utime(path, (mtime, mtime))
         return path
 
-    def test_valid_recent_backup_is_ok(self):
-        self.write("backup-deepflow-2026-12-30.sql.gz", 2048)
-        r = server._inspection_mysql_backup_check(self.dir, now_ts=self.now)
-        self.assertEqual(r["state"], "ok")
-        self.assertIn("大于 1KB", r["detail"])
+    def write_days(self, count=7, end=None, **kw):
+        end = end or self.today
+        return [self.write_day(end - datetime.timedelta(days=i), **kw)
+                for i in range(count)]
 
-    def test_only_tiny_recent_files_is_bad(self):
-        self.write("backup-0002_deepflow-2026-12-30.sql.gz", 20)
-        r = server._inspection_mysql_backup_check(self.dir, now_ts=self.now)
+    def check(self, now=None):
+        return server._inspection_mysql_backup_check(
+            self.dir, now_ts=self.now if now is None else now)
+
+    def test_valid_daily_7day_backups_is_ok(self):
+        self.write_days(7)
+        r = self.check()
+        self.assertEqual(r["state"], "ok", r)
+        self.assertIn("最近 7 天（2026-12-24 ~ 2026-12-30）每日均有 >1MB 主库备份",
+                      r["detail"])
+
+    def test_missing_today_is_bad(self):
+        self.write_days(7, end=self.today - datetime.timedelta(days=1))
+        r = self.check()
         self.assertEqual(r["state"], "bad")
-        self.assertIn("均不大于 1KB", r["detail"])
+        self.assertEqual(r["missing_dates"], ["2026-12-30"])
+        self.assertIn("缺少备份的日期：2026-12-30", r["detail"])
 
-    def test_mixed_valid_and_tiny_is_ok_with_hint(self):
-        self.write("backup-deepflow-2026-12-30.sql.gz", 4096)
-        self.write("backup-0002_deepflow-2026-12-30.sql.gz", 20)
-        r = server._inspection_mysql_backup_check(self.dir, now_ts=self.now)
-        self.assertEqual(r["state"], "ok")
-        self.assertIn("另有 1 个不大于 1KB", r["detail"])
-
-    def test_size_threshold_strictly_greater_than_1kb(self):
-        self.write("exact-1kb.sql.gz", 1024)
-        r = server._inspection_mysql_backup_check(self.dir, now_ts=self.now)
+    def test_missing_middle_day_is_bad(self):
+        for i in range(7):
+            day = self.today - datetime.timedelta(days=i)
+            if day == datetime.date(2026, 12, 27):
+                continue
+            self.write_day(day)
+        r = self.check()
         self.assertEqual(r["state"], "bad")
-        os.remove(os.path.join(self.dir, "exact-1kb.sql.gz"))
-        self.write("over-1kb.sql.gz", 1025)
-        r = server._inspection_mysql_backup_check(self.dir, now_ts=self.now)
-        self.assertEqual(r["state"], "ok")
+        self.assertEqual(r["missing_dates"], ["2026-12-27"])
 
-    def test_old_backup_outside_7_days_is_bad(self):
-        self.write("backup-deepflow-old.sql.gz", 4096, age_sec=8 * 86400)
-        r = server._inspection_mysql_backup_check(self.dir, now_ts=self.now)
+    def test_early_morning_grace_checks_previous_7_days(self):
+        self.write_days(7, end=self.today - datetime.timedelta(days=1))
+        early = time.mktime((2026, 12, 30, 0, 30, 0, 0, 0, -1))
+        r = self.check(now=early)
+        self.assertEqual(r["state"], "ok", r)
+        self.assertIn("2026-12-23 ~ 2026-12-29", r["detail"])
+
+    def test_after_grace_missing_today_is_bad(self):
+        self.write_days(7, end=self.today - datetime.timedelta(days=1))
+        after = time.mktime((2026, 12, 30, 2, 30, 0, 0, 0, -1))
+        r = self.check(now=after)
         self.assertEqual(r["state"], "bad")
-        self.assertIn("最近 7 天未发现备份文件", r["detail"])
+        self.assertIn("2026-12-30", r["detail"])
+
+    def test_size_threshold_strictly_greater_than_1mb(self):
+        self.write_days(7, size=1024 * 1024)
+        r = self.check()
+        self.assertEqual(r["state"], "bad")
+        self.assertIn("未发现大于 1MB 的主库备份", r["detail"])
+        shutil.rmtree(self.dir, ignore_errors=True)
+        os.makedirs(self.dir, exist_ok=True)
+        self.write_days(7, size=1024 * 1024 + 1)
+        r = self.check()
+        self.assertEqual(r["state"], "ok", r)
+
+    def test_only_tiny_files_is_bad(self):
+        self.write_days(7, size=20, prefix="backup-0002_deepflow-")
+        r = self.check()
+        self.assertEqual(r["state"], "bad")
+        self.assertIn("未发现大于 1MB 的主库备份", r["detail"])
+
+    def test_mixed_valid_tiny_and_old_valid_reports_hints(self):
+        self.write_days(9)
+        self.write_days(7, size=20, prefix="backup-0002_deepflow-")
+        r = self.check()
+        self.assertEqual(r["state"], "ok", r)
+        self.assertIn("另有 2 个早于保留窗口", r["detail"])
+        self.assertIn("另有 7 个不大于 1MB 的文件", r["detail"])
+
+    def test_old_valid_files_do_not_replace_missing_day(self):
+        self.write_days(7)  # Dec24-30
+        os.remove(os.path.join(self.dir, "backup-deepflow-2026-12-27.sql.gz"))
+        self.write_day(datetime.date(2026, 12, 23))
+        r = self.check()
+        self.assertEqual(r["state"], "bad")
+        self.assertEqual(r["missing_dates"], ["2026-12-27"])
+        self.assertIn("2026-12-23", r["detail"])
+
+    def test_main_backup_not_masked_by_secondary(self):
+        for i in range(7):
+            day = self.today - datetime.timedelta(days=i)
+            if day == datetime.date(2026, 12, 29):
+                continue
+            self.write_day(day)
+        # 分库备份即使 >1MB 也不能替代主库缺失
+        self.write_day(datetime.date(2026, 12, 29), prefix="backup-0002_deepflow-")
+        r = self.check()
+        self.assertEqual(r["state"], "bad")
+        self.assertEqual(r["missing_dates"], ["2026-12-29"])
+
+    def test_stale_newest_backup_is_bad(self):
+        self.write_days(7)
+        stale = self.now - 30 * 3600
+        for name in os.listdir(self.dir):
+            os.utime(os.path.join(self.dir, name), (stale, stale))
+        r = self.check()
+        self.assertEqual(r["state"], "bad")
+        self.assertIn("超过每日备份 26 小时时效", r["detail"])
+
+    def test_old_backup_only_is_bad(self):
+        self.write_days(7, end=self.today - datetime.timedelta(days=8))
+        r = self.check()
+        self.assertEqual(r["state"], "bad")
+        self.assertIn("缺少备份的日期", r["detail"])
 
     def test_missing_directory_is_bad(self):
         missing = os.path.join(self.dir, "not-exist")
         r = server._inspection_mysql_backup_check(missing, now_ts=self.now)
         self.assertEqual(r["state"], "bad")
         self.assertIn("不存在", r["detail"])
-
-    def test_hidden_files_ignored(self):
-        self.write(".keep", 4096)
-        r = server._inspection_mysql_backup_check(self.dir, now_ts=self.now)
-        self.assertEqual(r["state"], "bad")
 
     def test_non_directory_path_is_bad(self):
         path = os.path.join(self.dir, "a-file")
@@ -178,7 +373,14 @@ class InspectionMysqlBackupTests(unittest.TestCase):
         self.assertEqual(r["state"], "bad")
         self.assertIn("不是目录", r["detail"])
 
+    def test_hidden_files_ignored(self):
+        self.write_days(7, prefix=".backup-deepflow-")
+        r = self.check()
+        self.assertEqual(r["state"], "bad")
+        self.assertIn("目录内没有可用备份文件", r["detail"])
+
     def test_windows_host_reports_unknown_instead_of_bad(self):
+        self.write_days(7)
         with mock.patch.object(server.os, "name", "nt"):
             r = server._inspection_mysql_backup_check(self.dir, now_ts=self.now)
         self.assertEqual(r["state"], "unknown")
@@ -247,8 +449,16 @@ class InspectionCheckBehaviorTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="df-mysql-backup-")
         self.now = time.time()
-        with open(os.path.join(self.dir, "backup-deepflow.sql.gz"), "wb") as fh:
-            fh.write(b"x" * 2048)
+        today = datetime.date.fromtimestamp(self.now)
+        for i in range(server.INSPECTION_MYSQL_BACKUP_DAYS):
+            day = today - datetime.timedelta(days=i)
+            path = os.path.join(
+                self.dir, "backup-deepflow-%s.sql.gz" % day.isoformat())
+            with open(path, "wb") as fh:
+                fh.truncate(2 * 1024 * 1024)
+            ts = time.mktime((day.year, day.month, day.day, 0, 0, 56,
+                              0, 0, -1))
+            os.utime(path, (ts, ts))
 
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
@@ -309,7 +519,7 @@ class InspectionCheckBehaviorTests(unittest.TestCase):
                  if c["name"] == "MySQL数据库备份是否正常"][0]
         self.assertEqual(mysql["method"], "local")
         self.assertEqual(mysql["state"], "ok")
-        self.assertIn("大于 1KB", mysql["detail"])
+        self.assertIn("每日均有 >1MB 主库备份", mysql["detail"])
         self.assertEqual(len(ins["checks"]), 23)
 
     def test_data_loss_and_alert_metrics_are_warn(self):
@@ -535,8 +745,16 @@ class MemoryDayOverDayTests(unittest.TestCase):
         mysql_dir = tempfile.mkdtemp(prefix="df-mysql-backup-")
         after = {}
         try:
-            with open(os.path.join(mysql_dir, "backup-deepflow.sql.gz"), "wb") as fh:
-                fh.write(b"x" * 2048)
+            today = datetime.date.today()
+            for i in range(server.INSPECTION_MYSQL_BACKUP_DAYS):
+                day = today - datetime.timedelta(days=i)
+                path = os.path.join(
+                    mysql_dir, "backup-deepflow-%s.sql.gz" % day.isoformat())
+                with open(path, "wb") as fh:
+                    fh.truncate(2 * 1024 * 1024)
+                ts = time.mktime((day.year, day.month, day.day, 0, 0, 56,
+                                  0, 0, -1))
+                os.utime(path, (ts, ts))
             with mock.patch.object(server, "_ev_top", side_effect=fake_ev_top), \
                     mock.patch.object(server, "_ev_top_multi", return_value=[]), \
                     mock.patch.object(server, "env_request", side_effect=fake_env_request), \
@@ -599,7 +817,7 @@ class InspectionReportTests(unittest.TestCase):
         from report_render import render_inspection_html
         run = {
             "id": "run_test", "env_id": "demo", "env_name": "Demo",
-            "version": "0.393", "generated_at": 1798610000000,
+            "version": "0.397", "generated_at": 1798610000000,
             "trigger": "manual", "minutes": 60,
             "window": {"start": 1798606400000, "end": 1798610000000},
             "summary": {"counts": {"ok": 1, "warn": 1, "bad": 0},
@@ -607,7 +825,7 @@ class InspectionReportTests(unittest.TestCase):
             "checks": [
                 {"kind": "系统", "name": "MySQL数据库备份是否正常",
                  "state": "ok", "method": "local",
-                 "detail": "本机最近 7 天存在大于 1KB 的备份文件。", "action": ""},
+                 "detail": "本机最近 7 天每日均有 >1MB 主库备份。", "action": ""},
                 {"kind": "监控", "name": "数据丢包", "state": "warn",
                  "method": "api", "detail": "提醒级别", "action": ""},
             ],
@@ -619,6 +837,8 @@ class InspectionReportTests(unittest.TestCase):
         self.assertIn("本机检查", html)
         self.assertIn("提醒", html)
         self.assertIn("/usr/local/deepflow/mysql/", html)
+        self.assertIn("每日备份、保留最近 7 天", html)
+        self.assertIn("主库备份每份需大于 1MB", html)
         self.assertIn("数据丢包、告警指标为提醒级别", html)
         self.assertIn("最近 24 小时均值较前 24 小时均值", html)
 

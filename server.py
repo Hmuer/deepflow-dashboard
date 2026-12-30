@@ -173,10 +173,9 @@ INSPECTION_TIME_SYNC_COMMAND = (
     "echo \"OK: NTP synchronized (ntpq -pn)\"; exit 0; fi; "
     "echo \"FAIL: NTP not synchronized (timedatectl/chronyc/ntpd not confirmed)\"; exit 1"
 )
-# DeepFlow 在 K8s 上以 Pod / Deployment 部署时没有名为 deepflow-server 的 systemd
-# 服务；默认改为检查 DeepFlow 命名空间的 Pod 是否全部 Running 且容器 Ready。
-INSPECTION_K8S_SERVICE_NAME = "DeepFlow K8s 服务"
-INSPECTION_K8S_SERVICE_COMMAND = (
+# 0.393 默认的 DeepFlow K8s Pod 检查命令：仅用于升级迁移到新的 K8S 基础服务 /
+# K8S 集群健康 两项；新安装不再默认使用。
+_LEGACY_INSPECTION_K8S_0393_COMMAND = (
     "out=$(kubectl -n deepflow get pods --no-headers --request-timeout=10s 2>&1); "
     "rc=$?; "
     "if [ $rc -ne 0 ]; then printf '%s\\n' \"$out\"; exit $rc; fi; "
@@ -188,14 +187,25 @@ INSPECTION_K8S_SERVICE_COMMAND = (
     "END {if (n==0) {print \"FAIL: no active DeepFlow pods in namespace deepflow\"; exit 2} "
     "if (!bad) print \"OK: \" n \"/\" n \" DeepFlow pods Running and Ready in namespace deepflow\"; exit bad}'"
 )
+# K8S 基础服务（节点级）：检查 kubelet、容器运行时（containerd / docker / crio），
+# 以及节点上已安装的 systemd 控制面服务（kube-apiserver / controller-manager /
+# scheduler / etcd / kube-proxy）；静态 Pod 形态的控制面由 K8S 集群健康检查覆盖。
+INSPECTION_K8S_NODE_SERVICE_NAME = "K8S 基础服务"
+INSPECTION_K8S_NODE_SERVICE_COMMAND = r"""command -v systemctl >/dev/null 2>&1||{ echo "FAIL: systemctl not found"; exit 1; }; bad=""; ks=$(systemctl is-active kubelet 2>/dev/null); [ "$ks" = active ]||bad="$bad kubelet=${ks:-unknown}"; rt=""; for r in containerd docker crio; do [ "$(systemctl is-active $r 2>/dev/null)" = active ]&&rt="$r"&&break; done; [ -n "$rt" ]||bad="$bad runtime=none-active"; opt=""; for u in kube-apiserver kube-controller-manager kube-scheduler etcd kube-proxy; do if systemctl cat "$u" >/dev/null 2>&1; then st=$(systemctl is-active "$u" 2>/dev/null); opt="$opt $u=$st"; [ "$st" = active ]||bad="$bad $u=${st:-unknown}"; fi; done; [ -z "$bad" ]||{ echo "FAIL: K8S node services:$bad"; exit 1; }; echo "OK: kubelet=active runtime=$rt${opt:+;$opt}""" + '"'
+# K8S 集群健康（集群级）：apiserver readyz、节点 Ready、componentstatuses
+# （etcd / scheduler / controller-manager；旧集群或托管集群返回空时标 skipped）。
+INSPECTION_K8S_CLUSTER_SERVICE_NAME = "K8S 集群健康"
+INSPECTION_K8S_CLUSTER_SERVICE_COMMAND = r"""command -v kubectl >/dev/null 2>&1||{ echo "FAIL: kubectl not found"; exit 1; }; r=$(kubectl get --raw=/readyz --request-timeout=10s 2>&1)||{ echo "FAIL: apiserver readyz: $r"; exit 1; }; [ "$r" = ok ]||{ echo "FAIL: apiserver readyz: $r"; exit 1; }; nodes=$(kubectl get nodes --no-headers --request-timeout=10s 2>&1)||{ echo "FAIL: get nodes: $nodes"; exit 1; }; [ -n "$nodes" ]||{ echo "FAIL: no nodes found"; exit 1; }; bad=$(printf '%s\n' "$nodes"|awk '$2!="Ready"{print $1}'); [ -z "$bad" ]||{ echo "FAIL: nodes not Ready: $bad"; exit 1; }; nc=$(printf '%s\n' "$nodes"|awk '$2=="Ready"{n++} END{print n+0}'); cs=$(kubectl get componentstatuses --no-headers --request-timeout=10s 2>/dev/null); cs_state=skipped; if [ -n "$cs" ]; then bad=$(printf '%s\n' "$cs"|awk '$2!="Healthy"{print $1"="$2}'); [ -z "$bad" ]||{ echo "FAIL: control plane unhealthy: $bad"; exit 1; }; cs_state=healthy; fi; echo "OK: apiserver readyz=ok; nodes=$nc/$nc Ready; componentstatuses=$cs_state""" + '"'
 DEFAULT_INSPECTION_SSH_COMMANDS = [
     {"name": "时间同步", "command": INSPECTION_TIME_SYNC_COMMAND},
     {"name": "根分区使用率",
      "command": "df -P / | awk 'NR==2 {print $5; exit ($5+0 < 90 ? 0 : 1)}'"},
     {"name": "系统负载",
      "command": "awk -v c=\"$(nproc)\" '{print $1 \"/\" c; exit ($1 < c*0.8 ? 0 : 1)}' /proc/loadavg"},
-    {"name": INSPECTION_K8S_SERVICE_NAME,
-     "command": INSPECTION_K8S_SERVICE_COMMAND},
+    {"name": INSPECTION_K8S_NODE_SERVICE_NAME,
+     "command": INSPECTION_K8S_NODE_SERVICE_COMMAND},
+    {"name": INSPECTION_K8S_CLUSTER_SERVICE_NAME,
+     "command": INSPECTION_K8S_CLUSTER_SERVICE_COMMAND},
     {"name": "内核版本", "command": "uname -r"},
 ]
 # 旧版默认服务器命令：升级时自动替换为上面的兼容命令；只匹配完全一致的旧默认值，
@@ -205,12 +215,15 @@ _LEGACY_INSPECTION_TIME_SYNC_COMMANDS = (
 )
 _LEGACY_INSPECTION_SERVICE_COMMANDS = (
     "systemctl is-active deepflow-server",
+    _LEGACY_INSPECTION_K8S_0393_COMMAND,
 )
 # MySQL 备份检查固定检查 Dashboard 运行节点本机（不通过 SSH 查远程节点）：
-# 最近 7 天内存在大于 1KB 的备份文件视为正常。
+# 默认策略每日备份一次、保留最近 7 天；每份主库备份需大于 1MB。
 INSPECTION_MYSQL_BACKUP_DIR = "/usr/local/deepflow/mysql"
 INSPECTION_MYSQL_BACKUP_DAYS = 7
-INSPECTION_MYSQL_BACKUP_MIN_BYTES = 1024
+INSPECTION_MYSQL_BACKUP_MIN_BYTES = 1024 * 1024
+INSPECTION_MYSQL_BACKUP_MAX_AGE_HOURS = 26
+INSPECTION_MYSQL_BACKUP_GRACE_HOURS = 2
 # 巡检清单「检查方式」：api=Web API（DeepFlow HTTP 接口查询），ssh=服务器命令巡检，
 # manual=平台不自动采集、需人工确认，local=Dashboard 运行节点本机检查，
 # api+local=Web API 与本地环境配置共同判定。
@@ -264,19 +277,29 @@ INSPECTION_CHECK_MAX_HOSTS = 30
 
 
 def _inspection_upgrade_ssh_commands(cmds):
-    """把旧版默认服务器命令升级为兼容版本，保留用户自定义命令。"""
+    """升级旧默认服务器命令；旧 K8s 检查展开为节点基础服务 + 集群健康两项。"""
     out = []
+    seen = set()
+
+    def add(name, command):
+        key = (name, command)
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({"name": name, "command": command})
+
     for c in cmds or []:
         name = str(c.get("name") or "")
         command = str(c.get("command") or "").strip()
-        item = {"name": name, "command": command}
         if command in _LEGACY_INSPECTION_TIME_SYNC_COMMANDS:
-            item["command"] = INSPECTION_TIME_SYNC_COMMAND
+            add(name, INSPECTION_TIME_SYNC_COMMAND)
         elif command in _LEGACY_INSPECTION_SERVICE_COMMANDS:
-            if name == "DeepFlow 服务":
-                item["name"] = INSPECTION_K8S_SERVICE_NAME
-            item["command"] = INSPECTION_K8S_SERVICE_COMMAND
-        out.append(item)
+            add(INSPECTION_K8S_NODE_SERVICE_NAME,
+                INSPECTION_K8S_NODE_SERVICE_COMMAND)
+            add(INSPECTION_K8S_CLUSTER_SERVICE_NAME,
+                INSPECTION_K8S_CLUSTER_SERVICE_COMMAND)
+        else:
+            add(name, command)
     return out
 
 
@@ -592,11 +615,16 @@ def _inspection_resolve_check_command(cs):
 
 
 def _inspection_mysql_backup_check(path=None, now_ts=None):
-    """检查 Dashboard 运行节点本机的 MySQL 备份目录（最近 7 天 / 大于 1KB）。
+    """检查 Dashboard 运行节点本机的 MySQL 备份（默认每日备份、保留最近 7 天）。
 
-    只检查本机第一层非隐藏普通文件，不通过 SSH 查远程节点。目录不存在、
-    不可读、最近 7 天无文件、或最近文件全部不大于 1KB 均判定为异常；
-    同时存在有效备份与 <=1KB 文件时判正常，并在描述里提示小文件。
+    规则：目录第一层非隐藏普通文件中，优先取主库备份（默认命名
+    ``backup-deepflow-*``；不存在该命名时退化为目录内任意备份文件），每份需
+    大于 1MB；最近 7 个日历日每天至少有 1 份 >1MB 备份（今日备份未完成时按
+    前 7 个完整日检查并校验最新备份时效）；最新有效备份距检查时间不超过 26
+    小时（为每日 00:00 备份留 2 小时宽限）。目录不存在、不可读、缺失日期或
+    最新备份过期均判异常；同时存在有效备份与 <=1MB 文件（如空库导出的 20
+    字节 gzip）时判正常，并在描述中单独提示小文件与早于保留窗口的历史备份。
+    只检查本机第一层文件，不通过 SSH 查远程节点。
     """
     base = str(path or INSPECTION_MYSQL_BACKUP_DIR)
     try:
@@ -605,7 +633,8 @@ def _inspection_mysql_backup_check(path=None, now_ts=None):
         now = time.time()
     days = INSPECTION_MYSQL_BACKUP_DAYS
     min_bytes = INSPECTION_MYSQL_BACKUP_MIN_BYTES
-    cutoff = now - days * 86400
+    max_age_hours = INSPECTION_MYSQL_BACKUP_MAX_AGE_HOURS
+    grace_hours = INSPECTION_MYSQL_BACKUP_GRACE_HOURS
     try:
         host = socket.gethostname() or ""
     except Exception:
@@ -637,6 +666,19 @@ def _inspection_mysql_backup_check(path=None, now_ts=None):
         if len(rows) > limit:
             names.append("等 %d 个" % len(rows))
         return "、".join(names)
+
+    def file_date(f):
+        m = re.search(r"(20\d{2})-(\d{2})-(\d{2})", f["name"])
+        if m:
+            try:
+                return datetime.date(int(m.group(1)), int(m.group(2)),
+                                     int(m.group(3)))
+            except Exception:
+                pass
+        try:
+            return datetime.date.fromtimestamp(f["mtime"])
+        except Exception:
+            return None
 
     if os.name == "nt":
         return {
@@ -682,46 +724,118 @@ def _inspection_mysql_backup_check(path=None, now_ts=None):
             "detail": "%s：无法读取目录 %s：%s。" % (node, base, str(e)[:160]),
             "action": "确认运行 Dashboard 的用户对 /usr/local/deepflow/mysql/ 有读取权限。",
         }
-    recent = [f for f in files if f["mtime"] >= cutoff]
-    recent.sort(key=lambda f: (f["mtime"], f["size"]), reverse=True)
-    valid = [f for f in recent if f["size"] > min_bytes]
-    tiny = [f for f in recent if f["size"] <= min_bytes]
-    if valid:
-        newest = valid[0]
-        detail = ("%s：最近 %d 天存在 %d 个大于 1KB 的备份文件；最新有效备份 %s"
-                  "（%s，%s）。" % (node, days, len(valid), newest["name"],
-                                    fmt_size(newest["size"]),
-                                    fmt_ts(newest["mtime"])))
-        if tiny:
-            detail += ("另有 %d 个不大于 1KB 的文件（%s），疑似空库备份或备份失败，"
-                       "请确认备份脚本。" % (len(tiny), name_list(tiny)))
-        return {
-            "state": "ok", "path": base, "detail": detail, "action": "",
-            "valid_count": len(valid), "tiny_count": len(tiny),
-            "newest": {"name": newest["name"], "size": newest["size"],
-                       "mtime": newest["mtime"]},
-        }
-    if tiny:
+    for f in files:
+        f["date"] = file_date(f)
+    files.sort(key=lambda f: (f["mtime"], f["name"]), reverse=True)
+    # 优先按默认主库命名识别 backup-deepflow-*，避免分库备份（如
+    # backup-0002_deepflow-*）掩盖主库缺失；没有该命名时按目录内任意文件检查。
+    main = [f for f in files
+            if str(f.get("name") or "").lower().startswith("backup-deepflow-")]
+    candidates = main if main else files
+    valid = [f for f in candidates if f["size"] > min_bytes]
+    valid_dates = {}
+    for f in valid:
+        if f.get("date") is not None:
+            valid_dates.setdefault(f["date"], []).append(f)
+    try:
+        now_dt = datetime.datetime.fromtimestamp(now)
+    except Exception:
+        now_dt = datetime.datetime.now()
+    today = now_dt.date()
+    expected_end = today
+    if today not in valid_dates and now_dt.hour < grace_hours:
+        expected_end = today - datetime.timedelta(days=1)
+    expected = [expected_end - datetime.timedelta(days=i)
+                for i in range(days - 1, -1, -1)]
+    missing = [d for d in expected if d not in valid_dates]
+    newest = (max(valid, key=lambda f: (f["mtime"], f["size"]))
+              if valid else None)
+    age_hours = (max(0.0, (now - newest["mtime"]) / 3600.0)
+                 if newest else None)
+    stale = (newest is None) or (age_hours is not None
+                                 and age_hours > max_age_hours)
+    small_recent = [f for f in files
+                    if f["size"] <= min_bytes
+                    and f.get("date") is not None
+                    and f["date"] >= expected[0]]
+    tiny_candidates = [f for f in candidates if f["size"] <= min_bytes]
+    old_valid = [f for f in valid
+                 if f.get("date") is not None and f["date"] < expected[0]]
+    window_txt = "%s ~ %s" % (expected[0].isoformat(), expected[-1].isoformat())
+
+    if not valid:
+        pool = small_recent or tiny_candidates
+        if pool:
+            return {
+                "state": "bad", "path": base,
+                "detail": ("%s：未发现大于 1MB 的主库备份（%s）；目录内仅有 %d 个"
+                           "不大于 1MB 的文件（%s），疑似空备份或备份失败。" % (
+                               node, base, len(pool), name_list(pool))),
+                "action": ("检查 MySQL 备份定时任务 / CronJob 与数据库连接，确认每日导出"
+                           "文件大于 1MB 且主库 backup-deepflow-* 存在。"),
+                "valid_count": 0, "tiny_count": len(pool),
+            }
         return {
             "state": "bad", "path": base,
-            "detail": ("%s：最近 %d 天有 %d 个备份文件，但均不大于 1KB（%s），"
-                       "疑似空备份或备份失败。" % (node, days, len(tiny),
-                                                 name_list(tiny))),
-            "action": "检查 MySQL 备份定时任务 / CronJob 与数据库连接，确认导出文件非空。",
-            "valid_count": 0, "tiny_count": len(tiny),
+            "detail": "%s：未发现大于 1MB 的主库备份（%s）；目录内没有可用备份文件。" % (
+                node, base),
+            "action": ("检查 MySQL 备份定时任务 / CronJob 是否正常运行，并确认备份目录为 "
+                       "/usr/local/deepflow/mysql/。"),
+            "valid_count": 0, "tiny_count": 0,
         }
-    detail = "%s：最近 %d 天未发现备份文件（%s）。" % (node, days, base)
-    if files:
-        latest = max(files, key=lambda f: (f["mtime"], f["size"]))
-        detail += "目录最新文件 %s（%s，%s）。" % (
-            latest["name"], fmt_size(latest["size"]), fmt_ts(latest["mtime"]))
-    else:
-        detail += "目录为空。"
+
+    problems = []
+    if missing:
+        problems.append("最近 7 天缺少备份的日期：%s" % "、".join(
+            d.isoformat() for d in missing))
+    if stale:
+        if newest is not None and age_hours is not None:
+            problems.append("最新 >1MB 备份 %s 距检查 %.1f 小时，超过每日备份 %d 小时时效" % (
+                newest["name"], age_hours, max_age_hours))
+        else:
+            problems.append("未找到有效的最新备份")
+    if problems:
+        detail = "%s：%s。" % (node, "；".join(problems))
+        if newest is not None:
+            detail += "最近有效备份：%s（%s，%s，%.1f 小时前）。" % (
+                newest["name"], fmt_size(newest["size"]),
+                fmt_ts(newest["mtime"]), age_hours or 0)
+        if old_valid:
+            detail += "另有 %d 个早于保留窗口（%s 前）的主库备份（%s）。" % (
+                len(old_valid), expected[0].isoformat(), name_list(old_valid))
+        if small_recent:
+            detail += "另有 %d 个不大于 1MB 的文件（%s），疑似空库备份或备份失败。" % (
+                len(small_recent), name_list(small_recent))
+        detail += "检查窗口：%s（每日备份，保留最近 %d 天）。" % (window_txt, days)
+        return {
+            "state": "bad", "path": base, "detail": detail,
+            "action": ("检查 MySQL 备份定时任务 / CronJob 是否每日执行、导出文件是否大于 1MB、"
+                       "备份目录与清理策略是否符合每日备份保留最近 7 天；确认数据库连接与导出日志。"),
+            "valid_count": len(valid), "tiny_count": len(small_recent),
+            "missing_dates": [d.isoformat() for d in missing],
+            "newest": ({"name": newest["name"], "size": newest["size"],
+                        "mtime": newest["mtime"]} if newest else None),
+            "expected_start": expected[0].isoformat(),
+            "expected_end": expected[-1].isoformat(),
+        }
+
+    detail = ("%s：最近 7 天（%s）每日均有 >1MB 主库备份；最新 %s"
+              "（%s，%s，%.1f 小时前）。" % (
+                  node, window_txt, newest["name"], fmt_size(newest["size"]),
+                  fmt_ts(newest["mtime"]), age_hours or 0))
+    if old_valid:
+        detail += "另有 %d 个早于保留窗口（%s 前）的主库备份（%s），请确认清理任务。" % (
+            len(old_valid), expected[0].isoformat(), name_list(old_valid))
+    if small_recent:
+        detail += "另有 %d 个不大于 1MB 的文件（%s），疑似空库备份或备份失败，请确认备份脚本。" % (
+            len(small_recent), name_list(small_recent))
     return {
-        "state": "bad", "path": base, "detail": detail,
-        "action": ("检查 MySQL 备份定时任务 / CronJob 是否正常运行，并确认备份目录为 "
-                   "/usr/local/deepflow/mysql/。"),
-        "valid_count": 0, "tiny_count": len(tiny),
+        "state": "ok", "path": base, "detail": detail, "action": "",
+        "valid_count": len(valid), "tiny_count": len(small_recent),
+        "newest": {"name": newest["name"], "size": newest["size"],
+                   "mtime": newest["mtime"]},
+        "expected_start": expected[0].isoformat(),
+        "expected_end": expected[-1].isoformat(),
     }
 
 

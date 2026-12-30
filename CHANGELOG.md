@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.397 (2026-12-30)
+- **MySQL 备份检查按默认策略校验（>1MB + 每日备份保留最近 7 天）**：阈值由大于 1KB 提高为每份主库备份 **大于 1MB**；检查改为验证默认备份策略——优先识别主库备份 `backup-deepflow-*`（避免 `backup-0002_deepflow-*` 等分库备份掩盖主库缺失），最近 7 个日历日每天至少 1 份 >1MB 主库备份（今日备份未完成时 02:00 前按前 7 个完整日检查），最新有效备份距检查不超过 26 小时；缺少日期、最新备份过期、目录缺失 / 不可读判异常。同时存在 >1MB 主库备份与 ≤1MB 文件（如空库导出的 20 字节 gzip）时判正常，并在结果中提示小文件与早于保留窗口的历史备份。Demo 实测：最近 7 天（2026-12-24 ~ 2026-12-30）每日均有 439MB 级主库备份，检查通过；同时提示 7 个 20 字节分库文件及 2 个早于保留窗口的历史主库备份。
+- **服务器命令巡检改为检查 K8S 基础服务与集群健康**：不再只检查 DeepFlow 命名空间 Pod；默认命令拆为两项——**K8S 基础服务**（每个节点检查 `kubelet` active、容器运行时 `containerd / docker / crio` 至少一个 active，以及节点上已安装的 systemd 控制面服务 `kube-apiserver / kube-controller-manager / kube-scheduler / etcd / kube-proxy` 是否 active）和 **K8S 集群健康**（`kubectl get --raw=/readyz` 返回 ok、所有节点 Ready、`componentstatuses` 中 etcd / scheduler / controller-manager 均 Healthy；旧/托管集群无 componentstatuses 时标 skipped）。K8S 节点与 Pod 明细仍由巡检项「K8S集群状态」「所有POD状态」覆盖。旧默认命令（`systemctl is-active deepflow-server` 与 0.393 的 DeepFlow K8s Pod 命令）读取时自动展开升级为这两项并去重，自定义命令保持不变。Demo 两台节点实测：`K8S 基础服务` 均输出 `OK: kubelet=active runtime=containerd`，`K8S 集群健康` 均输出 `OK: apiserver readyz=ok; nodes=2/2 Ready; componentstatuses=healthy`。
+- **文档 / 测试 / 发布**：`tests/test_inspection_optimization.py` 增至 54 项（新增 K8S 基础服务 / 集群健康假工具覆盖、MySQL 每日 7 天覆盖 / 1MB 边界 / 凌晨宽限 / 过期 / 主库优先 / 小文件与历史文件提示等）；全量 428 项测试通过；Demo 主机 Python 3.6.8 上同 54 项测试通过；帮助手册、巡检页、产品介绍页与 `skills/SKILL.md` 同步更新；版本号 0.397。
+
 ## 0.396 (2026-12-30)
 - **容量分析队列丢弃口径澄清**：`Ingester 队列（Top 20）` / `Server 队列（Top 20）` 的「覆盖 overwritten」列改为「丢弃（覆盖）overwritten」，列头悬停说明 overwritten 是队列满时覆盖旧数据、即队列级丢弃；DeepFlow 队列指标只上报 `in / out / overwritten / pending`，没有单独的 `drop` 字段。队列摘要、Server 资源表的队列列与顶部 chip 同步改为「丢弃（覆盖）」，页内提示补充解码 / 解包 / 接收丢弃只在「数据管道与查询」表按主机展示，不能拆到具体队列。仅改文案与 tooltip，不改变接口、队列数据与排序。
 - **测试 / 文档**：`tests/test_ops_tools_static.py` 断言两个队列表的列头、`title` 与提示文案；帮助手册与 `skills/SKILL.md` 同步；`node --check static/ops-tools.js` 与全量单测通过。
