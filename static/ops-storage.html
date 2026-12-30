@@ -43,11 +43,11 @@
 
   <div class="ot-pane" id="pane-storage" data-pane="storage">
     <div class="cap-modes" id="capModes" role="tablist" aria-label="容量分析对象">
-      <button type="button" class="cap-mode-btn" id="capModeServer" data-cap-mode="server" role="tab" aria-selected="false" aria-controls="capPaneServer">
+      <button type="button" class="cap-mode-btn active" id="capModeServer" data-cap-mode="server" role="tab" aria-selected="true" aria-controls="capPaneServer">
         <span class="cap-mode-mark">S</span>
         <span class="cap-mode-copy"><b>Server 容量分析</b><span>CPU / 内存 / 队列 / 扩容建议</span></span>
       </button>
-      <button type="button" class="cap-mode-btn active" id="capModeClickhouse" data-cap-mode="clickhouse" role="tab" aria-selected="true" aria-controls="capPaneClickhouse">
+      <button type="button" class="cap-mode-btn" id="capModeClickhouse" data-cap-mode="clickhouse" role="tab" aria-selected="false" aria-controls="capPaneClickhouse">
         <span class="cap-mode-mark">CH</span>
         <span class="cap-mode-copy"><b>ClickHouse 容量分析</b><span>节点 / 库表 / TTL / 增长趋势</span></span>
       </button>
@@ -58,7 +58,7 @@
     </div>
 
     <!-- ==================== Server 容量分析 ==================== -->
-    <div class="cap-mode-pane" id="capPaneServer" role="tabpanel" aria-labelledby="capModeServer" hidden>
+    <div class="cap-mode-pane" id="capPaneServer" role="tabpanel" aria-labelledby="capModeServer">
       <div class="cap-toolbar">
         <div class="cap-toolbar-title">
           <h2>Server 容量分析</h2>
@@ -237,7 +237,7 @@
       </div>
     </div>
 
-    <div class="cap-mode-pane" id="capPaneClickhouse" role="tabpanel" aria-labelledby="capModeClickhouse">
+    <div class="cap-mode-pane" id="capPaneClickhouse" role="tabpanel" aria-labelledby="capModeClickhouse" hidden>
     <div class="df-tabbar ck-tabbar">
       <div class="df-tabs" id="ckTabs" role="tablist" aria-label="ClickHouse 容量分析">
         <button type="button" class="df-tab active" id="ckTabOverview" data-ck-tab="overview" role="tab" aria-selected="true" aria-controls="ckPaneOverview">容量总览</button>

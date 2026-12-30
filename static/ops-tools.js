@@ -4554,6 +4554,7 @@
 
   // ---------------- 容量分析：Server / MySQL ----------------
   const CAP_MODE_PANES = { server: "capPaneServer", clickhouse: "capPaneClickhouse", mysql: "capPaneMysql" };
+  const CAP_DEFAULT_MODE = "server";
 
   function capNum(v) {
     const n = Number(v);
@@ -4762,7 +4763,7 @@
   }
   function capSelectMode(mode, opts) {
     opts = opts || {};
-    if (!CAP_MODE_PANES[mode]) mode = "clickhouse";
+    if (!CAP_MODE_PANES[mode]) mode = CAP_DEFAULT_MODE;
     if (opts.initial) {
       capApplyMode(mode);
       return;
@@ -4781,7 +4782,7 @@
     if (opts.load !== false) loadCapActive();
   }
   function initCapMode() {
-    const mode = capModeFromHash() || "clickhouse";
+    const mode = capModeFromHash() || CAP_DEFAULT_MODE;
     capApplyMode(mode);
     if (mode === "clickhouse") {
       const h = ckTabFromHash();
@@ -5303,15 +5304,19 @@
         if (state.capMode !== raw) capSelectMode(raw, { keepHash: true, load: true });
         return;
       }
-      if (!raw || raw === "clickhouse") {
-        if (raw === "clickhouse" && state.capMode === "clickhouse") {
+      if (!raw) {
+        if (state.capMode !== CAP_DEFAULT_MODE) {
+          capSelectMode(CAP_DEFAULT_MODE, { keepHash: true, load: true });
+        }
+        return;
+      }
+      if (raw === "clickhouse") {
+        if (state.capMode === "clickhouse") {
           if (state.ckTab !== "overview") selectCkTab("overview");
           return;
         }
-        if (state.capMode !== "clickhouse") {
-          if (raw === "clickhouse") state.ckTab = "overview";
-          capSelectMode("clickhouse", { keepHash: true, load: true });
-        }
+        state.ckTab = "overview";
+        capSelectMode("clickhouse", { keepHash: true, load: true });
         return;
       }
       const ck = ckTabFromHash();

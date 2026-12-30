@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.394 (2026-12-30)
+- **容量分析默认打开 Server 模式**：从首页 / 功能菜单进入 `/ops-storage.html`（无 hash 或非法 hash）时默认激活 Server 容量分析并自动加载 Server 监控聚合结果，不再默认 ClickHouse；`#server` / `#mysql` / `#clickhouse` / `#overview` / `#tables` / `#config` 书签直达与浏览器前进 / 后退保持不变，清空 hash 时回到 Server。初始按钮 / 面板状态、`CAP_DEFAULT_MODE`、初始化与 `hashchange` 兜底、帮助手册与 `skills/SKILL.md` 同步更新。
+- **测试 / 验证**：`tests/test_ops_tools_static.py` 增加默认 Server 模式断言；`node --check static/ops-tools.js` 通过；全量单测通过；Playwright 验证无 hash 打开默认请求 `/api/ops-tools/capacity/server` 并显示 Server 结果、`#clickhouse` 直达、清空 hash 回 Server、`#overview` 仍进入 ClickHouse 容量总览。
+
 ## 0.393 (2026-12-30)
 - **MySQL 数据库备份巡检改本机检查**：不再默认「人工确认」或由全局 MySQL 服务器命令映射，改为在 Dashboard 运行节点本机检查 `/usr/local/deepflow/mysql/`：目录第一层存在最近 7 天内大于 1KB 的备份文件判正常；目录缺失、不可读、最近 7 天无文件、或近期文件全部不大于 1KB 判异常；同时存在有效备份与不大于 1KB 的文件时判正常并在结果中提示疑似空库 / 备份失败（Demo 的 `backup-0002_deepflow-*.sql.gz` 20 字节文件即属此类）。检查方式显示「本机检查」；Windows 运行节点标「无法检查」并提示改用逐项 SSH。逐项巡检执行设置仍可把该项改为 SSH 或人工确认。
 - **时间同步检查兼容修复（Demo 验证）**：DeepFlow Demo 的 CentOS 7 节点 systemd 219 不支持 `timedatectl show -p`，旧默认命令固定失败（`timedatectl: invalid option -- 'p'`）。新默认命令按 `timedatectl show` → `timedatectl status`（`LC_ALL=C`，兼容 `NTP synchronized` / `System clock synchronized`）→ `chronyc tracking`（Leap status Normal）→ `ntpstat` → `ntpq -pn` 顺序探测，任一确认已同步即通过，退出码 0 / 1 并输出所用方式与诊断；在 10.1.21.69、10.1.21.70（CentOS 7）与 zxx（Ubuntu 22.04）实测通过。已保存的旧默认命令在读取配置时自动升级，用户自定义命令保持不变。

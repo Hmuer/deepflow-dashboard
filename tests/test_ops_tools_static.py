@@ -262,6 +262,8 @@ class OpsToolsStaticTests(unittest.TestCase):
             "/api/ops-tools/capacity/mysql/run",
             "loadCapServer", "renderCapServer", "loadCapMysql", "renderCapMysql",
             "renderCapMysqlTables", "bindCapEvents", "capSelectMode",
+            'CAP_DEFAULT_MODE = "server"',
+            "capModeFromHash() || CAP_DEFAULT_MODE",
             "capSortedRows", "capSortToggle", "capUpdateSortHeaders", "aria-sort",
             'capSortedRows(tableKey, rows || []).slice(0, 20)',
             "/api/ops-tools/clickhouse?env=",
@@ -288,6 +290,25 @@ class OpsToolsStaticTests(unittest.TestCase):
         ):
             with self.subTest(server=snippet):
                 self.assertIn(snippet, src)
+
+    def test_capacity_defaults_to_server_mode(self):
+        page = read_static("ops-storage.html")
+        server_btn = next(line for line in page.splitlines() if 'id="capModeServer"' in line)
+        self.assertIn("active", server_btn)
+        self.assertIn('aria-selected="true"', server_btn)
+        ck_btn = next(line for line in page.splitlines() if 'id="capModeClickhouse"' in line)
+        self.assertNotIn("active", ck_btn)
+        self.assertIn('aria-selected="false"', ck_btn)
+        server_pane = next(line for line in page.splitlines() if 'id="capPaneServer"' in line)
+        self.assertNotIn(" hidden", server_pane)
+        ck_pane = next(line for line in page.splitlines() if 'id="capPaneClickhouse"' in line)
+        self.assertIn(" hidden", ck_pane)
+        js = read_static("ops-tools.js")
+        self.assertIn('const CAP_DEFAULT_MODE = "server";', js)
+        self.assertIn("const mode = capModeFromHash() || CAP_DEFAULT_MODE;", js)
+        self.assertIn("if (!CAP_MODE_PANES[mode]) mode = CAP_DEFAULT_MODE;", js)
+        # 清空 hash 时回默认 Server，而不是停留在 ClickHouse。
+        self.assertIn("if (state.capMode !== CAP_DEFAULT_MODE) {\n          capSelectMode(CAP_DEFAULT_MODE", js)
 
 
 if __name__ == "__main__":
