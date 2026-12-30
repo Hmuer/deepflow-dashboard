@@ -468,6 +468,9 @@ class InspectionCheckBehaviorTests(unittest.TestCase):
             "host": "agent-a", "ip": "10.0.0.1", "cpu": 5.0, "mem_gb": 1.2,
             "mem_delta_gb": 0.2, "mem_delta_pct": 20.0,
             "mem_recent_avg_gb": 1.2, "mem_prev_avg_gb": 1.0,
+            "mem_short_ready": True, "mem_short_grow": False,
+            "mem_short_delta_gb": 0.0, "mem_short_pct": 0.0,
+            "mem_restarted_3h": False,
             "mem_limit_ratio": 0.5, "cpu_limit_ratio": 0.1,
             "nic_count": 1, "nic_drop_total": 0, "internal_drops": [],
             "internal_drop_count": 0, "restarted": False,
@@ -564,6 +567,44 @@ class InspectionCheckBehaviorTests(unittest.TestCase):
         self.assertEqual(mem["state"], "unknown")
         self.assertIn("样本不足", mem["detail"])
         self.assertIn("至少各需 12 桶", mem["detail"])
+
+    def test_memory_short_growth_marks_bad(self):
+        agents = [self._agent(
+            mem_delta_gb=0.0, mem_delta_pct=0.0,
+            mem_short_grow=True, mem_short_ready=True,
+            mem_short_delta_gb=0.03, mem_short_pct=2.5)]
+        with mock.patch.object(server, "INSPECTION_MYSQL_BACKUP_DIR", self.dir):
+            ins = self._build(agents=agents)
+        mem = [c for c in ins["checks"] if c["name"] == "采集器内存增长"][0]
+        self.assertEqual(mem["state"], "bad")
+        self.assertIn("近 3 小时连续增长", mem["detail"])
+        self.assertIn("agent-a", mem["detail"])
+
+    def test_memory_short_missing_all_is_unknown(self):
+        agents = [self._agent(
+            mem_delta_gb=0.0, mem_delta_pct=0.0, mem_short_ready=False)]
+        with mock.patch.object(server, "INSPECTION_MYSQL_BACKUP_DIR", self.dir):
+            ins = self._build(agents=agents)
+        mem = [c for c in ins["checks"] if c["name"] == "采集器内存增长"][0]
+        self.assertEqual(mem["state"], "unknown")
+        self.assertIn("近 3 小时样本不足", mem["detail"])
+
+    def test_memory_short_partial_missing_does_not_hide_available_data(self):
+        agents = [
+            self._agent(),
+            self._agent(host="agent-b", ip="10.0.0.2",
+                        mem_delta_gb=0.0, mem_delta_pct=0.0,
+                        mem_short_ready=False),
+        ]
+        ah = self._agent_health()
+        ah["memory"]["comparison"]["agents_partial"] = 0
+        with mock.patch.object(server, "INSPECTION_MYSQL_BACKUP_DIR", self.dir):
+            ins = self._build(agents=agents, agent_health=ah)
+        mem = [c for c in ins["checks"] if c["name"] == "采集器内存增长"][0]
+        # agent-a 的日环比增长仍触发提醒，短时未知只作为说明。
+        self.assertEqual(mem["state"], "warn")
+        self.assertIn("无法判断 1 个", mem["detail"])
+        self.assertIn("agent-b", mem["detail"])
 
     def test_time_sync_still_mapped_from_server_command(self):
         checks = [
@@ -728,6 +769,23 @@ class MemoryDayOverDayTests(unittest.TestCase):
                     rows.append({"tag.host": host, "tag.ip": ip,
                                  "HISTORY": hist})
                 return rows
+            if metric == "Max(`metrics.memory`)" and include_history:
+                rows = []
+                for host, ip, value_gb in (
+                        ("a", "10.0.0.1", 1.2),
+                        ("b", "10.0.0.2", 0.4)):
+                    hist = []
+                    for i in range(3):
+                        hist.append({
+                            "toi": end_h - (3 - i) * 3600,
+                            "c": value_gb * (1024 ** 3),
+                        })
+                    # 未完成小时桶应被过滤掉。
+                    hist.append({"toi": end_h,
+                                 "c": 0.0001 * (1024 ** 3)})
+                    rows.append({"tag.host": host, "tag.ip": ip,
+                                 "HISTORY": hist})
+                return rows
             if metric == "Last(`metrics.memory`)":
                 return [
                     {"tag.host": "a", "tag.ip": "10.0.0.1",
@@ -775,6 +833,13 @@ class MemoryDayOverDayTests(unittest.TestCase):
         self.assertEqual(mem_calls[0]["end"], end_h)
         self.assertEqual(mem_calls[0]["interval"], 3600)
         self.assertTrue(mem_calls[0]["include_history"])
+        short_calls = [c for c in calls
+                       if c["metric"] == "Max(`metrics.memory`)"]
+        self.assertEqual(len(short_calls), 1)
+        self.assertEqual(short_calls[0]["start"], end_h - 3 * 3600)
+        self.assertEqual(short_calls[0]["end"], end_h)
+        self.assertEqual(short_calls[0]["interval"], 3600)
+        self.assertTrue(short_calls[0]["include_history"])
 
         agents = {a["host"]: a for a in after["agents"]}
         self.assertEqual(agents["a"]["mem_delta_gb"], 0.2)
@@ -782,6 +847,11 @@ class MemoryDayOverDayTests(unittest.TestCase):
         self.assertEqual(agents["b"]["mem_delta_gb"], -0.1)
         self.assertEqual(agents["a"]["mem_recent_avg_gb"], 1.2)
         self.assertEqual(agents["a"]["mem_prev_avg_gb"], 1.0)
+        self.assertTrue(agents["a"]["mem_short_ready"])
+        self.assertFalse(agents["a"]["mem_short_grow"])
+        self.assertEqual(agents["a"]["mem_short_delta_gb"], 0.0)
+        self.assertEqual(agents["a"]["mem_short_pct"], 0.0)
+        self.assertTrue(agents["b"]["mem_short_ready"])
 
         memory = after["inspection"]["agent_health"]["memory"]
         self.assertEqual(memory["delta_gb"], 0.1)
@@ -810,6 +880,121 @@ class MemoryDayOverDayTests(unittest.TestCase):
         self.assertTrue(alert_find)
         self.assertTrue(all(f.get("level") == "warn"
                             for f in loss_find + alert_find))
+
+
+class MemoryShortWindowTests(unittest.TestCase):
+    MIB = 1024 * 1024
+
+    def _points(self, vals, end_h):
+        m = self.MIB
+        return [(end_h - (len(vals) - i) * 3600, v * m)
+                for i, v in enumerate(vals)]
+
+    def test_short_compare_requires_three_rising_hours_and_min_increase(self):
+        end_h = 1798606800
+        pts = self._points([1000, 1005, 1012], end_h)
+        out = server._ev_mem_short_compare(pts, end_h + 123)
+        self.assertTrue(out["ready"])
+        self.assertTrue(out["grow"])
+        self.assertEqual(out["delta"], 12 * self.MIB)
+        self.assertAlmostEqual(out["pct"], 1.2)
+        self.assertEqual(out["threshold"], 10 * self.MIB)
+        self.assertEqual(len(out["values"]), 3)
+
+    def test_short_compare_rejects_flat_and_missing_hours(self):
+        end_h = 1798606800
+        flat = self._points([1000, 1005, 1005], end_h)
+        out = server._ev_mem_short_compare(flat, end_h)
+        self.assertTrue(out["ready"])
+        self.assertFalse(out["grow"])
+        missing = self._points([1000, 1005], end_h)
+        out = server._ev_mem_short_compare(missing, end_h)
+        self.assertFalse(out["ready"])
+        self.assertFalse(out["grow"])
+        self.assertEqual(out["missing"], 1)
+        self.assertIsNone(out["delta"])
+
+    def test_short_compare_large_baseline_uses_percent_threshold(self):
+        end_h = 1798606800
+        # 4GiB 起点的 1% 是 40MiB，高于固定的 10MiB。
+        below = self._points([4000, 4010, 4030], end_h)
+        out = server._ev_mem_short_compare(below, end_h)
+        self.assertTrue(out["ready"])
+        self.assertFalse(out["grow"])
+        above = self._points([4000, 4010, 4040], end_h)
+        out = server._ev_mem_short_compare(above, end_h)
+        self.assertTrue(out["ready"])
+        self.assertTrue(out["grow"])
+        self.assertEqual(out["threshold"], 40 * self.MIB)
+
+    def test_short_compare_ignores_current_endpoint_bucket(self):
+        end_h = 1798606800
+        pts = self._points([1000, 1005, 1012], end_h)
+        pts.append((end_h, 1))
+        out = server._ev_mem_short_compare(pts, end_h + 123)
+        self.assertTrue(out["ready"])
+        self.assertTrue(out["grow"])
+        self.assertEqual(out["values"][-1], 1012 * self.MIB)
+
+    def test_restart_within_three_hours_suppresses_short_growth(self):
+        end_h = 1798606800
+        end = end_h + 123
+        calls = []
+
+        def fake_ev_top(env, db, table, metric, group, top="50", where=None,
+                        start=None, end=None, interval=60,
+                        include_history=True):
+            calls.append(metric)
+            if table != "deepflow_agent_monitor":
+                return []
+            if metric == "Max(`metrics.memory`)" and include_history:
+                hist = []
+                for i, val in enumerate((100, 110, 120)):
+                    hist.append({"toi": end_h - (3 - i) * 3600,
+                                 "c": val * (1024 ** 2)})
+                return [{"tag.host": "a", "tag.ip": "10.0.0.1",
+                         "HISTORY": hist}]
+            return []
+
+        def fake_ev_top_multi(env, db, table, metrics, group, top="60",
+                              where=None, start=None, end=None, interval=60,
+                              include_history=False):
+            if (table == "deepflow_agent_monitor" and metrics
+                    and metrics[0].startswith(
+                        "Max(`metrics.max_memory_ratio`)")):
+                return [{
+                    "tag.host": "a", "tag.ip": "10.0.0.1",
+                    "c": 0.5, "c2": 0.1, "c3": 0.0, "c5": 0.0,
+                    "c6": 1, "c8": int((end_h - 1.5 * 3600) * 1000),
+                    "c10": 0.0,
+                }]
+            return []
+
+        def fake_env_request(env, path, body=None):
+            return {"OPT_STATUS": "SUCCESS", "DATA": []}
+
+        tmp = tempfile.mkdtemp(prefix="df-mysql-empty-")
+        try:
+            with mock.patch.object(server, "_ev_top", side_effect=fake_ev_top), \
+                    mock.patch.object(server, "_ev_top_multi",
+                                      side_effect=fake_ev_top_multi), \
+                    mock.patch.object(server, "env_request",
+                                      side_effect=fake_env_request), \
+                    mock.patch.object(server, "INSPECTION_MYSQL_BACKUP_DIR",
+                                      tmp):
+                out = server.build_env_overview(
+                    {"id": "demo", "name": "demo", "host": "demo.invalid",
+                     "scheme": "https", "port": "", "authType": "apikey",
+                     "apiKey": "x"},
+                    60, start_ts=end - 3600, end_ts=end,
+                    include_checks=True)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        self.assertIn("Max(`metrics.memory`)", calls)
+        agents = {a["host"]: a for a in out["agents"]}
+        self.assertTrue(agents["a"]["mem_restarted_3h"])
+        self.assertFalse(agents["a"]["mem_short_ready"])
+        self.assertFalse(agents["a"]["mem_short_grow"])
 
 
 class InspectionReportTests(unittest.TestCase):

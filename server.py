@@ -6020,16 +6020,21 @@ def _ev_cores(load_row, per_core_row):
     return cores if cores > 0 else None
 
 
-# 采集器内存增长固定按「最近 24 小时均值 vs 前 24 小时均值」计算（日环比），
-# 不受巡检数据窗口长度影响；DeepFlow 查询按小时分桶，并锚定到最近完整小时，
-# 避免把当前未完成小时桶或端点空桶算进均值。
+# 采集器内存增长有两条独立信号：
+# 1) 短时持续增长：最近 3 个完整小时的 Max(memory) 逐小时上升，且累计增幅
+#    ≥ max(10MiB, 起点内存的 1%)；
+# 2) 缓慢增长提醒：最近 24 小时均值 vs 前 24 小时均值（日环比）。
+# 两条都按完整小时桶、锚定到最近完整小时，不受巡检数据窗口长度影响。
 INSPECTION_MEM_DAY_SECONDS = 86400
 INSPECTION_MEM_TREND_INTERVAL = 3600
 INSPECTION_MEM_MIN_BUCKETS = 12
+INSPECTION_MEM_SHORT_HOURS = 3
+INSPECTION_MEM_SHORT_MIN_BYTES = 10 * 1024 * 1024
+INSPECTION_MEM_SHORT_MIN_PCT = 1.0
 
 
 def _ev_mem_points(history):
-    """把 deepflow_agent_monitor.Avg(metrics.memory) 的 HISTORY 转为 [(toi, bytes)]。"""
+    """把 deepflow_agent_monitor 的 memory HISTORY 转为 [(toi, bytes)]。"""
     pts = []
     for h in history or []:
         try:
@@ -6093,6 +6098,68 @@ def _ev_mem_day_compare(points, end_ts, seconds=None, min_buckets=None):
             if out["prev_avg"]:
                 out["pct"] = out["delta"] / out["prev_avg"] * 100.0
             out["ready"] = True
+    return out
+
+
+def _ev_mem_short_compare(points, end_ts, hours=None, min_bytes=None,
+                          min_pct=None):
+    """按最近 N 个完整小时的最大内存判断“持续增长”。
+
+    points 为 [(toi 秒, bytes)]；end_ts 为窗口结束时间。取最近完整小时
+    end_h 之前的 N 个小时桶（默认 3 个，即最近 3 个完整小时），每个桶通常由
+    Max(memory) 聚合得到。任一桶缺失或小于等于 0 时 ready=False。
+    要求各桶值严格递增，且累计增幅 ≥ max(min_bytes, 起点值的 min_pct%)。
+    """
+    try:
+        raw_end = int(end_ts)
+    except Exception:
+        raw_end = int(time.time())
+    step = INSPECTION_MEM_TREND_INTERVAL
+    end_h = raw_end - (raw_end % step)
+    n = INSPECTION_MEM_SHORT_HOURS if hours is None else max(1, int(hours))
+    min_b = (INSPECTION_MEM_SHORT_MIN_BYTES if min_bytes is None
+             else max(0.0, float(min_bytes)))
+    min_p = (INSPECTION_MEM_SHORT_MIN_PCT if min_pct is None
+             else max(0.0, float(min_pct)))
+    start = end_h - n * step
+    expected = [start + i * step for i in range(n)]
+    pmap = {}
+    for t, v in points or []:
+        try:
+            t = int(t)
+            v = float(v)
+        except Exception:
+            continue
+        if t < end_h and v > 0:
+            pmap[t] = v
+    values = []
+    missing = 0
+    for t in expected:
+        v = pmap.get(t)
+        if v is None:
+            missing += 1
+            values.append(None)
+        else:
+            values.append(v)
+    out = {
+        "ready": False, "grow": False, "hours": n,
+        "values": values, "delta": None, "pct": None,
+        "missing": missing, "threshold": None,
+        "start": start, "end": end_h, "raw_end": raw_end,
+        "min_bytes": min_b, "min_pct": min_p,
+    }
+    if not missing:
+        first = values[0]
+        last = values[-1]
+        delta = last - first
+        pct = (delta / first * 100.0) if first else None
+        threshold = max(min_b, first * min_p / 100.0)
+        rising = all(values[i] < values[i + 1] for i in range(n - 1))
+        out["ready"] = True
+        out["delta"] = delta
+        out["pct"] = pct
+        out["threshold"] = threshold
+        out["grow"] = bool(rising and delta >= threshold)
     return out
 
 
@@ -9675,6 +9742,10 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
     mem_grow = [v for v in (agents or [])
                 if (v.get("mem_delta_gb") or 0) >= 0.1
                 and (v.get("mem_delta_pct") or 0) >= 20]
+    mem_short = [v for v in (agents or []) if v.get("mem_short_grow")]
+    mem_short_unknown = [v for v in (agents or [])
+                         if not v.get("mem_short_ready")]
+    mem_short_some = any(v.get("mem_short_ready") for v in (agents or []))
     if not mph.get("available"):
         add("监控", "采集器内存增长", "unknown",
             "未获取到最近 48 小时采集器内存趋势数据，无法计算最近 24h 较前 24h 的日环比。",
@@ -9717,13 +9788,24 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
             base += "；近 48h 内有重启 %d 个（%s），均值可能被拉低，请结合「采集器重启」项判断" % (
                 len(restarted_48),
                 _env_join([v.get("host") or "-" for v in restarted_48[:3]]))
-        if mem_hit:
-            add("监控", "采集器内存增长", "bad",
-                base + "；内存配额峰值 ≥100%%：%s。" % _env_join([
+        if mem_short:
+            base += "；近 3 小时连续增长（每小时最大值，≥10MiB且≥1%%）：%s" % _env_join([
+                "%s +%.2fGB（%+.1f%%）" % (
+                    v.get("host") or "-", v.get("mem_short_delta_gb") or 0,
+                    v.get("mem_short_pct") or 0) for v in mem_short[:3]])
+        if mem_short_unknown:
+            base += "；近 3 小时样本不足或 3h 内重启，无法判断 %d 个（%s）" % (
+                len(mem_short_unknown),
+                _env_join([v.get("host") or "-" for v in mem_short_unknown[:3]]))
+        if mem_hit or mem_short:
+            detail = base
+            if mem_hit:
+                detail += "；内存配额峰值 ≥100%%：%s" % _env_join([
                     "%s（%.0f%%）" % (v.get("host") or "-",
                                       (v.get("mem_limit_ratio") or 0) * 100)
-                    for v in mem_hit]),
-                "先确认采集量是否增长；优先降采集或调大 max_memory，避免保护性重启。")
+                    for v in mem_hit])
+            add("监控", "采集器内存增长", "bad", detail + "。",
+                "近3小时连续增长时先确认采集量或排查内存泄漏；内存配额 ≥100% 时优先降采集或调大 max_memory，避免保护性重启。")
         elif mem_near or mem_grow:
             detail = base
             if mem_near:
@@ -9739,10 +9821,13 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
             if not day_ready:
                 detail += "；最近 24h / 前 24h 完整小时桶样本不足，请确认上报完整"
             add("监控", "采集器内存增长", "warn", detail + "。",
-                "内存增长按完整小时桶计算：最近 24h 均值较前 24h 均值（日环比，至少各 12 桶）；观察增长是否持续，确认是内存泄漏还是采集量上涨，提前调整 max_memory / 采集范围。")
+                "近3小时连续增长（≥10MiB且≥1%）判异常；24h 均值较前 24h 均值仍作为慢增长提醒。确认是内存泄漏还是采集量上涨，提前调整 max_memory / 采集范围。")
         elif not day_ready:
             add("监控", "采集器内存增长", "unknown", base + "。",
                 "确认 deepflow_agent_monitor.memory 在最近 48 小时持续上报（最近 24h 与前 24h 各至少 %d 个小时桶）。" % min_buckets)
+        elif not mem_short_some:
+            add("监控", "采集器内存增长", "unknown", base + "。",
+                "确认 deepflow_agent_monitor.memory 按小时上报；近 3 小时样本不足或 3 小时内重启的采集器无法判断短时持续增长。")
         else:
             add("监控", "采集器内存增长", "ok", base + "。")
 
@@ -10108,6 +10193,13 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
                           "exist(`tag.host`) AND exist(`tag.ip`)",
                           mem_trend_start, mem_end_h,
                           INSPECTION_MEM_TREND_INTERVAL, True)
+    # 短时持续增长只看最近 3 个完整小时；单独取 Max，避免缺样本被 fill:0 平均拉低。
+    mem_short_start = mem_end_h - INSPECTION_MEM_SHORT_HOURS * INSPECTION_MEM_TREND_INTERVAL
+    amem_short = T.submit(_ev_top, env, "deepflow_tenant", "deepflow_agent_monitor",
+                          "Max(`metrics.memory`)", "`tag.host`, `tag.ip`", "20000",
+                          "exist(`tag.host`) AND exist(`tag.ip`)",
+                          mem_short_start, mem_end_h,
+                          INSPECTION_MEM_TREND_INTERVAL, True)
     ametrics = T.submit(_ev_top_multi, env, "deepflow_tenant", "deepflow_agent_monitor", [
         "Max(`metrics.max_memory_ratio`) AS c",
         "Max(`metrics.max_millicpus_ratio`) AS c2",
@@ -10267,6 +10359,7 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
 
     # ---- agents
     acpu_r = gv(acpu); amem_r = gv(amem); amem_trend_r = gv(amem_trend)
+    amem_short_r = gv(amem_short)
     ametrics_r = gv(ametrics); anet_r = gv(anet); aload_r = gv(aload); adisk_r = gv(adisk)
     window_sec = max(1, end - start)
     window_start_ms = start * 1000
@@ -10298,6 +10391,9 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
             "mem_delta_gb": None, "mem_delta_pct": None,
             "mem_recent_avg_gb": None, "mem_prev_avg_gb": None,
             "mem_restarted_48h": False,
+            "mem_short_ready": False, "mem_short_grow": False,
+            "mem_short_delta_gb": None, "mem_short_pct": None,
+            "mem_restarted_3h": False,
             "mem_limit_ratio": None, "cpu_limit_ratio": None,
             "sys_mem_ratio": None, "sys_avail_pct": None,
             "load15_ratio": None, "free_disk_pct": None, "open_sockets": None,
@@ -10346,6 +10442,19 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
         elif x.get("_mem_last") is not None:
             x["_mem_points"] = [(end, x["_mem_last"])]
 
+    for r in amem_short_r:
+        k = (r.get("tag.host") or "", r.get("tag.ip") or "")
+        x = ag.setdefault(k, agent_new(*k))
+        pts = [p for p in _ev_mem_points(r.get("HISTORY") or [])
+               if p[0] < mem_end_h]
+        sc = _ev_mem_short_compare(pts, mem_end_h)
+        x["mem_short_ready"] = bool(sc["ready"])
+        x["mem_short_grow"] = bool(sc["grow"])
+        if sc["delta"] is not None:
+            x["mem_short_delta_gb"] = round(sc["delta"] / (1024 ** 3), 3)
+        if sc["pct"] is not None:
+            x["mem_short_pct"] = round(sc["pct"], 1)
+
     for r in ametrics_r:
         k = (r.get("tag.host") or "", r.get("tag.ip") or "")
         x = ag.setdefault(k, agent_new(*k))
@@ -10363,6 +10472,12 @@ def build_env_overview(env, minutes=60, start_ts=None, end_ts=None, include_chec
             x["restarted"] = bool(ct_max >= window_start_ms)
             x["mem_restarted_48h"] = bool(
                 ct_max >= (mem_end_h - 2 * INSPECTION_MEM_DAY_SECONDS) * 1000)
+            x["mem_restarted_3h"] = bool(
+                ct_max >= mem_short_start * 1000)
+            if x["mem_restarted_3h"]:
+                # 3 小时内重启的进程不参与短时持续增长判断。
+                x["mem_short_ready"] = False
+                x["mem_short_grow"] = False
 
     for r in anet_r:
         k = (r.get("tag.host") or "", r.get("tag.ip") or "")
