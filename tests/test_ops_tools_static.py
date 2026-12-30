@@ -319,6 +319,26 @@ class OpsToolsStaticTests(unittest.TestCase):
             with self.subTest(server=snippet):
                 self.assertIn(snippet, src)
 
+    def test_queue_overwritten_is_labeled_as_drop(self):
+        page = read_static("ops-storage.html")
+        self.assertEqual(page.count('data-cap-sort-key="overwritten"'), 2)
+        self.assertEqual(page.count(">丢弃（覆盖）overwritten <span"), 2)
+        self.assertEqual(
+            page.count(
+                'data-cap-sort-key="overwritten" title="队列满时覆盖旧数据，即队列级丢弃数据；'
+                'DeepFlow 队列指标只上报 in / out / overwritten / pending"'
+            ),
+            2,
+        )
+        self.assertIn("没有单独的 drop 字段", page)
+        self.assertIn("解码 / 解包 / 接收丢弃在下方「数据管道与查询」表按主机展示", page)
+        js = read_static("ops-tools.js")
+        self.assertIn("队列丢弃（覆盖）", js)
+        self.assertIn("丢弃（覆盖） ", js)
+        help_page = read_static("help-content.html")
+        self.assertIn("丢弃（覆盖）overwritten", help_page)
+        self.assertIn("队列级丢弃只有 overwritten", help_page)
+
     def test_capacity_defaults_to_server_mode(self):
         page = read_static("ops-storage.html")
         server_btn = next(line for line in page.splitlines() if 'id="capModeServer"' in line)

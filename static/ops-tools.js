@@ -4891,7 +4891,7 @@
     if (s.max_disk_pct != null) {
       chips.push(capChip("最高磁盘 " + capPct(s.max_disk_pct), s.max_disk_pct >= 80 ? "is-warn" : ""));
     }
-    chips.push(capChip("队列覆盖 " + fmtInt(s.queue_overwritten), s.queue_overwritten > 0 ? "is-bad" : "is-ok"));
+    chips.push(capChip("队列丢弃（覆盖） " + fmtInt(s.queue_overwritten), s.queue_overwritten > 0 ? "is-bad" : "is-ok"));
     chips.push(capChip("最高 pending " + fmtInt(s.max_pending)));
     if ($("capServerChips")) $("capServerChips").innerHTML = chips.join("");
 
@@ -4953,7 +4953,7 @@
           esc(h.disk_path || "—") + "</div>" + capMiniBar(diskPct, diskCls) +
           '<div class="cap-cell-sub">已用 ' + esc(capGb(h.disk_used_gb)) + "</div></td>" +
           '<td><div class="cap-cell-main">峰值 ' + esc(fmtInt(h.queue_pending_max)) + "</div>" +
-          '<div class="cap-cell-sub ' + ((h.queue_overwritten || 0) > 0 ? "is-bad" : "") + '">覆盖 ' +
+          '<div class="cap-cell-sub ' + ((h.queue_overwritten || 0) > 0 ? "is-bad" : "") + '">丢弃（覆盖） ' +
           esc(fmtInt(h.queue_overwritten || 0)) + " · " + esc(fmtInt(h.queue_count || 0)) + " 个队列</div></td>" +
           "</tr>";
       }).join("") : '<tr><td colspan="7" class="ot-empty">暂无 server 数据</td></tr>';
@@ -4964,7 +4964,7 @@
     if ($("capQueueMeta")) {
       $("capQueueMeta").textContent = "共 " + fmtInt(qs.total || 0) + " 个队列（Ingester " +
         fmtInt(qs.ingester || 0) + " / Server " + fmtInt(qs.server || 0) + "）· 最高 pending " +
-        fmtInt(qs.max_pending || 0) + " · 覆盖 " + fmtInt(qs.overwritten || 0);
+        fmtInt(qs.max_pending || 0) + " · 丢弃（覆盖） " + fmtInt(qs.overwritten || 0);
     }
     function renderQueueTable(tableId, tableKey, rows) {
       const tb = $(tableId) && $(tableId).querySelector("tbody");
