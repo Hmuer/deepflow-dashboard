@@ -1,3 +1,12 @@
+## 0.416 (2026-12-31 10:50)
+- **巡检结果支持邮件推送到指定收件人**：巡检结果页右上角新增「邮件推送」按钮（位于「导出报告 / 立即巡检」旁），复用首页「系统设置 → 邮件推送」的 SMTP 与接收人配置，可把巡检结果 HTML 报告自动或手动发送给指定收件人。
+  - **推送配置**：弹窗内可设置「自动推送」开启 / 关闭（开启后每次手动 / 定时巡检完成自动发送该环境结果）、「推送条件」全部结果 / 仅异常·提醒·需确认时推送、接收人范围「发送给全部启用的接收人」或逐个勾选指定收件人；发件邮箱只读显示当前 SMTP 配置，未配置时提示前往首页邮件推送配置。
+  - **立即推送**：「立即推送当前结果」保存当前弹窗设置后，把当前环境最新一次巡检结果发送给所选收件人（不要求先开启自动推送）；当前环境无巡检记录时提示先立即巡检。
+  - **邮件内容**：复用 `report_render.render_inspection_html(run)` 生成完整 HTML 报告（结论、28 项明细、执行证据、服务器命令输出），同时提供纯文本摘要；主题为 `[DeepFlow 自动巡检] 环境名 · 异常/提醒摘要 · 时间`，通过现有 SMTP（SSL / STARTTLS / 不加密）发送，收件人仅限首页「邮件推送」中启用且选中的接收人。
+  - **自动推送与容错**：自动推送在 `_run_env_inspection` 保存记录后由后台线程发送，不阻塞巡检返回；发送失败只记录 `last_error`，不影响巡检记录与页面结果；开启自动推送但未配置 SMTP / 收件人时不会发信，错误会记录并在弹窗显示。配置全局生效（自动推送覆盖所有已执行巡检的环境，跟随巡检自身的定时 / 手动执行，无需额外配置定时）；弹窗底部显示上次推送时间、最近环境、上次错误。
+  - **接口与存储**：`SETTINGS["inspection_mail"]` 保存 `enabled / only_issue / recipient_ids / recipient_mode / last_sent / last_error / last_env / last_run_id`；新增 `GET /api/inspection-mail`、`POST /api/inspection-mail`（保存设置）、`POST /api/inspection-mail/send`（推送当前环境最新结果）；`_inspection_mail_save` 校验 recipient_mode 与「启用 + 指定收件人不能为空」，`_inspection_mail_targets` 只取启用的接收人，`_inspection_mail_after_run` / `_inspection_mail_send_run` 负责自动与手动发送；不引入新依赖。
+- **文档 / 测试 / 验证**：帮助手册、`skills/SKILL.md`、首页与 landing 同步邮件推送说明；新增 `tests/test_inspection_mail.py` 7 项（配置 / 校验 / 目标选择 / SMTP 消息主题与 HTML 报告 / 失败处理 / 自动推送过滤与运行钩子 / UI 静态断言）；全量 607 项测试通过；Demo 主机 Python 3.6.8 上 `test_inspection_mail` 7 项 + `test_inspection_optimization` 85 项通过。Demo 实测（0.416）：弹窗正常打开并显示当前环境最新结果；无 SMTP / 无收件人时保存关闭 / 全部模式成功，点击发送返回「没有收件人…」且不影响页面；zxx 实测接收人（2 个启用）与发件邮箱回显、启用 + 指定收件人为空被前端拦截、600px 无横向溢出；隔离环境用本地调试 SMTP 验证真实发送：手动推送 1 封到指定收件人，随后触发一次 28 项巡检自动再发 1 封给 2 个启用收件人，邮件含 HTML 巡检报告、主题与收件人正确，`last_sent / last_env / last_run_id` 正常更新；未向生产收件人发送测试邮件。
+
 ## 0.415 (2026-12-31 09:49)
 - **移除巡检设置中的「巡检项执行」子页签**：该页逐项配置 28 个检查项的自动 / SSH / 人工确认执行方式，实际使用价值低且让巡检设置过于复杂；按反馈整体下线。
   - **界面**：巡检设置由 5 个子页签精简为 4 个：定时巡检 / 服务器命令巡检 / DeepFlow 集群 kubeconfig / 阈值设置。移除 `#setTabChecks`、`#setChecksPane`、`#insCheckList`、`#insHostOptions` 及 `renderCheckSettings` / `collectCheckSettings` / `syncCheckModeFields` / `renderHostOptions`；保存巡检设置只提交定时、巡检命令与阈值，不再提交 `check_settings`；巡检设置顶部、定时巡检 / 服务器命令说明与帮助手册同步移除逐项执行设置描述；执行证据中的旧版逐项 SSH 结果改标「巡检项 SSH 检查（历史记录）」以兼容历史记录展示。

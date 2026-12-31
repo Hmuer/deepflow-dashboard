@@ -95,7 +95,8 @@ class MoreTabsStaticTests(unittest.TestCase):
         result = page[page.index('id="insPaneResult"'):page.index('id="insPaneHistory"')]
         self.assertIn('id="insOverviewCard"', result)
         self.assertIn('id="insServer"', result)
-        settings = page[page.index('id="insPaneSettings"'):]
+        st_start = page.index('id="insPaneSettings"')
+        settings = page[st_start:page.index('<div class="ev-foot"', st_start)]
         self.assertIn('id="setSchedulePane"', settings)
         self.assertIn('id="setThresholdsPane"', settings)
         self.assertIn('id="insThresholdList"', settings)
@@ -107,9 +108,10 @@ class MoreTabsStaticTests(unittest.TestCase):
         # 设置表单使用页面内的独立字段样式，不能复用只作用于 .modal 的 row1/row2
         for snippet in ('class="ev-field-grid', 'class="ev-field ev-check"',
                         'class="ev-settings-lead"', 'class="ev-settings-note"',
-                        'class="ev-settings-desc"', 'ev-checkcfg-group'):
+                        'class="ev-settings-desc"'):
             with self.subTest(settings_snippet=snippet):
                 self.assertIn(snippet, settings)
+        self.assertIn('ev-checkcfg-group', page)
         for snippet in ('.ev-field-grid', '.ev-field.ev-check',
                         '.ev-field-grid[hidden]'):
             with self.subTest(settings_css=snippet):

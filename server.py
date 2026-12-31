@@ -2133,6 +2133,10 @@ def _run_env_inspection(env, minutes=60, start_ts=None, end_ts=None, trigger="ma
             "check_results": check_results,
         }
         _inspection_put_run(run)
+        try:
+            _inspection_mail_after_run(run)
+        except Exception:
+            pass
         return run
 
 
@@ -6123,6 +6127,245 @@ def _report_mail_loop():
         except Exception:
             pass
         time.sleep(60)
+
+
+# ---------------------------------------------------- 巡检结果邮件推送（手动 / 每次巡检后）
+_INSPECTION_MAIL_LOCK = threading.Lock()
+
+
+def _inspection_mail_state():
+    st = SETTINGS.get("inspection_mail") or {}
+    out = {"enabled": False, "only_issue": False, "recipient_ids": [],
+           "recipient_mode": "", "last_sent": 0, "last_error": "",
+           "last_env": "", "last_run_id": ""}
+    out.update(st)
+    mode = str(out.get("recipient_mode") or "").strip().lower()
+    if mode not in ("all", "selected"):
+        mode = "selected" if (out.get("recipient_ids") or []) else "all"
+    out["recipient_mode"] = mode
+    return out
+
+
+def _inspection_mail_public():
+    c = _inspection_mail_state()
+    ap = _alert_push_config()
+    sm = ap["smtp"]
+    return {
+        "config": {k: c.get(k) for k in (
+            "enabled", "only_issue", "recipient_ids", "recipient_mode",
+            "last_sent", "last_error", "last_env", "last_run_id")},
+        "recipients": ap["recipients"],
+        "smtp": {"host": sm.get("host", ""), "from": sm.get("from", ""),
+                 "configured": bool(sm.get("host") and sm.get("from"))},
+    }
+
+
+def _inspection_mail_save(body):
+    cur = _inspection_mail_state()
+    new = dict(cur)
+    body = body if isinstance(body, dict) else {}
+    if "enabled" in body:
+        new["enabled"] = bool(body["enabled"])
+    if "only_issue" in body:
+        new["only_issue"] = bool(body["only_issue"])
+    explicit_mode = "recipient_mode" in body
+    if "recipient_ids" in body:
+        raw = body["recipient_ids"]
+        if raw is None:
+            raw = []
+        if not isinstance(raw, list):
+            raise ApiError("recipient_ids 必须是数组")
+        valid = {r.get("id") for r in _alert_push_config()["recipients"]
+                 if r.get("enabled", True)}
+        seen = set()
+        ids = []
+        for x in raw:
+            sx = str(x)
+            if sx in valid and sx not in seen:
+                seen.add(sx)
+                ids.append(sx)
+        new["recipient_ids"] = ids
+    if explicit_mode:
+        mode = str(body.get("recipient_mode") or "").strip().lower()
+        if mode not in ("all", "selected"):
+            raise ApiError("recipient_mode 必须是 all 或 selected")
+        new["recipient_mode"] = mode
+    else:
+        if "recipient_ids" in body:
+            new["recipient_mode"] = "selected" if new.get("recipient_ids") else "all"
+        elif new.get("recipient_mode") not in ("all", "selected"):
+            new["recipient_mode"] = "selected" if new.get("recipient_ids") else "all"
+    if new["recipient_mode"] == "selected" and new.get("enabled") and not new.get("recipient_ids"):
+        raise ApiError("请至少选择一个接收人，或把发送范围设为「全部启用接收人」")
+    SETTINGS["inspection_mail"] = new
+    save_settings()
+    return new
+
+
+def _inspection_mail_targets(cfg):
+    ap = _alert_push_config()
+    ids = set(cfg.get("recipient_ids") or [])
+    recs = [r for r in ap["recipients"] if r.get("enabled", True)]
+    mode = str(cfg.get("recipient_mode") or "").strip().lower()
+    if mode not in ("all", "selected"):
+        mode = "selected" if ids else "all"
+    if mode == "selected":
+        return [r for r in recs if r.get("id") in ids]
+    return recs
+
+
+def _inspection_smtp_send(sm, targets, subject, text_body, html_body):
+    if not targets:
+        raise ApiError("没有收件人：请先在首页 → 系统设置 → 邮件推送 添加并启用接收人")
+    if not sm.get("host") or not sm.get("from"):
+        raise ApiError("还没有配置发件邮箱：请先在首页 → 系统设置 → 邮件推送 配置 SMTP 服务器和发件人邮箱")
+    from email.message import EmailMessage
+    import smtplib
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = sm.get("from")
+    msg["To"] = ", ".join(r.get("email") for r in targets if r.get("email"))
+    msg.set_content(text_body)
+    msg.add_alternative(html_body, subtype="html")
+    host = sm.get("host")
+    try:
+        port = int(sm.get("port") or 465)
+    except (TypeError, ValueError):
+        port = 465
+    sec = sm.get("security") or "ssl"
+    try:
+        if sec == "ssl":
+            srv = smtplib.SMTP_SSL(host, port, timeout=30, context=ssl.create_default_context())
+        else:
+            srv = smtplib.SMTP(host, port, timeout=30)
+            if sec == "starttls":
+                srv.starttls(context=ssl.create_default_context())
+        try:
+            _lu = sm.get("username") or (sm.get("from") if sm.get("password") else "")
+            if _lu:
+                srv.login(_lu, sm.get("password") or "")
+            srv.send_message(msg)
+        finally:
+            try:
+                srv.quit()
+            except Exception:
+                pass
+    except Exception as e:
+        ms = str(e)
+        if "unexpectedly closed" in ms.lower():
+            ms += "（常见原因：用户名应为完整邮箱地址；密码需填写邮箱授权码/客户端专用密码，而不是网页登录密码；确认邮箱设置里已开启 SMTP 服务）"
+        raise ApiError("邮件发送失败：" + ms)
+
+
+def _inspection_mail_conclusion(run):
+    summ = (run or {}).get("summary") or {}
+    c = summ.get("counts") or {}
+    concl = summ.get("conclusion") or {}
+    bits = []
+    if c.get("bad"):
+        bits.append("异常 %d" % int(c.get("bad") or 0))
+    if c.get("warn"):
+        bits.append("提醒 %d" % int(c.get("warn") or 0))
+    if c.get("unknown"):
+        bits.append("无法检查 %d" % int(c.get("unknown") or 0))
+    if c.get("manual"):
+        bits.append("需确认 %d" % int(c.get("manual") or 0))
+    line = " · ".join(bits) if bits else "巡检通过"
+    return c, concl, line
+
+
+def _inspection_mail_send_run(run):
+    cfg = _inspection_mail_state()
+    ap = _alert_push_config()
+    sm = ap["smtp"]
+    targets = _inspection_mail_targets(cfg)
+    if not targets:
+        raise ApiError("没有收件人：请先在首页 → 系统设置 → 邮件推送 添加并启用接收人")
+    if not sm.get("host") or not sm.get("from"):
+        raise ApiError("还没有配置发件邮箱：请先在首页 → 系统设置 → 邮件推送 配置 SMTP 服务器和发件人邮箱")
+    if not isinstance(run, dict) or not run.get("checks"):
+        raise ApiError("没有可发送的巡检结果")
+    try:
+        from report_render import render_inspection_html
+        html_body = render_inspection_html(run)
+    except Exception as e:
+        raise ApiError("生成巡检报告 HTML 失败：" + str(e))
+    c, concl, line = _inspection_mail_conclusion(run)
+    env_name = run.get("env_name") or run.get("env_id") or "DeepFlow 环境"
+    try:
+        ts_ms = int(run.get("generated_at") or 0)
+    except Exception:
+        ts_ms = 0
+    at_txt = time.strftime("%Y-%m-%d %H:%M", time.localtime(ts_ms / 1000.0 if ts_ms else time.time()))
+    subject = "[DeepFlow 自动巡检] %s · %s · %s" % (env_name, line, at_txt)
+    text_body = (
+        "DeepFlow 自动定时巡检结果\n"
+        "环境：%s\n"
+        "巡检时间：%s\n"
+        "结论：%s\n"
+        "状态统计：异常 %d / 提醒 %d / 无法检查 %d / 需确认 %d / 正常 %d / 不适用 %d\n"
+        "\n请在支持 HTML 的邮件客户端查看完整巡检报告（含 28 项明细、执行证据与服务器命令输出）。\n" % (
+            env_name, at_txt, concl.get("text") or line,
+            int(c.get("bad") or 0), int(c.get("warn") or 0),
+            int(c.get("unknown") or 0), int(c.get("manual") or 0),
+            int(c.get("ok") or 0), int(c.get("na") or 0)))
+    with _INSPECTION_MAIL_LOCK:
+        try:
+            _inspection_smtp_send(sm, targets, subject, text_body, html_body)
+        except Exception as e:
+            st = dict(SETTINGS.get("inspection_mail") or cfg)
+            st["last_error"] = str(e)
+            SETTINGS["inspection_mail"] = st
+            save_settings()
+            raise
+        st = dict(SETTINGS.get("inspection_mail") or cfg)
+        st["last_sent"] = int(time.time())
+        st["last_error"] = ""
+        st["last_env"] = str(run.get("env_id") or "")
+        st["last_run_id"] = str(run.get("id") or "")
+        SETTINGS["inspection_mail"] = st
+        save_settings()
+    return "已发送至 " + "、".join(r.get("email") or "" for r in targets)
+
+
+def _inspection_mail_send_latest(env_id=None):
+    env = find_env(env_id or None)
+    if not env:
+        raise ApiError("没有可用的环境")
+    run = _inspection_get_run(env["id"])
+    if not run:
+        raise ApiError("当前环境暂无巡检记录，请先点击「立即巡检」生成结果后再推送")
+    return _inspection_mail_send_run(run)
+
+
+def _inspection_mail_should_send(run, cfg=None):
+    cfg = cfg if isinstance(cfg, dict) else _inspection_mail_state()
+    if not cfg.get("enabled"):
+        return False
+    if not cfg.get("only_issue"):
+        return True
+    counts = ((run or {}).get("summary") or {}).get("counts") or {}
+    return any(int(counts.get(k) or 0) > 0
+               for k in ("bad", "warn", "unknown", "manual"))
+
+
+def _inspection_mail_after_run(run, background=True):
+    try:
+        cfg = _inspection_mail_state()
+        if not _inspection_mail_should_send(run, cfg):
+            return False
+        if background:
+            def _job():
+                try:
+                    _inspection_mail_send_run(run)
+                except Exception:
+                    pass
+            threading.Thread(target=_job, daemon=True).start()
+        else:
+            _inspection_mail_send_run(run)
+        return True
+    except Exception:
+        return False
 
 
 # ---------------------------------------------------- 邮件推送配置 (SMTP + 接收人)
@@ -23887,6 +24130,741 @@ def _app_version():
         return ""
 
 
+# ---------------------------------------------------- 当前平台使用统计（0.416）
+# 首页右下角「当前平台使用统计」：统计 16 个功能模块点击量、邮件推送量、
+# 巡检次数、拨测次数。模块点击 / 邮件推送从本版本上线起累计（无历史可回填）；
+# 巡检 / 拨测在首次初始化时从现有历史记录回填，之后通过写出钩子增量累计。
+USAGE_FILE = os.path.join(DATA_DIR, "usage_stats.json")
+_USAGE_LOCK = threading.RLock()
+_USAGE_STORE = None
+_USAGE_DAY_KEEP = 400
+_USAGE_DIRTY = False
+
+_USAGE_MODULE_DEFS = (
+    ("business-wall", "业务全景状态", "业务观测", "/business-wall.html"),
+    ("dashboard", "业务健康看板", "业务观测", "/dashboard.html"),
+    ("probe", "链路主动拨测", "业务观测", "/probe.html"),
+    ("npb-check", "流量分发分析", "运营观测", "/npb-check.html"),
+    ("resource", "资源资产清单", "运营观测", "/resource.html"),
+    ("ops-storage", "平台容量分析", "运营观测", "/ops-storage.html"),
+    ("operations", "平台使用统计", "运营观测", "/operations.html"),
+    ("environment", "平台运行状态", "运营观测", "/environment.html"),
+    ("component-monitor", "开源组件监控", "运营观测", "/component-monitor.html"),
+    ("inspection", "自动定时巡检", "运营观测", "/inspection.html"),
+    ("ops-npb", "分发策略导入导出", "运维工具", "/ops-npb.html"),
+    ("ops-cloud", "云资源录入", "运维工具", "/ops-cloud.html"),
+    ("ops-key", "云平台密钥解密", "运维工具", "/ops-key.html"),
+    ("ops-install", "采集器安装", "运维工具", "/ops-install.html"),
+    ("ops-agents", "采集器批量升级", "运维工具", "/ops-agents.html"),
+    ("changes", "版本变更比对", "运维工具", "/changes.html"),
+)
+_USAGE_MODULE_BY_FILE = {
+    "business-wall.html": "business-wall",
+    "dashboard.html": "dashboard",
+    "probe.html": "probe",
+    "npb-check.html": "npb-check",
+    "resource.html": "resource",
+    "ops-storage.html": "ops-storage",
+    "operations.html": "operations",
+    "environment.html": "environment",
+    "component-monitor.html": "component-monitor",
+    "inspection.html": "inspection",
+    "ops-npb.html": "ops-npb",
+    "ops-cloud.html": "ops-cloud",
+    "ops-key.html": "ops-key",
+    "ops-install.html": "ops-install",
+    "ops-agents.html": "ops-agents",
+    "changes.html": "changes",
+}
+_USAGE_RANGES = (
+    ("today", "今日"),
+    ("7d", "近 7 天"),
+    ("30d", "近 30 天"),
+    ("all", "全部"),
+)
+_USAGE_RANGE_KEYS = frozenset(k for k, _ in _USAGE_RANGES)
+_USAGE_TABLE_KEYS = ("modules", "events")
+_USAGE_GROUP_ORDER = ("业务观测", "运营观测", "运维工具")
+
+
+def _usage_day_str(ts):
+    try:
+        return time.strftime("%Y-%m-%d", time.localtime(int(ts)))
+    except Exception:
+        return time.strftime("%Y-%m-%d")
+
+
+def _usage_day_start(day_str):
+    try:
+        return int(time.mktime(time.strptime(day_str + " 00:00:00", "%Y-%m-%d %H:%M:%S")))
+    except Exception:
+        return 0
+
+
+def _usage_new_store(now=None):
+    now = int(now or time.time())
+    return {
+        "version": 1,
+        "created_at": now,
+        "updated_at": now,
+        "backfilled": {},
+        "totals": {"modules": {}, "events": {}, "module_last": {},
+                   "mail_last": {}, "event_last": {}},
+        "days": {},
+    }
+
+
+def _usage_normalize_store(raw, now=None):
+    now = int(now or time.time())
+    out = _usage_new_store(now)
+    if not isinstance(raw, dict):
+        return out
+    try:
+        out["version"] = int(raw.get("version") or 1)
+    except Exception:
+        out["version"] = 1
+    for k in ("created_at", "updated_at"):
+        try:
+            v = int(raw.get(k) or 0)
+        except Exception:
+            v = 0
+        if v > 0:
+            out[k] = v
+    bf = raw.get("backfilled")
+    if isinstance(bf, dict):
+        out["backfilled"] = {str(k): bool(v) for k, v in bf.items()}
+    totals = raw.get("totals")
+    if isinstance(totals, dict):
+        for table in _USAGE_TABLE_KEYS:
+            src = totals.get(table)
+            if isinstance(src, dict):
+                dst = {}
+                for k, v in src.items():
+                    try:
+                        n = int(v or 0)
+                    except Exception:
+                        continue
+                    if n:
+                        dst[str(k)] = n
+                out["totals"][table] = dst
+        for lm in ("module_last", "mail_last", "event_last"):
+            src = totals.get(lm)
+            if isinstance(src, dict):
+                dst = {}
+                for k, v in src.items():
+                    try:
+                        n = int(v or 0)
+                    except Exception:
+                        continue
+                    if n > 0:
+                        dst[str(k)] = n
+                out["totals"][lm] = dst
+    days = raw.get("days")
+    if isinstance(days, dict):
+        clean = {}
+        for day, bucket in days.items():
+            if not isinstance(day, str) or not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+                continue
+            if not isinstance(bucket, dict):
+                continue
+            nb = {}
+            for table in _USAGE_TABLE_KEYS:
+                src = bucket.get(table)
+                if isinstance(src, dict):
+                    dst = {}
+                    for k, v in src.items():
+                        try:
+                            n = int(v or 0)
+                        except Exception:
+                            continue
+                        if n:
+                            dst[str(k)] = n
+                    if dst:
+                        nb[table] = dst
+            if nb:
+                clean[day] = nb
+        out["days"] = clean
+    return out
+
+
+def _usage_load_file():
+    try:
+        with open(USAGE_FILE, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        return _usage_normalize_store(raw)
+    except Exception:
+        return _usage_new_store()
+
+
+def _usage_trim_days_locked(store):
+    days = store.get("days")
+    if not isinstance(days, dict) or len(days) <= _USAGE_DAY_KEEP:
+        return
+    keep = set(sorted(days.keys())[-_USAGE_DAY_KEEP:])
+    for k in [k for k in list(days.keys()) if k not in keep]:
+        days.pop(k, None)
+
+
+def _usage_save_locked(store):
+    try:
+        store["updated_at"] = int(time.time())
+        _usage_trim_days_locked(store)
+        d = os.path.dirname(USAGE_FILE)
+        if d and not os.path.isdir(d):
+            os.makedirs(d, exist_ok=True)
+        tmp = USAGE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(store, f, ensure_ascii=False, separators=(",", ":"))
+        _chmod_private(tmp)
+        os.replace(tmp, USAGE_FILE)
+        _chmod_private(USAGE_FILE)
+        return True
+    except Exception:
+        return False
+
+
+def _usage_bump_locked(store, table, key, count=1, ts=None, last_map=None, last_key=None):
+    if table not in _USAGE_TABLE_KEYS:
+        return
+    try:
+        count = int(count)
+    except Exception:
+        return
+    if count <= 0:
+        return
+    ts = int(ts or time.time())
+    day = _usage_day_str(ts)
+    days = store.get("days")
+    if not isinstance(days, dict):
+        days = {}
+        store["days"] = days
+    bucket = days.get(day)
+    if not isinstance(bucket, dict):
+        bucket = {}
+        days[day] = bucket
+    bt = bucket.get(table)
+    if not isinstance(bt, dict):
+        bt = {}
+        bucket[table] = bt
+    bt[key] = int(bt.get(key) or 0) + count
+    totals = store.get("totals")
+    if not isinstance(totals, dict):
+        totals = {"modules": {}, "events": {}, "module_last": {},
+                  "mail_last": {}, "event_last": {}}
+        store["totals"] = totals
+    tt = totals.get(table)
+    if not isinstance(tt, dict):
+        tt = {}
+        totals[table] = tt
+    tt[key] = int(tt.get(key) or 0) + count
+    if last_map and last_key:
+        lm = totals.get(last_map)
+        if not isinstance(lm, dict):
+            lm = {}
+            totals[last_map] = lm
+        if ts > int(lm.get(last_key) or 0):
+            lm[last_key] = ts
+    store["updated_at"] = int(time.time())
+
+
+def _usage_collect_probe_history():
+    """读取当前 probe.json 中保留的全部拨测记录，用于首次回填。"""
+    out = []
+    try:
+        with _PROBE_LOCK:
+            runs_map = _PROBE_STORE.get("runs") if isinstance(_PROBE_STORE, dict) else {}
+            for tid, runs in (runs_map or {}).items():
+                for r in (runs or []):
+                    if not isinstance(r, dict):
+                        continue
+                    try:
+                        ts = int(r.get("ts") or 0)
+                    except Exception:
+                        continue
+                    if ts <= 0:
+                        continue
+                    try:
+                        start_fail = _probe_run_kind(r) == "start"
+                    except Exception:
+                        start_fail = str(r.get("failure_kind") or "") == "start"
+                    out.append((ts, bool(r.get("ok")), start_fail))
+    except Exception:
+        return []
+    return out
+
+
+def _usage_collect_inspection_history():
+    """读取 inspections.json 索引中的巡检元数据，用于首次回填。"""
+    out = []
+    try:
+        with _INSPECTION_LOCK:
+            data = _inspection_index_load()
+        runs = data.get("runs") if isinstance(data, dict) else {}
+        for env_id, metas in (runs or {}).items():
+            for m in (metas or []):
+                if not isinstance(m, dict):
+                    continue
+                try:
+                    ts_ms = int(m.get("generated_at") or 0)
+                except Exception:
+                    continue
+                if ts_ms <= 0:
+                    continue
+                summ = m.get("summary") if isinstance(m.get("summary"), dict) else {}
+                counts = summ.get("counts") if isinstance(summ.get("counts"), dict) else {}
+                try:
+                    bad = int(counts.get("bad") or 0)
+                    warn = int(counts.get("warn") or 0)
+                except Exception:
+                    bad = warn = 0
+                out.append((int(ts_ms // 1000), str(m.get("trigger") or "manual"), bad, warn))
+    except Exception:
+        return []
+    return out
+
+
+def _usage_apply_probe_backfill_locked(store, entries):
+    for ts, ok, start_fail in entries:
+        _usage_bump_locked(store, "events", "probe_total", 1, ts, "event_last", "probe")
+        if ok:
+            _usage_bump_locked(store, "events", "probe_ok", 1, ts)
+        if start_fail:
+            _usage_bump_locked(store, "events", "probe_start_fail", 1, ts)
+
+
+def _usage_apply_inspection_backfill_locked(store, entries):
+    for ts, trig, bad, warn in entries:
+        sched = (trig == "schedule")
+        _usage_bump_locked(store, "events", "inspection_total", 1, ts, "event_last", "inspection")
+        _usage_bump_locked(store, "events",
+                           "inspection_schedule" if sched else "inspection_manual", 1, ts)
+        if bad > 0:
+            _usage_bump_locked(store, "events", "inspection_bad_runs", 1, ts)
+        if warn > 0:
+            _usage_bump_locked(store, "events", "inspection_warn_runs", 1, ts)
+
+
+def _usage_ensure_ready():
+    """加载 usage_stats.json；首次初始化时从巡检 / 拨测现有历史回填（幂等）。"""
+    global _USAGE_STORE
+    with _USAGE_LOCK:
+        if _USAGE_STORE is not None:
+            return _USAGE_STORE
+        store = _usage_load_file()
+    bf = store.get("backfilled") or {}
+    need_probe = not bf.get("probe")
+    need_insp = not bf.get("inspection")
+    # 先在不持有 _USAGE_LOCK 的情况下读取历史快照，避免与写入钩子形成锁顺序环。
+    probe_entries = _usage_collect_probe_history() if need_probe else []
+    ins_entries = _usage_collect_inspection_history() if need_insp else []
+    with _USAGE_LOCK:
+        if _USAGE_STORE is None:
+            _USAGE_STORE = store
+        st = _USAGE_STORE
+        bf = st.setdefault("backfilled", {})
+        changed = False
+        if need_probe and not bf.get("probe"):
+            _usage_apply_probe_backfill_locked(st, probe_entries)
+            bf["probe"] = True
+            changed = True
+        if need_insp and not bf.get("inspection"):
+            _usage_apply_inspection_backfill_locked(st, ins_entries)
+            bf["inspection"] = True
+            changed = True
+        if changed or not os.path.isfile(USAGE_FILE):
+            _usage_save_locked(st)
+        return st
+
+
+def _usage_flush():
+    """把批量拨测钩子累积的内存计数写盘（每轮拨测结束时调用）。"""
+    global _USAGE_DIRTY
+    if not _USAGE_DIRTY:
+        return False
+    try:
+        with _USAGE_LOCK:
+            st = _USAGE_STORE
+            if st is not None:
+                _usage_save_locked(st)
+            _USAGE_DIRTY = False
+        return True
+    except Exception:
+        return False
+
+
+def _usage_record_module(page_rel, ts=None):
+    """记录一次功能模块页面访问；page_rel 为模块 HTML 文件名（如 dashboard.html）。"""
+    key = _USAGE_MODULE_BY_FILE.get(str(page_rel or ""))
+    if not key:
+        return False
+    try:
+        _usage_ensure_ready()
+        now = int(ts or time.time())
+        with _USAGE_LOCK:
+            st = _USAGE_STORE
+            if st is None:
+                return False
+            _usage_bump_locked(st, "modules", key, 1, now, "module_last", key)
+            _usage_save_locked(st)
+        return True
+    except Exception:
+        return False
+
+
+def _usage_record_mail(kind, recipients=0, trigger="manual", ts=None):
+    """记录一次成功邮件推送。kind: report / inspection / test；trigger: manual / schedule / auto。"""
+    try:
+        kind = str(kind or "").strip().lower()
+        if kind not in ("report", "inspection", "test"):
+            return False
+        try:
+            recipients = max(0, int(recipients or 0))
+        except Exception:
+            recipients = 0
+        trg = str(trigger or "").strip().lower()
+        auto = trg in ("auto", "schedule", "scheduled")
+        if kind == "report":
+            base = "mail_report_schedule" if auto else "mail_report_manual"
+        elif kind == "inspection":
+            base = "mail_inspection_auto" if auto else "mail_inspection_manual"
+        else:
+            base = "mail_test"
+        _usage_ensure_ready()
+        now = int(ts or time.time())
+        with _USAGE_LOCK:
+            st = _USAGE_STORE
+            if st is None:
+                return False
+            _usage_bump_locked(st, "events", base, 1, now, "mail_last", kind)
+            if recipients:
+                _usage_bump_locked(st, "events", base + "_rcpts", recipients, now)
+            _usage_save_locked(st)
+        return True
+    except Exception:
+        return False
+
+
+def _usage_record_inspection(run, ts=None):
+    """记录一次已保存的巡检（_inspection_put_run 写出钩子）。"""
+    try:
+        if not isinstance(run, dict):
+            return False
+        if ts is None:
+            try:
+                ts = int(run.get("generated_at") or 0) // 1000
+            except Exception:
+                ts = 0
+        if not ts:
+            ts = int(time.time())
+        trig = str(run.get("trigger") or "manual")
+        sched = (trig == "schedule")
+        summ = run.get("summary") if isinstance(run.get("summary"), dict) else {}
+        counts = summ.get("counts") if isinstance(summ.get("counts"), dict) else {}
+        try:
+            bad = int(counts.get("bad") or 0)
+            warn = int(counts.get("warn") or 0)
+        except Exception:
+            bad = warn = 0
+        _usage_ensure_ready()
+        with _USAGE_LOCK:
+            st = _USAGE_STORE
+            if st is None:
+                return False
+            _usage_bump_locked(st, "events", "inspection_total", 1, ts,
+                               "event_last", "inspection")
+            _usage_bump_locked(st, "events",
+                               "inspection_schedule" if sched else "inspection_manual", 1, ts)
+            if bad > 0:
+                _usage_bump_locked(st, "events", "inspection_bad_runs", 1, ts)
+            if warn > 0:
+                _usage_bump_locked(st, "events", "inspection_warn_runs", 1, ts)
+            _usage_save_locked(st)
+        return True
+    except Exception:
+        return False
+
+
+def _usage_record_probe(rec, save=True, ts=None):
+    """记录一条拨测执行记录（_probe_commit_run 写出钩子）。"""
+    global _USAGE_DIRTY
+    try:
+        if not isinstance(rec, dict):
+            return False
+        if ts is None:
+            try:
+                ts = int(rec.get("ts") or 0)
+            except Exception:
+                ts = 0
+        if not ts:
+            ts = int(time.time())
+        try:
+            start_fail = _probe_run_kind(rec) == "start"
+        except Exception:
+            start_fail = str(rec.get("failure_kind") or "") == "start"
+        ok = bool(rec.get("ok"))
+        _usage_ensure_ready()
+        with _USAGE_LOCK:
+            st = _USAGE_STORE
+            if st is None:
+                return False
+            _usage_bump_locked(st, "events", "probe_total", 1, ts, "event_last", "probe")
+            if ok:
+                _usage_bump_locked(st, "events", "probe_ok", 1, ts)
+            if start_fail:
+                _usage_bump_locked(st, "events", "probe_start_fail", 1, ts)
+            if save:
+                _usage_save_locked(st)
+            else:
+                _USAGE_DIRTY = True
+        return True
+    except Exception:
+        return False
+
+
+def _usage_range_info(key, now=None):
+    now = int(now or time.time())
+    key = str(key or "today").strip().lower()
+    if key not in _USAGE_RANGE_KEYS:
+        key = "today"
+    label = dict(_USAGE_RANGES).get(key, "今日")
+    today = _usage_day_str(now)
+    if key == "all":
+        return {"key": key, "label": label, "start": None, "end": now,
+                "from_date": "", "to_date": today, "is_all": True}
+    try:
+        today_d = datetime.datetime.strptime(today, "%Y-%m-%d").date()
+    except Exception:
+        today_d = None
+    if key == "today":
+        from_date = today
+    elif key == "7d":
+        from_date = ((today_d - datetime.timedelta(days=6)).strftime("%Y-%m-%d")
+                     if today_d else today)
+    else:
+        from_date = ((today_d - datetime.timedelta(days=29)).strftime("%Y-%m-%d")
+                     if today_d else today)
+    return {"key": key, "label": label, "start": _usage_day_start(from_date), "end": now,
+            "from_date": from_date, "to_date": today, "is_all": False}
+
+
+def _usage_sum_range_locked(store, key, now=None):
+    mods = {}
+    events = {}
+    totals = store.get("totals") if isinstance(store.get("totals"), dict) else {}
+    if key == "all":
+        mods = dict(totals.get("modules") or {})
+        events = dict(totals.get("events") or {})
+        return mods, events
+    info = _usage_range_info(key, now)
+    from_d, to_d = info["from_date"], info["to_date"]
+    days = store.get("days") if isinstance(store.get("days"), dict) else {}
+    for day, bucket in days.items():
+        if not isinstance(day, str) or not isinstance(bucket, dict):
+            continue
+        if day < from_d or day > to_d:
+            continue
+        for table, dst in (("modules", mods), ("events", events)):
+            src = bucket.get(table)
+            if not isinstance(src, dict):
+                continue
+            for k, v in src.items():
+                try:
+                    n = int(v or 0)
+                except Exception:
+                    continue
+                if n:
+                    dst[str(k)] = dst.get(str(k), 0) + n
+    return mods, events
+
+
+def _usage_counts_from(mods, events):
+    e = events or {}
+
+    def _ev(k):
+        try:
+            return int(e.get(k) or 0)
+        except Exception:
+            return 0
+
+    mod_total = 0
+    for v in (mods or {}).values():
+        try:
+            mod_total += int(v or 0)
+        except Exception:
+            pass
+    mail_report = _ev("mail_report_schedule") + _ev("mail_report_manual")
+    mail_inspection = _ev("mail_inspection_auto") + _ev("mail_inspection_manual")
+    mail_test = _ev("mail_test")
+    mail_total = mail_report + mail_inspection + mail_test
+    mail_rcpts = (_ev("mail_report_schedule_rcpts") + _ev("mail_report_manual_rcpts")
+                  + _ev("mail_inspection_auto_rcpts") + _ev("mail_inspection_manual_rcpts")
+                  + _ev("mail_test_rcpts"))
+    inspections = _ev("inspection_total")
+    probes = _ev("probe_total")
+    return {
+        "module_clicks": mod_total,
+        "mail_pushes": mail_total,
+        "mail_recipients": mail_rcpts,
+        "inspections": inspections,
+        "probes": probes,
+        "actions_total": mod_total + mail_total + inspections + probes,
+    }
+
+
+def _usage_stats_payload(key="today", now=None):
+    """组装 /api/usage-stats 响应；口径与数据结构见 skills/SKILL.md 与 0.416 CHANGELOG。"""
+    _usage_ensure_ready()
+    _usage_flush()
+    now = int(now or time.time())
+    range_info = _usage_range_info(key, now)
+    key = range_info["key"]
+    with _USAGE_LOCK:
+        st = _USAGE_STORE or _usage_new_store(now)
+        mods, events = _usage_sum_range_locked(st, key, now)
+        today_mods, today_events = _usage_sum_range_locked(st, "today", now)
+        totals_obj = st.get("totals") if isinstance(st.get("totals"), dict) else {}
+        module_last = dict(totals_obj.get("module_last") or {})
+        mail_last = dict(totals_obj.get("mail_last") or {})
+        event_last = dict(totals_obj.get("event_last") or {})
+        tracking_since = int(st.get("created_at") or 0) or now
+    total_counts = _usage_counts_from(mods, events)
+    today_counts = _usage_counts_from(today_mods, today_events)
+    mod_total = total_counts["module_clicks"]
+    modules = []
+    group_sums = OrderedDict()
+    for g in _USAGE_GROUP_ORDER:
+        group_sums[g] = 0
+    for mkey, label, group, href in _USAGE_MODULE_DEFS:
+        try:
+            clicks = int(mods.get(mkey) or 0)
+        except Exception:
+            clicks = 0
+        modules.append({
+            "key": mkey,
+            "label": label,
+            "group": group,
+            "href": href,
+            "clicks": clicks,
+            "share": round(clicks * 100.0 / mod_total, 1) if mod_total else 0.0,
+            "last_at": int(module_last.get(mkey) or 0),
+        })
+        if group in group_sums:
+            group_sums[group] += clicks
+        else:
+            group_sums[group] = clicks
+    module_groups = [
+        {"name": g, "clicks": n,
+         "share": round(n * 100.0 / mod_total, 1) if mod_total else 0.0}
+        for g, n in group_sums.items()
+    ]
+
+    e = events or {}
+
+    def _ev(k):
+        try:
+            return int(e.get(k) or 0)
+        except Exception:
+            return 0
+
+    report_schedule = _ev("mail_report_schedule")
+    report_manual = _ev("mail_report_manual")
+    inspection_auto = _ev("mail_inspection_auto")
+    inspection_manual = _ev("mail_inspection_manual")
+    test_count = _ev("mail_test")
+    report_rcpts = _ev("mail_report_schedule_rcpts") + _ev("mail_report_manual_rcpts")
+    inspection_rcpts = _ev("mail_inspection_auto_rcpts") + _ev("mail_inspection_manual_rcpts")
+    test_rcpts = _ev("mail_test_rcpts")
+    mail_items = [
+        {"key": "report", "label": "报表推送",
+         "count": report_schedule + report_manual, "recipients": report_rcpts,
+         "schedule": report_schedule, "manual": report_manual,
+         "last_at": int(mail_last.get("report") or 0)},
+        {"key": "inspection", "label": "巡检结果推送",
+         "count": inspection_auto + inspection_manual, "recipients": inspection_rcpts,
+         "auto": inspection_auto, "manual": inspection_manual,
+         "last_at": int(mail_last.get("inspection") or 0)},
+        {"key": "test", "label": "SMTP 测试",
+         "count": test_count, "recipients": test_rcpts,
+         "last_at": int(mail_last.get("test") or 0)},
+    ]
+    mail_total = report_schedule + report_manual + inspection_auto + inspection_manual + test_count
+    mail_rcpts_total = report_rcpts + inspection_rcpts + test_rcpts
+    mail_last_at = max([it["last_at"] for it in mail_items] or [0])
+
+    ins_total = _ev("inspection_total")
+    ins_manual = _ev("inspection_manual")
+    ins_schedule = _ev("inspection_schedule")
+    ins_bad = _ev("inspection_bad_runs")
+    ins_warn = _ev("inspection_warn_runs")
+    inspections_obj = {
+        "total": ins_total,
+        "manual": ins_manual,
+        "schedule": ins_schedule,
+        "bad_runs": ins_bad,
+        "warn_runs": ins_warn,
+        "last_at": int(event_last.get("inspection") or 0),
+    }
+
+    probe_total = max(0, _ev("probe_total"))
+    probe_start = min(max(0, _ev("probe_start_fail")), probe_total)
+    probe_exec = max(0, probe_total - probe_start)
+    probe_ok = min(max(0, _ev("probe_ok")), probe_exec)
+    probe_fail = max(0, probe_exec - probe_ok)
+    probe_availability = round(probe_ok * 100.0 / probe_exec, 2) if probe_exec else None
+    try:
+        with _PROBE_LOCK:
+            _ptasks = list(_PROBE_STORE.get("tasks") or []) if isinstance(_PROBE_STORE, dict) else []
+    except Exception:
+        _ptasks = []
+    probes_obj = {
+        "total": probe_total,
+        "ok": probe_ok,
+        "fail": probe_fail,
+        "start_fail": probe_start,
+        "exec": probe_exec,
+        "availability": probe_availability,
+        "tasks": len(_ptasks),
+        "enabled_tasks": sum(1 for t in _ptasks if isinstance(t, dict) and t.get("enabled")),
+        "last_at": int(event_last.get("probe") or 0),
+    }
+
+    try:
+        env_count = len(STORE.get("envs") or [])
+    except Exception:
+        env_count = 0
+    version = _app_version() or "当前版本"
+    notes = [
+        "模块点击与邮件推送自 v%s 起开始累计；巡检与拨测已导入平台现有历史记录并持续累计。" % version,
+        "模块点击量按进入功能页面的次数统计：首页卡片、标题功能菜单和直接访问均计入，刷新页面计 1 次。",
+        "邮件推送量按成功发送的推送次数统计（一次发送给多个收件人计 1 次），收件人按人次统计；失败发送不计入。",
+        "巡检次数按已保存的巡检记录统计（手动 / 定时）；拨测次数按任务 × 节点的执行记录统计（含启动失败）。",
+        "统计范围为当前工作台全部已配置环境；「最近使用 / 最近推送」为累计最近时间，不受当前时间范围影响。",
+    ]
+    return {
+        "ok": True,
+        "generated_at": now,
+        "generated_at_ms": int(now * 1000),
+        "range": range_info,
+        "ranges": [{"key": k, "label": l} for k, l in _USAGE_RANGES],
+        "scope": {"label": "全部环境", "env_count": env_count},
+        "tracking_since": tracking_since,
+        "tracking_since_text": time.strftime("%Y-%m-%d %H:%M", time.localtime(tracking_since)),
+        "totals": total_counts,
+        "today": today_counts,
+        "modules": modules,
+        "module_groups": module_groups,
+        "mail": {
+            "total": mail_total,
+            "recipients": mail_rcpts_total,
+            "last_at": mail_last_at,
+            "items": mail_items,
+        },
+        "inspections": inspections_obj,
+        "probes": probes_obj,
+        "notes": notes,
+    }
+
+
 _HELP_CHANGELOG_LOCK = threading.Lock()
 _HELP_CHANGELOG_CACHE = {"key": None, "chapter": "", "latest": None, "total": 0}
 
@@ -36827,6 +37805,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(_report_mail_public(), ensure_ascii=False))
             return
 
+        if path == "/api/inspection-mail":
+            self._send(200, json.dumps(_inspection_mail_public(), ensure_ascii=False))
+            return
+
         if path == "/api/alert-push":
             self._send(200, json.dumps(_alert_push_public(), ensure_ascii=False))
             return
@@ -38062,6 +39044,26 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/report-mail/send":
             try:
                 msg = _report_mail_send()
+                self._send(200, json.dumps({"ok": True, "message": msg}, ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/inspection-mail":
+            try:
+                _inspection_mail_save(body)
+                self._send(200, json.dumps({"ok": True, **_inspection_mail_public()}, ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/inspection-mail/send":
+            try:
+                msg = _inspection_mail_send_latest(str((body or {}).get("env") or ""))
                 self._send(200, json.dumps({"ok": True, "message": msg}, ensure_ascii=False))
             except ApiError as e:
                 self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))

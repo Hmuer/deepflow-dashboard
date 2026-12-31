@@ -495,6 +495,18 @@
     .ev-check-toggle { margin-left: 0; }
     .ev-check-body { padding-left: 10px; padding-right: 10px; }
   }
+  /* 0.416 巡检结果邮件推送 */
+  #insMailRcpts { max-height: 160px; overflow-y: auto; border: 1px solid var(--line); padding: 6px 8px; margin-top: 4px; }
+  #insMailModal #insMailRcpts .ins-mail-rcpt-row { display: flex; align-items: center; gap: 10px; width: auto; margin: 0; padding: 6px 8px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); border: 0; cursor: pointer; }
+  #insMailModal #insMailRcpts .ins-mail-rcpt-row:hover { background: var(--soft-fill); }
+  #insMailModal #insMailRcpts input.ins-mail-rcpt { width: 14px; height: 14px; flex: none; margin: 0; padding: 0; accent-color: var(--accent); }
+  #insMailModal #insMailRcpts .ins-mail-rcpt-name { color: var(--text); }
+  #insMailModal #insMailRcpts .ins-mail-rcpt-mail { color: var(--dim); }
+  #insMailModal .ins-mail-all-row { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 4px; font-family: var(--mono); font-size: 11.5px; line-height: 1.6; color: var(--text); cursor: pointer; }
+  #insMailModal .ins-mail-all-row input { width: 14px; height: 14px; flex: none; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
+  #insMailModal #insMailRcpts.is-all .ins-mail-rcpt-row { cursor: default; color: var(--muted); }
+  #insMailModal #insMailRcpts.is-all .ins-mail-rcpt-row:hover { background: transparent; }
+  #insMailModal #insMailRcpts input.ins-mail-rcpt:disabled { cursor: default; }
 </style>
 
 </head>
@@ -561,6 +573,7 @@
       <button type="button" class="df-tab" role="tab" id="insTabSettings" data-ins-tab="settings" aria-selected="false" aria-controls="insPaneSettings" tabindex="-1">巡检设置</button>
     </div>
     <div class="df-tab-actions">
+      <button type="button" id="insMailBtn" class="ev-logout-btn" title="巡检结果邮件推送设置">邮件推送</button>
       <button type="button" id="insExportBtn" class="ev-logout-btn" title="导出当前巡检记录为 HTML 报告">导出报告</button>
       <button type="button" id="insRunBtn" class="ev-logout-btn ev-btn-primary" title="按当前环境和巡检数据窗口立即巡检（数据窗口在巡检设置中配置）">立即巡检</button>
     </div>
@@ -751,6 +764,49 @@
   </div>
 </div>
 
+<div class="modal-mask" id="insMailModal" hidden>
+  <div class="modal" style="width:720px">
+    <div class="modal-head">
+      <h2>巡检结果邮件推送</h2>
+      <button type="button" class="x" id="insMailClose" aria-label="关闭">×</button>
+    </div>
+    <p class="modal-tip">每次手动 / 定时巡检完成后，把该环境的巡检结果 <b>HTML 报告</b>（含结论、28 项明细、执行证据与服务器命令输出）通过首页「邮件推送」配置的 SMTP 发件邮箱发送给所选接收人。也可以随时把<b>当前环境最新一次</b>巡检结果立即推送给指定收件人；自动推送对所有已配置环境生效，无需单独配置定时（跟随巡检自身的定时 / 手动执行）。</p>
+    <form id="insMailForm" autocomplete="off" novalidate>
+      <div class="row2">
+        <label>自动推送
+          <select id="insMailEnabled">
+            <option value="0">关闭（仅手动推送）</option>
+            <option value="1">开启（每次巡检完成后自动发送）</option>
+          </select>
+        </label>
+        <label>推送条件
+          <select id="insMailOnlyIssue">
+            <option value="0">推送全部巡检结果</option>
+            <option value="1">仅存在异常 / 提醒 / 需确认时推送</option>
+          </select>
+        </label>
+      </div>
+      <div class="row2">
+        <label>发件邮箱（来自 首页 → 系统设置 → 邮件推送）
+          <input id="insMailFrom" readonly>
+        </label>
+        <label>当前环境 / 最新巡检结果
+          <input id="insMailLatest" readonly>
+        </label>
+      </div>
+      <h3 style="margin-top:12px">接收人（来自 首页 → 系统设置 → 邮件推送）</h3>
+      <label class="ins-mail-all-row"><input type="checkbox" id="insMailAllRcpts"><span>发送给全部启用的接收人（不逐个勾选）</span></label>
+      <div id="insMailRcpts"></div>
+      <div class="form-actions">
+        <span id="insMailMsg" class="mono-msg"></span>
+        <button type="button" id="insMailSendBtn" class="ghost">立即推送当前结果</button>
+        <button type="submit" id="insMailSaveBtn" class="primary">保存设置</button>
+      </div>
+      <div id="insMailStatus" class="modal-tip" style="margin-top:6px"></div>
+    </form>
+  </div>
+</div>
+
 <div class="nav-toast" id="envToast" hidden role="status" aria-live="polite">
   <div class="nt-card">
     <div class="nt-gif-wrap"><img class="nt-gif" src="/static/common_loading.gif" alt=""></div>
@@ -767,7 +823,7 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const state = { envId: "", envs: [], minutes: 10080, custom: null,
-    insConfig: {}, ssh: {}, kube: {},
+    insConfig: {}, ssh: {}, kube: {}, mailData: null,
     thresholdItems: [], checkThresholds: {},
     latestRun: null, history: [], selectedId: "", insToken: 0,
     insRun: null, insRunId: "", insFilter: "", insQuery: "", groupOpen: {},
@@ -1766,6 +1822,90 @@
     }
     return { thresholds: out };
   }
+  // ---------- 巡检结果邮件推送 ----------
+  function insMailTargets() {
+    const all = $("insMailAllRcpts").checked;
+    return {
+      mode: all ? "all" : "selected",
+      ids: [...document.querySelectorAll(".ins-mail-rcpt:checked")].map((x) => x.value),
+    };
+  }
+  function insMailTargetsInvalid(targets, forSend) {
+    if (targets.mode === "selected" && !targets.ids.length) {
+      if (!forSend && $("insMailEnabled").value !== "1") return false;
+      $("insMailMsg").textContent = "请至少选择一个接收人，或勾选「发送给全部启用的接收人」。";
+      $("insMailMsg").className = "mono-msg err-text";
+      return true;
+    }
+    return false;
+  }
+  function insMailPayload(targets) {
+    return {
+      enabled: $("insMailEnabled").value === "1",
+      only_issue: $("insMailOnlyIssue").value === "1",
+      recipient_mode: targets.mode,
+      recipient_ids: targets.ids,
+    };
+  }
+  function insMailLatestTxt() {
+    const env = (state.envs || []).find((x) => x.id === state.envId);
+    const name = env ? env.name : (state.envId || "未选择环境");
+    const run = state.latestRun;
+    if (!run) return name + " · 暂无巡检记录（请先立即巡检）";
+    const c = ((run.summary || {}).counts) || {};
+    return name + " · " + fmtDateTime(run.generated_at) + " · 异常 " + (c.bad || 0)
+      + " / 提醒 " + (c.warn || 0) + " / 正常 " + (c.ok || 0);
+  }
+  function showInsMail(show) {
+    const modal = $("insMailModal");
+    if (!modal) return;
+    modal.hidden = !show;
+    if (show) loadInspectionMail();
+  }
+  async function loadInspectionMail() {
+    try {
+      const j = await (await fetch("/api/inspection-mail", { cache: "no-store" })).json();
+      if (j.error) throw new Error(j.error);
+      state.mailData = j;
+      const c = j.config || {};
+      $("insMailEnabled").value = c.enabled ? "1" : "0";
+      $("insMailOnlyIssue").value = c.only_issue ? "1" : "0";
+      const recs = (j.recipients || []).filter((r) => r.enabled !== false);
+      const ids = new Set(c.recipient_ids || []);
+      const mode = (c.recipient_mode === "all" || c.recipient_mode === "selected")
+        ? c.recipient_mode : (ids.size ? "selected" : "all");
+      const allOn = mode === "all";
+      $("insMailAllRcpts").checked = allOn;
+      $("insMailRcpts").classList.toggle("is-all", allOn);
+      $("insMailRcpts").innerHTML = recs.length
+        ? recs.map((r) => `<label class="ins-mail-rcpt-row"><input type="checkbox" class="ins-mail-rcpt" value="${esc(r.id)}" ${allOn ? "checked disabled" : (ids.has(r.id) ? "checked" : "")}><span class="ins-mail-rcpt-name">${esc(r.name || "")}</span><span class="ins-mail-rcpt-mail">&lt;${esc(r.email || "")}&gt;</span></label>`).join("")
+        : '<div class="ev-empty">还没有接收人：请到 首页 → 系统设置 → 邮件推送 添加接收人</div>';
+      $("insMailFrom").value = j.smtp && j.smtp.configured ? j.smtp.from : "";
+      $("insMailFrom").placeholder = j.smtp && j.smtp.configured ? "" : "未配置（请到 首页 → 系统设置 → 邮件推送 配置 SMTP）";
+      $("insMailLatest").value = insMailLatestTxt();
+      const st = [];
+      st.push("上次推送：" + (c.last_sent ? new Date(c.last_sent * 1000).toLocaleString() : "从未推送"));
+      if (c.last_env) {
+        const e = (state.envs || []).find((x) => x.id === c.last_env);
+        st.push("最近环境：" + (e ? e.name : c.last_env));
+      }
+      if (c.last_error) st.push("上次错误：" + c.last_error);
+      $("insMailStatus").textContent = st.join(" · ");
+    } catch (e) {
+      $("insMailStatus").textContent = "加载设置失败：" + e.message;
+    }
+  }
+  async function saveInspectionMail(targets) {
+    const r = await fetch("/api/inspection-mail", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(insMailPayload(targets)),
+    });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || "保存失败");
+    state.mailData = j;
+    return j;
+  }
   async function testKubeConfig() {
     const btn = $("insKubeTestBtn"), msg = $("insKubeMsg");
     if (!btn || btn.disabled) return;
@@ -2034,6 +2174,74 @@
     });
     setInsTab(insTabFromHash(), { writeHash: false });
     $("insKubeTestBtn").addEventListener("click", testKubeConfig);
+    $("insMailBtn").addEventListener("click", () => showInsMail(true));
+    $("insMailClose").addEventListener("click", () => showInsMail(false));
+    $("insMailModal").addEventListener("click", (e) => { if (e.target === $("insMailModal")) showInsMail(false); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !$("insMailModal").hidden) showInsMail(false);
+    });
+    $("insMailAllRcpts").addEventListener("change", () => {
+      const all = $("insMailAllRcpts").checked;
+      document.querySelectorAll(".ins-mail-rcpt").forEach((x) => {
+        if (all) x.checked = true;
+        x.disabled = all;
+      });
+      $("insMailRcpts").classList.toggle("is-all", all);
+    });
+    $("insMailForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const targets = insMailTargets();
+      if (insMailTargetsInvalid(targets, false)) return;
+      $("insMailMsg").textContent = "保存中…";
+      $("insMailMsg").className = "mono-msg";
+      try {
+        await saveInspectionMail(targets);
+        $("insMailMsg").textContent = "已保存";
+        $("insMailMsg").className = "mono-msg ok-text";
+        await loadInspectionMail();
+      } catch (e) {
+        $("insMailMsg").textContent = "保存失败：" + e.message;
+        $("insMailMsg").className = "mono-msg err-text";
+      }
+    });
+    $("insMailSendBtn").addEventListener("click", async () => {
+      const targets = insMailTargets();
+      if (insMailTargetsInvalid(targets, true)) return;
+      if (!state.envId) {
+        $("insMailMsg").textContent = "请先选择环境。";
+        $("insMailMsg").className = "mono-msg err-text";
+        return;
+      }
+      if (!state.latestRun) {
+        $("insMailMsg").textContent = "当前环境暂无巡检记录，请先点击「立即巡检」后再推送。";
+        $("insMailMsg").className = "mono-msg err-text";
+        return;
+      }
+      $("insMailMsg").textContent = "保存设置并生成巡检报告…";
+      $("insMailMsg").className = "mono-msg";
+      try {
+        await saveInspectionMail(targets);
+        $("insMailMsg").textContent = "正在生成巡检报告并发送邮件…";
+        const r = await fetch("/api/inspection-mail/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ env: state.envId }),
+        });
+        const j = await r.json();
+        if (!j.ok) {
+          $("insMailMsg").textContent = "推送失败：" + (j.error || "");
+          $("insMailMsg").className = "mono-msg err-text";
+          await loadInspectionMail();
+          return;
+        }
+        $("insMailMsg").textContent = "已推送当前结果：" + (j.message || "");
+        $("insMailMsg").className = "mono-msg ok-text";
+        await loadInspectionMail();
+      } catch (e) {
+        $("insMailMsg").textContent = "推送失败：" + e.message;
+        $("insMailMsg").className = "mono-msg err-text";
+      }
+    });
     document.querySelectorAll("#insSettingsCard .ev-set-tab").forEach((b) => {
       b.addEventListener("click", () => setSettingsTab(b.dataset.setTab));
     });
