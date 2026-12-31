@@ -1124,6 +1124,27 @@ class InspectionUiTextTests(unittest.TestCase):
                 self.assertIn(snippet, html)
         self.assertNotIn('insIssueCount(c) ? "issues" : "all"', html)
 
+    def test_inspection_threshold_settings_ui(self):
+        with open(os.path.join(ROOT, "static", "inspection.html"),
+                  encoding="utf-8") as fh:
+            html = fh.read()
+        for snippet in (
+                'id="setTabThresholds"',
+                'id="setThresholdsPane"',
+                'id="insThresholdList"',
+                'id="insThresholdResetBtn"',
+                "阈值设置",
+                "function renderThresholdSettings(",
+                "function collectCheckThresholds(",
+                "function refreshThresholdRow(",
+                "function resetThresholdRow(",
+                "data-thr-key",
+                "data-thr-reset",
+                "check_thresholds: thrs.thresholds",
+                'thresholds: "setThresholdsPane"'):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, html)
+
 
 class InspectionExpansionInternalTests(unittest.TestCase):
     def _build(self, servers=None, agents=None, vtaps=None, resource_rows=None):
@@ -1468,5 +1489,162 @@ class InspectionExpansionExternalTests(unittest.TestCase):
         self.assertEqual(run["checks"][-1]["name"], "Server 队列与查询延迟")
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
+class InspectionThresholdTests(unittest.TestCase):
+    def test_threshold_schema_covers_all_items(self):
+        self.assertEqual(set(server.INSPECTION_THRESHOLD_DEFS),
+                         set(server.INSPECTION_CHECK_NAMES))
+        view = server._inspection_threshold_items_view()
+        self.assertEqual(len(view), 28)
+        self.assertEqual([x["name"] for x in view],
+                         [n for _, n in server.INSPECTION_CHECK_ITEMS])
+        self.assertEqual([x["name"] for x in view if not x["fields"]],
+                         ["时间同步"])
+        for name, fields in server.INSPECTION_THRESHOLD_DEFS.items():
+            for f in fields:
+                self.assertGreaterEqual(f["min"], 0)
+                self.assertLessEqual(f["min"], f["default"])
+                self.assertLessEqual(f["default"], f["max"])
+
+    def test_threshold_validation_overrides_and_reset(self):
+        env = {"id": "t"}
+        f, err = server._inspection_threshold_fields(
+            {"check_thresholds": {"磁盘使用率": {"warn_pct": 70, "bad_pct": 80}}}, env)
+        self.assertIsNone(err)
+        self.assertEqual(f["checkThresholds"],
+                         {"磁盘使用率": {"warn_pct": 70, "bad_pct": 80}})
+        f2, err2 = server._inspection_threshold_fields({
+            "check_thresholds": {
+                "磁盘使用率": {"warn_pct": 80, "bad_pct": 90},
+                "主机可用内存": {"warn_pct": 25, "bad_pct": 10},
+            }}, env)
+        self.assertIsNone(err2)
+        self.assertEqual(f2["checkThresholds"], {"主机可用内存": {"warn_pct": 25}})
+        env.update(f2)
+        eff = server._inspection_thresholds(env)
+        self.assertEqual(eff["主机可用内存"]["warn_pct"], 25)
+        self.assertEqual(eff["主机可用内存"]["bad_pct"], 10)
+        self.assertEqual(eff["磁盘使用率"]["warn_pct"], 80)
+        cases = [
+            ({"磁盘使用率": {"warn_pct": 90, "bad_pct": 80}},
+             "异常阈值需大于提醒阈值"),
+            ({"主机可用内存": {"warn_pct": 10, "bad_pct": 20}},
+             "异常阈值需小于提醒阈值"),
+            ({"磁盘使用率": {"warn_pct": 80, "bad_pct": 90, "nope": 1}},
+             "不支持阈值项"),
+            ({"磁盘使用率": {"warn_pct": "x"}}, "必须为数字"),
+            ({"K8S集群状态": {"bad_nodes": 1.5}}, "必须为整数"),
+            ({"磁盘使用率": {"bad_pct": 100}}, "之间"),
+        ]
+        for raw, msg in cases:
+            f3, err3 = server._inspection_threshold_fields(
+                {"check_thresholds": raw}, env)
+            self.assertIsNone(f3)
+            self.assertIn(msg, err3)
+        f4, err4 = server._inspection_threshold_fields(
+            {"check_thresholds": {}}, env)
+        self.assertIsNone(err4)
+        self.assertEqual(f4["checkThresholds"], {})
+
+    def test_thresholds_apply_to_disk_host_and_queue(self):
+        raw = _raw_empty()
+        vt = ({"DATA": []}, None)
+
+        def build(thr):
+            with mock.patch.object(
+                    server, "_inspection_mysql_backup_check",
+                    return_value={"state": "ok", "detail": "mock", "action": ""}):
+                return server._build_env_inspection(
+                    [{"host": "n1", "disk_pct": 85, "disk_pct_path": "/"}],
+                    [], {"server": [], "agent": []},
+                    raw, raw, vt, raw, raw, raw, raw, raw, raw, None, raw,
+                    include_checks=True, thresholds=thr)
+
+        by_name = {c["name"]: c for c in build(None)["checks"]}
+        self.assertEqual(by_name["磁盘使用率"]["state"], "warn")
+        by_name2 = {c["name"]: c for c in build(
+            {"磁盘使用率": {"warn_pct": 70, "bad_pct": 80}})["checks"]}
+        self.assertEqual(by_name2["磁盘使用率"]["state"], "bad")
+        self.assertIn("≥80%", by_name2["磁盘使用率"]["detail"])
+
+        c = server._inspection_host_memory_check(
+            [{"host": "a", "host_mem_avail_pct": 18}],
+            thresholds={"主机可用内存": {"warn_pct": 25, "bad_pct": 20}})
+        self.assertEqual(c[0], "bad")
+        self.assertIn("≤20%", c[1])
+
+        ing = [{"tag.host": "h1", "tag.module": "flow_log",
+                "tag.index": "0", "c": 6000.0, "ov": 0.0}]
+
+        def fake(env, table, metrics, group, top="20", where=None, start=None,
+                 end=None, interval=60, include_history=True, db="deepflow_admin"):
+            return ing if table == "deepflow_server_ingester_queue" else []
+
+        with mock.patch.object(server, "_admin_top", side_effect=fake):
+            c = server._inspection_server_queue_check(
+                {"id": "t"}, 60,
+                thresholds={"Server 队列与查询延迟": {"pending_warn": 7000}})
+        self.assertEqual(c["state"], "ok")
+
+    def test_thresholds_apply_to_mysql_clickhouse_and_npb(self):
+        tmp = tempfile.mkdtemp(prefix="df-mysql-thr-")
+        try:
+            now = time.time()
+            today = datetime.date.fromtimestamp(now)
+            for i in range(server.INSPECTION_MYSQL_BACKUP_DAYS):
+                day = today - datetime.timedelta(days=i)
+                path = os.path.join(
+                    tmp, "backup-deepflow-%s.sql.gz" % day.isoformat())
+                with open(path, "wb") as fh:
+                    fh.truncate(2 * 1024 * 1024)
+                ts = time.mktime((day.year, day.month, day.day, 0, 0, 56,
+                                  0, 0, -1))
+                os.utime(path, (ts, ts))
+            ok = server._inspection_mysql_backup_check(tmp, now_ts=now)
+            self.assertEqual(ok["state"], "ok")
+            bad = server._inspection_mysql_backup_check(
+                tmp, now_ts=now,
+                thresholds={"MySQL数据库备份是否正常": {"min_size_mb": 3}})
+            self.assertEqual(bad["state"], "bad")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+        now_ms = int(time.time() * 1000)
+        ck = {"configured": True,
+              "latest": {"ok": True, "partial": False,
+                         "nodes": [{"ok": True}],
+                         "summary": {
+                             "node_count": 1, "ok_node_count": 1,
+                             "failed_node_count": 0, "disk_use_pct": 79.4,
+                             "days_left": None, "ttl_overdue_count": 0,
+                             "ttl_stale_count": 0, "no_ttl_table_count": 0,
+                             "no_ttl_bytes": 0, "ttl_unknown_table_count": 0},
+                         "errors": [], "warnings": []},
+              "meta": {"last_collect_at": now_ms - 60000, "last_error": ""}}
+        with mock.patch.object(server, "_opt_ck_view", return_value=ck):
+            c = server._inspection_clickhouse_check(
+                {"id": "t"},
+                thresholds={"ClickHouse 容量与保留": {
+                    "disk_warn_pct": 70, "disk_bad_pct": 90}})
+        self.assertEqual(c["state"], "warn")
+        self.assertIn("≥70%", c["detail"])
+
+        base = {
+            "summary": {
+                "policy_total": 3, "policy_enabled": 2, "policy_valid": 1,
+                "policy_distribute": 1, "tunnel_total": 2,
+                "tunnel_referenced": 2,
+                "issue_counts": {"invalid": 1, "tunnel_missing": 0,
+                                 "no_traffic": 0, "dropped_to_zero": 0},
+                "unknown_packets": 0, "unknown_bytes": 0,
+                "matched_agent_packets": 10, "matched_agent_active": 1,
+                "sender_packets": 10},
+            "config_issues": [{"name": "bad-p", "type": "invalid"}],
+            "no_traffic": [], "dropped_to_zero": [],
+            "metric_errors": {}, "resource_errors": {}}
+        with mock.patch.object(server, "build_npb_overview", return_value=base):
+            c0 = server._inspection_npb_health_check({"id": "t"}, 60)
+            c2 = server._inspection_npb_health_check(
+                {"id": "t"}, 60,
+                thresholds={"流量分发策略健康": {"invalid_count": 2}})
+        self.assertEqual(c0["state"], "bad")
+        self.assertEqual(c2["state"], "ok")

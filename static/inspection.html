@@ -464,6 +464,25 @@
   .ev-evidence-desc { font-family: var(--sans); font-size: 11px; line-height: 1.65; color: var(--dim); margin-bottom: 6px; }
   .ev-evidence .ev-ins-subhead { margin-top: 10px; padding-top: 0; border-top: 0; }
   .ev-ins-meta { margin: 2px 0 0; }
+  /* 0.414 巡检阈值设置 */
+  .ev-threshold-list { margin-top: 8px; }
+  .ev-thr-item { border: 1px solid var(--line); background: var(--panel2); margin-top: 8px; }
+  .ev-thr-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 9px 11px; }
+  .ev-thr-head .ev-checkcfg-name { flex: 1; min-width: 160px; }
+  .ev-thr-state { font-family: var(--mono); font-size: 9.5px; padding: 1px 6px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+  .ev-thr-state.custom { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+  .ev-thr-reset { border: 0; background: transparent; color: var(--dim); font-family: var(--mono); font-size: 10px; cursor: pointer; padding: 2px 4px; }
+  .ev-thr-reset:hover { color: var(--accent); text-decoration: underline; }
+  .ev-thr-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px 12px; padding: 10px 12px 12px; border-top: 1px dashed var(--line); }
+  .ev-thr-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .ev-thr-label { font-family: var(--sans); font-size: 11.5px; line-height: 1.5; color: var(--muted); }
+  .ev-thr-input-wrap { display: flex; align-items: center; gap: 5px; }
+  .ev-thr-field input { width: 100%; max-width: 140px; height: 30px; padding: 0 8px; background: var(--input-bg); color: var(--text); border: 1px solid var(--line2); font-family: var(--mono); font-size: 12px; outline: none; box-sizing: border-box; }
+  .ev-thr-field input:focus { border-color: var(--accent); }
+  .ev-thr-unit { font-family: var(--mono); font-size: 10px; color: var(--dim); min-width: 18px; }
+  .ev-thr-hint { font-family: var(--sans); font-size: 10px; line-height: 1.5; color: var(--dim); }
+  .ev-thr-empty { padding: 9px 11px 10px; border-top: 1px dashed var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  @media (max-width: 760px) { .ev-thr-fields { grid-template-columns: 1fr; } }
   @media (max-width: 760px) {
     .ev-summary { padding: 12px 12px 10px; }
     .ev-summary-title { font-size: 18px; }
@@ -600,15 +619,16 @@
         <h3>巡检设置</h3>
         <span class="ev-fold-meta" id="insSettingsSummary">按当前环境保存</span>
       </div>
-      <div class="desc">定时巡检是全局配置，对所有环境生效；服务器命令巡检、DeepFlow 集群 kubeconfig 与巡检项执行设置按当前环境保存。SSH / Kubernetes 连接在「系统设置 → 连接管理」统一维护；本页只读显示并保留巡检命令、巡检项与定时计划。</div>
+      <div class="desc">定时巡检是全局配置，对所有环境生效；服务器命令巡检、DeepFlow 集群 kubeconfig、巡检项执行与阈值设置按当前环境保存。SSH / Kubernetes 连接在「系统设置 → 连接管理」统一维护；本页只读显示并保留巡检命令、巡检项、阈值与定时计划。</div>
       <p class="ev-modal-env">当前环境：<b id="insEnvLabel">-</b></p>
-      <form id="inspectionForm" autocomplete="off">
+      <form id="inspectionForm" autocomplete="off" novalidate>
         <div class="ev-set-scroll">
         <div class="ev-set-tabs" role="tablist" aria-label="巡检设置分类">
           <button type="button" class="ev-set-tab active" id="setTabSchedule" data-set-tab="schedule" role="tab" aria-selected="true" aria-controls="setSchedulePane">定时巡检</button>
           <button type="button" class="ev-set-tab" id="setTabServer" data-set-tab="server" role="tab" aria-selected="false" aria-controls="setServerPane">服务器命令巡检</button>
           <button type="button" class="ev-set-tab" id="setTabKube" data-set-tab="kube" role="tab" aria-selected="false" aria-controls="setKubePane">DeepFlow 集群 kubeconfig</button>
           <button type="button" class="ev-set-tab" id="setTabChecks" data-set-tab="checks" role="tab" aria-selected="false" aria-controls="setChecksPane">巡检项执行</button>
+          <button type="button" class="ev-set-tab" id="setTabThresholds" data-set-tab="thresholds" role="tab" aria-selected="false" aria-controls="setThresholdsPane">阈值设置</button>
         </div>
         <div class="ev-set-pane" id="setSchedulePane" role="tabpanel" aria-labelledby="setTabSchedule">
         <div class="ev-settings-lead">
@@ -714,6 +734,18 @@
         <datalist id="insHostOptions"></datalist>
         <p class="ev-settings-note">逐项设置为「SSH 命令」时，需先在「服务器命令巡检」页签启用并配置免密 SSH；MySQL 备份保持「自动」时固定检查 Dashboard 本机目录，不依赖 SSH。SSH 检查失败会影响巡检健康度；未启用或连接失败时标记为「无法检查」，不会当作正常。</p>
         </div>
+        <div class="ev-set-pane" id="setThresholdsPane" role="tabpanel" aria-labelledby="setTabThresholds" hidden>
+        <div class="ev-settings-lead">
+          <h3>巡检阈值 <span class="ev-scope-tag">当前环境</span></h3>
+          <p class="ev-settings-desc">按当前环境设置每项巡检的判定阈值；未修改的项使用平台默认值。修改后点击底部「保存巡检设置」生效，下次手动 / 定时巡检按新阈值判定，摘要、健康度与报告同步使用新阈值。「时间同步」由服务器命令退出码 / 人工确认判定，无可调阈值；其余各项均可设置数值 / 数量阈值。</p>
+        </div>
+        <div class="ev-row">
+          <button type="button" id="insThresholdResetBtn" class="ev-logout-btn">全部恢复默认</button>
+          <span class="ev-fold-meta" id="insThresholdSummary">按当前环境保存</span>
+        </div>
+        <div id="insThresholdList" class="ev-threshold-list"></div>
+        <p class="ev-settings-note">阈值按当前环境保存，不随历史记录回溯；历史记录保留当时判定结果。留空不允许保存；异常阈值与提醒阈值需保持合理大小关系（如磁盘异常阈值需大于提醒阈值，可用内存异常阈值需小于提醒阈值）。</p>
+        </div>
         </div>
         <div class="form-actions">
           <span id="insCfgMsg" class="ev-modal-msg"></span>
@@ -746,6 +778,7 @@
   const $ = (id) => document.getElementById(id);
   const state = { envId: "", envs: [], minutes: 10080, custom: null,
     insConfig: {}, ssh: {}, kube: {}, checkSettings: {}, checkItems: [],
+    thresholdItems: [], checkThresholds: {},
     latestRun: null, history: [], selectedId: "", insToken: 0,
     insRun: null, insRunId: "", insFilter: "", insQuery: "", groupOpen: {},
     insTab: "result", settingsTab: "schedule", historyTotal: 0, evidenceRunId: "" };
@@ -1365,6 +1398,8 @@
       state.insConfig = d.config || {};
       state.ssh = d.ssh || {};
       state.checkSettings = d.check_settings || {};
+      state.checkThresholds = d.check_thresholds || {};
+      state.thresholdItems = d.threshold_items || [];
       state.checkItems = d.check_items || [];
       state.history = d.history || [];
       state.historyTotal = Number(d.history_total != null ? d.history_total : state.history.length);
@@ -1579,16 +1614,30 @@
     $("insWeekday").value = String(state.insConfig.weekday == null ? 0 : state.insConfig.weekday);
     $("insTime").value = state.insConfig.time || "09:00";
   }
-  function updateCheckSettingsSummary() {
+  function updateSettingsSummary() {
     const rows = Array.from(document.querySelectorAll("#insCheckList [data-check-name]"));
     const custom = rows.filter((row) => {
       const sel = row.querySelector("[data-check-mode]");
       return sel && sel.value !== "auto";
     }).length;
+    let thrTotal = 0, thrCustom = 0;
+    document.querySelectorAll("#insThresholdList [data-thr-check]").forEach((row) => {
+      const item = insThresholdItem(row.dataset.thrCheck || "");
+      if (item && (item.fields || []).length) {
+        thrTotal += 1;
+        if (refreshThresholdRow(row)) thrCustom += 1;
+      }
+    });
     const sum = $("insSettingsSummary");
-    if (sum) sum.textContent = rows.length
-      ? (custom ? `已自定义 ${custom} / ${rows.length} 项` : "全部使用平台默认")
-      : "按当前环境保存";
+    if (!sum) return;
+    if (!rows.length && !thrTotal) { sum.textContent = "按当前环境保存"; return; }
+    const bits = [];
+    if (custom) bits.push(`执行 ${custom} / ${rows.length} 项`);
+    if (thrCustom) bits.push(`阈值 ${thrCustom} / ${thrTotal} 项`);
+    sum.textContent = bits.length ? `已自定义 ${bits.join(" · ")}` : "全部使用平台默认";
+  }
+  function updateCheckSettingsSummary() {
+    updateSettingsSummary();
   }
   function renderCheckSettings() {
     const list = $("insCheckList");
@@ -1668,6 +1717,156 @@
       out[name] = { mode: "ssh", hosts, path, command };
     }
     return { settings: out };
+  }
+  function thrValText(v, f) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return String(f.default);
+    if (f.integer) return String(Math.round(n));
+    return String(Number(n.toFixed(4)));
+  }
+  function insThresholdItems() {
+    return Array.isArray(state.thresholdItems) ? state.thresholdItems : [];
+  }
+  function insThresholdItem(name) {
+    return insThresholdItems().find((x) => x.name === name) || null;
+  }
+  function refreshThresholdRow(row) {
+    if (!row) return;
+    const item = insThresholdItem(row.dataset.thrCheck || "");
+    if (!item || !(item.fields || []).length) return;
+    let custom = false;
+    for (const f of item.fields) {
+      const inp = row.querySelector('[data-thr-key="' + f.key + '"]');
+      const v = Number(inp && inp.value);
+      if (!Number.isFinite(v) || Math.abs(v - Number(f.default)) > 1e-9) custom = true;
+    }
+    const st = row.querySelector("[data-thr-state]");
+    if (st) {
+      st.textContent = custom ? "已自定义" : "默认";
+      st.classList.toggle("custom", custom);
+    }
+    return custom;
+  }
+  function resetThresholdRow(row) {
+    if (!row) return;
+    const item = insThresholdItem(row.dataset.thrCheck || "");
+    if (!item || !(item.fields || []).length) return;
+    row.querySelectorAll("[data-thr-key]").forEach((inp) => {
+      const f = (item.fields || []).find((x) => x.key === inp.dataset.thrKey);
+      if (f) inp.value = thrValText(f.default, f);
+    });
+    refreshThresholdRow(row);
+    updateThresholdSummary();
+    $("insCfgMsg").textContent = "";
+  }
+  function updateThresholdSummary() {
+    const el = $("insThresholdSummary");
+    if (!el) return;
+    const rows = Array.from(document.querySelectorAll("#insThresholdList [data-thr-check]"));
+    let total = 0, custom = 0;
+    rows.forEach((row) => {
+      const item = insThresholdItem(row.dataset.thrCheck || "");
+      if (item && (item.fields || []).length) {
+        total += 1;
+        if (refreshThresholdRow(row)) custom += 1;
+      }
+    });
+    el.textContent = total
+      ? (custom ? "已自定义 " + custom + " / " + total + " 项" : "全部使用平台默认阈值")
+      : "按当前环境保存";
+    updateSettingsSummary();
+  }
+  function renderThresholdSettings() {
+    const list = $("insThresholdList");
+    if (!list) return;
+    const items = insThresholdItems().slice();
+    if (!items.length) {
+      list.innerHTML = '<div class="ev-empty">暂无可配置的巡检阈值。</div>';
+      updateThresholdSummary();
+      return;
+    }
+    const settings = state.checkThresholds || {};
+    const groups = [];
+    const byKind = {};
+    items.forEach((it) => {
+      const kind = it.kind || "其他";
+      if (!byKind[kind]) { byKind[kind] = []; groups.push(kind); }
+      byKind[kind].push(it);
+    });
+    const renderItem = (it) => {
+      const fields = it.fields || [];
+      const cur = settings[it.name] || {};
+      if (!fields.length) {
+        return `<div class="ev-thr-item" data-thr-check="${esc(it.name)}">
+          <div class="ev-thr-head">
+            <span class="ev-checkcfg-kind">${esc(INS_KIND_LABEL[it.kind] || it.kind || "")}</span>
+            <span class="ev-checkcfg-name">${esc(it.name)}</span>
+            <span class="ev-thr-state">固定判定</span>
+          </div>
+          <div class="ev-thr-empty">按状态 / 服务器命令退出码 / 人工确认判定，无可调数值阈值。</div>
+        </div>`;
+      }
+      return `<div class="ev-thr-item" data-thr-check="${esc(it.name)}">
+        <div class="ev-thr-head">
+          <span class="ev-checkcfg-kind">${esc(INS_KIND_LABEL[it.kind] || it.kind || "")}</span>
+          <span class="ev-checkcfg-name">${esc(it.name)}</span>
+          <span class="ev-thr-state" data-thr-state>默认</span>
+          <button type="button" class="ev-thr-reset" data-thr-reset>恢复默认</button>
+        </div>
+        <div class="ev-thr-fields">${fields.map((f) => {
+          const v = (cur[f.key] !== undefined && cur[f.key] !== null) ? cur[f.key] : f.default;
+          return `<label class="ev-thr-field" data-thr-field="${esc(f.key)}">
+            <span class="ev-thr-label">${esc(f.label)}</span>
+            <span class="ev-thr-input-wrap">
+              <input type="number" data-thr-key="${esc(f.key)}" value="${esc(thrValText(v, f))}" min="${esc(f.min)}" max="${esc(f.max)}" step="${f.integer ? esc(f.step || 1) : "any"}" inputmode="decimal" title="${esc(f.hint || f.label)}" aria-label="${esc(it.name + " " + f.label)}">
+              <span class="ev-thr-unit">${esc(f.unit || "")}</span>
+            </span>
+            <span class="ev-thr-hint">${esc(f.hint || "")}</span>
+          </label>`;
+        }).join("")}</div>
+      </div>`;
+    };
+    list.innerHTML = groups.map((kind) => {
+      const rows = byKind[kind];
+      return `<section class="ev-checkcfg-group">
+        <div class="ev-checkcfg-group-head">
+          <span class="ev-checkcfg-group-title">${esc(INS_KIND_LABEL[kind] || kind)}</span>
+          <span class="ev-checkcfg-group-desc">${esc(INS_KIND_DESC[kind] || "")}</span>
+          <span class="ev-checkcfg-group-count">${rows.length} 项</span>
+        </div>
+        ${rows.map(renderItem).join("")}
+      </section>`;
+    }).join("");
+    // 初始化每行的自定义标记
+    list.querySelectorAll("[data-thr-check]").forEach(refreshThresholdRow);
+    updateThresholdSummary();
+  }
+  function collectCheckThresholds() {
+    const out = {};
+    const rows = Array.from(document.querySelectorAll("#insThresholdList [data-thr-check]"));
+    for (const row of rows) {
+      const name = row.dataset.thrCheck || "";
+      const item = insThresholdItem(name);
+      const fields = (item && item.fields) || [];
+      if (!fields.length) continue;
+      const vals = {};
+      for (const f of fields) {
+        const inp = row.querySelector('[data-thr-key="' + f.key + '"]');
+        const raw = String((inp && inp.value) || "").trim();
+        if (raw === "") return { error: `巡检项「${name}」阈值「${f.label}」不能为空。` };
+        const num = Number(raw);
+        if (!Number.isFinite(num)) return { error: `巡检项「${name}」阈值「${f.label}」必须为数字。` };
+        if (num < Number(f.min) || num > Number(f.max)) {
+          return { error: `巡检项「${name}」阈值「${f.label}」需在 ${f.min} ~ ${f.max} 之间。` };
+        }
+        if (f.integer && !Number.isInteger(num)) {
+          return { error: `巡检项「${name}」阈值「${f.label}」必须为整数。` };
+        }
+        vals[f.key] = num;
+      }
+      out[name] = vals;
+    }
+    return { thresholds: out };
   }
   function renderHostOptions() {
     const hosts = [];
@@ -1752,11 +1951,12 @@
     if ($("insKubeConnLink")) $("insKubeConnLink").href = connLink("kube");
   }
   function setSettingsTab(name) {
-    const tabs = ["schedule", "server", "kube", "checks"];
+    const tabs = ["schedule", "server", "kube", "checks", "thresholds"];
     const active = tabs.includes(name) ? name : "schedule";
     state.settingsTab = active;
     const paneIds = { schedule: "setSchedulePane", server: "setServerPane",
-      kube: "setKubePane", checks: "setChecksPane" };
+      kube: "setKubePane", checks: "setChecksPane",
+      thresholds: "setThresholdsPane" };
     document.querySelectorAll("#insSettingsCard .ev-set-tab").forEach((b) => {
       const on = b.dataset.setTab === active;
       b.classList.toggle("active", on);
@@ -1781,12 +1981,15 @@
         state.kube = {};
         state.checkSettings = {};
         state.checkItems = [];
+        state.checkThresholds = {};
+        state.thresholdItems = [];
         populateScheduleFields();
         $("sshCommands").value = (state.insConfig.ssh_commands || []).map((c) => `${c.name} | ${c.command}`).join("\n");
         $("insEnvLabel").textContent = "未配置环境";
         renderConnectionSummaries();
         renderHostOptions();
         renderCheckSettings();
+        renderThresholdSettings();
       } catch (e) {
         $("insCfgMsg").textContent = "加载配置失败：" + e.message;
       }
@@ -1805,6 +2008,8 @@
       state.ssh = d.ssh || {};
       state.kube = d.kube || {};
       state.checkSettings = d.check_settings || {};
+      state.checkThresholds = d.check_thresholds || {};
+      state.thresholdItems = d.threshold_items || [];
       state.checkItems = d.check_items || [];
       if (d.run) state.latestRun = d.run;
       populateScheduleFields();
@@ -1816,6 +2021,7 @@
       renderConnectionSummaries();
       renderHostOptions();
       renderCheckSettings();
+      renderThresholdSettings();
     } catch (e) {
       $("insCfgMsg").textContent = "加载配置失败：" + e.message;
     }
@@ -1836,6 +2042,12 @@
     if (checks.error) {
       setSettingsTab("checks");
       $("insCfgMsg").textContent = checks.error;
+      return;
+    }
+    const thrs = collectCheckThresholds();
+    if (thrs.error) {
+      setSettingsTab("thresholds");
+      $("insCfgMsg").textContent = thrs.error;
       return;
     }
     $("insCfgMsg").textContent = "保存中…";
@@ -1862,18 +2074,20 @@
         return;
       }
       errTab = "checks";
-      r = await fetch("/api/env-inspection/checks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ env: state.envId, check_settings: checks.settings }) });
+      r = await fetch("/api/env-inspection/checks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ env: state.envId, check_settings: checks.settings, check_thresholds: thrs.thresholds }) });
       d = await r.json();
       if (!d.ok) throw new Error(d.error || "巡检项执行设置保存失败");
       state.checkSettings = d.check_settings || checks.settings;
+      state.checkThresholds = d.check_thresholds || thrs.thresholds;
       insScheduleDirty = false;
       syncScheduleModeFields();
       updateScheduleInfo(true);
       $("insCfgMsg").textContent = "已保存巡检设置";
       await loadInspection();
       renderHostOptions();
+      renderThresholdSettings();
     } catch (e) {
-      setSettingsTab(errTab);
+      setSettingsTab(String(e.message || "").includes("阈值") ? "thresholds" : errTab);
       $("insCfgMsg").textContent = "保存失败：" + e.message;
     }
   }
@@ -1975,6 +2189,27 @@
         $("insCfgMsg").textContent = "";
       }
     });
+    const thrList = $("insThresholdList");
+    if (thrList) {
+      thrList.addEventListener("input", (e) => {
+        const row = e.target.closest("[data-thr-check]");
+        if (!row) return;
+        refreshThresholdRow(row);
+        updateThresholdSummary();
+        $("insCfgMsg").textContent = "";
+      });
+      thrList.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-thr-reset]");
+        if (!btn) return;
+        const row = btn.closest("[data-thr-check]");
+        if (row) resetThresholdRow(row);
+      });
+    }
+    if ($("insThresholdResetBtn")) {
+      $("insThresholdResetBtn").addEventListener("click", () => {
+        document.querySelectorAll("#insThresholdList [data-thr-check]").forEach(resetThresholdRow);
+      });
+    }
     $("insCheckList").addEventListener("input", () => {
       updateCheckSettingsSummary();
       $("insCfgMsg").textContent = "";
