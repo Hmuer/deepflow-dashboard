@@ -266,18 +266,12 @@ INSPECTION_CHECK_ITEMS = [
     ("web", "云平台同步状态"),
     ("web", "授权"),
     ("web", "授权 / 维保到期"),
-    ("web", "网络观测"),
-    ("web", "应用观测"),
-    ("web", "流量分发"),
     ("web", "流量分发策略健康"),
-    ("web", "使用统计数据源"),
-    ("web", "数据输出（Exporter / 队列）"),
     ("web", "ClickHouse 容量与保留"),
     ("web", "开源组件运行状态"),
     ("监控", "进程 CPU"),
     ("监控", "采集器内存增长"),
     ("监控", "采集器重启"),
-    ("监控", "eBPF 与内核版本"),
     ("监控", "采集丢包"),
     ("监控", "数据丢包"),
     ("监控", "熔断阈值命中"),
@@ -9232,8 +9226,8 @@ def _inspection_agent_exception_check(vtaps, agents):
     if bad:
         txt = "；".join("%s（%s）" % (h, "、".join(labels[:4])) for h, labels in bad[:3])
         return ("warn", "采集器非熔断异常位 %d 个：%s。" % (len(bad), txt),
-                "到采集器详情 / 日志确认异常原因（如策略数过多、配置无效、socket / cgroup 错误等）；熔断与内核类见「熔断阈值命中」「eBPF 与内核版本」。")
-    return ("ok", "未发现采集器非熔断异常位（%d 个采集器；熔断 / 内核类由其他检查项覆盖）。" % len(ag), "")
+                "到采集器详情 / 日志确认异常原因（如策略数过多、配置无效、socket / cgroup 错误等）；熔断与内核类见「熔断阈值命中」。")
+    return ("ok", "未发现采集器非熔断异常位（%d 个采集器；熔断 / 内核类由「熔断阈值命中」覆盖）。" % len(ag), "")
 
 
 def _inspection_raw_rows(res):
@@ -9972,31 +9966,6 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
     }
     license_view["warranty"] = warranty_view
 
-    def cap_check(name, key):
-        if not ldata:
-            add("web", name,
-                "unknown" if (li_err or lc_err) else "manual",
-                license_view.get("error") or "未获取到 License 数据。",
-                "人工确认 License 授权范围与能力。")
-        elif lc_err:
-            add("web", name, "manual",
-                "无法读取 License 校验结果：%s" % lc_err,
-                "人工确认 License 授权范围与能力。")
-        elif key not in lc_flags:
-            add("web", name, "manual",
-                "License 校验响应未包含 %s。" % key,
-                "确认 DeepFlow / License 版本是否支持该项。")
-        elif lc_flags.get(key) is True:
-            add("web", name, "ok", "License 已授权（%s=true）。" % key)
-        else:
-            add("web", name, "bad",
-                "License 未授权或校验未通过（%s=false）。" % key,
-                "确认 License 授权范围；如需开通请联系厂商更新 License。")
-
-    cap_check("网络观测", "CHECK_NETWORK_MONITOR")
-    cap_check("应用观测", "CHECK_APPLICATION_MONITOR")
-    cap_check("流量分发", "CHECK_NPB")
-
     if not ldata:
         add("web", "授权",
             "unknown" if (li_err or lc_err) else "manual",
@@ -10226,38 +10195,6 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
                 for x in rlist[:3]])
         add("监控", "采集器重启", "bad" if severe else "warn", detail + "。",
             "先看重启原因：max_memory / 系统内存 / socket / 线程类优先调整资源或排查泄漏；原因未上报时查 Agent 日志、OOMKilled、watchdog。")
-
-    kph = ah.get("kernels") or {}
-    if not kph.get("available"):
-        add("监控", "eBPF 与内核版本", "unknown",
-            "未获取到采集器内核版本（v1/vtaps）。",
-            "确认 v1/vtaps 接口与权限。")
-    else:
-        dist = kph.get("distribution") or []
-        dist_txt = _env_join([
-            "%s（%s，%d 个）" % (
-                x.get("version") or "未上报", x.get("os") or "未上报",
-                x.get("total") or 0) for x in dist[:3]])
-        kcb = kph.get("kernel_cb") or []
-        miss = kph.get("missing") or 0
-        cont = kph.get("container_agents") or 0
-        if kcb:
-            add("监控", "eBPF 与内核版本", "bad",
-                "内核版本熔断 %d 个：%s；内核版本分布：%s。" % (
-                    kph.get("kernel_cb_count") or len(kcb),
-                    _env_join(["%s（%s）" % (
-                        x.get("host") or "-", x.get("kernel_version") or "未上报")
-                        for x in kcb[:3]]), dist_txt),
-                "内核版本不满足时 Agent 会熔断（eBPF / 采集）；先升级内核或降级 Agent，不建议反复重启。")
-        elif miss:
-            add("监控", "eBPF 与内核版本", "warn",
-                "%d 个采集器未上报内核版本；容器类型 %d 个；已上报版本分布：%s。" % (
-                    miss, cont, dist_txt),
-                "确认 v1/vtaps 是否返回 KERNEL_VERSION；未上报时无法判断 eBPF / 内核兼容性。")
-        else:
-            add("监控", "eBPF 与内核版本", "ok",
-                "内核版本分布：%s；容器类型 %d 个；未发现内核版本熔断。" % (
-                    dist_txt, cont))
 
     dph = ah.get("drops") or {}
     nic_rows = dph.get("nic_agents") or []
@@ -10550,8 +10487,6 @@ def _build_agent_health(agents, vtap_rows, internal_drops, total_series,
 
 # Draft external feature checks for 0.408 inspection expansion.
 _INSPECTION_PLATFORM_TASK_DEFS = (
-    ("使用统计数据源", "web"),
-    ("数据输出（Exporter / 队列）", "web"),
     ("流量分发策略健康", "web"),
     ("ClickHouse 容量与保留", "web"),
     ("开源组件运行状态", "web"),
@@ -10572,145 +10507,6 @@ def _insp_fmt_bytes(n):
         except Exception:
             return "-"
     return "-"
-
-
-def _inspection_ops_datasource_check(env):
-    kind, name = "web", "使用统计数据源"
-    try:
-        j = env_request(env, "/api/deepflow-server/v1/data-sources/")
-    except Exception as e:
-        return _insp_check(kind, name, "unknown",
-                           "无法查询数据源列表：%s。" % _res_short(e, 160),
-                           "确认 DeepFlow API 可用与环境 API Key / 权限。")
-    if isinstance(j, dict):
-        st = j.get("OPT_STATUS")
-        if st and st != "SUCCESS":
-            msg = j.get("DESCRIPTION") or j.get("ERROR_MESSAGE") or st
-            return _insp_check(kind, name, "unknown",
-                               "查询数据源失败：%s。" % _res_short(msg, 160),
-                               "确认 DeepFlow API 可用与环境 API Key / 权限。")
-        data = j.get("DATA")
-    else:
-        data = j
-    if not isinstance(data, list):
-        return _insp_check(kind, name, "unknown",
-                           "数据源接口返回格式异常（非数组）。",
-                           "确认 DeepFlow 版本与 data-sources 接口。")
-    admin = [x for x in data if isinstance(x, dict) and
-             "deepflow_admin" in str(x.get("DATA_TABLE_COLLECTION") or "")]
-    if not admin:
-        return _insp_check(kind, name, "unknown",
-                           "未配置 deepflow_admin 数据源（管理侧监控数据），平台使用统计与部分巡检指标不可用（共 %d 个数据源）。" % len(data),
-                           "在系统设置 → 环境管理确认 API Key 对应组织与数据源；Cloud 组织可切换到有管理侧数据源的环境。")
-    return _insp_check(kind, name, "ok",
-                       "管理侧数据源 deepflow_admin 可用（共 %d 个数据源）。" % len(data))
-
-
-def _inspection_ops_export_check(env, minutes=60, start_ts=None, end_ts=None):
-    kind, name = "web", "数据输出（Exporter / 队列）"
-    start, end, interval = _inspection_feature_window(minutes, start_ts, end_ts)
-    exp_metrics = [
-        ("Sum(`metrics.send_count`)", "c"),
-        ("Sum(`metrics.drop_count`)", "dr"),
-        ("Sum(`metrics.send_batch_count`)", "sb"),
-        ("Sum(`metrics.drop_batch_count`)", "db"),
-        ("Sum(`metrics.recv_count`)", "rc"),
-        ("Sum(`metrics.export_used_time_ns`)", "et"),
-        ("Count(row)", "rp"),
-    ]
-    que_metrics = [
-        ("Sum(`metrics.in`)", "c"),
-        ("Sum(`metrics.out`)", "out"),
-        ("Sum(`metrics.overwritten`)", "ov"),
-        ("Max(`metrics.pending`)", "pk"),
-    ]
-
-    def q_exp():
-        return _admin_top(
-            env, "deepflow_server_ingester_exporter", exp_metrics,
-            ["`tag.host`", "`tag.type`", "`tag.index`"], top="1000",
-            start=start, end=end, interval=interval, include_history=False)
-
-    def q_que():
-        return _admin_top(
-            env, "deepflow_server_ingester_queue", que_metrics,
-            ["`tag.host`", "`tag.module`", "`tag.index`"], top="1000",
-            where="`tag.module` REGEXP '^(prometheus|kafka|otlp|opentelemetry)_exporter_[0-9]+$'",
-            start=start, end=end, interval=interval, include_history=False)
-
-    exp_err = que_err = None
-    exp_rows, que_rows = [], []
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        f1 = pool.submit(q_exp)
-        f2 = pool.submit(q_que)
-        try:
-            exp_rows = f1.result()
-        except Exception as e:
-            exp_err = _res_short(e, 200)
-        try:
-            que_rows = f2.result()
-        except Exception as e:
-            que_err = _res_short(e, 200)
-    if exp_err and que_err:
-        return _insp_check(
-            kind, name, "unknown",
-            "数据输出指标查询失败（exporter：%s；queue：%s）；可能未配置 deepflow_admin 数据源或查询失败。" % (
-                exp_err, que_err),
-            "确认环境 deepflow_admin 数据源与查询权限；确认平台使用统计页面可正常打开。")
-    mon = _build_export_monitor(start, end, exp_rows, que_rows, exp_err, que_err)
-    protos = [p for p in (mon.get("protocols") or []) if p.get("has_data")]
-    queues = mon.get("queues") or []
-    if exp_err or que_err:
-        known = "已返回导出配置 %d 个、队列 %d 条" % (len(protos), len(queues))
-        return _insp_check(
-            kind, name, "unknown",
-            "部分数据输出查询失败（%s）；%s。" % (
-                "exporter" if exp_err else "queue", known),
-            "确认 deepflow_admin 数据源与查询权限后复检。")
-    if not protos and not queues:
-        return _insp_check(
-            kind, name, "na",
-            "窗口内未发现 Exporter / 导出队列上报；未配置数据导出或窗口无导出数据，不能当作正常或 0。",
-            "如使用数据导出，请到平台使用统计确认导出配置 enabled、组织与时间范围；未使用可忽略。")
-    dropped = sum((p.get("dropped") or 0) for p in protos)
-    failed_batches = sum((p.get("failed_batches") or 0) for p in protos)
-    overwritten = sum((q.get("overwritten") or 0) for q in queues)
-    peak_pending = max([(q.get("peak_pending") or 0) for q in queues] or [0])
-    low = [p for p in protos if p.get("low_reports")]
-    batch_fail = [p for p in protos
-                  if p.get("batch_fail_rate") is not None and
-                  (p.get("batch_fail_rate") or 0) > 0]
-    warnings = mon.get("warnings") or []
-    bad, warns = [], []
-    if peak_pending >= 20000:
-        bad.append("导出队列峰值 pending %s（≥20000）" % int(peak_pending))
-    elif peak_pending >= 5000:
-        warns.append("导出队列峰值 pending %s（≥5000）" % int(peak_pending))
-    if dropped:
-        warns.append("Exporter 丢弃事件 %s" % int(dropped))
-    if failed_batches:
-        warns.append("导出失败批次 %s" % int(failed_batches))
-    if overwritten:
-        warns.append("导出队列覆盖 %s" % int(overwritten))
-    if batch_fail:
-        warns.append("批次失败率非零 %d 类" % len(batch_fail))
-    if low:
-        warns.append("上报次数偏少配置 %d 个" % len(low))
-    parts = ["导出配置 %d 个 / 队列 %d 条" % (len(protos), len(queues))]
-    if parts and warnings:
-        parts.append("说明：%s" % _res_short(warnings[0], 140))
-    if bad:
-        extra_warn = ("；提醒：" + "；".join(warns)) if warns else ""
-        return _insp_check(kind, name, "bad",
-                           "数据输出风险：%s%s；%s。" % ("；".join(bad), extra_warn, "，".join(parts)),
-                           "到平台使用统计 → 数据输出监控检查 Exporter / 队列积压与目标可达性。")
-    if warns:
-        return _insp_check(kind, name, "warn",
-                           "数据输出提醒：%s；%s。" % ("；".join(warns), "，".join(parts)),
-                           "到平台使用统计 → 数据输出监控查看具体协议 / 配置；确认目标可达、队列与重试情况。")
-    extra = ("；" + _res_short(warnings[0], 140)) if warnings else ""
-    return _insp_check(kind, name, "ok",
-                       "数据输出未发现丢弃 / 覆盖 / 失败批次：%s%s。" % ("，".join(parts), extra))
 
 
 def _inspection_npb_health_check(env, minutes=60, start_ts=None, end_ts=None):
@@ -11167,9 +10963,6 @@ def _inspection_server_queue_check(env, minutes=60, start_ts=None, end_ts=None):
 def _run_platform_checks(env, minutes=60, start_ts=None, end_ts=None):
     """运行平台各功能页数据源的扩展巡检项；单项失败不影响其他项。"""
     tasks = [
-        ("使用统计数据源", "web", lambda: _inspection_ops_datasource_check(env)),
-        ("数据输出（Exporter / 队列）", "web",
-         lambda: _inspection_ops_export_check(env, minutes, start_ts, end_ts)),
         ("流量分发策略健康", "web",
          lambda: _inspection_npb_health_check(env, minutes, start_ts, end_ts)),
         ("ClickHouse 容量与保留", "web", lambda: _inspection_clickhouse_check(env)),

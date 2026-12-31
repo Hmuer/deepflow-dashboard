@@ -533,7 +533,7 @@ class InspectionCheckBehaviorTests(unittest.TestCase):
         self.assertEqual(mysql["method"], "local")
         self.assertEqual(mysql["state"], "ok")
         self.assertIn("每日均有 >1MB 主库备份", mysql["detail"])
-        self.assertEqual(len(ins["checks"]), 28)
+        self.assertEqual(len(ins["checks"]), 24)
 
     def test_data_loss_and_alert_metrics_are_warn(self):
         with mock.patch.object(server, "INSPECTION_MYSQL_BACKUP_DIR", self.dir):
@@ -1145,7 +1145,7 @@ class InspectionExpansionInternalTests(unittest.TestCase):
                      "sys_avail_pct": 50.0, "exceptions": []}],
             vtaps=[{"NAME": "agent-a", "STATE": 1}])
         names = [c["name"] for c in ins["checks"]]
-        self.assertEqual(len(ins["checks"]), 28)
+        self.assertEqual(len(ins["checks"]), 24)
         for name in ("主机可用内存", "采集器主机资源", "资源采集覆盖",
                      "采集器监控覆盖", "采集器异常状态"):
             self.assertIn(name, names)
@@ -1247,19 +1247,6 @@ class InspectionExpansionInternalTests(unittest.TestCase):
 class InspectionExpansionExternalTests(unittest.TestCase):
     ENV = {"id": "demo", "name": "demo"}
 
-    def test_ops_datasource(self):
-        with mock.patch.object(server, "env_request", return_value={
-                "DATA": [{"DATA_TABLE_COLLECTION": ["deepflow_admin"]}]}):
-            c = server._inspection_ops_datasource_check(self.ENV)
-        self.assertEqual(c["state"], "ok")
-        with mock.patch.object(server, "env_request", return_value={"DATA": []}):
-            c = server._inspection_ops_datasource_check(self.ENV)
-        self.assertEqual(c["state"], "unknown")
-        self.assertIn("deepflow_admin", c["detail"])
-        with mock.patch.object(server, "env_request", side_effect=RuntimeError("x")):
-            c = server._inspection_ops_datasource_check(self.ENV)
-        self.assertEqual(c["state"], "unknown")
-
     def _fake_admin(self, exp_rows=None, que_rows=None, qry_rows=None):
         def fn(env, table, metrics, group, top="20", where=None, start=None,
                end=None, interval=60, include_history=True, db="deepflow_admin"):
@@ -1271,25 +1258,6 @@ class InspectionExpansionExternalTests(unittest.TestCase):
                 return qry_rows or []
             return []
         return fn
-
-    def test_ops_export_warn_na_and_unknown(self):
-        exp = [{"tag.host": "h1", "tag.type": "kafka", "tag.index": "0",
-                "c": 100.0, "dr": 2.0, "sb": 10.0, "db": 0.0,
-                "rc": 5.0, "et": 1000.0, "rp": 360}]
-        que = [{"tag.host": "h1", "tag.module": "kafka_exporter_0",
-                "tag.index": "0", "c": 100.0, "out": 100.0, "ov": 3.0,
-                "pk": 6000.0}]
-        with mock.patch.object(server, "_admin_top",
-                               side_effect=self._fake_admin(exp, que)):
-            c = server._inspection_ops_export_check(self.ENV, 60)
-        self.assertEqual(c["state"], "warn")
-        self.assertIn("丢弃", c["detail"])
-        with mock.patch.object(server, "_admin_top", side_effect=self._fake_admin()):
-            c = server._inspection_ops_export_check(self.ENV, 60)
-        self.assertEqual(c["state"], "na")
-        with mock.patch.object(server, "_admin_top", side_effect=RuntimeError("boom")):
-            c = server._inspection_ops_export_check(self.ENV, 60)
-        self.assertEqual(c["state"], "unknown")
 
     def test_npb_health_states(self):
         base = {"summary": {"policy_total": 3, "policy_enabled": 2,
@@ -1428,16 +1396,11 @@ class InspectionExpansionExternalTests(unittest.TestCase):
 
     def test_platform_checks_error_isolation(self):
         checks = [
-            ("使用统计数据源", "web"), ("数据输出（Exporter / 队列）", "web"),
             ("流量分发策略健康", "web"), ("ClickHouse 容量与保留", "web"),
             ("开源组件运行状态", "web"), ("Server 队列与查询延迟", "监控"),
         ]
-        with mock.patch.object(server, "_inspection_ops_datasource_check",
-                               return_value=server._insp_check("web", "使用统计数据源", "ok", "x")), \
-                mock.patch.object(server, "_inspection_ops_export_check",
-                                  return_value=server._insp_check("web", "数据输出（Exporter / 队列）", "na", "x")), \
-                mock.patch.object(server, "_inspection_npb_health_check",
-                                  return_value=server._insp_check("web", "流量分发策略健康", "bad", "x")), \
+        with mock.patch.object(server, "_inspection_npb_health_check",
+                               return_value=server._insp_check("web", "流量分发策略健康", "bad", "x")), \
                 mock.patch.object(server, "_inspection_clickhouse_check",
                                   return_value=server._insp_check("web", "ClickHouse 容量与保留", "warn", "x")), \
                 mock.patch.object(server, "_inspection_component_check",
@@ -1446,8 +1409,21 @@ class InspectionExpansionExternalTests(unittest.TestCase):
                                   return_value=server._insp_check("监控", "Server 队列与查询延迟", "ok", "x")):
             out = server._run_platform_checks(self.ENV, 60)
         self.assertEqual([x["name"] for x in out], [n for n, _ in checks])
-        self.assertEqual(out[4]["state"], "unknown")
-        self.assertIn("boom", out[4]["detail"])
+        self.assertEqual(out[2]["state"], "unknown")
+        self.assertIn("boom", out[2]["detail"])
+
+    def test_removed_checks_absent_from_current_list(self):
+        removed = {
+            "网络观测", "应用观测", "流量分发",
+            "使用统计数据源", "数据输出（Exporter / 队列）",
+            "eBPF 与内核版本",
+        }
+        self.assertEqual(len(server.INSPECTION_CHECK_NAMES), 28)
+        self.assertFalse(removed & set(server.INSPECTION_CHECK_NAMES))
+        self.assertEqual(
+            [n for n, _ in server._INSPECTION_PLATFORM_TASK_DEFS],
+            ["流量分发策略健康", "ClickHouse 容量与保留",
+             "开源组件运行状态", "Server 队列与查询延迟"])
 
     def test_manual_run_merges_platform_checks_and_sorts(self):
         base_checks = [
@@ -1455,9 +1431,7 @@ class InspectionExpansionExternalTests(unittest.TestCase):
              "detail": "x", "action": "", "method": "api"},
         ]
         platform = [server._insp_check("web", "流量分发策略健康", "warn", "x"),
-                    server._insp_check("web", "使用统计数据源", "ok", "x"),
                     server._insp_check("系统", "资源采集覆盖", "ok", "x"),
-                    server._insp_check("web", "数据输出（Exporter / 队列）", "ok", "x"),
                     server._insp_check("web", "ClickHouse 容量与保留", "ok", "x"),
                     server._insp_check("web", "开源组件运行状态", "ok", "x"),
                     server._insp_check("监控", "采集器监控覆盖", "ok", "x"),
@@ -1488,7 +1462,7 @@ class InspectionExpansionExternalTests(unittest.TestCase):
             run = server._run_env_inspection(env, 60, trigger="manual")
         self.assertEqual(pchk.call_count, 1)
         names = [c["name"] for c in run["checks"]]
-        self.assertEqual(len(names), 10)
+        self.assertEqual(len(names), 8)
         order = [n for _, n in server.INSPECTION_CHECK_ITEMS if n in set(names)]
         self.assertEqual(names, order)
         self.assertEqual(run["checks"][-1]["name"], "Server 队列与查询延迟")
