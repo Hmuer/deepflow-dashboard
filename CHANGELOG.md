@@ -1,3 +1,10 @@
+## 0.415 (2026-12-31 09:49)
+- **移除巡检设置中的「巡检项执行」子页签**：该页逐项配置 28 个检查项的自动 / SSH / 人工确认执行方式，实际使用价值低且让巡检设置过于复杂；按反馈整体下线。
+  - **界面**：巡检设置由 5 个子页签精简为 4 个：定时巡检 / 服务器命令巡检 / DeepFlow 集群 kubeconfig / 阈值设置。移除 `#setTabChecks`、`#setChecksPane`、`#insCheckList`、`#insHostOptions` 及 `renderCheckSettings` / `collectCheckSettings` / `syncCheckModeFields` / `renderHostOptions`；保存巡检设置只提交定时、巡检命令与阈值，不再提交 `check_settings`；巡检设置顶部、定时巡检 / 服务器命令说明与帮助手册同步移除逐项执行设置描述；执行证据中的旧版逐项 SSH 结果改标「巡检项 SSH 检查（历史记录）」以兼容历史记录展示。
+  - **执行口径**：28 项巡检统一按平台默认方式执行：MySQL 备份固定 Dashboard 本机检查；时间同步由服务器命令巡检 / 人工确认判定；K8S / Pod 在启用 kubeconfig 时用 kubectl、否则 Web API；其余为 Web API / 平台扩展检查；服务器命令巡检仍按全局命令对 server 主机执行。
+  - **兼容**：旧版 `checkSettings` / `check_settings` / `check_items` 后端字段与 API 仍保留兼容读取（当前 Demo、zxx 各环境均为空配置，无隐藏行为）；历史记录中的 `check_results` 仍可展示；阈值设置（`checkThresholds` / `check_thresholds` / `threshold_items`）不受影响，继续按环境保存与生效。后端 `tests/test_inspection_check_settings.py` 兼容测试保留。
+- **文档 / 测试 / 验证**：帮助手册、`skills/SKILL.md` 更新为 4 个子页签并移除当前巡检项执行说明，新增 0.415 下线说明；`tests/test_more_tabs_static.py` 改为断言移除 `setTabChecks` / `setChecksPane` / `insCheckList` / `insHostOptions` / `巡检项执行`，保留阈值设置断言；全量 600 项测试通过；Demo 主机 Python 3.6.8 同 `test_inspection_optimization.py` 85 项通过。Demo / zxx 实测（0.415）：巡检设置仅 4 个子页签；阈值设置 28 项（27 项可调、时间同步固定判定）保存 / 回显 / 恢复默认正常；历史记录与执行证据展示正常；600px 无横向溢出；Playwright 无控制台错误。
+
 ## 0.414 (2026-12-31 09:07)
 - **巡检设置新增「阈值设置」：每项巡检的判定阈值可按环境自定义**：在「巡检设置 → 阈值设置」页签中集中配置当前环境每项巡检的提醒 / 异常阈值，保存后下次手动 / 定时巡检按新阈值判定，摘要、健康度与报告同步生效。
   - **覆盖范围**：27 项可调阈值（全部 28 项中除「时间同步」由服务器命令退出码 / 人工确认判定外，其余各项均可设置），包括磁盘使用率（80/90%）、系统负载（load/核 0.5/1.0）、主机可用内存（20/10%）、采集器主机资源（空闲磁盘 / load15 / 可用内存）、K8S 节点 / Pod 异常数、MySQL 备份保留天数 / 最大间隔 / 最小大小、控制器 / 数据节点 / 采集器异常或维护数、云平台同步异常数、License 能力失败数与授权 / 维保到期天数、流量分发无效 / 无流量策略数、ClickHouse 磁盘与预计用满天数、开源组件异常 / 提醒数、进程 CPU（60/80%）、采集器内存增长（3h 增长 / 24h 日环比 / 内存配额）、采集器重启数、采集丢包 / 数据丢包、熔断与配额命中数、告警指标数、监控覆盖与异常采集器数、Server 队列 pending / overwritten / 查询与 API 延迟等。

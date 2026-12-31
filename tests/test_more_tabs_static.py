@@ -75,9 +75,9 @@ class MoreTabsStaticTests(unittest.TestCase):
                        "insOverviewCard", "insTable", "insServer", "insHistory",
                        "insSearch", "insExportBtn", "insRunBtn",
                        "inspectionForm", "setTabSchedule", "setTabServer",
-                       "setTabKube", "setTabChecks", "setSchedulePane",
-                       "setServerPane", "setKubePane", "setChecksPane",
-                       "insCheckList", "insHostOptions", "insCfgMsg",
+                       "setTabKube", "setTabThresholds", "setSchedulePane",
+                       "setServerPane", "setKubePane", "setThresholdsPane",
+                       "insThresholdList", "insThresholdResetBtn", "insCfgMsg",
                        "insEnabled", "insWindow", "insScheduleMode",
                        "insInterval", "insWeekday", "insTime", "insNextRun",
                        "insSettingsCard", "insSettingsSummary"):
@@ -97,8 +97,13 @@ class MoreTabsStaticTests(unittest.TestCase):
         self.assertIn('id="insServer"', result)
         settings = page[page.index('id="insPaneSettings"'):]
         self.assertIn('id="setSchedulePane"', settings)
-        self.assertIn('id="setChecksPane"', settings)
-        self.assertIn('id="insCheckList"', settings)
+        self.assertIn('id="setThresholdsPane"', settings)
+        self.assertIn('id="insThresholdList"', settings)
+        # 0.415 起移除「巡检项执行」逐项执行设置
+        for removed in ('setTabChecks', 'setChecksPane', 'insCheckList',
+                        'insHostOptions', '巡检项执行'):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, settings)
         # 设置表单使用页面内的独立字段样式，不能复用只作用于 .modal 的 row1/row2
         for snippet in ('class="ev-field-grid', 'class="ev-field ev-check"',
                         'class="ev-settings-lead"', 'class="ev-settings-note"',
@@ -114,8 +119,8 @@ class MoreTabsStaticTests(unittest.TestCase):
         # 标签/hash 逻辑
         for snippet in ("function insTabFromHash", "function setInsTab", "insTabFromHash()",
                         "history.replaceState", "hashchange", "state.insTab",
-                        "INS_TAB_ALIAS", "function renderCheckSettings",
-                        "function collectCheckSettings", "check_settings",
+                        "INS_TAB_ALIAS", "function renderThresholdSettings",
+                        "function collectCheckThresholds", "check_thresholds",
                         "/api/env-inspection/checks", "check_results"):
             with self.subTest(snippet=snippet):
                 self.assertTrue(snippet in page, "巡检页缺少：" + snippet)
@@ -274,7 +279,7 @@ class MoreTabsStaticTests(unittest.TestCase):
     # ---------- docs ----------
     def test_docs_describe_new_tabs(self):
         for text in (
-            "巡检结果", "巡检明细", "服务器命令巡检", "巡检历史", "巡检设置", "巡检项执行",
+            "巡检结果", "巡检明细", "服务器命令巡检", "巡检历史", "巡检设置", "阈值设置",
             "用户活跃度", "功能使用", "API 调用 Top", "数据输出", "报表推送",
             "组件标签页", "Kubernetes 配置", "SSH 直连", "容量总览", "节点", "库表排行", "分区分布", "采集配置",
             "URL hash", "默认", "0.342 回退", "运营总览页右上角「报表推送」按钮",
@@ -282,7 +287,7 @@ class MoreTabsStaticTests(unittest.TestCase):
             with self.subTest(where="help", text=text):
                 self.assertTrue(text in self.help, "帮助缺少：" + text)
         for text in (
-            "巡检结果", "巡检明细", "服务器命令巡检", "巡检历史", "巡检设置", "巡检项执行",
+            "巡检结果", "巡检明细", "服务器命令巡检", "巡检历史", "巡检设置", "阈值设置",
             "用户活跃度", "功能使用", "API 调用 Top", "数据输出", "报表推送",
             "组件标签页", "Kubernetes 配置", "SSH 直连", "容量总览", "库表排行", "分区分布", "采集配置",
             ".df-tabbar", "df-tabs", "0.342", "验证要点", "平台使用统计已回退单页",

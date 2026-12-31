@@ -619,7 +619,7 @@
         <h3>巡检设置</h3>
         <span class="ev-fold-meta" id="insSettingsSummary">按当前环境保存</span>
       </div>
-      <div class="desc">定时巡检是全局配置，对所有环境生效；服务器命令巡检、DeepFlow 集群 kubeconfig、巡检项执行与阈值设置按当前环境保存。SSH / Kubernetes 连接在「系统设置 → 连接管理」统一维护；本页只读显示并保留巡检命令、巡检项、阈值与定时计划。</div>
+      <div class="desc">定时巡检是全局配置，对所有环境生效；服务器命令巡检、DeepFlow 集群 kubeconfig 与阈值设置按当前环境保存。SSH / Kubernetes 连接在「系统设置 → 连接管理」统一维护；本页只读显示并保留巡检命令、阈值与定时计划。</div>
       <p class="ev-modal-env">当前环境：<b id="insEnvLabel">-</b></p>
       <form id="inspectionForm" autocomplete="off" novalidate>
         <div class="ev-set-scroll">
@@ -627,13 +627,12 @@
           <button type="button" class="ev-set-tab active" id="setTabSchedule" data-set-tab="schedule" role="tab" aria-selected="true" aria-controls="setSchedulePane">定时巡检</button>
           <button type="button" class="ev-set-tab" id="setTabServer" data-set-tab="server" role="tab" aria-selected="false" aria-controls="setServerPane">服务器命令巡检</button>
           <button type="button" class="ev-set-tab" id="setTabKube" data-set-tab="kube" role="tab" aria-selected="false" aria-controls="setKubePane">DeepFlow 集群 kubeconfig</button>
-          <button type="button" class="ev-set-tab" id="setTabChecks" data-set-tab="checks" role="tab" aria-selected="false" aria-controls="setChecksPane">巡检项执行</button>
           <button type="button" class="ev-set-tab" id="setTabThresholds" data-set-tab="thresholds" role="tab" aria-selected="false" aria-controls="setThresholdsPane">阈值设置</button>
         </div>
         <div class="ev-set-pane" id="setSchedulePane" role="tabpanel" aria-labelledby="setTabSchedule">
         <div class="ev-settings-lead">
           <h3>定时巡检 <span class="ev-scope-tag">全局</span></h3>
-          <p class="ev-settings-desc">定时巡检对所有已配置环境生效；支持按间隔执行或每周指定日期执行。巡检数据窗口同时用于定时巡检与「立即巡检」；顶部时间范围只用于筛选查看巡检历史记录。服务器命令巡检 / kubeconfig / 巡检项执行设置在其他子页签中按当前环境维护。</p>
+          <p class="ev-settings-desc">定时巡检对所有已配置环境生效；支持按间隔执行或每周指定日期执行。巡检数据窗口同时用于定时巡检与「立即巡检」；顶部时间范围只用于筛选查看巡检历史记录。服务器命令巡检 / kubeconfig / 阈值设置在其他子页签中按当前环境维护。</p>
         </div>
         <div class="ev-field-grid">
           <label class="ev-field ev-check"><input id="insEnabled" type="checkbox"><span>启用定时巡检</span></label>
@@ -707,7 +706,7 @@
         <p class="ev-settings-note">免密 SSH 要求：在运行 Dashboard 的机器上，用当前运行用户执行 <code>ssh root@目标IP true</code> 能直接成功（BatchMode，不需要输入密码）。默认巡检目标为 controller / data node 的 server 主机。</p>
         <h4 class="ev-settings-subtitle">巡检命令（所有环境）</h4>
         <div class="ev-field-grid ev-grid-1">
-          <label class="ev-field"><span>每行一条，格式：<code>名称 | 命令</code>；命令退出码 0 视为通过，非 0 视为检查未通过。默认命令覆盖时间同步（兼容新旧 systemd / chrony / ntpd）/ 根分区 / K8S 基础服务（kubelet、容器运行时与节点上的 systemd 控制面服务）/ K8S 集群健康（apiserver readyz、节点 Ready、componentstatuses）/ 内核版本；系统负载由上方巡检明细「系统负载」项按窗口指标判定（不再默认在服务器命令中瞬时检查 load1，避免大窗口巡检查询期间误报）；MySQL 备份由平台在 Dashboard 运行节点本机自动检查（每日备份、保留最近 7 天、每份大于 1MB），结果见本卡片「本机检查」区，无需在此配置。单检查项的节点 / 目录 / 命令可在「巡检项执行」中单独设置。</span>
+          <label class="ev-field"><span>每行一条，格式：<code>名称 | 命令</code>；命令退出码 0 视为通过，非 0 视为检查未通过。默认命令覆盖时间同步（兼容新旧 systemd / chrony / ntpd）/ 根分区 / K8S 基础服务（kubelet、容器运行时与节点上的 systemd 控制面服务）/ K8S 集群健康（apiserver readyz、节点 Ready、componentstatuses）/ 内核版本；系统负载由上方巡检明细「系统负载」项按窗口指标判定（不再默认在服务器命令中瞬时检查 load1，避免大窗口巡检查询期间误报）；MySQL 备份由平台在 Dashboard 运行节点本机自动检查（每日备份、保留最近 7 天、每份大于 1MB），结果见本卡片「本机检查」区，无需在此配置。</span>
             <textarea id="sshCommands" spellcheck="false"></textarea>
           </label>
         </div>
@@ -724,15 +723,6 @@
           <span id="insKubeMsg" class="ev-kube-msg"></span>
         </div>
         <p class="ev-settings-note">测试使用当前已保存的 Kubernetes 配置；执行节点、kubectl、kubeconfig 和 Context 请在「连接管理」中修改。kubeconfig 路径留空时默认使用执行节点上的 /root/.kube/config（Windows 留空按 kubectl 默认解析，通常为 %USERPROFILE%\\.kube\\config）；不保存 kubeconfig 内容 / 密码 / 私钥。</p>
-        </div>
-        <div class="ev-set-pane" id="setChecksPane" role="tabpanel" aria-labelledby="setTabChecks" hidden>
-        <div class="ev-settings-lead">
-          <h3>巡检项执行 <span class="ev-scope-tag">当前环境</span></h3>
-          <p class="ev-settings-desc">默认「自动」按平台内置方式检查；可把任一项改为「SSH 命令」，指定目标节点、检查目录与执行命令，或改为「人工确认」。目标节点留空 = 使用 DeepFlow 上报的全部 server 主机 + 额外主机。检查目录填写绝对路径；命令可用 <code>{path}</code> 引用目录，留空命令时默认检查目录下 24 小时内是否有文件更新。MySQL 备份的自动检查固定在本机（Dashboard 运行节点）检查 <code>/usr/local/deepflow/mysql/</code> 最近 7 天是否每日都有大于 1MB 的主库备份（默认每日备份、保留最近 7 天）；时间同步的自动检查由服务器命令巡检中名称含「时间同步 / NTP」的命令判定。配置按当前环境保存。</p>
-        </div>
-        <div id="insCheckList" class="ev-checkcfg-list"></div>
-        <datalist id="insHostOptions"></datalist>
-        <p class="ev-settings-note">逐项设置为「SSH 命令」时，需先在「服务器命令巡检」页签启用并配置免密 SSH；MySQL 备份保持「自动」时固定检查 Dashboard 本机目录，不依赖 SSH。SSH 检查失败会影响巡检健康度；未启用或连接失败时标记为「无法检查」，不会当作正常。</p>
         </div>
         <div class="ev-set-pane" id="setThresholdsPane" role="tabpanel" aria-labelledby="setTabThresholds" hidden>
         <div class="ev-settings-lead">
@@ -777,7 +767,7 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const state = { envId: "", envs: [], minutes: 10080, custom: null,
-    insConfig: {}, ssh: {}, kube: {}, checkSettings: {}, checkItems: [],
+    insConfig: {}, ssh: {}, kube: {},
     thresholdItems: [], checkThresholds: {},
     latestRun: null, history: [], selectedId: "", insToken: 0,
     insRun: null, insRunId: "", insFilter: "", insQuery: "", groupOpen: {},
@@ -1306,7 +1296,7 @@
           ${hostRows || (r.detail ? `<div class="ev-empty">${esc(r.detail)}</div>` : "")}
         </details>`;
       }).join("");
-      return `<div class="ev-server-note">巡检项 SSH 检查（按巡检项执行设置）：</div>${parts}`;
+      return `<div class="ev-server-note">巡检项 SSH 检查（历史记录）：</div>${parts}`;
     }
     if (!server) {
       const extra = localChecksHtml() + checkResultsHtml();
@@ -1397,10 +1387,8 @@
       if (token !== state.insToken) return;
       state.insConfig = d.config || {};
       state.ssh = d.ssh || {};
-      state.checkSettings = d.check_settings || {};
       state.checkThresholds = d.check_thresholds || {};
       state.thresholdItems = d.threshold_items || [];
-      state.checkItems = d.check_items || [];
       state.history = d.history || [];
       state.historyTotal = Number(d.history_total != null ? d.history_total : state.history.length);
       state.latestRun = d.run || null;
@@ -1615,11 +1603,6 @@
     $("insTime").value = state.insConfig.time || "09:00";
   }
   function updateSettingsSummary() {
-    const rows = Array.from(document.querySelectorAll("#insCheckList [data-check-name]"));
-    const custom = rows.filter((row) => {
-      const sel = row.querySelector("[data-check-mode]");
-      return sel && sel.value !== "auto";
-    }).length;
     let thrTotal = 0, thrCustom = 0;
     document.querySelectorAll("#insThresholdList [data-thr-check]").forEach((row) => {
       const item = insThresholdItem(row.dataset.thrCheck || "");
@@ -1630,93 +1613,8 @@
     });
     const sum = $("insSettingsSummary");
     if (!sum) return;
-    if (!rows.length && !thrTotal) { sum.textContent = "按当前环境保存"; return; }
-    const bits = [];
-    if (custom) bits.push(`执行 ${custom} / ${rows.length} 项`);
-    if (thrCustom) bits.push(`阈值 ${thrCustom} / ${thrTotal} 项`);
-    sum.textContent = bits.length ? `已自定义 ${bits.join(" · ")}` : "全部使用平台默认";
-  }
-  function updateCheckSettingsSummary() {
-    updateSettingsSummary();
-  }
-  function renderCheckSettings() {
-    const list = $("insCheckList");
-    if (!list) return;
-    const items = (state.checkItems || []).slice();
-    if (!items.length) {
-      list.innerHTML = '<div class="ev-empty">暂无可配置的巡检项。</div>';
-      updateCheckSettingsSummary();
-      return;
-    }
-    const settings = state.checkSettings || {};
-    const groups = [];
-    const byKind = {};
-    items.forEach((it) => {
-      const kind = it.kind || "其他";
-      if (!byKind[kind]) { byKind[kind] = []; groups.push(kind); }
-      byKind[kind].push(it);
-    });
-    const renderItem = (it) => {
-      const s = settings[it.name] || {};
-      const mode = s.mode || "auto";
-      return `<div class="ev-checkcfg" data-check-name="${esc(it.name)}">
-        <div class="ev-checkcfg-head">
-          <span class="ev-checkcfg-kind">${esc(INS_KIND_LABEL[it.kind] || it.kind || "")}</span>
-          <span class="ev-checkcfg-name">${esc(it.name)}</span>
-          <select data-check-mode aria-label="${esc(it.name)} 执行方式">
-            <option value="auto"${mode === "auto" ? " selected" : ""}>自动（平台默认）</option>
-            <option value="ssh"${mode === "ssh" ? " selected" : ""}>SSH 命令</option>
-            <option value="manual"${mode === "manual" ? " selected" : ""}>人工确认</option>
-          </select>
-        </div>
-        <div class="ev-checkcfg-fields"${mode === "ssh" ? "" : " hidden"}>
-          <label>目标节点（逗号分隔，留空 = 全部 server 主机）
-            <input data-check-hosts list="insHostOptions" value="${esc((s.hosts || []).join(","))}" placeholder="10.0.0.1,10.0.0.2"></label>
-          <label>检查目录（绝对路径，可选）
-            <input data-check-path value="${esc(s.path || "")}" placeholder="/data/backup"></label>
-          <label class="wide">执行命令（单行；可用 {path} 引用检查目录；留空则检查目录 24 小时内是否有文件更新）
-            <input data-check-command value="${esc(s.command || "")}" placeholder="ls -1t {path} | head -n 3; ..."></label>
-          <p class="ev-checkcfg-hint">退出码 0 视为通过；切换回「自动」后不再使用这里的节点 / 目录 / 命令。</p>
-        </div>
-      </div>`;
-    };
-    list.innerHTML = groups.map((kind) => {
-      const rows = byKind[kind];
-      return `<section class="ev-checkcfg-group">
-        <div class="ev-checkcfg-group-head">
-          <span class="ev-checkcfg-group-title">${esc(INS_KIND_LABEL[kind] || kind)}</span>
-          <span class="ev-checkcfg-group-desc">${esc(INS_KIND_DESC[kind] || "")}</span>
-          <span class="ev-checkcfg-group-count">${rows.length} 项</span>
-        </div>
-        ${rows.map(renderItem).join("")}
-      </section>`;
-    }).join("");
-    updateCheckSettingsSummary();
-  }
-  function collectCheckSettings() {
-    const out = {};
-    const rows = Array.from(document.querySelectorAll("#insCheckList [data-check-name]"));
-    for (const row of rows) {
-      const name = row.dataset.checkName || "";
-      const modeEl = row.querySelector("[data-check-mode]");
-      const mode = modeEl ? modeEl.value : "auto";
-      if (mode === "auto") continue;
-      if (mode === "manual") {
-        out[name] = { mode: "manual", hosts: [], path: "", command: "" };
-        continue;
-      }
-      const hostsEl = row.querySelector("[data-check-hosts]");
-      const pathEl = row.querySelector("[data-check-path]");
-      const cmdEl = row.querySelector("[data-check-command]");
-      const hosts = String((hostsEl && hostsEl.value) || "").split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
-      const path = String((pathEl && pathEl.value) || "").trim();
-      const command = String((cmdEl && cmdEl.value) || "").trim();
-      if (!path && !command) return { error: `巡检项「${name}」：SSH 执行需要填写检查目录或执行命令。` };
-      if (path && (path[0] !== "/" || path === "/")) return { error: `巡检项「${name}」：检查目录必须是绝对路径。` };
-      if (command.indexOf("{path}") >= 0 && !path) return { error: `巡检项「${name}」：命令使用了 {path}，但未填写检查目录。` };
-      out[name] = { mode: "ssh", hosts, path, command };
-    }
-    return { settings: out };
+    if (!thrTotal) { sum.textContent = "按当前环境保存"; return; }
+    sum.textContent = thrCustom ? `已自定义阈值 ${thrCustom} / ${thrTotal} 项` : "全部使用平台默认";
   }
   function thrValText(v, f) {
     const n = Number(v);
@@ -1868,23 +1766,6 @@
     }
     return { thresholds: out };
   }
-  function renderHostOptions() {
-    const hosts = [];
-    const server = state.latestRun && state.latestRun.server;
-    ((server && server.hosts) || []).forEach((h) => { if (h && h.host) hosts.push(h.host); });
-    ((state.ssh && state.ssh.extra_hosts) || []).forEach((h) => hosts.push(h));
-    const uniq = hosts.filter((h, i, arr) => arr.indexOf(h) === i);
-    const dl = $("insHostOptions");
-    if (dl) dl.innerHTML = uniq.map((h) => `<option value="${esc(h)}"></option>`).join("");
-  }
-  function syncCheckModeFields() {
-    document.querySelectorAll("#insCheckList [data-check-name]").forEach((row) => {
-      const sel = row.querySelector("[data-check-mode]");
-      const fields = row.querySelector(".ev-checkcfg-fields");
-      if (sel && fields) fields.hidden = sel.value !== "ssh";
-    });
-    updateCheckSettingsSummary();
-  }
   async function testKubeConfig() {
     const btn = $("insKubeTestBtn"), msg = $("insKubeMsg");
     if (!btn || btn.disabled) return;
@@ -1951,12 +1832,11 @@
     if ($("insKubeConnLink")) $("insKubeConnLink").href = connLink("kube");
   }
   function setSettingsTab(name) {
-    const tabs = ["schedule", "server", "kube", "checks", "thresholds"];
+    const tabs = ["schedule", "server", "kube", "thresholds"];
     const active = tabs.includes(name) ? name : "schedule";
     state.settingsTab = active;
     const paneIds = { schedule: "setSchedulePane", server: "setServerPane",
-      kube: "setKubePane", checks: "setChecksPane",
-      thresholds: "setThresholdsPane" };
+      kube: "setKubePane", thresholds: "setThresholdsPane" };
     document.querySelectorAll("#insSettingsCard .ev-set-tab").forEach((b) => {
       const on = b.dataset.setTab === active;
       b.classList.toggle("active", on);
@@ -1979,16 +1859,12 @@
         state.insConfig = d || {};
         state.ssh = {};
         state.kube = {};
-        state.checkSettings = {};
-        state.checkItems = [];
         state.checkThresholds = {};
         state.thresholdItems = [];
         populateScheduleFields();
         $("sshCommands").value = (state.insConfig.ssh_commands || []).map((c) => `${c.name} | ${c.command}`).join("\n");
         $("insEnvLabel").textContent = "未配置环境";
         renderConnectionSummaries();
-        renderHostOptions();
-        renderCheckSettings();
         renderThresholdSettings();
       } catch (e) {
         $("insCfgMsg").textContent = "加载配置失败：" + e.message;
@@ -2007,10 +1883,8 @@
       state.insConfig = d.config || {};
       state.ssh = d.ssh || {};
       state.kube = d.kube || {};
-      state.checkSettings = d.check_settings || {};
       state.checkThresholds = d.check_thresholds || {};
       state.thresholdItems = d.threshold_items || [];
-      state.checkItems = d.check_items || [];
       if (d.run) state.latestRun = d.run;
       populateScheduleFields();
       $("sshCommands").value = (state.insConfig.ssh_commands || []).map((c) => `${c.name} | ${c.command}`).join("\n");
@@ -2019,8 +1893,6 @@
       const e = (state.envs || []).find((x) => x.id === state.envId);
       $("insEnvLabel").textContent = e ? e.name : (state.envId || "-");
       renderConnectionSummaries();
-      renderHostOptions();
-      renderCheckSettings();
       renderThresholdSettings();
     } catch (e) {
       $("insCfgMsg").textContent = "加载配置失败：" + e.message;
@@ -2036,12 +1908,6 @@
     if (parsed.error) {
       setSettingsTab("server");
       $("insCfgMsg").textContent = parsed.error;
-      return;
-    }
-    const checks = collectCheckSettings();
-    if (checks.error) {
-      setSettingsTab("checks");
-      $("insCfgMsg").textContent = checks.error;
       return;
     }
     const thrs = collectCheckThresholds();
@@ -2073,18 +1939,16 @@
         $("insCfgMsg").textContent = "已保存巡检设置";
         return;
       }
-      errTab = "checks";
-      r = await fetch("/api/env-inspection/checks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ env: state.envId, check_settings: checks.settings, check_thresholds: thrs.thresholds }) });
+      errTab = "thresholds";
+      r = await fetch("/api/env-inspection/checks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ env: state.envId, check_thresholds: thrs.thresholds }) });
       d = await r.json();
-      if (!d.ok) throw new Error(d.error || "巡检项执行设置保存失败");
-      state.checkSettings = d.check_settings || checks.settings;
+      if (!d.ok) throw new Error(d.error || "巡检阈值设置保存失败");
       state.checkThresholds = d.check_thresholds || thrs.thresholds;
       insScheduleDirty = false;
       syncScheduleModeFields();
       updateScheduleInfo(true);
       $("insCfgMsg").textContent = "已保存巡检设置";
       await loadInspection();
-      renderHostOptions();
       renderThresholdSettings();
     } catch (e) {
       setSettingsTab(String(e.message || "").includes("阈值") ? "thresholds" : errTab);
@@ -2183,12 +2047,6 @@
       insScheduleDirty = true;
       updateScheduleInfo(false);
     });
-    $("insCheckList").addEventListener("change", (e) => {
-      if (e.target && e.target.matches("[data-check-mode]")) {
-        syncCheckModeFields();
-        $("insCfgMsg").textContent = "";
-      }
-    });
     const thrList = $("insThresholdList");
     if (thrList) {
       thrList.addEventListener("input", (e) => {
@@ -2210,10 +2068,6 @@
         document.querySelectorAll("#insThresholdList [data-thr-check]").forEach(resetThresholdRow);
       });
     }
-    $("insCheckList").addEventListener("input", () => {
-      updateCheckSettingsSummary();
-      $("insCfgMsg").textContent = "";
-    });
     $("inspectionForm").addEventListener("submit", saveSettings);
     $("insSearch").addEventListener("input", (e) => {
       state.insQuery = e.target.value || "";

@@ -898,7 +898,7 @@ def _inspection_check_fields(b, cur=None):
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):
-        return None, "巡检项执行设置格式无效"
+        return None, "旧版巡检项执行设置格式无效"
     out = {}
     for name, item in raw.items():
         name = str(name or "").strip()
@@ -1057,8 +1057,8 @@ def _inspection_mysql_backup_check(path=None, now_ts=None, thresholds=None):
             "state": "unknown", "path": base,
             "detail": ("%s：当前 Dashboard 运行在 Windows，本机不存在 Linux 路径 %s，"
                        "无法检查本机 MySQL 备份。" % (node, base)),
-            "action": ("请在「巡检设置 → 巡检项执行」中为该项设置 SSH 检查（目标为 DeepFlow "
-                       "MySQL 所在 Linux 节点），或把 Dashboard 部署到该 Linux 节点。"),
+            "action": ("请在 DeepFlow MySQL 所在 Linux 节点运行 Dashboard 后再检查本机备份，"
+                       "或人工确认备份文件；逐项执行设置已于 0.415 下线。"),
         }
     if not os.path.exists(base):
         return {
@@ -1602,14 +1602,14 @@ def _inspection_run_check_ssh(env, out, name, cs):
     if err:
         base.update({
             "detail": "巡检项「%s」SSH 执行配置无效：%s。" % (name, err),
-            "action": "在「巡检设置 → 巡检项执行」中填写检查目录或执行命令。",
+            "action": "请检查旧版逐项执行配置中的检查目录或执行命令。",
         })
         return base
     if not hosts:
         base.update({
             "detail": ("巡检项「%s」设置为 SSH 执行，但未发现目标主机"
                        "（DeepFlow 未上报 server 主机，且未配置额外主机 / 指定节点）。" % name),
-            "action": "在「巡检设置 → 服务器命令巡检」填写额外主机，或在巡检项执行设置中指定目标节点。",
+            "action": "在「巡检设置 → 服务器命令巡检」填写额外主机，或在旧版逐项执行配置中指定目标节点。",
         })
         return base
     server = _run_ssh_inspection(env, hosts, [{"name": name, "command": command}])
@@ -1636,7 +1636,7 @@ def _inspection_run_check_ssh(env, out, name, cs):
             "detail": "SSH 检查「%s」失败 %d / %d 台%s：%s。" % (
                 name, len(bad_rows), len(rows), dir_txt, "；".join(parts)),
             "action": ("按命令输出检查目标主机；确认免密 SSH、检查目录与执行权限，"
-                       "可在「巡检设置 → 巡检项执行」调整目标节点 / 目录 / 命令。"),
+                       "并检查旧版逐项执行配置中的目标节点 / 目录 / 命令。"),
         })
         return base
     if skip_rows and ok_rows:
