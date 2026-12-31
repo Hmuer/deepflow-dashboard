@@ -9668,6 +9668,39 @@ def _env_num(v):
     return f"{f:,.2f}"
 
 
+# 巡检明细中的受影响对象：统一「总数 + 前 N 个 + 其余数量」的展示口径。
+# 采集器规模可达上万，明细 / 报告 / 邮件里不能展开全部对象；默认只列前 5 个，
+# 完整清单到对应功能页（平台运行状态 / 资源资产清单等）查看。
+INS_DETAIL_EXAMPLES = 5
+
+
+def _ins_cnt(n):
+    try:
+        return "{:,}".format(int(n or 0))
+    except Exception:
+        return str(n or 0)
+
+
+def _ins_join(items, limit=INS_DETAIL_EXAMPLES, unit="项"):
+    """已排序的示例列表 -> '前 N 个；另有 M 项'（M 带千分位，按对象单位可传 unit）。"""
+    rows = [x for x in (items or []) if x]
+    if len(rows) <= limit:
+        return "；".join(rows)
+    return "；".join(rows[:limit]) + "；另有 %s %s" % (
+        _ins_cnt(len(rows) - limit), unit)
+
+
+def _ins_mem_delta(gb):
+    """内存增量：<1GB 显示 MB（避免 +0.01GB 看起来没涨），>=1GB 显示 GB。"""
+    try:
+        v = float(gb or 0)
+    except Exception:
+        v = 0.0
+    if abs(v) < 1.0:
+        return "%+.1fMB" % (v * 1024.0)
+    return "%+.2fGB" % v
+
+
 # Draft helpers for 0.408 inspection expansion (not yet imported).
 def _insp_check(kind, name, state, detail, action="", method="api"):
     return {"kind": kind, "name": name, "state": state,
@@ -9715,20 +9748,24 @@ def _inspection_host_memory_check(servers, thresholds=None):
                 "未获取到主机可用内存数据（需要同机 agent 上报 sys_available_memory）%s。" % (
                     ("；缺少：" + _env_join(missing)) if missing else ""),
                 "确认节点上 agent 正常上报 deepflow_agent_monitor.sys_available_memory，且 tag.ip / host 与 server 节点匹配。")
-    bad = [(h, v) for h, v in rows if v <= bad_pct]
-    warn = [(h, v) for h, v in rows if bad_pct < v <= warn_pct]
+    bad = sorted([(h, v) for h, v in rows if v <= bad_pct], key=lambda x: x[1])
+    warn = sorted([(h, v) for h, v in rows if bad_pct < v <= warn_pct],
+                  key=lambda x: x[1])
     low = sorted(rows, key=lambda x: x[1])[:3]
-    miss_txt = ("；另有 %d 台节点缺少可用内存数据：%s" % (
-        len(missing), _env_join(missing))) if missing else ""
+    miss_txt = ("；另有 %s 台节点缺少可用内存数据（%s）" % (
+        _ins_cnt(len(missing)), _ins_join(missing, limit=3, unit="台"))) if missing else ""
 
     def fmt(items):
-        return "；".join("%s %.1f%%" % (h, v) for h, v in items[:3])
+        return _ins_join(["%s %.1f%%" % (h, v) for h, v in items],
+                         unit="台")
 
     if bad:
-        return ("bad", "主机可用内存 ≤%s%%：%s%s。" % (_ins_num_txt(bad_pct), fmt(bad), miss_txt),
+        return ("bad", "主机可用内存 ≤%s%%（%s 台节点）：%s%s。" % (
+            _ins_num_txt(bad_pct), _ins_cnt(len(bad)), fmt(bad), miss_txt),
                 "排查主机内存占用 / 同机其他负载并扩容内存；可用内存持续偏低会影响 DeepFlow server / agent 稳定性。")
     if warn:
-        return ("warn", "主机可用内存 ≤%s%%：%s%s。" % (_ins_num_txt(warn_pct), fmt(warn), miss_txt),
+        return ("warn", "主机可用内存 ≤%s%%（%s 台节点）：%s%s。" % (
+            _ins_num_txt(warn_pct), _ins_cnt(len(warn)), fmt(warn), miss_txt),
                 "关注主机内存余量，排查异常内存占用；必要时扩容或迁移实例。")
     return ("ok", "已覆盖 %d 台节点，可用内存均高于 %s%%，最低 %s（%.1f%%）%s。" % (
         len(rows), _ins_num_txt(warn_pct), low[0][0], low[0][1], miss_txt), "")
@@ -9789,29 +9826,42 @@ def _inspection_agent_host_resources_check(agents, thresholds=None):
         return ("unknown", "采集器监控未上报主机空闲磁盘 / load15 / 可用内存。",
                 "确认 deepflow_agent_free_disk、deepflow_agent_system、deepflow_agent_monitor 指标。")
 
+    # 严重的排前面：磁盘/内存按余量从低到高，负载按 load/核 从高到低。
+    disk_bad = sorted(disk_bad, key=lambda x: x[1])
+    disk_warn = sorted(disk_warn, key=lambda x: x[1])
+    mem_bad = sorted(mem_bad, key=lambda x: x[1])
+    mem_warn = sorted(mem_warn, key=lambda x: x[1])
+    load_bad = sorted(load_bad, key=lambda x: -x[1])
+    load_warn = sorted(load_warn, key=lambda x: -x[1])
+
     def fmt(items, suffix=""):
-        return "；".join("%s %.1f%s" % (h, v, suffix) for h, v in items[:3])
+        return _ins_join(["%s %.1f%s" % (h, v, suffix) for h, v in items],
+                         unit="个")
+
+    def part(label, items, suffix="", unit="个"):
+        return "%s（%s %s）：%s" % (label, _ins_cnt(len(items)), unit,
+                                   fmt(items, suffix))
 
     parts = []
     if disk_bad:
-        parts.append("磁盘可用 ≤%s%%：%s" % (_ins_num_txt(d_bad), fmt(disk_bad, "%")))
+        parts.append(part("磁盘可用 ≤%s%%" % _ins_num_txt(d_bad), disk_bad, "%"))
     if mem_bad:
-        parts.append("可用内存 ≤%s%%：%s" % (_ins_num_txt(m_bad), fmt(mem_bad, "%")))
+        parts.append(part("可用内存 ≤%s%%" % _ins_num_txt(m_bad), mem_bad, "%"))
     if load_bad:
-        parts.append("load15/核 ≥%s：%s" % (_ins_num_txt(l_bad), fmt(load_bad)))
+        parts.append(part("load15/核 ≥%s" % _ins_num_txt(l_bad), load_bad))
     if parts:
         return ("bad", "采集器主机资源风险：%s。" % "；".join(parts),
-                "排查采集器所在主机磁盘 / 内存 / 负载；必要时降采集或扩容，避免 agent 熔断或丢包。")
+                "排查采集器所在主机磁盘 / 内存 / 负载；必要时降采集或扩容，避免 agent 熔断或丢包。完整清单到「平台运行状态 → 采集器运行健康」核对。")
     wparts = []
     if disk_warn:
-        wparts.append("磁盘可用 ≤%s%%：%s" % (_ins_num_txt(d_warn), fmt(disk_warn, "%")))
+        wparts.append(part("磁盘可用 ≤%s%%" % _ins_num_txt(d_warn), disk_warn, "%"))
     if mem_warn:
-        wparts.append("可用内存 ≤%s%%：%s" % (_ins_num_txt(m_warn), fmt(mem_warn, "%")))
+        wparts.append(part("可用内存 ≤%s%%" % _ins_num_txt(m_warn), mem_warn, "%"))
     if load_warn:
-        wparts.append("load15/核 ≥%s：%s" % (_ins_num_txt(l_warn), fmt(load_warn)))
+        wparts.append(part("load15/核 ≥%s" % _ins_num_txt(l_warn), load_warn))
     if wparts:
         return ("warn", "采集器主机资源提醒：%s。" % "；".join(wparts),
-                "关注采集器主机资源余量；持续升高时调整采集量、资源配额或迁移采集器。")
+                "关注采集器主机资源余量；持续升高时调整采集量、资源配额或迁移采集器。完整清单到「平台运行状态 → 采集器运行健康」核对。")
     return ("ok", "已覆盖 %d 个采集器，主机空闲磁盘 / load15 / 可用内存均在阈值内（磁盘 >%s%%、load15/核 <%s、内存 >%s%%）。" % (len(rows), _ins_num_txt(d_warn), _ins_num_txt(l_warn), _ins_num_txt(m_warn)), "")
 
 
@@ -9868,9 +9918,11 @@ def _inspection_agent_monitor_coverage_check(vtaps, agents, thresholds=None):
                 "确认采集器状态与监控上报；如全部为禁用 / 失联，请先恢复采集器。")
     parts = []
     if len(unmonitored) > unmon_thr:
-        parts.append("运行中但无监控数据 %d 个：%s" % (len(unmonitored), _env_join(unmonitored)))
+        parts.append("运行中但无监控数据 %s 个：%s" % (
+            _ins_cnt(len(unmonitored)), _ins_join(unmonitored, unit="个")))
     if len(stale) > stale_thr:
-        parts.append("有监控数据但无对应注册采集器 %d 个：%s" % (len(stale), _env_join(stale)))
+        parts.append("有监控数据但无对应注册采集器 %s 个：%s" % (
+            _ins_cnt(len(stale)), _ins_join(stale, unit="个")))
     if parts:
         return ("warn", "采集器监控覆盖不全：%s。" % "；".join(parts),
                 "核对 v1/vtaps 与 deepflow_agent_monitor 的主机名 / IP；确认 agent 心跳与监控上报。")
@@ -9900,11 +9952,174 @@ def _inspection_agent_exception_check(vtaps, agents, thresholds=None):
             labels = [_AGENT_EXCEPTION_LABELS.get(c, "异常位 %s" % c) for c in other]
             bad.append((a.get("host") or a.get("ip") or "-", labels))
     if len(bad) > bad_thr:
-        txt = "；".join("%s（%s）" % (h, "、".join(labels[:4])) for h, labels in bad[:3])
-        return ("warn", "采集器非熔断异常位 %d 个：%s。" % (len(bad), txt),
-                "到采集器详情 / 日志确认异常原因（如策略数过多、配置无效、socket / cgroup 错误等）；熔断与内核类见「熔断阈值命中」。")
+        bad = sorted(bad, key=lambda x: x[0])
+        txt = _ins_join(["%s（%s）" % (h, "、".join(labels[:4]))
+                         for h, labels in bad], unit="个")
+        return ("warn", "采集器非熔断异常位 %s 个：%s。" % (_ins_cnt(len(bad)), txt),
+                "到采集器详情 / 日志确认异常原因（如策略数过多、配置无效、socket / cgroup 错误等）；熔断与内核类见「熔断阈值命中」；完整清单到「平台运行状态 → 采集器运行健康」按主机搜索。")
     extra = ("（阈值内：存在非熔断异常位 %d 个）" % len(bad)) if bad else ""
     return ("ok", "未发现采集器非熔断异常位（%d 个采集器；熔断 / 内核类由「熔断阈值命中」覆盖）。%s" % (len(ag), extra), "")
+
+
+def _inspection_memory_growth_check(agents, memory, thresholds=None):
+    """采集器内存增长：先列触发的采集器，再列合计 / 均值等背景。
+
+    面向万级采集器：明细只输出「触发数量 + 按严重程度排序的前 5 个 + 其余数量」，
+    不展开全量清单；完整清单到「平台运行状态 → 采集器运行健康」按内存排序 / 搜索查看。
+    """
+    rows = list(agents or [])
+    mph = memory or {}
+    mem_short_mb = float(_ins_thr(thresholds, "采集器内存增长", "short_growth_mb"))
+    mem_short_pct_thr = float(_ins_thr(thresholds, "采集器内存增长", "short_growth_pct"))
+    mem_day_pct_thr = float(_ins_thr(thresholds, "采集器内存增长", "day_growth_pct"))
+    mem_day_mb_thr = float(_ins_thr(thresholds, "采集器内存增长", "day_growth_mb"))
+    quota_warn = float(_ins_thr(thresholds, "采集器内存增长", "quota_warn_pct"))
+    quota_bad = float(_ins_thr(thresholds, "采集器内存增长", "quota_bad_pct"))
+
+    def host(v):
+        return v.get("host") or v.get("ip") or "-"
+
+    mem_hit = sorted(
+        [v for v in rows if (v.get("mem_limit_ratio") or 0) * 100.0 >= quota_bad],
+        key=lambda v: (-(v.get("mem_limit_ratio") or 0), host(v)))
+    mem_near = sorted(
+        [v for v in rows
+         if quota_warn <= (v.get("mem_limit_ratio") or 0) * 100.0 < quota_bad],
+        key=lambda v: (-(v.get("mem_limit_ratio") or 0), host(v)))
+    mem_grow = sorted(
+        [v for v in rows
+         if (v.get("mem_delta_gb") or 0) * 1024.0 >= mem_day_mb_thr
+         and (v.get("mem_delta_pct") or 0) >= mem_day_pct_thr],
+        key=lambda v: (-(v.get("mem_delta_gb") or 0),
+                       -(v.get("mem_delta_pct") or 0), host(v)))
+    mem_short = sorted(
+        [v for v in rows
+         if v.get("mem_short_ready")
+         and (v.get("mem_short_delta_gb") or 0) * 1024.0 >= mem_short_mb
+         and (v.get("mem_short_pct") or 0) >= mem_short_pct_thr],
+        key=lambda v: (-(v.get("mem_short_pct") or 0),
+                       -(v.get("mem_short_delta_gb") or 0), host(v)))
+    mem_short_unknown = [v for v in rows if not v.get("mem_short_ready")]
+    mem_short_some = any(v.get("mem_short_ready") for v in rows)
+
+    if not mph.get("available"):
+        return ("unknown",
+                "未获取到最近 48 小时采集器内存趋势数据，无法计算最近 24h 较前 24h 的日环比。",
+                "确认 deepflow_tenant.deepflow_agent_monitor.memory 上报。")
+
+    rec_avg = mph.get("recent_avg_gb")
+    prev_avg = mph.get("prev_avg_gb")
+    day_delta = mph.get("delta_gb")
+    day_pct = mph.get("pct")
+    cmp = mph.get("comparison") or {}
+    day_ready = (rec_avg is not None and prev_avg is not None
+                 and day_delta is not None)
+    if isinstance(cmp, dict) and "ready" in cmp:
+        day_ready = bool(cmp.get("ready"))
+    min_buckets = cmp.get("min_buckets") if isinstance(cmp, dict) else None
+    min_buckets = int(min_buckets or INSPECTION_MEM_MIN_BUCKETS)
+
+    def short_txt(v):
+        return "%s %s（%+.1f%%）" % (
+            host(v), _ins_mem_delta(v.get("mem_short_delta_gb")),
+            v.get("mem_short_pct") or 0)
+
+    def grow_txt(v):
+        return "%s %s（%+.1f%%）" % (
+            host(v), _ins_mem_delta(v.get("mem_delta_gb")),
+            v.get("mem_delta_pct") or 0)
+
+    def quota_txt(v):
+        return "%s（%.0f%%）" % (host(v), (v.get("mem_limit_ratio") or 0) * 100.0)
+
+    # 背景：全量合计 / 24h 均值 / 重启 / 样本不足，放在触发对象之后。
+    bg = []
+    if day_ready:
+        bg.append("采集器内存合计：当前 %.2fGB；最近 24h 均值 %.2fGB 较前 24h 均值 %.2fGB "
+                  "%+.2fGB（%+.1f%%）" % (
+                      mph.get("total_gb") or 0, rec_avg, prev_avg,
+                      day_delta, day_pct if day_pct is not None else 0))
+    else:
+        bg.append("采集器内存合计：当前 %.2fGB；最近 24h / 前 24h 完整小时桶样本不足"
+                  "（至少各需 %d 桶），无法计算日环比" % (
+                      mph.get("total_gb") or 0, min_buckets))
+    tops = mph.get("top") or []
+    if tops:
+        bg.append("日环比增长最快：" + "；".join(
+            "%s %s%s" % (x.get("host") or "-",
+                         _ins_mem_delta(x.get("mem_delta_gb")),
+                         ("（%+.1f%%）" % x.get("mem_delta_pct"))
+                         if x.get("mem_delta_pct") is not None else "")
+            for x in tops[:2]))
+    partial_n = cmp.get("agents_partial") if isinstance(cmp, dict) else None
+    if partial_n:
+        bg.append("另有 %s 个采集器单日样本不足，未计入总内存日环比" % _ins_cnt(partial_n))
+    restarted_48 = [v for v in rows if v.get("mem_restarted_48h")]
+    if restarted_48:
+        bg.append("近 48h 内有重启 %s 个（%s），均值可能被拉低，请结合「采集器重启」项判断" % (
+            _ins_cnt(len(restarted_48)),
+            _ins_join([host(v) for v in restarted_48], limit=3, unit="个")))
+    if mem_short_unknown:
+        bg.append("近 3 小时样本不足或 3h 内重启，无法判断 %s 个（%s）" % (
+            _ins_cnt(len(mem_short_unknown)),
+            _ins_join([host(v) for v in mem_short_unknown], limit=3, unit="个")))
+    bg_txt = "；".join(bg)
+
+    if mem_hit or mem_short:
+        trig = []
+        if mem_short:
+            trig.append("近 3 小时连续增长 %s 个采集器（每小时最大值，≥%sMB且≥%s%%）：%s" % (
+                _ins_cnt(len(mem_short)), _ins_num_txt(mem_short_mb),
+                _ins_num_txt(mem_short_pct_thr),
+                _ins_join([short_txt(v) for v in mem_short], unit="个")))
+        if mem_hit:
+            trig.append("内存配额峰值 ≥%s%% 的采集器 %s 个：%s" % (
+                _ins_num_txt(quota_bad), _ins_cnt(len(mem_hit)),
+                _ins_join([quota_txt(v) for v in mem_hit], unit="个")))
+        detail = "异常：" + "；".join(trig)
+        extra_warn = []
+        if mem_grow:
+            extra_warn.append("另有 %s 个采集器达到 24h 日环比慢增长提醒阈值（≥%s%% 且 ≥%sMB）" % (
+                _ins_cnt(len(mem_grow)), _ins_num_txt(mem_day_pct_thr),
+                _ins_num_txt(mem_day_mb_thr)))
+        if mem_near:
+            extra_warn.append("另有 %s 个采集器内存配额峰值 ≥%s%%" % (
+                _ins_cnt(len(mem_near)), _ins_num_txt(quota_warn)))
+        if extra_warn:
+            detail += "；" + "；".join(extra_warn)
+        detail += "；背景：" + bg_txt
+        action = (
+            "先处理上方列出的异常采集器（近 3 小时连续增长 / 内存配额命中）：确认采集量或排查内存泄漏；"
+            "内存配额 ≥%s%% 时优先降采集或调大 max_memory，避免保护性重启。"
+            "完整清单可在「平台运行状态 → 采集器运行健康」按内存排序 / 主机搜索核对。" % _ins_num_txt(quota_bad))
+        return ("bad", detail + "。", action)
+
+    if mem_grow or mem_near:
+        trig = []
+        if mem_grow:
+            trig.append("24h 日环比增长 ≥%s%% 且 ≥%sMB 的采集器 %s 个：%s" % (
+                _ins_num_txt(mem_day_pct_thr), _ins_num_txt(mem_day_mb_thr),
+                _ins_cnt(len(mem_grow)),
+                _ins_join([grow_txt(v) for v in mem_grow], unit="个")))
+        if mem_near:
+            trig.append("内存配额峰值 ≥%s%% 的采集器 %s 个：%s" % (
+                _ins_num_txt(quota_warn), _ins_cnt(len(mem_near)),
+                _ins_join([quota_txt(v) for v in mem_near], unit="个")))
+        detail = "提醒：" + "；".join(trig) + "；背景：" + bg_txt
+        action = (
+            "关注上方列出的采集器：24h 日均内存增长或配额接近限额时，确认是内存泄漏还是采集量上涨，"
+            "必要时调整 max_memory / 采集范围；完整清单可在「平台运行状态 → 采集器运行健康」按内存排序核对。"
+            "近 3 小时连续增长（≥%sMB且≥%s%%）另外判异常。" % (
+                _ins_num_txt(mem_short_mb), _ins_num_txt(mem_short_pct_thr)))
+        return ("warn", detail + "。", action)
+
+    if not day_ready:
+        return ("unknown", bg_txt + "。",
+                "确认 deepflow_agent_monitor.memory 在最近 48 小时持续上报（最近 24h 与前 24h 各至少 %d 个小时桶）。" % min_buckets)
+    if not mem_short_some:
+        return ("unknown", bg_txt + "。",
+                "确认 deepflow_agent_monitor.memory 按小时上报；近 3 小时样本不足或 3 小时内重启的采集器无法判断短时持续增长。")
+    return ("ok", bg_txt + "。", "")
 
 
 def _inspection_raw_rows(res):
@@ -10124,19 +10339,22 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
             "未采集到 metrics.used_percent 指标（%d 台节点）。" % len(servers),
             "确认 server_monitor_disk 表有上报，且版本包含 used_percent 指标。")
     elif disk_bad:
-        detail = "≥%s%%：%s" % (_ins_num_txt(disk_bad_thr),
-                               _env_join([disk_line(v) for v in disk_bad]))
+        detail = "≥%s%%（%s 台节点，按使用率降序）：%s" % (
+            _ins_num_txt(disk_bad_thr), _ins_cnt(len(disk_bad)),
+            _ins_join([disk_line(v) for v in disk_bad], unit="台"))
         if disk_warn:
-            detail += "；%s%%~%s%%：%s" % (
+            detail += "；%s%%~%s%%（%s 台节点）：%s" % (
                 _ins_num_txt(disk_warn_thr), _ins_num_txt(disk_bad_thr),
-                _env_join([disk_line(v) for v in disk_warn]))
+                _ins_cnt(len(disk_warn)),
+                _ins_join([disk_line(v) for v in disk_warn], unit="台"))
         add("系统", "磁盘使用率", "bad", detail + disk_miss_note + "。",
-            "清理 /var/log 或 ClickHouse 数据目录，必要时扩容；优先处理 ≥%s%% 的挂载点。" % _ins_num_txt(disk_bad_thr))
+            "清理 /var/log 或 ClickHouse 数据目录，必要时扩容；优先处理上方 ≥%s%% 的挂载点。" % _ins_num_txt(disk_bad_thr))
     elif disk_warn:
         add("系统", "磁盘使用率", "warn",
-            "≥%s%%：%s%s。" % (_ins_num_txt(disk_warn_thr),
-                               _env_join([disk_line(v) for v in disk_warn]),
-                               disk_miss_note),
+            "≥%s%%（%s 台节点，按使用率降序）：%s%s。" % (
+                _ins_num_txt(disk_warn_thr), _ins_cnt(len(disk_warn)),
+                _ins_join([disk_line(v) for v in disk_warn], unit="台"),
+                disk_miss_note),
             "检查日志与数据目录增长，建议在达到 %s%% 前处理。" % _ins_num_txt(disk_bad_thr))
     elif disk_missing:
         add("系统", "磁盘使用率", "warn",
@@ -10163,16 +10381,19 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
         cores = v.get("cpu_cores")
         lpc = v.get("load_per_core")
         nm = v.get("host") or v.get("ip") or "-"
+        ratio = (lpc if lpc is not None else (ld / 8.0))
         if cores and lpc is not None:
             if lpc >= load_bad_thr:
-                load_bad.append("%s load1 %.2f（%d 核，%.2f/核）" % (nm, ld, cores, lpc))
+                load_bad.append((ratio, "%s load1 %.2f（%d 核，%.2f/核）" % (nm, ld, cores, lpc)))
             elif lpc >= load_warn_thr:
-                load_warn.append("%s load1 %.2f（%d 核，%.2f/核）" % (nm, ld, cores, lpc))
+                load_warn.append((ratio, "%s load1 %.2f（%d 核，%.2f/核）" % (nm, ld, cores, lpc)))
         else:
             if ld >= load_bad_abs:
-                load_bad.append("%s load1 %.2f（未取到核数，按 8 核阈值）" % (nm, ld))
+                load_bad.append((ratio, "%s load1 %.2f（未取到核数，按 8 核阈值）" % (nm, ld)))
             elif ld >= load_warn_abs:
-                load_warn.append("%s load1 %.2f（未取到核数，按 8 核阈值）" % (nm, ld))
+                load_warn.append((ratio, "%s load1 %.2f（未取到核数，按 8 核阈值）" % (nm, ld)))
+    load_bad = [x[1] for x in sorted(load_bad, key=lambda x: -x[0])]
+    load_warn = [x[1] for x in sorted(load_warn, key=lambda x: -x[0])]
 
     if not servers:
         add("系统", "系统负载", "unknown",
@@ -10183,18 +10404,20 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
             "未采集到 metrics.load1 指标（%d 台节点）。" % len(servers),
             "确认 server_monitor 与 load1 指标上报。")
     elif load_bad:
-        add("系统", "系统负载", "bad", "load/核 ≥%s：%s。" % (
-            _ins_num_txt(load_bad_thr), _env_join(load_bad)),
-            "排查高 CPU / IO 进程或大量容器节点；确认 DeepFlow 组件资源配额。")
+        add("系统", "系统负载", "bad", "load/核 ≥%s（%s 台节点，按 load/核 降序）：%s。" % (
+            _ins_num_txt(load_bad_thr), _ins_cnt(len(load_bad)),
+            _ins_join(load_bad, unit="台")),
+            "先处理上方负载最高的节点：排查高 CPU / IO 进程或大量容器节点；确认 DeepFlow 组件资源配额。")
     elif load_warn:
-        add("系统", "系统负载", "warn", "load/核 ≥%s：%s。" % (
-            _ins_num_txt(load_warn_thr), _env_join(load_warn)),
-            "观察高负载进程，排查 CPU / IO 瓶颈。")
+        add("系统", "系统负载", "warn", "load/核 ≥%s（%s 台节点，按 load/核 降序）：%s。" % (
+            _ins_num_txt(load_warn_thr), _ins_cnt(len(load_warn)),
+            _ins_join(load_warn, unit="台")),
+            "观察上方高负载节点，排查 CPU / IO 瓶颈。")
     elif load_miss:
         add("系统", "系统负载", "warn",
-            "%d 台节点缺少 load1：%s。" % (
-                len(load_miss),
-                _env_join([v.get("host") or v.get("ip") or "-" for v in load_miss])),
+            "%s 台节点缺少 load1：%s。" % (
+                _ins_cnt(len(load_miss)),
+                _ins_join([v.get("host") or v.get("ip") or "-" for v in load_miss], unit="台")),
             "确认 server_monitor 上报与节点采集范围。")
     else:
         top = max([v for v in servers if v.get("load1") is not None],
@@ -10232,18 +10455,19 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
         other_nd_thr = int(T("K8S集群状态", "warn_nodes"))
         if len(bad_nd) > bad_nd_thr:
             add("系统", "K8S集群状态", "bad",
-                "%d 个集群 / %d 个节点，其中 %d 个节点异常（STATE=0）：%s。" % (
-                    len(cl_rows), len(nd_rows), len(bad_nd),
-                    _env_join(["%s / %s" % (r.get("POD_CLUSTER_NAME") or "-",
+                "%s 个集群 / %s 个节点，其中 %s 个节点异常（STATE=0）：%s。" % (
+                    _ins_cnt(len(cl_rows)), _ins_cnt(len(nd_rows)),
+                    _ins_cnt(len(bad_nd)),
+                    _ins_join(["%s / %s" % (r.get("POD_CLUSTER_NAME") or "-",
                                             r.get("NAME") or r.get("IP") or "-")
-                               for r in bad_nd])),
+                               for r in bad_nd], unit="个")),
                 "在 K8s 侧检查异常节点与 DeepFlow 采集器状态；确认节点 NotReady / 资源压力。")
         elif len(other_nd) > other_nd_thr:
             add("系统", "K8S集群状态", "warn",
-                "%d 个集群 / %d 个节点，节点状态异常值：%s。" % (
-                    len(cl_rows), len(nd_rows),
-                    _env_join(["%s（STATE=%s）" % (r.get("NAME") or "-", r.get("STATE"))
-                               for r in other_nd])),
+                "%s 个集群 / %s 个节点，节点状态异常值：%s。" % (
+                    _ins_cnt(len(cl_rows)), _ins_cnt(len(nd_rows)),
+                    _ins_join(["%s（STATE=%s）" % (r.get("NAME") or "-", r.get("STATE"))
+                               for r in other_nd], unit="个")),
                 "确认 v2/pod-nodes 的 STATE 语义与节点同步状态。")
         else:
             extra = ""
@@ -10271,13 +10495,13 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
         bad_pd_thr = int(T("所有POD状态", "bad_pods"))
         if len(bad_pd) > bad_pd_thr:
             add("系统", "所有POD状态", "bad",
-                "异常 Pod %d 个：%s。" % (
-                    len(bad_pd),
-                    _env_join(["%s / %s / %s" % (
+                "异常 Pod %s 个（按集群 / 命名空间 / 名称列出前 5 个）：%s。" % (
+                    _ins_cnt(len(bad_pd)),
+                    _ins_join(["%s / %s / %s" % (
                         r.get("POD_CLUSTER_NAME") or "-",
                         r.get("POD_NAMESPACE_NAME") or "-",
-                        r.get("NAME") or "-") for r in bad_pd])),
-                "在 K8s 侧查看异常 Pod 的 Event / 日志；确认是否为 DeepFlow 组件 Pod。")
+                        r.get("NAME") or "-") for r in bad_pd], unit="个")),
+                "在 K8s 侧查看上方异常 Pod 的 Event / 日志（优先确认 DeepFlow 组件 Pod）；完整清单到资源资产清单 / K8s 控制台查看。")
         else:
             total_txt = ("（本次查询返回 %d 个 Pod）" % len(pd_rows)) if pd_rows else ""
             extra = ("（阈值内异常 Pod %d 个，阈值 >%d）" % (len(bad_pd), bad_pd_thr)) if bad_pd else ""
@@ -10811,118 +11035,9 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
                 top.get("host") or top.get("ip") or "-"))
 
     ah = agent_health or {}
-    mph = ah.get("memory") or {}
-    mem_short_mb = float(T("采集器内存增长", "short_growth_mb"))
-    mem_short_pct_thr = float(T("采集器内存增长", "short_growth_pct"))
-    mem_day_pct_thr = float(T("采集器内存增长", "day_growth_pct"))
-    mem_day_mb_thr = float(T("采集器内存增长", "day_growth_mb"))
-    quota_warn = float(T("采集器内存增长", "quota_warn_pct"))
-    quota_bad = float(T("采集器内存增长", "quota_bad_pct"))
-    mem_hit = [v for v in (agents or [])
-               if (v.get("mem_limit_ratio") or 0) * 100.0 >= quota_bad]
-    mem_near = [v for v in (agents or [])
-                if quota_warn <= (v.get("mem_limit_ratio") or 0) * 100.0 < quota_bad]
-    mem_grow = [v for v in (agents or [])
-                if (v.get("mem_delta_gb") or 0) * 1024.0 >= mem_day_mb_thr
-                and (v.get("mem_delta_pct") or 0) >= mem_day_pct_thr]
-    mem_short = [v for v in (agents or [])
-                 if v.get("mem_short_ready")
-                 and (v.get("mem_short_delta_gb") or 0) * 1024.0 >= mem_short_mb
-                 and (v.get("mem_short_pct") or 0) >= mem_short_pct_thr]
-    mem_short_unknown = [v for v in (agents or [])
-                         if not v.get("mem_short_ready")]
-    mem_short_some = any(v.get("mem_short_ready") for v in (agents or []))
-    if not mph.get("available"):
-        add("监控", "采集器内存增长", "unknown",
-            "未获取到最近 48 小时采集器内存趋势数据，无法计算最近 24h 较前 24h 的日环比。",
-            "确认 deepflow_tenant.deepflow_agent_monitor.memory 上报。")
-    else:
-        rec_avg = mph.get("recent_avg_gb")
-        prev_avg = mph.get("prev_avg_gb")
-        day_delta = mph.get("delta_gb")
-        day_pct = mph.get("pct")
-        cmp = mph.get("comparison") or {}
-        day_ready = (rec_avg is not None and prev_avg is not None
-                     and day_delta is not None)
-        if isinstance(cmp, dict) and "ready" in cmp:
-            day_ready = bool(cmp.get("ready"))
-        min_buckets = cmp.get("min_buckets") if isinstance(cmp, dict) else None
-        min_buckets = int(min_buckets or INSPECTION_MEM_MIN_BUCKETS)
-        if day_ready:
-            base = ("总内存 %.2fGB（当前）；最近 24h 均值 %.2fGB 较前 24h 均值 %.2fGB "
-                    "%+.2fGB（%+.1f%%）" % (
-                        mph.get("total_gb") or 0, rec_avg, prev_avg,
-                        day_delta, day_pct if day_pct is not None else 0))
-        else:
-            base = ("总内存 %.2fGB（当前）；最近 24h / 前 24h 完整小时桶样本不足"
-                    "（至少各需 %d 桶），无法计算日环比" % (
-                        mph.get("total_gb") or 0, min_buckets))
-        tops = mph.get("top") or []
-        if tops:
-            base += "；日环比增长最快：" + _env_join([
-                "%s %+.2fGB%s" % (
-                    x.get("host") or "-", x.get("mem_delta_gb") or 0,
-                    ("（%+.1f%%）" % x.get("mem_delta_pct"))
-                    if x.get("mem_delta_pct") is not None else "")
-                for x in tops[:2]])
-        partial_n = cmp.get("agents_partial") if isinstance(cmp, dict) else None
-        if partial_n:
-            base += "；另有 %d 个采集器单日样本不足，未计入总内存日环比" % int(partial_n)
-        restarted_48 = [v for v in (agents or [])
-                        if v.get("mem_restarted_48h")]
-        if restarted_48:
-            base += "；近 48h 内有重启 %d 个（%s），均值可能被拉低，请结合「采集器重启」项判断" % (
-                len(restarted_48),
-                _env_join([v.get("host") or "-" for v in restarted_48[:3]]))
-        if mem_short:
-            base += "；近 3 小时连续增长（每小时最大值，≥%sMB且≥%s%%）：%s" % (
-                _ins_num_txt(mem_short_mb), _ins_num_txt(mem_short_pct_thr),
-                _env_join([
-                "%s +%.2fGB（%+.1f%%）" % (
-                    v.get("host") or "-", v.get("mem_short_delta_gb") or 0,
-                    v.get("mem_short_pct") or 0) for v in mem_short[:3]]))
-        if mem_short_unknown:
-            base += "；近 3 小时样本不足或 3h 内重启，无法判断 %d 个（%s）" % (
-                len(mem_short_unknown),
-                _env_join([v.get("host") or "-" for v in mem_short_unknown[:3]]))
-        if mem_hit or mem_short:
-            detail = base
-            if mem_hit:
-                detail += "；内存配额峰值 ≥%s%%：%s" % (
-                    _ins_num_txt(quota_bad), _env_join([
-                    "%s（%.0f%%）" % (v.get("host") or "-",
-                                      (v.get("mem_limit_ratio") or 0) * 100)
-                    for v in mem_hit]))
-            add("监控", "采集器内存增长", "bad", detail + "。",
-                "近3小时连续增长时先确认采集量或排查内存泄漏；内存配额 ≥100% 时优先降采集或调大 max_memory，避免保护性重启。")
-        elif mem_near or mem_grow:
-            detail = base
-            if mem_near:
-                detail += "；内存配额峰值 ≥%s%%：%s" % (
-                    _ins_num_txt(quota_warn), _env_join([
-                    "%s（%.0f%%）" % (v.get("host") or "-",
-                                      (v.get("mem_limit_ratio") or 0) * 100)
-                    for v in mem_near]))
-            if mem_grow:
-                detail += "；日环比快速增长（≥%s%% 且 ≥%sMB）：%s" % (
-                    _ins_num_txt(mem_day_pct_thr), _ins_num_txt(mem_day_mb_thr),
-                    _env_join([
-                    "%s +%.2fGB（%+.1f%%）" % (
-                        v.get("host") or "-", v.get("mem_delta_gb") or 0,
-                        v.get("mem_delta_pct") or 0) for v in mem_grow]))
-            if not day_ready:
-                detail += "；最近 24h / 前 24h 完整小时桶样本不足，请确认上报完整"
-            add("监控", "采集器内存增长", "warn", detail + "。",
-                "近3小时连续增长（≥%sMB且≥%s%%）判异常；24h 均值较前 24h 均值仍作为慢增长提醒。确认是内存泄漏还是采集量上涨，提前调整 max_memory / 采集范围。" % (
-                    _ins_num_txt(mem_short_mb), _ins_num_txt(mem_short_pct_thr)))
-        elif not day_ready:
-            add("监控", "采集器内存增长", "unknown", base + "。",
-                "确认 deepflow_agent_monitor.memory 在最近 48 小时持续上报（最近 24h 与前 24h 各至少 %d 个小时桶）。" % min_buckets)
-        elif not mem_short_some:
-            add("监控", "采集器内存增长", "unknown", base + "。",
-                "确认 deepflow_agent_monitor.memory 按小时上报；近 3 小时样本不足或 3 小时内重启的采集器无法判断短时持续增长。")
-        else:
-            add("监控", "采集器内存增长", "ok", base + "。")
+    ms, md, ma = _inspection_memory_growth_check(
+        agents, ah.get("memory") or {}, thresholds=thr)
+    add("监控", "采集器内存增长", ms, md, ma)
 
     rph = ah.get("restarts") or {}
     if not rph.get("available"):
@@ -10934,29 +11049,57 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
             "窗口内未发现采集器重启（按 create_time 判断）。")
     else:
         rlist = rph.get("agents") or []
-        severe_n = sum(
-            1 for v in (agents or [])
-            if v.get("restarted")
-            and any(k in (v.get("restart_reason") or "")
-                    for k in ("max_memory", "系统空闲内存", "线程", "Socket")))
-        total_n = int(rph.get("count") or len(rlist))
+        severe_keys = ("max_memory", "系统空闲内存", "线程", "Socket")
+
+        def _restart_reason(v):
+            return v.get("restart_reason") or v.get("reason") or "原因未上报"
+
+        def _is_severe(v):
+            return any(k in (v.get("restart_reason") or v.get("reason") or "")
+                       for k in severe_keys)
+
+        def _restart_txt(v):
+            return "%s（%s）" % (v.get("host") or v.get("ip") or "-",
+                                _restart_reason(v))
+
+        # agents 是全量采集器；rph["agents"] 只保留前 30 个，万级场景下用全量才能
+        # 正确把严重原因重启排到前面并取前 5 个示例。
+        restart_rows = [v for v in (agents or []) if v.get("restarted")]
+        if not restart_rows:
+            restart_rows = [{"host": x.get("host") or "-",
+                             "ip": x.get("ip") or "",
+                             "restart_reason": x.get("reason") or ""}
+                            for x in rlist]
+        severe_rows = sorted([v for v in restart_rows if _is_severe(v)],
+                             key=lambda v: v.get("host") or v.get("ip") or "-")
+        normal_rows = sorted([v for v in restart_rows if not _is_severe(v)],
+                             key=lambda v: v.get("host") or v.get("ip") or "-")
+        severe_n = len(severe_rows)
+        total_n = int(rph.get("count") or len(restart_rows))
         bad_thr = int(T("采集器重启", "bad_count"))
         warn_thr = int(T("采集器重启", "warn_count"))
-        detail = "窗口内重启 %d 个" % total_n
-        if rlist:
-            detail += "：" + _env_join([
-                "%s（%s）" % (x.get("host") or "-", x.get("reason") or "原因未上报")
-                for x in rlist[:3]])
         if severe_n > bad_thr:
+            detail = "严重原因重启 %s 个（阈值 >%d）：%s；窗口内共重启 %s 个" % (
+                _ins_cnt(severe_n), bad_thr,
+                _ins_join([_restart_txt(v) for v in severe_rows], unit="个"),
+                _ins_cnt(total_n))
             add("监控", "采集器重启", "bad", detail + "。",
-                "先看重启原因：max_memory / 系统内存 / socket / 线程类优先调整资源或排查泄漏；原因未上报时查 Agent 日志、OOMKilled、watchdog。")
+                "先处理上方严重原因重启（max_memory / 系统内存 / socket / 线程类）：优先调整资源或排查泄漏；原因未上报时查 Agent 日志、OOMKilled、watchdog；完整清单到「平台运行状态 → 采集器运行健康」核对。")
         elif total_n > warn_thr:
+            ordered = severe_rows + normal_rows
+            detail = "窗口内重启 %s 个（阈值 >%d，其中严重原因 %s 个）：%s" % (
+                _ins_cnt(total_n), warn_thr, _ins_cnt(severe_n),
+                _ins_join([_restart_txt(v) for v in ordered], unit="个"))
             add("监控", "采集器重启", "warn", detail + "。",
-                "当前为普通原因重启；持续出现时查 Agent 日志、OOMKilled、watchdog。")
+                "当前为普通原因重启；持续出现时查 Agent 日志、OOMKilled、watchdog；完整清单到「平台运行状态 → 采集器运行健康」核对。")
         else:
+            ordered = severe_rows + normal_rows
+            detail = "窗口内重启 %s 个" % _ins_cnt(total_n)
+            if ordered:
+                detail += "：" + _ins_join([_restart_txt(v) for v in ordered], unit="个")
             add("监控", "采集器重启", "ok",
-                detail + "（阈值内：严重原因 %d 个，阈值 >%d；总数阈值 >%d）。" % (
-                    severe_n, bad_thr, warn_thr))
+                detail + "（阈值内：严重原因 %s 个，阈值 >%d；总数阈值 >%d）。" % (
+                    _ins_cnt(severe_n), bad_thr, warn_thr))
 
     dph = ah.get("drops") or {}
     all_nic = dph.get("nic_agents") or []
@@ -10969,13 +11112,16 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
             "未获取到采集侧网卡丢包数据（deepflow_agent_net drop_in / drop_out）。",
             "确认 deepflow_agent_net 上报与查询权限。")
     elif nic_rows:
+        nic_rows = sorted(
+            nic_rows, key=lambda x: (-(x.get("nic_drop_total") or 0),
+                                     x.get("host") or ""))
         add("监控", "采集丢包", "bad",
-            "采集侧网卡丢包 %d 个采集器（单采集器丢包阈值 >%d）：%s。" % (
-                len(nic_rows), nic_drop_thr,
-                _env_join(["%s（%d）" % (x.get("host") or "-",
+            "采集侧网卡丢包 %s 个采集器（单采集器丢包阈值 >%d，按丢包数降序）：%s。" % (
+                _ins_cnt(len(nic_rows)), nic_drop_thr,
+                _ins_join(["%s（%d）" % (x.get("host") or "-",
                                           x.get("nic_drop_total") or 0)
-                           for x in nic_rows[:3]])),
-            "查 NIC / 虚拟交换 / ring buffer / 分流；必要时调整 afpacket-blocks / eBPF ring 或降低采集量。")
+                           for x in nic_rows], unit="个")),
+            "先处理上方丢包最多的采集器：查 NIC / 虚拟交换 / ring buffer / 分流；必要时调整 afpacket-blocks / eBPF ring 或降低采集量；完整清单到「平台运行状态 → 采集器运行健康」核对。")
     else:
         extra = ("（阈值内：%d 个采集器存在网卡丢包）" % len(all_nic)) if all_nic else ""
         add("监控", "采集丢包", "ok",
@@ -10988,15 +11134,17 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
     elif internal:
         drop_thr = float(T("数据丢包", "drop_threshold"))
         drop_total = sum(float(x.get("value") or 0) for x in internal)
+        internal = sorted(internal, key=lambda x: (-(float(x.get("value") or 0)),
+                                                   x.get("name") or ""))
         if drop_total > drop_thr:
             add("监控", "数据丢包", "warn",
-                "告警分析-Agent 丢弃类指标 %d 项，合计 %s（阈值 >%s）：%s。" % (
-                    dph.get("internal_count") or len(internal),
+                "告警分析-Agent 丢弃类指标 %s 项，合计 %s（阈值 >%s，按指标值降序）：%s。" % (
+                    _ins_cnt(dph.get("internal_count") or len(internal)),
                     _env_num(drop_total), _ins_num_txt(drop_thr),
-                    _env_join(["%s（%d 个 agent）" % (
+                    _ins_join(["%s（%d 个 agent）" % (
                         x.get("name") or "-", x.get("hosts") or 0)
-                        for x in internal[:3]])),
-                "提醒级别：在告警分析-Agent 中按具体指标定位模块；查 Agent 内部队列、CPU / 内存余量、分发背压；持续增长或影响业务时降采集或扩容。")
+                        for x in internal], unit="项")),
+                "提醒级别：先看上方合计值最高的丢弃指标，在告警分析-Agent 中定位模块；查 Agent 内部队列、CPU / 内存余量、分发背压；持续增长或影响业务时降采集或扩容。")
         else:
             add("监控", "数据丢包", "ok",
                 "告警分析-Agent 丢弃类指标合计 %s，未超过阈值 %s（%d 项）。" % (
@@ -11048,23 +11196,31 @@ def _build_env_inspection(servers, agents, alerts, controllers, analyzers, vtaps
                 bits.append("CPU 配额峰值 %.0f%%" % cpu_pct)
             if bits:
                 warn_agents.append((v, bits))
+        hit_agents = sorted(hit_agents, key=lambda t: (
+            -((t[0].get("mem_limit_ratio") or 0) * 100.0),
+            -(t[0].get("cpu_limit_ratio") or 0),
+            t[0].get("host") or t[0].get("ip") or "-"))
+        warn_agents = sorted(warn_agents, key=lambda t: (
+            -((t[0].get("mem_limit_ratio") or 0) * 100.0),
+            -((t[0].get("cpu_limit_ratio") or 0) * 100.0),
+            t[0].get("host") or t[0].get("ip") or "-"))
         if len(hit_agents) > cb_bad_thr:
-            detail = "熔断 / 配额命中 %d 个" % len(hit_agents)
+            detail = "熔断 / 配额命中 %s 个" % _ins_cnt(len(hit_agents))
             if hit_agents:
-                detail += "：" + _env_join([
+                detail += "：" + _ins_join([
                     "%s（%s）" % (v.get("host") or v.get("ip") or "-",
                                   _env_join(labels or ["命中"], limit=2))
-                    for v, labels in hit_agents[:3]])
+                    for v, labels in hit_agents], unit="个")
             add("监控", "熔断阈值命中", "bad", detail + "。",
-                "熔断类（负载 / 磁盘 / 系统内存 / 内核 / NPB）优先降采集或降流量，不要重启；内存 / socket / 线程类才按保护重启处理。")
+                "先处理上方命中采集器：熔断类（负载 / 磁盘 / 系统内存 / 内核 / NPB）优先降采集或降流量，不要重启；内存 / socket / 线程类才按保护重启处理；完整清单到「平台运行状态 → 采集器运行健康」核对。")
         elif len(warn_agents) > cb_warn_thr:
-            detail = []
-            for v, bits in warn_agents[:3]:
-                detail.append("%s（%s）" % (v.get("host") or v.get("ip") or "-",
-                                           "、".join(bits)))
+            detail = _ins_join([
+                "%s（%s）" % (v.get("host") or v.get("ip") or "-",
+                             "、".join(bits))
+                for v, bits in warn_agents], unit="个")
             add("监控", "熔断阈值命中", "warn",
-                "接近限额 %d 个：%s。" % (len(warn_agents), _env_join(detail)),
-                "接近限制时先评估采集量 / 资源配额，避免触发熔断或保护性重启。")
+                "接近限额 %s 个：%s。" % (_ins_cnt(len(warn_agents)), detail),
+                "接近限制时先评估采集量 / 资源配额，避免触发熔断或保护性重启；完整清单到「平台运行状态 → 采集器运行健康」核对。")
         else:
             extra = ""
             if hit_agents or warn_agents:
