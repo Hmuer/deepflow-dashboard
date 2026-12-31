@@ -1,6 +1,8 @@
 """巡检结果邮件推送：配置 / 收件人 / SMTP 发送 / 自动推送过滤 / UI 静态断言。"""
 import json
 import os
+import shutil
+import tempfile
 import unittest
 from unittest import mock
 import smtplib
@@ -116,6 +118,20 @@ class InspectionMailSendTests(unittest.TestCase):
     def setUp(self):
         self._old_mail = json.loads(json.dumps(server.SETTINGS.get("inspection_mail") or {}))
         self._old_push = json.loads(json.dumps(server.SETTINGS.get("alert_push") or {}))
+        # 隔离 usage_stats.json，避免定向运行测试时写入生产 DATA_DIR / 读取生产巡检与拨测历史。
+        self._tmpdir = tempfile.mkdtemp(prefix="df-inspection-mail-test-")
+        self._old_usage_file = server.USAGE_FILE
+        self._old_usage_store = server._USAGE_STORE
+        self._old_usage_dirty = server._USAGE_DIRTY
+        server.USAGE_FILE = os.path.join(self._tmpdir, "usage_stats.json")
+        server._USAGE_STORE = None
+        server._USAGE_DIRTY = False
+        self._usage_collect_patch = mock.patch.object(
+            server, "_usage_collect_probe_history", return_value=[])
+        self._usage_collect_patch.start()
+        self._usage_collect_insp_patch = mock.patch.object(
+            server, "_usage_collect_inspection_history", return_value=[])
+        self._usage_collect_insp_patch.start()
         server.SETTINGS["inspection_mail"] = {}
         server.SETTINGS["alert_push"] = {
             "smtp": {"host": "smtp.example.com", "port": 465, "security": "ssl",
@@ -132,6 +148,12 @@ class InspectionMailSendTests(unittest.TestCase):
         _FakeSMTP.instances = []
 
     def tearDown(self):
+        self._usage_collect_patch.stop()
+        self._usage_collect_insp_patch.stop()
+        server.USAGE_FILE = self._old_usage_file
+        server._USAGE_STORE = self._old_usage_store
+        server._USAGE_DIRTY = self._old_usage_dirty
+        shutil.rmtree(self._tmpdir, ignore_errors=True)
         self._save_patch.stop()
         server.SETTINGS["inspection_mail"] = self._old_mail
         server.SETTINGS["alert_push"] = self._old_push
@@ -235,21 +257,91 @@ class InspectionMailSendTests(unittest.TestCase):
     def test_auto_push_filter_and_dispatch(self):
         r_ok = _run(state="ok", counts={"ok": 1, "warn": 0, "bad": 0, "manual": 0, "na": 0, "unknown": 0})
         r_warn = _run(state="warn", counts={"ok": 0, "warn": 1, "bad": 0, "manual": 0, "na": 0, "unknown": 0})
+        r_unknown = _run(state="unknown", counts={"ok": 0, "warn": 0, "bad": 0, "manual": 0, "na": 0, "unknown": 1})
+        r_manual = _run(state="manual", counts={"ok": 0, "warn": 0, "bad": 0, "manual": 1, "na": 0, "unknown": 0})
         cfg = {"enabled": True, "only_issue": False, "recipient_mode": "all", "recipient_ids": []}
         self.assertTrue(server._inspection_mail_should_send(r_ok, cfg))
         self.assertTrue(server._inspection_mail_should_send(r_warn, cfg))
         cfg2 = dict(cfg, only_issue=True)
         self.assertFalse(server._inspection_mail_should_send(r_ok, cfg2))
         self.assertTrue(server._inspection_mail_should_send(r_warn, cfg2))
+        # only_issue 口径：异常 / 提醒 / 需确认 / 无法检查都触发自动推送
+        self.assertTrue(server._inspection_mail_should_send(r_unknown, cfg2))
+        self.assertTrue(server._inspection_mail_should_send(r_manual, cfg2))
         self.assertFalse(server._inspection_mail_should_send(r_warn, dict(cfg, enabled=False)))
         server._inspection_mail_save({"enabled": True, "only_issue": False, "recipient_mode": "all"})
         with mock.patch.object(server, "_inspection_mail_send_run") as send:
             self.assertTrue(server._inspection_mail_after_run(r_warn, background=False))
-            send.assert_called_once_with(r_warn)
+            send.assert_called_once_with(r_warn, trigger="auto")
         server._inspection_mail_save({"enabled": True, "only_issue": True, "recipient_mode": "all"})
         with mock.patch.object(server, "_inspection_mail_send_run") as send:
             self.assertFalse(server._inspection_mail_after_run(r_ok, background=False))
             send.assert_not_called()
+
+    def test_manual_push_counts_usage(self):
+        server._inspection_mail_save({"enabled": False, "only_issue": False,
+                                      "recipient_mode": "all"})
+        with mock.patch.object(server, "find_env", return_value={"id": "e1", "name": "Demo Env"}), \
+                mock.patch.object(server, "_inspection_get_run", return_value=_run()), \
+                mock.patch.object(smtplib, "SMTP_SSL", _FakeSMTP):
+            server._inspection_mail_send_latest("e1")
+        payload = server._usage_stats_payload("all")
+        item = next(x for x in payload["mail"]["items"] if x["key"] == "inspection")
+        self.assertEqual(item["count"], 1)
+        self.assertEqual(item["manual"], 1)
+        self.assertEqual(item["auto"], 0)
+        self.assertEqual(item["recipients"], 2)
+        self.assertEqual(payload["totals"]["mail_pushes"], 1)
+        self.assertEqual(payload["totals"]["mail_recipients"], 2)
+
+    def test_auto_push_counts_usage_as_auto(self):
+        r_warn = _run(state="warn", counts={"ok": 0, "warn": 1, "bad": 0, "manual": 0, "na": 0, "unknown": 0})
+        server._inspection_mail_save({"enabled": True, "only_issue": True,
+                                      "recipient_mode": "all"})
+        with mock.patch.object(smtplib, "SMTP_SSL", _FakeSMTP):
+            self.assertTrue(server._inspection_mail_after_run(r_warn, background=False))
+        payload = server._usage_stats_payload("all")
+        item = next(x for x in payload["mail"]["items"] if x["key"] == "inspection")
+        self.assertEqual(item["count"], 1)
+        self.assertEqual(item["auto"], 1)
+        self.assertEqual(item["manual"], 0)
+        self.assertEqual(item["recipients"], 2)
+        self.assertEqual(payload["totals"]["mail_pushes"], 1)
+
+    def test_preflight_errors_write_last_error(self):
+        # 自动推送：enabled + only_issue=false，但未配置 SMTP / 收件人 → 不发信，写 last_error
+        server.SETTINGS["alert_push"] = {"smtp": {}, "recipients": []}
+        server._inspection_mail_save({"enabled": True, "only_issue": False, "recipient_mode": "all"})
+        self.assertFalse(server._inspection_mail_after_run(_run(), background=False))
+        cfg = server._inspection_mail_state()
+        self.assertIn("收件人", cfg["last_error"])
+        # 有收件人但没有 SMTP
+        server.SETTINGS["alert_push"]["recipients"] = [
+            {"id": "r1", "name": "Alice", "email": "alice@example.com", "enabled": True}]
+        with mock.patch.object(server, "find_env", return_value={"id": "e1", "name": "Demo"}), \
+                mock.patch.object(server, "_inspection_get_run", return_value=_run()):
+            with self.assertRaises(server.ApiError) as cm:
+                server._inspection_mail_send_latest("e1")
+        self.assertIn("发件邮箱", str(cm.exception))
+        self.assertIn("发件邮箱", server._inspection_mail_state()["last_error"])
+        # 手动推送：当前环境无巡检记录
+        server.SETTINGS["alert_push"]["smtp"] = {
+            "host": "smtp.example.com", "port": 465, "security": "ssl",
+            "from": "sender@example.com"}
+        with mock.patch.object(server, "find_env", return_value={"id": "e1", "name": "Demo"}), \
+                mock.patch.object(server, "_inspection_get_run", return_value=None):
+            with self.assertRaises(server.ApiError) as cm:
+                server._inspection_mail_send_latest("e1")
+        self.assertIn("暂无巡检记录", str(cm.exception))
+        self.assertIn("暂无巡检记录", server._inspection_mail_state()["last_error"])
+        # 手动推送：有记录但没有启用接收人
+        server.SETTINGS["alert_push"]["recipients"] = []
+        with mock.patch.object(server, "find_env", return_value={"id": "e1", "name": "Demo"}), \
+                mock.patch.object(server, "_inspection_get_run", return_value=_run()):
+            with self.assertRaises(server.ApiError) as cm:
+                server._inspection_mail_send_latest("e1")
+        self.assertIn("收件人", str(cm.exception))
+        self.assertIn("收件人", server._inspection_mail_state()["last_error"])
 
 
 class InspectionMailUiStaticTests(unittest.TestCase):

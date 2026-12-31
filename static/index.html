@@ -346,6 +346,9 @@
       <div class="home-stat home-online" id="homeOnline" title="最近 5 分钟内活跃的访客数：按浏览器匿名 Cookie 去重，同一浏览器多标签算 1 个；不同浏览器 / 设备分别计数，未登录浏览介绍页也计入。">
         <b class="js-online-count">—</b><span><i class="home-online-dot"></i>当前访问（人）</span>
       </div>
+      <button type="button" class="home-stat home-usage" id="homeUsage" aria-haspopup="dialog" aria-controls="usageModal" aria-expanded="false" title="当前平台使用统计：查看今日 / 近 7 天 / 近 30 天 / 全部的模块点击、邮件推送、巡检与拨测；页脚数字为今日总动作数" aria-label="当前平台使用统计：今日总动作数加载中，点击查看详情">
+        <b class="js-usage-total">—</b><span>当前平台使用统计</span>
+      </button>
     </div>
   </div>
 </div>
@@ -720,12 +723,124 @@
   </div>
 </div>
 
+<div class="modal-mask usage-mask" id="usageModal" hidden>
+  <div class="modal usage-modal" role="dialog" aria-modal="true" aria-labelledby="usageTitle" aria-describedby="usageSub" tabindex="-1">
+    <div class="modal-head usage-head">
+      <div class="usage-title-wrap">
+        <h2 id="usageTitle">当前平台使用统计</h2>
+        <p class="usage-sub" id="usageSub">当前工作台全部已配置环境的模块点击、邮件推送、巡检与拨测情况；页脚数字为今日总动作数。</p>
+      </div>
+      <button type="button" class="x usage-close" id="usageClose" aria-label="关闭当前平台使用统计" title="关闭 (Esc)">×</button>
+    </div>
+
+    <div class="usage-toolbar">
+      <div class="usage-ranges" id="usageRanges" role="tablist" aria-label="统计时间范围">
+        <button type="button" class="usage-range active" id="usageRangeToday" role="tab" data-range="today" aria-selected="true" aria-controls="usageBody" tabindex="0">今日</button>
+        <button type="button" class="usage-range" id="usageRange7d" role="tab" data-range="7d" aria-selected="false" aria-controls="usageBody" tabindex="-1">近 7 天</button>
+        <button type="button" class="usage-range" id="usageRange30d" role="tab" data-range="30d" aria-selected="false" aria-controls="usageBody" tabindex="-1">近 30 天</button>
+        <button type="button" class="usage-range" id="usageRangeAll" role="tab" data-range="all" aria-selected="false" aria-controls="usageBody" tabindex="-1">全部</button>
+      </div>
+      <div class="usage-toolbar-actions">
+        <span class="usage-status" id="usageStatus" role="status" aria-live="polite"></span>
+        <button type="button" class="usage-refresh" id="usageRefresh" title="按当前范围重新获取使用统计">刷新</button>
+      </div>
+    </div>
+
+    <div class="usage-meta" id="usageMeta">
+      <div class="usage-meta-item"><span class="usage-meta-k">统计范围</span><b id="usageMetaRange">—</b></div>
+      <div class="usage-meta-item"><span class="usage-meta-k">环境数</span><b id="usageMetaScope">—</b></div>
+      <div class="usage-meta-item"><span class="usage-meta-k">统计起始</span><b id="usageMetaSince">—</b></div>
+      <div class="usage-meta-item"><span class="usage-meta-k">更新时间</span><b id="usageMetaUpdated">—</b></div>
+    </div>
+
+    <div class="usage-loading" id="usageLoading" hidden><i class="usage-loading-dot" aria-hidden="true"></i>正在加载使用统计…</div>
+    <div class="usage-error" id="usageError" role="alert" hidden>
+      <span class="usage-error-text" id="usageErrorText">加载失败</span>
+      <button type="button" class="usage-retry" id="usageRetry">重试</button>
+    </div>
+
+    <div class="usage-body" id="usageBody" role="tabpanel" aria-labelledby="usageRangeToday" hidden>
+      <div class="usage-empty" id="usageEmpty" hidden></div>
+
+      <div class="usage-kpis" id="usageKpis">
+        <article class="usage-kpi" data-kpi="modules">
+          <div class="usage-kpi-head"><span class="usage-kpi-label">模块点击量</span><span class="usage-kpi-tag">功能页进入次数</span></div>
+          <div class="usage-kpi-value"><b id="usageKpiModules" data-value="0">—</b><span class="usage-kpi-unit">次</span></div>
+          <div class="usage-kpi-sub" id="usageKpiModulesSub">—</div>
+        </article>
+        <article class="usage-kpi" data-kpi="mail">
+          <div class="usage-kpi-head"><span class="usage-kpi-label">邮件推送量</span><span class="usage-kpi-tag">成功推送次数</span></div>
+          <div class="usage-kpi-value"><b id="usageKpiMail" data-value="0">—</b><span class="usage-kpi-unit">次</span></div>
+          <div class="usage-kpi-sub" id="usageKpiMailSub">—</div>
+        </article>
+        <article class="usage-kpi" data-kpi="inspections">
+          <div class="usage-kpi-head"><span class="usage-kpi-label">巡检次数</span><span class="usage-kpi-tag">巡检记录数</span></div>
+          <div class="usage-kpi-value"><b id="usageKpiInspect" data-value="0">—</b><span class="usage-kpi-unit">次</span></div>
+          <div class="usage-kpi-sub" id="usageKpiInspectSub">—</div>
+        </article>
+        <article class="usage-kpi" data-kpi="probes">
+          <div class="usage-kpi-head"><span class="usage-kpi-label">拨测次数</span><span class="usage-kpi-tag">任务 × 节点执行数</span></div>
+          <div class="usage-kpi-value"><b id="usageKpiProbes" data-value="0">—</b><span class="usage-kpi-unit">次</span></div>
+          <div class="usage-kpi-sub" id="usageKpiProbesSub">—</div>
+        </article>
+      </div>
+
+      <div class="usage-grid">
+        <section class="usage-panel usage-panel-modules" aria-labelledby="usageModulesTitle">
+          <div class="usage-panel-head">
+            <h3 id="usageModulesTitle">功能模块点击量</h3>
+            <span class="usage-panel-meta" id="usageModulesMeta">—</span>
+          </div>
+          <div class="usage-modules" id="usageModules"></div>
+        </section>
+
+        <div class="usage-side">
+          <section class="usage-panel" aria-labelledby="usageMailTitle">
+            <div class="usage-panel-head">
+              <h3 id="usageMailTitle">邮件推送明细</h3>
+              <span class="usage-panel-meta" id="usageMailMeta">—</span>
+            </div>
+            <div class="usage-mail" id="usageMail"></div>
+          </section>
+
+          <section class="usage-panel" aria-labelledby="usageInspectTitle">
+            <div class="usage-panel-head">
+              <h3 id="usageInspectTitle">巡检明细</h3>
+              <span class="usage-panel-meta" id="usageInspectMeta">—</span>
+            </div>
+            <div class="usage-inspect" id="usageInspect"></div>
+          </section>
+
+          <section class="usage-panel" aria-labelledby="usageProbesTitle">
+            <div class="usage-panel-head">
+              <h3 id="usageProbesTitle">拨测明细</h3>
+              <span class="usage-panel-meta" id="usageProbesMeta">—</span>
+            </div>
+            <div class="usage-probes" id="usageProbes"></div>
+          </section>
+        </div>
+      </div>
+
+      <section class="usage-notes" aria-labelledby="usageNotesTitle">
+        <h3 id="usageNotesTitle">统计口径说明</h3>
+        <ul class="usage-note-list" id="usageNotes"></ul>
+      </section>
+    </div>
+
+    <div class="usage-foot">
+      <span class="usage-foot-tip">页脚数字 = 今日总动作数（4 项合计）；切换范围或刷新后同步最新值。</span>
+      <button type="button" class="usage-close-btn" id="usageCloseBtn">关闭</button>
+    </div>
+  </div>
+</div>
+
 <script src="/static/home-settings.js"></script>
 <script src="/static/help.js"></script>
 <script src="/static/logout.js"></script>
 <script src="/static/home-download.js"></script>
 <script src="/static/env-guide.js"></script>
 <script src="/static/presence.js"></script>
+<script src="/static/usage-stats.js"></script>
 <script src="/static/version.js"></script>
 </body>
 </html>

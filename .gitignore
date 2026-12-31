@@ -4,6 +4,7 @@ settings.json
 sessions.json
 probe.json
 inspections.json
+usage_stats.json
 changes.json
 upgrade_compare.json
 ops_tools.json
@@ -42,5 +43,7 @@ dist/
 # ---------------- 编辑器 / 系统 ----------------
 .DS_Store
 Thumbs.db
+*.swp
+*.swo
 .idea/
 .vscode/

@@ -1377,6 +1377,10 @@ def _inspection_get_run_by_id(env_id, run_id):
 
 
 def _inspection_put_run(run):
+    try:
+        _usage_ensure_ready()
+    except Exception:
+        pass
     with _INSPECTION_LOCK:
         if not run.get("id"):
             run["id"] = "run_%s_%s" % (int(time.time() * 1000),
@@ -1396,6 +1400,10 @@ def _inspection_put_run(run):
         data["runs"] = runs
         data["updated_at"] = int(time.time() * 1000)
         _inspection_index_save(data)
+    try:
+        _usage_record_inspection(run)
+    except Exception:
+        pass
 
 
 def _inspection_ssh_known_hosts_files():
@@ -6022,7 +6030,7 @@ def _report_mail_targets(cfg):
     return recs
 
 
-def _report_mail_send():
+def _report_mail_send(trigger="manual"):
     cfg = _report_mail_state()
     ap = _alert_push_config()
     sm = ap["smtp"]
@@ -6080,6 +6088,10 @@ def _report_mail_send():
         SETTINGS["report_mail"] = st
         save_settings()
         raise ApiError("邮件发送失败：" + str(e))
+    try:
+        _usage_record_mail("report", len(targets), trigger)
+    except Exception:
+        pass
     st = dict(SETTINGS.get("report_mail") or cfg)
     st["last_sent"] = int(time.time())
     st["last_error"] = ""
@@ -6110,7 +6122,7 @@ def _report_mail_tick():
         SETTINGS["report_mail"] = st
         save_settings()
         try:
-            _report_mail_send()
+            _report_mail_send(trigger="schedule")
         except Exception as e:
             st = SETTINGS.get("report_mail") or st
             st["last_error"] = str(e)
@@ -6274,22 +6286,42 @@ def _inspection_mail_conclusion(run):
     return c, concl, line
 
 
-def _inspection_mail_send_run(run):
+def _inspection_mail_set_error(msg):
+    """把前置校验 / 生成失败等错误也写入 last_error，便于弹窗显示并排查自动推送失败。"""
+    try:
+        with _INSPECTION_MAIL_LOCK:
+            st = dict(SETTINGS.get("inspection_mail") or _inspection_mail_state())
+            st["last_error"] = str(msg or "")[:500]
+            SETTINGS["inspection_mail"] = st
+            save_settings()
+    except Exception:
+        pass
+
+
+def _inspection_mail_send_run(run, trigger="manual"):
     cfg = _inspection_mail_state()
     ap = _alert_push_config()
     sm = ap["smtp"]
     targets = _inspection_mail_targets(cfg)
     if not targets:
-        raise ApiError("没有收件人：请先在首页 → 系统设置 → 邮件推送 添加并启用接收人")
+        msg = "没有收件人：请先在首页 → 系统设置 → 邮件推送 添加并启用接收人"
+        _inspection_mail_set_error(msg)
+        raise ApiError(msg)
     if not sm.get("host") or not sm.get("from"):
-        raise ApiError("还没有配置发件邮箱：请先在首页 → 系统设置 → 邮件推送 配置 SMTP 服务器和发件人邮箱")
+        msg = "还没有配置发件邮箱：请先在首页 → 系统设置 → 邮件推送 配置 SMTP 服务器和发件人邮箱"
+        _inspection_mail_set_error(msg)
+        raise ApiError(msg)
     if not isinstance(run, dict) or not run.get("checks"):
-        raise ApiError("没有可发送的巡检结果")
+        msg = "没有可发送的巡检结果"
+        _inspection_mail_set_error(msg)
+        raise ApiError(msg)
     try:
         from report_render import render_inspection_html
         html_body = render_inspection_html(run)
     except Exception as e:
-        raise ApiError("生成巡检报告 HTML 失败：" + str(e))
+        msg = "生成巡检报告 HTML 失败：" + str(e)
+        _inspection_mail_set_error(msg)
+        raise ApiError(msg)
     c, concl, line = _inspection_mail_conclusion(run)
     env_name = run.get("env_name") or run.get("env_id") or "DeepFlow 环境"
     try:
@@ -6318,6 +6350,10 @@ def _inspection_mail_send_run(run):
             SETTINGS["inspection_mail"] = st
             save_settings()
             raise
+        try:
+            _usage_record_mail("inspection", len(targets), trigger)
+        except Exception:
+            pass
         st = dict(SETTINGS.get("inspection_mail") or cfg)
         st["last_sent"] = int(time.time())
         st["last_error"] = ""
@@ -6331,10 +6367,14 @@ def _inspection_mail_send_run(run):
 def _inspection_mail_send_latest(env_id=None):
     env = find_env(env_id or None)
     if not env:
-        raise ApiError("没有可用的环境")
+        msg = "没有可用的环境"
+        _inspection_mail_set_error(msg)
+        raise ApiError(msg)
     run = _inspection_get_run(env["id"])
     if not run:
-        raise ApiError("当前环境暂无巡检记录，请先点击「立即巡检」生成结果后再推送")
+        msg = "当前环境暂无巡检记录，请先点击「立即巡检」生成结果后再推送"
+        _inspection_mail_set_error(msg)
+        raise ApiError(msg)
     return _inspection_mail_send_run(run)
 
 
@@ -6357,12 +6397,12 @@ def _inspection_mail_after_run(run, background=True):
         if background:
             def _job():
                 try:
-                    _inspection_mail_send_run(run)
+                    _inspection_mail_send_run(run, trigger="auto")
                 except Exception:
                     pass
             threading.Thread(target=_job, daemon=True).start()
         else:
-            _inspection_mail_send_run(run)
+            _inspection_mail_send_run(run, trigger="auto")
         return True
     except Exception:
         return False
@@ -6419,6 +6459,11 @@ def _alert_push_test(payload):
         if "unexpectedly closed" in ms.lower():
             ms += "（常见原因：用户名应为完整邮箱地址；密码需填写邮箱授权码/客户端专用密码，而不是网页登录密码；确认邮箱设置里已开启 SMTP 服务）"
         raise ApiError("SMTP 测试失败：" + ms)
+    try:
+        _rcpts = len([x for x in re.split(r"[,;]", to) if x.strip()]) or 1
+        _usage_record_mail("test", _rcpts, "manual")
+    except Exception:
+        pass
     return "测试邮件已发送至 " + to
 
 
@@ -20193,6 +20238,10 @@ def _probe_failure_record(agent, err):
 def _probe_commit_run(tid, rec, save=True, update_last=False, sig=None):
     """追加一条记录。sig 与当前任务目标不一致时丢弃，避免改目标后旧任务结果混入。
     批量周期执行时 worker 传 save=False，由 _probe_cycle_done 统一写盘。"""
+    try:
+        _usage_ensure_ready()
+    except Exception:
+        pass
     with _PROBE_LOCK:
         task = next((t for t in _PROBE_STORE["tasks"] if t.get("id") == tid), None)
         if not task:
@@ -20212,6 +20261,10 @@ def _probe_commit_run(tid, rec, save=True, update_last=False, sig=None):
             task["last_run"] = rec.get("ts") or int(time.time())
         if save:
             _probe_save_store_locked()
+    try:
+        _usage_record_probe(rec, save=bool(save))
+    except Exception:
+        pass
     return True
 
 
@@ -20232,6 +20285,10 @@ def _probe_cycle_done(tid, cycle_id):
             if _probe_target_sig(task) == cyc.get("sig"):
                 task["last_run"] = int(time.time())
             _probe_save_store_locked()
+    try:
+        _usage_flush()
+    except Exception:
+        pass
 
 
 def _probe_cycle_worker(task_copy, agent, cycle_id, sig):
@@ -24130,7 +24187,7 @@ def _app_version():
         return ""
 
 
-# ---------------------------------------------------- 当前平台使用统计（0.416）
+# ---------------------------------------------------- 当前平台使用统计（0.417）
 # 首页右下角「当前平台使用统计」：统计 16 个功能模块点击量、邮件推送量、
 # 巡检次数、拨测次数。模块点击 / 邮件推送从本版本上线起累计（无历史可回填）；
 # 巡检 / 拨测在首次初始化时从现有历史记录回填，之后通过写出钩子增量累计。
@@ -24205,6 +24262,7 @@ def _usage_new_store(now=None):
     now = int(now or time.time())
     return {
         "version": 1,
+        "start_version": _app_version(),
         "created_at": now,
         "updated_at": now,
         "backfilled": {},
@@ -24223,6 +24281,9 @@ def _usage_normalize_store(raw, now=None):
         out["version"] = int(raw.get("version") or 1)
     except Exception:
         out["version"] = 1
+    sv = raw.get("start_version")
+    if isinstance(sv, str) and sv.strip():
+        out["start_version"] = sv.strip()
     for k in ("created_at", "updated_at"):
         try:
             v = int(raw.get(k) or 0)
@@ -24712,7 +24773,7 @@ def _usage_counts_from(mods, events):
 
 
 def _usage_stats_payload(key="today", now=None):
-    """组装 /api/usage-stats 响应；口径与数据结构见 skills/SKILL.md 与 0.416 CHANGELOG。"""
+    """组装 /api/usage-stats 响应；口径与数据结构见 skills/SKILL.md 与 0.417 CHANGELOG。"""
     _usage_ensure_ready()
     _usage_flush()
     now = int(now or time.time())
@@ -24727,6 +24788,7 @@ def _usage_stats_payload(key="today", now=None):
         mail_last = dict(totals_obj.get("mail_last") or {})
         event_last = dict(totals_obj.get("event_last") or {})
         tracking_since = int(st.get("created_at") or 0) or now
+        tracking_version = str(st.get("start_version") or "").strip() or _app_version() or "当前版本"
     total_counts = _usage_counts_from(mods, events)
     today_counts = _usage_counts_from(today_mods, today_events)
     mod_total = total_counts["module_clicks"]
@@ -24832,9 +24894,8 @@ def _usage_stats_payload(key="today", now=None):
         env_count = len(STORE.get("envs") or [])
     except Exception:
         env_count = 0
-    version = _app_version() or "当前版本"
     notes = [
-        "模块点击与邮件推送自 v%s 起开始累计；巡检与拨测已导入平台现有历史记录并持续累计。" % version,
+        "模块点击与邮件推送自 v%s 起开始累计；巡检与拨测已导入平台现有历史记录并持续累计。" % tracking_version,
         "模块点击量按进入功能页面的次数统计：首页卡片、标题功能菜单和直接访问均计入，刷新页面计 1 次。",
         "邮件推送量按成功发送的推送次数统计（一次发送给多个收件人计 1 次），收件人按人次统计；失败发送不计入。",
         "巡检次数按已保存的巡检记录统计（手动 / 定时）；拨测次数按任务 × 节点的执行记录统计（含启动失败）。",
@@ -24849,6 +24910,7 @@ def _usage_stats_payload(key="today", now=None):
         "scope": {"label": "全部环境", "env_count": env_count},
         "tracking_since": tracking_since,
         "tracking_since_text": time.strftime("%Y-%m-%d %H:%M", time.localtime(tracking_since)),
+        "tracking_version": tracking_version,
         "totals": total_counts,
         "today": today_counts,
         "modules": modules,
@@ -36781,6 +36843,7 @@ _PAGE_FILES = frozenset((
     "probe.html", "npb-check.html", "changes.html", "ops-tools.html",
     "ops-npb.html", "ops-cloud.html", "ops-agents.html", "ops-install.html",
     "ops-storage.html", "ops-key.html", "component-monitor.html",
+    "resource.html", "inspection.html",
 ))
 
 
@@ -37170,6 +37233,14 @@ class Handler(BaseHTTPRequestHandler):
             # 公开心跳只返回访客数；登录用户额外返回登录会话数（online）
             self._send(200, json.dumps(_online_info(include_sessions=_authed), ensure_ascii=False),
                        extra_headers=extra)
+            return
+
+        if path == "/api/usage-stats":
+            _range = (qs.get("range", ["today"])[0] or "today").strip().lower()
+            try:
+                self._send(200, json.dumps(_usage_stats_payload(_range), ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             return
 
         if path == "/api/landing":
@@ -38198,6 +38269,10 @@ class Handler(BaseHTTPRequestHandler):
             vid, is_new = self._touch_visitor()
             if is_new:
                 extra = {"Set-Cookie": _visitor_cookie(vid, self._https_request())}
+        # 当前平台使用统计：进入 16 个功能模块页面各计 1 次点击（index/landing 等不在映射内）。
+        # 独立判断，不依赖 _PAGE_FILES，避免新增模块页漏计。
+        if _authed and ctype.startswith("text/html") and rel in _USAGE_MODULE_BY_FILE:
+            _usage_record_module(rel)
         self._send(200, data, ctype, extra_headers=extra)
 
     # -------- POST
@@ -39273,7 +39348,7 @@ def _harden_data_perms():
     """启动时把已存在的敏感运行时数据文件收紧为 0600（目录权限由安装脚本/部署设置 0700）。"""
     for p in (SETTINGS_FILE, ENV_FILE, AUTH_SESSION_FILE, _OPT_FILE, _PROBE_FILE,
               INSPECTION_FILE, CHANGE_FILE, UPGRADE_COMPARE_FILE, _CM_FILE,
-              _CM_METRICS_FILE, _CK_FILE, _OPT_INSTALL_KNOWN_HOSTS):
+              _CM_METRICS_FILE, _CK_FILE, _OPT_INSTALL_KNOWN_HOSTS, USAGE_FILE):
         _chmod_private(p)
     for d in (_OPT_INSTALL_RECORD_DIR, _OPT_PKG_DIR, INSPECTION_DIR, CHANGE_RUN_DIR):
         try:
@@ -39296,6 +39371,10 @@ if __name__ == "__main__":
             print("Component monitor: migrated legacy SSH host to %d component override(s)." % _cm_moved)
     except Exception as _cm_mig_err:
         print("Warning: component monitor SSH host migration skipped: %s" % _cm_mig_err)
+    try:
+        _usage_ensure_ready()
+    except Exception as _usage_err:
+        print("Warning: usage stats init skipped: %s" % _usage_err)
     try:
         _httpd = _build_http_server((HOST, PORT), Handler)
     except OSError as _e:

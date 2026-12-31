@@ -1,6 +1,6 @@
 # DeepFlow Dashboard — 服务器部署记录（运维参考）
 
-> 更新：2026-12-28（0.360）。**源码以 Git `main` 与 [`skills/SKILL.md`](skills/SKILL.md) 为准**；本文件只记录当前生产机的部署事实与常用操作。安装、升级、回滚、备份与安全口径以 [`install_README.md`](install_README.md) 第 5、7、8 节与 `skills/SKILL.md` 为准，本文与二者冲突时以二者为准并及时修正本文。
+> 更新：2026-12-31（0.417）。**源码以 Git `main` 与 [`skills/SKILL.md`](skills/SKILL.md) 为准**；本文件只记录当前生产机的部署事实与常用操作。安装、升级、回滚、备份与安全口径以 [`install_README.md`](install_README.md) 第 5、7、8 节与 `skills/SKILL.md` 为准，本文与二者冲突时以二者为准并及时修正本文。
 >
 > 历史说明：2026-12-21 部署时曾写“后续修改以服务器上的版本为准（本地工作区只是当时的镜像）”，现已不是流程——现在先改 Git 仓库并提交 / 推送，再按 `install_README.md` 第 7 节部署到服务器；不要只改 `/opt/DeepFlow-dashboard` 造成仓库与线上分叉。
 
@@ -11,7 +11,7 @@
 - 部署目录：`/opt/DeepFlow-dashboard`（权限 `0700`）
   - 代码：`server.py`（约 2.5 万行，单文件后端）、`report_render.py`、`static/`、`skills/SKILL.md` 等
   - 配置：`environments.json`（当前 3 个环境：`DeepFlow Demo`（v6）/ `DeepFlow Cloud Sandbox`（v7）/ `DeepFlow Cloud Default`（v7），`active=3c9373a6`）、`settings.json`（当前阈值 `err_ratio = 5.0`）；0.344 起权限应为 `0600`（升级前的实测情况见下）
-  - 运行时数据（0.344 起敏感 JSON 写入后及服务启动时收紧为 `0600`；安装目录 `0700` 由安装脚本 / 部署设定）：`sessions.json`、`ops_tools.json`、`probe.json`、`inspections.json`、`upgrade_compare.json`、`clickhouse_capacity.json`、`component_monitor.json`、`agent_packages/`、`install_records/`、`inspection_runs/`、`agent_install_known_hosts`；历史数据 `changes.json` / `change_runs/` 保留
+  - 运行时数据（0.344 起敏感 JSON 写入后及服务启动时收紧为 `0600`；安装目录 `0700` 由安装脚本 / 部署设定）：`sessions.json`、`ops_tools.json`、`probe.json`、`inspections.json`、`usage_stats.json`（0.417 起：首页「当前平台使用统计」）、`upgrade_compare.json`、`clickhouse_capacity.json`、`component_monitor.json`、`agent_packages/`、`install_records/`、`inspection_runs/`、`agent_install_known_hosts`；历史数据 `changes.json` / `change_runs/` 保留
   - 发布包：`dist/deepflow-dashboard.tar.gz`（Linux 最新版）、`dist/DeepFlowDashboard-Setup-<版本>.exe` / `Portable-<版本>.exe` / `deepflow-dashboard-<版本>-windows.zip`（保留最近 3 个版本）与稳定别名、`dist/SHA256SUMS-windows-<版本>.txt`
   - 说明：0.343 及以前 `settings.json` / `environments.json` / `sessions.json` 等实测为 `644`；0.344 部署并重启后应为 `600`（尚未升级时以实际为准），升级验收时用 `stat -c '%a %n'` 核对（见下）。
 

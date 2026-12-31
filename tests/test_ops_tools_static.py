@@ -175,7 +175,8 @@ class OpsToolsStaticTests(unittest.TestCase):
         self.assertNotIn("home-count", html)
         self.assertNotIn("home-lead", html)
         self.assertNotIn("功能类型", html)
-        self.assertEqual(html.count('class="home-stat"') + html.count('class="home-stat '), 3)
+        # 0.417 起页脚统计新增「当前平台使用统计」入口（#homeUsage），共 4 项
+        self.assertEqual(html.count('class="home-stat"') + html.count('class="home-stat '), 4)
         self.assertIn(".home-stat b { font-family: var(--display); font-size: 16px;", html)
         self.assertIn(".home-stat > span { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10px;", html)
         self.assertIn('<h3 id="home-type-assure-title">运维工具</h3>', html)

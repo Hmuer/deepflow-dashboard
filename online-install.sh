@@ -240,8 +240,8 @@ backup_existing() {
 
   local runtime_items=(
     settings.json environments.json sessions.json ops_tools.json probe.json
-    inspections.json upgrade_compare.json clickhouse_capacity.json component_monitor.json
-    component_metrics.json
+    inspections.json usage_stats.json upgrade_compare.json clickhouse_capacity.json
+    component_monitor.json component_metrics.json
     agent_packages install_records inspection_runs agent_install_known_hosts
     changes.json change_runs
   )
@@ -310,8 +310,8 @@ copy_new_code() {
   chmod 700 "$app" 2>/dev/null || true
   local sensitive=(
     settings.json environments.json sessions.json ops_tools.json probe.json
-    inspections.json changes.json upgrade_compare.json component_monitor.json
-    component_metrics.json
+    inspections.json usage_stats.json changes.json upgrade_compare.json
+    component_monitor.json component_metrics.json
     clickhouse_capacity.json agent_install_known_hosts
   )
   for f in "${sensitive[@]}"; do

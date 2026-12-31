@@ -146,7 +146,7 @@ curl -fsSL http://<本系统地址>/install.sh | sudo bash
 | `skills/SKILL.md`、`AGENTS.md` | 开发交接与协作说明（运维也可参考其中的安全、接口与踩坑记录） |
 | `README.md` / `DEPLOY.md` | 历史正文与当前部署记录（部分历史内容已过时，以本文件与 `skills/SKILL.md` 为准） |
 
-运行时会在 `APP_DIR`（或 `DF_DATA_DIR` 指定的数据目录）自动生成：`sessions.json`（登录会话，7 天有效）、`environments.json`、`settings.json`、`ops_tools.json`、`probe.json`、`inspections.json`、`upgrade_compare.json`、`clickhouse_capacity.json`、`component_monitor.json`、`component_metrics.json`、`agent_packages/`、`install_records/`、`inspection_runs/`、`agent_install_known_hosts` 等（均不随安装包分发）。其中配置与记录类 JSON 文件含凭据 / 客户数据，写入后权限为 `0600`（服务启动时也会收紧已存在文件）；`agent_packages/` 中的安装包文件受 `APP_DIR` / 数据目录权限保护。非 root 的后台启动模式还会在 `APP_DIR` 生成 `deepflow-dashboard.pid` / `deepflow-dashboard.log`。升级前务必备份（见第 7 节）。
+运行时会在 `APP_DIR`（或 `DF_DATA_DIR` 指定的数据目录）自动生成：`sessions.json`（登录会话，7 天有效）、`environments.json`、`settings.json`、`ops_tools.json`、`probe.json`、`inspections.json`、`usage_stats.json`（0.417 起：首页「当前平台使用统计」的模块点击 / 邮件推送 / 巡检与拨测累计计数）、`upgrade_compare.json`、`clickhouse_capacity.json`、`component_monitor.json`、`component_metrics.json`、`agent_packages/`、`install_records/`、`inspection_runs/`、`agent_install_known_hosts` 等（均不随安装包分发）。其中配置与记录类 JSON 文件含凭据 / 客户数据，写入后权限为 `0600`（服务启动时也会收紧已存在文件）；`agent_packages/` 中的安装包文件受 `APP_DIR` / 数据目录权限保护。非 root 的后台启动模式还会在 `APP_DIR` 生成 `deepflow-dashboard.pid` / `deepflow-dashboard.log`。升级前务必备份（见第 7 节）。
 
 ## 4. 首次配置
 
@@ -291,7 +291,7 @@ kill "$(cat "$HOME/DeepFlow-dashboard/deepflow-dashboard.pid")"
 
 至少备份以下运行时数据与配置（含凭据，备份文件请 `chmod 600` 并妥善保存；建议再复制一份到异机 / 加密存储）：
 
-`settings.json`、`environments.json`、`sessions.json`（可选，备份可保留登录态）、`ops_tools.json`、`probe.json`、`inspections.json`、`upgrade_compare.json`、`clickhouse_capacity.json`、`component_monitor.json`、`component_metrics.json`、`agent_packages/`、`install_records/`、`inspection_runs/`、`agent_install_known_hosts`、`dist/deepflow-dashboard.tar.gz`（旧版 Linux 包，回滚用），以及自定义的 systemd unit 与 nginx 反代配置。旧数据 `changes.json` / `change_runs/` 如仍在使用也一并备份。
+`settings.json`、`environments.json`、`sessions.json`（可选，备份可保留登录态）、`ops_tools.json`、`probe.json`、`inspections.json`、`usage_stats.json`（0.417 起：首页「当前平台使用统计」计数；不回填历史任务与巡检记录本身）、`upgrade_compare.json`、`clickhouse_capacity.json`、`component_monitor.json`、`component_metrics.json`、`agent_packages/`、`install_records/`、`inspection_runs/`、`agent_install_known_hosts`、`dist/deepflow-dashboard.tar.gz`（旧版 Linux 包，回滚用），以及自定义的 systemd unit 与 nginx 反代配置。旧数据 `changes.json` / `change_runs/` 如仍在使用也一并备份。
 
 以下命令以 root 身份执行（先 `sudo -i`；普通 sudo 用户直接跑 `cd /opt/DeepFlow-dashboard` 会因目录 `0700` 被拒绝）：
 
@@ -303,7 +303,8 @@ cd "$APP_DIR" || exit 1
 
 # 1) 运行时数据与配置（只打包存在的项）
 items=(settings.json environments.json sessions.json ops_tools.json probe.json
-       inspections.json upgrade_compare.json clickhouse_capacity.json component_monitor.json component_metrics.json
+       inspections.json usage_stats.json upgrade_compare.json clickhouse_capacity.json
+       component_monitor.json component_metrics.json
        agent_packages install_records inspection_runs agent_install_known_hosts
        changes.json change_runs)
 have=(); for x in "${items[@]}"; do [ -e "$x" ] && have+=("$x"); done
@@ -381,7 +382,8 @@ Windows 部署请在升级前备份数据目录 `C:\ProgramData\DeepFlow Dashboa
    curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18573/    # 期望 200
    # 数据文件权限应收紧为 0600，目录 0700
    stat -c '%a %n' "$APP_DIR" "$APP_DIR/settings.json" "$APP_DIR/environments.json" \
-        "$APP_DIR/ops_tools.json" "$APP_DIR/probe.json" "$APP_DIR/inspections.json"
+        "$APP_DIR/ops_tools.json" "$APP_DIR/probe.json" "$APP_DIR/inspections.json" \
+        "$APP_DIR/usage_stats.json"
    ```
    浏览器登录后确认：页面可打开、登录密码 / 环境配置仍在、采集器安装记录 / 巡检记录 / 拨测任务 / 版本变更比对记录等历史数据可读；`journalctl -u deepflow-dashboard -n 100 --no-pager` 无异常。若使用 nginx + HTTPS，请确认登录 Cookie 带 `Secure`、从浏览器访问正常。
 
@@ -421,7 +423,8 @@ BK=/root/df-dashboard-uninstall-$(date +%Y%m%d-%H%M%S)
 sudo mkdir -p "$BK" && sudo chmod 700 "$BK"
 cd "$APP_DIR" || exit 1
 items=(settings.json environments.json sessions.json ops_tools.json probe.json
-       inspections.json upgrade_compare.json clickhouse_capacity.json component_monitor.json component_metrics.json
+       inspections.json usage_stats.json upgrade_compare.json clickhouse_capacity.json
+       component_monitor.json component_metrics.json
        agent_packages install_records inspection_runs agent_install_known_hosts
        changes.json change_runs)
 have=(); for x in "${items[@]}"; do [ -e "$x" ] && have+=("$x"); done
@@ -462,7 +465,7 @@ sudo rm -rf "$APP_DIR"
 
 - **默认监听与暴露面**：`install.sh` 默认 `HOST=127.0.0.1`（仅本机）；直接对内网开放必须显式 `sudo HOST=0.0.0.0 PORT=18573 bash install.sh`，并建议 nginx 反代 + HTTPS + 防火墙只放行可信网段。CentOS 7 启用 firewalld 时可执行 `firewall-cmd --permanent --add-port=18573/tcp && firewall-cmd --reload`（端口按实际 `PORT` 调整）；Ubuntu ufw 可用 `ufw allow from <可信网段> to any port 18573 proto tcp`。
 - **默认口令与改密**：默认账号 `admin / Yunshan@3302`（见 4.1）；安装脚本不再打印明文口令。首次登录后请立即修改登录密码，并在安全评估 / 交付检查中确认已修改。默认口令写在各文档中，不应在对外暴露且未改密的实例上长期运行。
-- **明文凭据与文件权限**：`settings.json` / `environments.json` 中 SMTP 密码、登录密码、DeepFlow 密码 / API Key 是**明文**保存的；0.344 起敏感运行时文件写入后为 `0600`（服务启动时也会收紧已存在文件），`APP_DIR` 为 `0700`。请限制服务器访问，备份文件同样按敏感数据处理。`agent_packages/`、`install_records/`、`inspection_runs/`、`probe.json`、`ops_tools.json` 等也含客户数据，勿外发。
+- **明文凭据与文件权限**：`settings.json` / `environments.json` 中 SMTP 密码、登录密码、DeepFlow 密码 / API Key 是**明文**保存的；0.344 起敏感运行时文件写入后为 `0600`（服务启动时也会收紧已存在文件），`APP_DIR` 为 `0700`。请限制服务器访问，备份文件同样按敏感数据处理。`agent_packages/`、`install_records/`、`inspection_runs/`、`probe.json`、`ops_tools.json`、`usage_stats.json` 等也含客户数据或使用统计，勿外发。
 - **HTTP 安全加固（0.344 起）**：
   - 慢请求 / 慢 body 超时 15 秒（读取请求体超时返回 408）；并发连接上限 64，超限返回 `503`（可通过环境变量 `DF_MAX_CONNECTIONS` 调整，下限 8；需在 unit 的 `Environment=` 中设置并重启）。
   - JSON 请求体上限 32 MB，超限返回 `413`「请求体过大」；`Content-Length` 为负数 / 非法时返回 `400`。
