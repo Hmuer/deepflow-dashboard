@@ -305,6 +305,9 @@ class OpsToolsStaticTests(unittest.TestCase):
             "capModeServer", "capModeClickhouse", "capModeMysql",
             "capServerRunBtn", "capServerTable", "capIngesterQueueTable",
             "capServerQueueTable", "capPipelineTable", "capServerFindings",
+            'data-cap-filter-table="ingesterQueues"', 'data-cap-filter-table="serverQueues"',
+            'data-cap-filter-field="host"', 'data-cap-filter-field="module"',
+            "cap-filter-btn", 'id="capFilterPop"', 'id="capFilterAll"', 'id="capFilterNone"',
             "capMysqlRunBtn", "capMysqlConfigLink", "capMysqlTable",
             "capMysqlDbTable", "capMysqlSearch", "capMysqlDbFilter",
             'data-cap-sort-table="server"', 'data-cap-sort-table="ingesterQueues"',
@@ -329,7 +332,10 @@ class OpsToolsStaticTests(unittest.TestCase):
             'CAP_DEFAULT_MODE = "server"',
             "capModeFromHash() || CAP_DEFAULT_MODE",
             "capSortedRows", "capSortToggle", "capUpdateSortHeaders", "aria-sort",
-            'capSortedRows(tableKey, rows || []).slice(0, 20)',
+            "capQueueFilteredRows", "capQueueFilterOptions", "capQueueFilterButtonsSync",
+            "capFilterPopOpen", "capFilterPopSetAll", "resetCapQueueFilters",
+            'capSortedRows(tableKey, filtered).slice(0, 20)',
+            "默认全选，可单选 / 多选",
             "/api/ops-tools/clickhouse?env=",
             "/api/ops-tools/clickhouse/save",
             "/api/ops-tools/clickhouse/test",
@@ -374,6 +380,57 @@ class OpsToolsStaticTests(unittest.TestCase):
         help_page = read_static("help-content.html")
         self.assertIn("丢弃（覆盖）overwritten", help_page)
         self.assertIn("队列级丢弃只有 overwritten", help_page)
+
+    def test_queue_table_server_module_filters(self):
+        page = read_static("ops-storage.html")
+        # Ingester / Server 两个队列表的 Server 与队列 module 列头各有 1 个筛选按钮。
+        self.assertEqual(page.count('class="cap-filter-btn"'), 4)
+        for table_key in ("ingesterQueues", "serverQueues"):
+            for field in ("host", "module"):
+                with self.subTest(table=table_key, field=field):
+                    self.assertIn(
+                        'data-cap-filter-table="%s" data-cap-filter-field="%s"' % (table_key, field),
+                        page,
+                    )
+        for snippet in (
+            "默认全选", "可单选 / 多选", "全不选",
+            'id="capFilterPop"', 'id="capFilterAll"', 'id="capFilterNone"',
+            'id="capFilterSearch"', 'id="capFilterList"',
+        ):
+            with self.subTest(page=snippet):
+                self.assertIn(snippet, page)
+        js = read_static("ops-tools.js")
+        for snippet in (
+            "capQueueFilters: {",
+            "ingesterQueues: { host: new Set(), module: new Set() }",
+            "serverQueues: { host: new Set(), module: new Set() }",
+            "function capQueueFilterExcluded(",
+            "function capQueueFilterOptions(",
+            "function capQueueFilteredRows(",
+            "function capQueueFilterButtonSync(",
+            "function capQueueFilterButtonsSync(",
+            "function capFilterPopStatus(",
+            "function capFilterPopRenderList(",
+            "function capFilterPopOpen(",
+            "function capFilterPopSetAll(",
+            "function resetCapQueueFilters(",
+            "capQueueFilteredRows(tableKey, all)",
+            "capSortedRows(tableKey, filtered).slice(0, 20)",
+            "当前筛选没有队列",
+            "当前筛选 Ingester ",
+            "resetCapQueueFilters();",
+            "capFilterPopClose();",
+            "window.addEventListener(\"resize\", capFilterPopClose)",
+        ):
+            with self.subTest(js=snippet):
+                self.assertIn(snippet, js)
+        css = read_static("ops-tools.css")
+        for snippet in (
+            ".cap-filter-btn", ".cap-filter-count", ".cap-filter-pop",
+            ".cap-filter-item", ".cap-filter-list",
+        ):
+            with self.subTest(css=snippet):
+                self.assertIn(snippet, css)
 
     def test_capacity_defaults_to_server_mode(self):
         page = read_static("ops-storage.html")

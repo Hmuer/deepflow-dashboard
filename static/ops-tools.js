@@ -33,6 +33,11 @@
     capMysqlSlow: null, capMysqlSlowSeq: 0, capMysqlSlowLoading: false,
     capMysqlSlowThreshold: 1000, capMysqlSlowLoadedKey: "", capMysqlSlowSearch: "",
     capSort: {},
+    capQueueFilters: {
+      ingesterQueues: { host: new Set(), module: new Set() },
+      serverQueues: { host: new Set(), module: new Set() },
+    },
+    capFilterPop: null,
     installPkgs: null, installPkgSeq: 0, installPkgBusy: false, installPkgError: "",
     installUploading: false, installStarting: false, installPortTouched: false,
     installBuild: "", installTargets: [], installResults: {}, installEditing: null,
@@ -4947,6 +4952,164 @@
     }
     capUpdateSortHeaders();
   }
+
+  // 队列表 Server / 队列 module 列筛选：勾选即排除（默认全选），支持搜索与单选 / 多选。
+  function capQueueFilterTableLabel(tableKey) {
+    return tableKey === "ingesterQueues" ? "Ingester 队列" : "Server 队列";
+  }
+  function capQueueFilterFieldLabel(field) {
+    return field === "host" ? "Server" : "队列 module";
+  }
+  function capQueueFilterRowsFor(view, tableKey) {
+    if (!view) return [];
+    return (tableKey === "ingesterQueues" ? view.ingester_queues : view.server_queues) || [];
+  }
+  function capQueueFieldValue(row, field) {
+    const v = field === "host" ? row.host : row.module;
+    return v == null || v === "" ? "—" : String(v);
+  }
+  function capQueueFilterExcluded(tableKey, field) {
+    const t = state.capQueueFilters && state.capQueueFilters[tableKey];
+    if (!t) return new Set();
+    if (!t[field]) t[field] = new Set();
+    return t[field];
+  }
+  function capQueueFilterOptions(tableKey, rows) {
+    const sets = { host: new Set(), module: new Set() };
+    (rows || []).forEach((r) => {
+      sets.host.add(capQueueFieldValue(r, "host"));
+      sets.module.add(capQueueFieldValue(r, "module"));
+    });
+    const sortValues = (set) => Array.from(set).sort((a, b) => (
+      a.localeCompare(b, undefined, { numeric: true })
+    ));
+    return { host: sortValues(sets.host), module: sortValues(sets.module) };
+  }
+  function capQueueFilteredRows(tableKey, rows) {
+    const exHost = capQueueFilterExcluded(tableKey, "host");
+    const exModule = capQueueFilterExcluded(tableKey, "module");
+    return (rows || []).filter((r) => (
+      !exHost.has(capQueueFieldValue(r, "host")) &&
+      !exModule.has(capQueueFieldValue(r, "module"))
+    ));
+  }
+  function capQueueFilterButtonSync(btn) {
+    if (!btn) return;
+    const tableKey = btn.dataset.capFilterTable;
+    const field = btn.dataset.capFilterField;
+    if (!tableKey || !field) return;
+    const values = capQueueFilterOptions(tableKey, capQueueFilterRowsFor(state.capServer, tableKey))[field] || [];
+    const excluded = capQueueFilterExcluded(tableKey, field);
+    const selected = values.filter((v) => !excluded.has(v)).length;
+    const active = selected !== values.length;
+    btn.classList.toggle("is-active", active);
+    const count = btn.querySelector(".cap-filter-count");
+    if (count) {
+      count.hidden = !active;
+      count.textContent = active ? selected + "/" + values.length : "";
+    }
+    btn.setAttribute("aria-label", "按 " + capQueueFilterFieldLabel(field) + " 筛选：" +
+      (active ? "已选 " + selected + " / " + values.length : "全部 " + values.length) +
+      "，默认全选，可单选 / 多选");
+  }
+  function capQueueFilterButtonsSync() {
+    document.querySelectorAll(".cap-filter-btn[data-cap-filter-table]").forEach(capQueueFilterButtonSync);
+  }
+  function capFilterPopStatus() {
+    const ctx = state.capFilterPop;
+    if (!ctx) return;
+    const values = capQueueFilterOptions(ctx.tableKey, capQueueFilterRowsFor(state.capServer, ctx.tableKey))[ctx.field] || [];
+    const excluded = capQueueFilterExcluded(ctx.tableKey, ctx.field);
+    const selected = values.filter((v) => !excluded.has(v)).length;
+    const all = $("capFilterAll");
+    if (all) {
+      all.checked = values.length > 0 && selected === values.length;
+      all.indeterminate = selected > 0 && selected < values.length;
+      all.disabled = values.length === 0;
+    }
+    if ($("capFilterAllText")) $("capFilterAllText").textContent = "全选（共 " + values.length + " 项）";
+    if ($("capFilterCount")) $("capFilterCount").textContent = "已选 " + selected + " / " + values.length;
+    if ($("capFilterPopTitle")) {
+      $("capFilterPopTitle").textContent = capQueueFilterTableLabel(ctx.tableKey) + " · " +
+        capQueueFilterFieldLabel(ctx.field);
+    }
+  }
+  function capFilterPopRenderList() {
+    const ctx = state.capFilterPop;
+    const list = $("capFilterList");
+    if (!ctx || !list) return;
+    const values = capQueueFilterOptions(ctx.tableKey, capQueueFilterRowsFor(state.capServer, ctx.tableKey))[ctx.field] || [];
+    const excluded = capQueueFilterExcluded(ctx.tableKey, ctx.field);
+    const q = (($("capFilterSearch") && $("capFilterSearch").value) || "").trim().toLowerCase();
+    const shown = values.filter((v) => !q || v.toLowerCase().includes(q));
+    list.innerHTML = shown.length ? shown.map((v) => (
+      '<label class="cap-filter-item"><input type="checkbox" data-v="' + esc(v) + '"' +
+      (excluded.has(v) ? "" : " checked") + '><span>' + esc(v) + "</span></label>"
+    )).join("") : '<div class="cap-filter-empty">' +
+      (values.length ? "无匹配项" : "暂无筛选项") + "</div>";
+    capFilterPopStatus();
+  }
+  function capFilterPopClose() {
+    const pop = $("capFilterPop");
+    if (pop) pop.hidden = true;
+    state.capFilterPop = null;
+    document.querySelectorAll(".cap-filter-btn[aria-expanded]").forEach((btn) => {
+      btn.setAttribute("aria-expanded", "false");
+    });
+    if ($("capFilterSearch")) $("capFilterSearch").value = "";
+  }
+  function capFilterPopPosition() {
+    const pop = $("capFilterPop");
+    const ctx = state.capFilterPop;
+    if (!pop || !ctx || !ctx.btn) return;
+    const margin = 8;
+    const gap = 6;
+    const r = ctx.btn.getBoundingClientRect();
+    const w = pop.offsetWidth;
+    const h = pop.offsetHeight;
+    let left = Math.min(r.left, window.innerWidth - w - margin);
+    left = Math.max(margin, left);
+    let top = r.bottom + gap;
+    if (top + h > window.innerHeight - margin) top = Math.max(margin, r.top - h - gap);
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+  }
+  function capFilterPopOpen(btn) {
+    const pop = $("capFilterPop");
+    const tableKey = btn && btn.dataset.capFilterTable;
+    const field = btn && btn.dataset.capFilterField;
+    if (!pop || !tableKey || !field) return;
+    if (state.capFilterPop && state.capFilterPop.btn === btn && !pop.hidden) {
+      capFilterPopClose();
+      return;
+    }
+    capFilterPopClose();
+    state.capFilterPop = { tableKey, field, btn };
+    btn.setAttribute("aria-expanded", "true");
+    if ($("capFilterSearch")) $("capFilterSearch").value = "";
+    pop.hidden = false;
+    capFilterPopRenderList();
+    capFilterPopPosition();
+    if ($("capFilterSearch")) $("capFilterSearch").focus();
+  }
+  function capFilterPopSetAll(checked) {
+    const ctx = state.capFilterPop;
+    if (!ctx) return;
+    const values = capQueueFilterOptions(ctx.tableKey, capQueueFilterRowsFor(state.capServer, ctx.tableKey))[ctx.field] || [];
+    const excluded = capQueueFilterExcluded(ctx.tableKey, ctx.field);
+    if (checked) excluded.clear();
+    else values.forEach((v) => excluded.add(v));
+    capFilterPopRenderList();
+    renderCapServer();
+  }
+  function resetCapQueueFilters() {
+    state.capQueueFilters = {
+      ingesterQueues: { host: new Set(), module: new Set() },
+      serverQueues: { host: new Set(), module: new Set() },
+    };
+    capFilterPopClose();
+  }
+
   function capUpdateSortHeaders() {
     document.querySelectorAll("table[data-cap-sort-table]").forEach((table) => {
       const tableKey = table.dataset.capSortTable;
@@ -5130,6 +5293,7 @@
       showCapServerEmpty("请先在页面顶部选择 DeepFlow 环境。");
       return;
     }
+    capFilterPopClose();
     if (!force && state.capServer) {
       renderCapServer();
       return;
@@ -5164,6 +5328,49 @@
     if (s.warns) return "发现 " + s.warns + " 项需关注";
     if (s.infos) return "无硬瓶颈，" + s.infos + " 项接近阈值";
     return "未发现容量瓶颈";
+  }
+  function renderCapQueueTables(view) {
+    const qs = view.queue_summary || {};
+    if ($("capQueueMeta")) {
+      const ingRows = view.ingester_queues || [];
+      const srvRows = view.server_queues || [];
+      const ingFiltered = capQueueFilteredRows("ingesterQueues", ingRows).length;
+      const srvFiltered = capQueueFilteredRows("serverQueues", srvRows).length;
+      let meta = "共 " + fmtInt(qs.total || 0) + " 个队列（Ingester " +
+        fmtInt(qs.ingester || 0) + " / Server " + fmtInt(qs.server || 0) + "）· 最高 pending " +
+        fmtInt(qs.max_pending || 0) + " · 丢弃（覆盖） " + fmtInt(qs.overwritten || 0);
+      if (ingFiltered !== ingRows.length || srvFiltered !== srvRows.length) {
+        meta += " · 当前筛选 Ingester " + fmtInt(ingFiltered) + " / Server " + fmtInt(srvFiltered);
+      }
+      $("capQueueMeta").textContent = meta;
+    }
+    function renderQueueTable(tableId, tableKey, rows) {
+      const tb = $(tableId) && $(tableId).querySelector("tbody");
+      if (!tb) return;
+      const all = rows || [];
+      const filtered = capQueueFilteredRows(tableKey, all);
+      // 筛选后先排序再截取 Top 20（SKILL §4.6 对 TopN 排序的要求）。
+      const list = capSortedRows(tableKey, filtered).slice(0, 20);
+      tb.innerHTML = list.length ? list.map((q) => {
+        const bad = (q.overwritten || 0) > 0;
+        const warn = !bad && (q.pending_max || 0) >= 5000;
+        return "<tr>" +
+          '<td><div class="cap-host">' + esc(q.host || "—") + "</div></td>" +
+          '<td><div class="cap-queue-module">' + esc(q.module || "—") + "</div></td>" +
+          '<td class="num">' + esc(q.index === "" || q.index == null ? "—" : String(q.index)) + "</td>" +
+          '<td class="num ' + (bad || warn ? "cap-flag-warn" : "") + '">' + esc(fmtInt(q.pending_max)) + "</td>" +
+          '<td class="num">' + esc(capFixed(q.pending_avg, 1)) + "</td>" +
+          '<td class="num">' + esc(fmtInt(q.in_sum)) + "</td>" +
+          '<td class="num">' + esc(fmtInt(q.out_sum)) + "</td>" +
+          '<td class="num ' + (bad ? "cap-flag-bad" : "") + '">' + esc(fmtInt(q.overwritten)) + "</td>" +
+          "</tr>";
+      }).join("") : '<tr><td colspan="8" class="ot-empty">' +
+        (all.length ? "当前筛选没有队列；请调整 Server / 队列 module 筛选。" : "暂无队列上报") +
+        "</td></tr>";
+    }
+    renderQueueTable("capIngesterQueueTable", "ingesterQueues", view.ingester_queues);
+    renderQueueTable("capServerQueueTable", "serverQueues", view.server_queues);
+    capQueueFilterButtonsSync();
   }
   function renderCapServer() {
     const view = state.capServer;
@@ -5267,35 +5474,8 @@
       }).join("") : '<tr><td colspan="7" class="ot-empty">暂无 server 数据</td></tr>';
     }
 
-    // 队列
-    const qs = view.queue_summary || {};
-    if ($("capQueueMeta")) {
-      $("capQueueMeta").textContent = "共 " + fmtInt(qs.total || 0) + " 个队列（Ingester " +
-        fmtInt(qs.ingester || 0) + " / Server " + fmtInt(qs.server || 0) + "）· 最高 pending " +
-        fmtInt(qs.max_pending || 0) + " · 丢弃（覆盖） " + fmtInt(qs.overwritten || 0);
-    }
-    function renderQueueTable(tableId, tableKey, rows) {
-      const tb = $(tableId) && $(tableId).querySelector("tbody");
-      if (!tb) return;
-      // 先按全量队列排序，再截取 Top 20（SKILL §4.6 对 TopN 排序的要求）。
-      const list = capSortedRows(tableKey, rows || []).slice(0, 20);
-      tb.innerHTML = list.length ? list.map((q) => {
-        const bad = (q.overwritten || 0) > 0;
-        const warn = !bad && (q.pending_max || 0) >= 5000;
-        return "<tr>" +
-          '<td><div class="cap-host">' + esc(q.host || "—") + "</div></td>" +
-          '<td><div class="cap-queue-module">' + esc(q.module || "—") + "</div></td>" +
-          '<td class="num">' + esc(q.index === "" || q.index == null ? "—" : String(q.index)) + "</td>" +
-          '<td class="num ' + (bad || warn ? "cap-flag-warn" : "") + '">' + esc(fmtInt(q.pending_max)) + "</td>" +
-          '<td class="num">' + esc(capFixed(q.pending_avg, 1)) + "</td>" +
-          '<td class="num">' + esc(fmtInt(q.in_sum)) + "</td>" +
-          '<td class="num">' + esc(fmtInt(q.out_sum)) + "</td>" +
-          '<td class="num ' + (bad ? "cap-flag-bad" : "") + '">' + esc(fmtInt(q.overwritten)) + "</td>" +
-          "</tr>";
-      }).join("") : '<tr><td colspan="8" class="ot-empty">暂无队列上报</td></tr>';
-    }
-    renderQueueTable("capIngesterQueueTable", "ingesterQueues", view.ingester_queues);
-    renderQueueTable("capServerQueueTable", "serverQueues", view.server_queues);
+    // 队列（Server / 队列 module 列头筛选后先排序再截取 Top 20）
+    renderCapQueueTables(view);
 
     // 数据管道
     const ps = view.pipeline_summary || {};
@@ -6851,6 +7031,59 @@
         renderCapMysqlSlowPatterns();
       });
     }
+    // 队列表列头筛选：默认全选，弹出列表勾选（单选 / 多选）后即时生效。
+    document.querySelectorAll(".cap-filter-btn[data-cap-filter-table]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        capFilterPopOpen(btn);
+      });
+    });
+    if ($("capFilterList")) {
+      $("capFilterList").addEventListener("change", (e) => {
+        const cb = e.target.closest('input[type="checkbox"][data-v]');
+        const ctx = state.capFilterPop;
+        if (!cb || !ctx) return;
+        const excluded = capQueueFilterExcluded(ctx.tableKey, ctx.field);
+        if (cb.checked) excluded.delete(cb.dataset.v);
+        else excluded.add(cb.dataset.v);
+        capFilterPopStatus();
+        renderCapServer();
+      });
+    }
+    if ($("capFilterAll")) {
+      $("capFilterAll").addEventListener("change", (e) => capFilterPopSetAll(e.target.checked));
+    }
+    if ($("capFilterNone")) {
+      $("capFilterNone").addEventListener("click", () => capFilterPopSetAll(false));
+    }
+    if ($("capFilterSearch")) {
+      $("capFilterSearch").addEventListener("input", capFilterPopRenderList);
+    }
+    if ($("capFilterClose")) $("capFilterClose").addEventListener("click", capFilterPopClose);
+    document.addEventListener("click", (e) => {
+      const pop = $("capFilterPop");
+      if (!pop || pop.hidden) return;
+      if (pop.contains(e.target)) return;
+      if (e.target.closest && e.target.closest(".cap-filter-btn")) return;
+      capFilterPopClose();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      const pop = $("capFilterPop");
+      if (!pop || pop.hidden) return;
+      const btn = state.capFilterPop && state.capFilterPop.btn;
+      e.preventDefault();
+      capFilterPopClose();
+      if (btn && btn.focus) btn.focus();
+    });
+    window.addEventListener("resize", capFilterPopClose);
+    document.addEventListener("scroll", (e) => {
+      const pop = $("capFilterPop");
+      if (!pop || pop.hidden) return;
+      if (pop.contains(e.target)) return;
+      capFilterPopClose();
+    }, true);
     // 列头排序：按钮是原生 button，Enter / 空格会触发 click；不重新请求接口。
     document.addEventListener("click", (e) => {
       const btn = e.target.closest("#pane-storage .cap-sort-btn");
@@ -7300,6 +7533,7 @@
       state.capServer = null;
       state.capServerSeq++;
       state.capServerLoading = false;
+      resetCapQueueFilters();
       state.capMysql = null;
       state.capMysqlSeq++;
       state.capMysqlLoading = false;

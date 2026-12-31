@@ -1,3 +1,8 @@
+## 0.422 (2026-12-31 12:30)
+- **平台容量分析队列表支持 Server / 队列 module 列筛选**：`Ingester 队列（Top 20）` 与 `Server 队列（Top 20）` 的「Server」「队列 module」列头改为可点击筛选按钮，默认全选；点击后弹出筛选列表，支持搜索、勾选单项（单选）或多项（多选），并提供「全选」「全不选」。筛选即时生效、不重新请求接口；筛选在排序与 Top 20 截取之前执行，表头以 `已选/总数` 徽标显示当前筛选，`队列压力` 摘要追加「当前筛选 Ingester X / Server Y」；筛选结果为空时提示调整列头筛选，而不是显示「暂无队列上报」。两个表的 Server / 队列 module 筛选互相独立，切换环境重置筛选，重新分析关闭弹层但保留当前筛选。
+  - **实现**：`static/ops-tools.js` 新增 `capQueueFilterOptions` / `capQueueFilteredRows` / `capQueueFilterButtonSync` / `capFilterPop*`，用排除集合 `state.capQueueFilters` 表示筛选（初始为空即默认全选）；`renderCapQueueTables` 抽出供排序 / 筛选 / 重绘复用；`static/ops-storage.html` 新增 `#capFilterPop` 弹层与 4 个列头筛选按钮（`data-cap-filter-table` / `data-cap-filter-field`，`aria-expanded` / `aria-controls`）；`static/ops-tools.css` 新增 `.cap-filter-*` 样式；帮助手册与 `skills/SKILL.md` 同步。
+  - **测试 / 验证**：`tests/test_ops_tools_static.py` 新增 `test_queue_table_server_module_filters`（4 个筛选按钮、弹层控件、JS 函数与 CSS 断言）并更新 Top 20 排序断言；`node --check static/ops-tools.js`；隔离服务 + Playwright / mock 验证默认全选、全不选后单选 / 多选、搜索、两个表筛选独立、`1/2` 徽标与「当前筛选」摘要、筛选后排序、空结果提示，以及 1440 / 600px 无页面脚本错误；全量 **680 项**测试通过。
+
 ## 0.421 (2026-12-31 12:16)
 - **巡检明细改为「重要信息前置」，并收敛万级对象展示**：按反馈，检查项异常时先说哪些采集器 / 节点有问题，再给全量背景；采集器规模可达成千上万，明细 / 报告 / 邮件只展示「总数 + 严重度 Top5 + 其余数量」，不展开全量清单。
   - **采集器内存增长（重构为 `_inspection_memory_growth_check`）**：异常时先列「近 3 小时连续增长 N 个采集器」「内存配额峰值 ≥100% 的采集器 N 个」，每个分组按严重度（3h 增幅 / 配额比例）排序展示前 5 个（如 `cn-beijing.10.1.0.57-V142 +10.2MB（+1.1%）`），超出显示「另有 N 个」；随后才是「异常 / 提醒」的次要计数与背景段（采集器内存合计当前值、最近 24h 均值 vs 前 24h 均值、日环比增长最快、48h 重启、3h 样本不足）。提醒级（24h 日环比 ≥20% 且 ≥100MB、配额 ≥80%）同样先列触发采集器再列背景；小增量统一按 MB 显示（`+0.01GB` → `+10.2MB`，避免看起来没涨）；背景文案由「总内存」改为「采集器内存合计」，明确当前 / 24h 均值口径。动作建议指向「平台运行状态 → 采集器运行健康」按内存排序 / 搜索查看完整清单。

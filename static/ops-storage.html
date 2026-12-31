@@ -124,18 +124,19 @@
           <h4>Ingester 队列（Top 20）</h4>
           <div class="ot-table-wrap cap-table-wrap">
             <table class="ot-table cap-table cap-queue-table" id="capIngesterQueueTable" data-cap-sort-table="ingesterQueues">
-              <thead><tr><th>Server</th><th>队列 module</th><th>Index</th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="pending_max">峰值 pending <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="pending_avg">平均 pending <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="in_sum">入队累计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="out_sum">出队累计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="overwritten" title="队列满时覆盖旧数据，即队列级丢弃数据；DeepFlow 队列指标只上报 in / out / overwritten / pending">丢弃（覆盖）overwritten <span class="cap-sort-ind">↕</span></button></th></tr></thead>
+              <thead><tr><th><button type="button" class="cap-filter-btn" data-cap-filter-table="ingesterQueues" data-cap-filter-field="host" aria-haspopup="dialog" aria-controls="capFilterPop" aria-expanded="false" title="按 Server 筛选（默认全选，可单选 / 多选）">Server <span class="cap-filter-ind" aria-hidden="true">▾</span><span class="cap-filter-count" hidden></span></button></th><th><button type="button" class="cap-filter-btn" data-cap-filter-table="ingesterQueues" data-cap-filter-field="module" aria-haspopup="dialog" aria-controls="capFilterPop" aria-expanded="false" title="按队列 module 筛选（默认全选，可单选 / 多选）">队列 module <span class="cap-filter-ind" aria-hidden="true">▾</span><span class="cap-filter-count" hidden></span></button></th><th>Index</th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="pending_max">峰值 pending <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="pending_avg">平均 pending <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="in_sum">入队累计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="out_sum">出队累计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="overwritten" title="队列满时覆盖旧数据，即队列级丢弃数据；DeepFlow 队列指标只上报 in / out / overwritten / pending">丢弃（覆盖）overwritten <span class="cap-sort-ind">↕</span></button></th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
           <h4>Server 队列（Top 20）</h4>
           <div class="ot-table-wrap cap-table-wrap">
             <table class="ot-table cap-table cap-queue-table" id="capServerQueueTable" data-cap-sort-table="serverQueues">
-              <thead><tr><th>Server</th><th>队列 module</th><th>Index</th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="pending_max">峰值 pending <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="pending_avg">平均 pending <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="in_sum">入队累计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="out_sum">出队累计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="overwritten" title="队列满时覆盖旧数据，即队列级丢弃数据；DeepFlow 队列指标只上报 in / out / overwritten / pending">丢弃（覆盖）overwritten <span class="cap-sort-ind">↕</span></button></th></tr></thead>
+              <thead><tr><th><button type="button" class="cap-filter-btn" data-cap-filter-table="serverQueues" data-cap-filter-field="host" aria-haspopup="dialog" aria-controls="capFilterPop" aria-expanded="false" title="按 Server 筛选（默认全选，可单选 / 多选）">Server <span class="cap-filter-ind" aria-hidden="true">▾</span><span class="cap-filter-count" hidden></span></button></th><th><button type="button" class="cap-filter-btn" data-cap-filter-table="serverQueues" data-cap-filter-field="module" aria-haspopup="dialog" aria-controls="capFilterPop" aria-expanded="false" title="按队列 module 筛选（默认全选，可单选 / 多选）">队列 module <span class="cap-filter-ind" aria-hidden="true">▾</span><span class="cap-filter-count" hidden></span></button></th><th>Index</th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="pending_max">峰值 pending <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="pending_avg">平均 pending <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="in_sum">入队累计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="out_sum">出队累计 <span class="cap-sort-ind">↕</span></button></th><th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="overwritten" title="队列满时覆盖旧数据，即队列级丢弃数据；DeepFlow 队列指标只上报 in / out / overwritten / pending">丢弃（覆盖）overwritten <span class="cap-sort-ind">↕</span></button></th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
-          <div class="ot-note">「丢弃（覆盖）overwritten」是队列满时被覆盖的旧数据量；DeepFlow 队列指标只上报 in / out / overwritten / pending，没有单独的 drop 字段。优先关注丢弃与持续升高的 pending；入队≈出队且无丢弃时，短时 pending 峰值不必然代表瓶颈。解码 / 解包 / 接收丢弃在下方「数据管道与查询」表按主机展示，不能拆到具体队列。点击数字列头排序（默认按峰值 pending 降序，先对全量队列排序再展示 Top 20）。</div>
+          <div class="ot-note">「Server」与「队列 module」列头可筛选：默认全选，支持搜索、单选 / 多选，筛选结果先参与排序再截取 Top 20。点击「Server」或「队列 module」列头，在弹出列表中勾选 / 取消即可；「全不选」后可只勾选一项实现单选。点击数字列头排序（默认按峰值 pending 降序，先对全量队列排序再展示 Top 20）。</div>
+          <div class="ot-note">「丢弃（覆盖）overwritten」是队列满时被覆盖的旧数据量；DeepFlow 队列指标只上报 in / out / overwritten / pending，没有单独的 drop 字段。优先关注丢弃与持续升高的 pending；入队≈出队且无丢弃时，短时 pending 峰值不必然代表瓶颈。解码 / 解包 / 接收丢弃在下方「数据管道与查询」表按主机展示，不能拆到具体队列。</div>
         </div>
         <div class="ot-card">
           <div class="ck-result-head">
@@ -771,6 +772,20 @@
       </div>
     </div>
   </div>
+</div>
+
+<div class="cap-filter-pop" id="capFilterPop" hidden role="dialog" aria-labelledby="capFilterPopTitle">
+  <div class="cap-filter-head">
+    <b id="capFilterPopTitle">筛选</b>
+    <button type="button" class="cap-filter-x" id="capFilterClose" aria-label="关闭筛选">×</button>
+  </div>
+  <div class="cap-filter-tools">
+    <label class="ot-check"><input type="checkbox" id="capFilterAll"><span id="capFilterAllText">全选</span></label>
+    <button type="button" class="cap-filter-link" id="capFilterNone">全不选</button>
+    <span class="ot-hint cap-filter-count-text" id="capFilterCount"></span>
+  </div>
+  <input type="text" class="ot-input cap-filter-search" id="capFilterSearch" placeholder="搜索 Server / 队列 module…" autocomplete="off">
+  <div class="cap-filter-list" id="capFilterList" role="group" aria-label="筛选项"></div>
 </div>
 
 <div class="nav-toast" id="otToast" hidden role="status" aria-live="polite">
