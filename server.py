@@ -269,7 +269,9 @@ INSPECTION_CHECK_ITEMS = [
     ("web", "授权 / 维保到期"),
     ("web", "流量分发策略健康"),
     ("web", "ClickHouse 容量与保留"),
+    ("web", "ClickHouse 慢查询"),
     ("web", "开源组件运行状态"),
+    ("web", "MySQL 慢查询"),
     ("监控", "进程 CPU"),
     ("监控", "采集器内存增长"),
     ("监控", "采集器重启"),
@@ -403,11 +405,23 @@ INSPECTION_THRESHOLD_DEFS = OrderedDict((
         _ins_tf("days_bad", "预计用满异常阈值（<）", 7, "天", 1, 3650, 1, True,
                 "bad", "days", "down", "按当前净增长预计剩余天数低于该值标异常"),
     ]),
+    ("ClickHouse 慢查询", [
+        _ins_tf("threshold_ms", "慢查询阈值（查询耗时 ≥）", 1000, "ms", 100, 60000,
+                100, True, "", "", "up",
+                "query_duration_ms 达到该值记为慢查询；同时用于当前运行查询与长尾耗时判定；"
+                "巡检统计窗口按巡检数据窗口映射为最近 1h / 6h / 24h（最多 24h）"),
+    ]),
     ("开源组件运行状态", [
         _ins_tf("bad_count", "异常组件数超过", 0, "个", 0, 1000, 1, True,
                 "", "", "up", "异常组件数超过该值判异常"),
         _ins_tf("warn_count", "提醒组件数超过", 0, "个", 0, 1000, 1, True,
                 "", "", "up", "提醒组件数超过该值判提醒"),
+    ]),
+    ("MySQL 慢查询", [
+        _ins_tf("threshold_ms", "慢查询阈值（SQL 模式平均 / 最大耗时 ≥）", 1000, "ms",
+                100, 60000, 100, True, "", "", "up",
+                "performance_schema digest 中 SQL 模式平均 / 最大耗时达到该值记为慢 SQL 模式；"
+                "Slow_queries 仍按 long_query_time 口径；统计为实例启动 / performance_schema 重置以来累计值"),
     ]),
     ("进程 CPU", [
         _ins_tf("warn_pct", "提醒阈值（进程 CPU ≥）", 60, "%", 0, 100, 1, True,
@@ -6336,11 +6350,11 @@ def _inspection_mail_send_run(run, trigger="manual"):
         "巡检时间：%s\n"
         "结论：%s\n"
         "状态统计：异常 %d / 提醒 %d / 无法检查 %d / 需确认 %d / 正常 %d / 不适用 %d\n"
-        "\n请在支持 HTML 的邮件客户端查看完整巡检报告（含 28 项明细、执行证据与服务器命令输出）。\n" % (
+        "\n请在支持 HTML 的邮件客户端查看完整巡检报告（含 %d 项明细、执行证据与服务器命令输出）。\n" % (
             env_name, at_txt, concl.get("text") or line,
             int(c.get("bad") or 0), int(c.get("warn") or 0),
             int(c.get("unknown") or 0), int(c.get("manual") or 0),
-            int(c.get("ok") or 0), int(c.get("na") or 0)))
+            int(c.get("ok") or 0), int(c.get("na") or 0), len(run.get("checks") or [])))
     with _INSPECTION_MAIL_LOCK:
         try:
             _inspection_smtp_send(sm, targets, subject, text_body, html_body)
@@ -11447,7 +11461,9 @@ def _build_agent_health(agents, vtap_rows, internal_drops, total_series,
 _INSPECTION_PLATFORM_TASK_DEFS = (
     ("流量分发策略健康", "web"),
     ("ClickHouse 容量与保留", "web"),
+    ("ClickHouse 慢查询", "web"),
     ("开源组件运行状态", "web"),
+    ("MySQL 慢查询", "web"),
     ("Server 队列与查询延迟", "监控"),
 )
 
@@ -11798,6 +11814,383 @@ def _inspection_component_check(env, thresholds=None):
                        "开源组件运行正常（%s）%s。" % ("，".join(parts), extra))
 
 
+def _insp_sql_brief(sql, limit=110):
+    """SQL 摘要：压缩空白并截断，避免明细 / 报告被长 SQL 撑大。"""
+    text = " ".join(str(sql or "").split())
+    if not text:
+        return "（SQL 未返回）"
+    if len(text) > limit:
+        text = text[:limit - 1] + "…"
+    return text
+
+
+def _insp_slow_window_minutes(minutes):
+    """ClickHouse 慢查询统计窗口：按巡检数据窗口向上取整到 1h / 6h / 24h，最多 24h。"""
+    try:
+        m = int(minutes or 60)
+    except Exception:
+        m = 60
+    if m <= 60:
+        return 60
+    if m <= 360:
+        return 360
+    return 1440
+
+
+def _insp_slow_notable(res):
+    return [f for f in (res.get("findings") or [])
+            if isinstance(f, dict) and f.get("level") in ("risk", "warn")]
+
+
+def _inspection_clickhouse_slow_check(env, minutes=60, thresholds=None):
+    """ClickHouse 慢查询：复用平台容量分析 ClickHouse 慢查询（system.query_log / processes）。
+
+    与 0.421 巡检明细口径一致：先列风险 / 提醒项、Top 慢 SQL 与当前运行慢查询，再列窗口 /
+    query_log / 延迟等背景；完整 SQL、趋势与来源分布引导到「平台容量分析 → ClickHouse 慢查询」。
+    """
+    kind, name = "web", "ClickHouse 慢查询"
+    thr = int(_ins_thr(thresholds, name, "threshold_ms"))
+    win = _insp_slow_window_minutes(minutes)
+    win_label = _cap_slow_window_label(win)
+    page = "平台容量分析 → ClickHouse 慢查询"
+    try:
+        res = _cap_ck_slow_run(env, {"minutes": win, "threshold_ms": thr})
+    except Exception as e:
+        return _insp_check(
+            kind, name, "unknown",
+            "ClickHouse 慢查询检查执行失败：%s。" % _res_short(str(e), 220),
+            "到%s确认分析可打开；检查 ClickHouse 连接、kubectl / SSH 通道与 query_log 只读权限后复检。" % page)
+    if not isinstance(res, dict):
+        return _insp_check(kind, name, "unknown", "ClickHouse 慢查询未返回结果。",
+                           "到%s确认分析可打开后复检。" % page)
+    if not res.get("ok"):
+        err = _res_short(str(res.get("error") or "未获取到慢查询分析结果"), 260)
+        if res.get("configured") is False:
+            return _insp_check(
+                kind, name, "na",
+                "ClickHouse 慢查询连接未配置：%s。" % err,
+                "到开源组件监控配置 ClickHouse 连接（执行方式 kubectl exec / SSH）后复检；未使用 ClickHouse 可忽略。")
+        return _insp_check(
+            kind, name, "unknown",
+            "ClickHouse 慢查询无法检查：%s。" % err,
+            "确认 ClickHouse 连接、kubectl / SSH 执行通道与 system.query_log 只读权限（%s）；修复后复检。" % page)
+    summary = res.get("summary") or {}
+    source = res.get("source") or {}
+    findings = res.get("findings") or []
+    patterns = res.get("patterns") or []
+    active = res.get("active") or []
+    errors = res.get("errors") or []
+    status = str(summary.get("status") or "unknown")
+    state = {"risk": "bad", "warn": "warn", "ok": "ok", "unknown": "unknown"}.get(status, "unknown")
+    degraded = bool(res.get("degraded"))
+    if state == "ok" and (degraded or errors):
+        state = "unknown"
+    notable = _insp_slow_notable(res)
+    risk_n = int(summary.get("risks") or 0)
+    warn_n = int(summary.get("warns") or 0)
+    total_q = int(summary.get("total_queries") or 0)
+    slow_q = int(summary.get("slow_queries") or 0)
+    failed_q = int(summary.get("failed_queries") or 0)
+    active_slow = sorted(
+        [a for a in active if (a.get("elapsed_s") or 0) * 1000 >= thr],
+        key=lambda a: -(a.get("elapsed_s") or 0))
+    active_slow_n = len(active_slow)
+    longest_active = max([a.get("elapsed_s") or 0 for a in active] or [0])
+    slow_pats = sorted(
+        [p for p in patterns if p.get("is_slow")],
+        key=lambda p: (-(p.get("total_ms") or 0), p.get("hash") or ""))
+    fail_pats = sorted(
+        [p for p in patterns if p.get("has_failure") and not p.get("is_slow")],
+        key=lambda p: (-(p.get("total_ms") or 0), p.get("hash") or ""))
+
+    bg = ["统计窗口 %s" % win_label,
+          "query_log 共 %s 次查询" % _cap_slow_fmt_int(total_q),
+          "慢查询 %s 次（占 %.1f%%）、失败 %s 次" % (
+              _cap_slow_fmt_int(slow_q),
+              float(summary.get("slow_ratio_pct") or 0),
+              _cap_slow_fmt_int(failed_q))]
+    if total_q:
+        bg.append("平均 %s / P95 %s / P99 %s / 最大 %s" % (
+            _cap_slow_fmt_ms(summary.get("avg_ms")),
+            _cap_slow_fmt_ms(summary.get("p95_ms")),
+            _cap_slow_fmt_ms(summary.get("p99_ms")),
+            _cap_slow_fmt_ms(summary.get("max_ms"))))
+    bg.append("当前运行查询 %s 个（慢 %s 个，最长 %.1fs）" % (
+        _ins_cnt(len(active)), _ins_cnt(active_slow_n), longest_active))
+    if not summary.get("ratio_reliable"):
+        bg.append("慢查询占比受 query_log 过滤影响，仅供参考")
+    if not source.get("available"):
+        bg.append("system.query_log 不可用：%s" % _res_short(
+            str(source.get("reason") or "无法统计历史慢查询"), 160))
+    if errors:
+        bg.append("部分统计失败：%s" % _res_short(
+            "；".join(str(e) for e in errors[:3]), 180))
+    bg_txt = "背景：" + "；".join(bg)
+
+    def _top_sql():
+        if slow_pats:
+            rows = []
+            for p in slow_pats[:3]:
+                rows.append("%s（调用 %s 次 / 慢 %s 次，平均 %s，最大 %s，占总耗时 %.1f%%）" % (
+                    _insp_sql_brief(p.get("sql"), 100),
+                    _cap_slow_fmt_int(p.get("calls")),
+                    _cap_slow_fmt_int(p.get("slow_calls")),
+                    _cap_slow_fmt_ms(p.get("avg_ms")),
+                    _cap_slow_fmt_ms(p.get("max_ms")),
+                    float(p.get("time_share_pct") or 0)))
+            txt = _ins_join(rows, limit=3, unit="个")
+            if len(slow_pats) > 3:
+                txt += "；另有 %s 个" % _ins_cnt(len(slow_pats) - 3)
+            return "Top 慢 SQL（共 %s 个慢模式）：%s" % (_ins_cnt(len(slow_pats)), txt)
+        if fail_pats:
+            rows = []
+            for p in fail_pats[:3]:
+                rows.append("%s（失败 %s 次 / 调用 %s 次，平均 %s，最大 %s）" % (
+                    _insp_sql_brief(p.get("sql"), 100),
+                    _cap_slow_fmt_int(p.get("failed_calls")),
+                    _cap_slow_fmt_int(p.get("calls")),
+                    _cap_slow_fmt_ms(p.get("avg_ms")),
+                    _cap_slow_fmt_ms(p.get("max_ms"))))
+            txt = _ins_join(rows, limit=3, unit="个")
+            if len(fail_pats) > 3:
+                txt += "；另有 %s 个" % _ins_cnt(len(fail_pats) - 3)
+            return "Top 失败 SQL（共 %s 个失败模式）：%s" % (_ins_cnt(len(fail_pats)), txt)
+        return ""
+
+    def _active_txt():
+        if not active_slow:
+            return ""
+        rows = ["%s@%s %.1fs %s" % (
+            a.get("user") or "-", a.get("node") or "-",
+            a.get("elapsed_s") or 0,
+            _insp_sql_brief(a.get("query"), 90)) for a in active_slow[:3]]
+        txt = _ins_join(rows, limit=3, unit="个")
+        if active_slow_n > 3:
+            txt += "；另有 %s 个" % _ins_cnt(active_slow_n - 3)
+        return "当前运行慢查询 %s 个（最长 %.1fs）：%s" % (
+            _ins_cnt(active_slow_n), longest_active, txt)
+
+    if state in ("bad", "warn"):
+        label = "异常" if state == "bad" else "提醒"
+        head = str(summary.get("headline") or "").strip()
+        if not head:
+            head = _ins_join([f.get("brief") or f.get("title") or "" for f in notable],
+                             limit=3, unit="项")
+        head = head or "发现慢查询风险"
+        parts = ["ClickHouse 慢查询%s（风险 %s 项 / 提醒 %s 项）：%s" % (
+            label, _ins_cnt(risk_n), _ins_cnt(warn_n), head)]
+        tsql = _top_sql()
+        if tsql:
+            parts.append(tsql)
+        atxt = _active_txt()
+        if atxt:
+            parts.append(atxt)
+        parts.append(bg_txt)
+        if slow_pats or fail_pats or active_slow:
+            action = ("先处理上方 Top 慢 SQL / 当前运行慢查询：优先优化高耗时 SQL（分区裁剪、PREWHERE、"
+                      "排序键、物化视图、LIMIT）并限制异常并发；若由扫描量 / 并发增长引起，再评估扩容 "
+                      "ClickHouse / querier；完整 SQL、趋势与来源分析见%s。" % page)
+        else:
+            action = ("先按上方风险 / 提醒项处理（如 query_log / log_queries 配置、日志过滤或查询失败）；"
+                      "完整 SQL、趋势与来源分析见%s。" % page)
+        return _insp_check(kind, name, state, "；".join(parts) + "。", action)
+
+    if state == "ok":
+        detail = "ClickHouse 慢查询正常：%s。" % bg_txt[len("背景："):]
+        action = ("未发现明显慢查询风险；可到%s查看完整 SQL、趋势与来源分布，"
+                  "业务增长时关注 P95/P99 与慢查询占比。" % page)
+        return _insp_check(kind, name, "ok", detail, action)
+
+    reasons = []
+    if not source.get("available"):
+        reasons.append("system.query_log 不可用：%s" % _res_short(
+            str(source.get("reason") or "无法统计历史慢查询"), 180))
+    if total_q == 0 and source.get("available") and not errors:
+        reasons.append("统计窗口 %s 内 query_log 没有查询记录" % win_label)
+    if degraded or errors:
+        reasons.append("部分统计查询失败：%s" % _res_short(
+            "；".join(str(e) for e in errors[:3]) or "查询未全部成功", 180))
+    if not reasons:
+        reasons.append("未获取到可判定的慢查询统计（状态：%s）" % (status or "unknown"))
+    detail = "ClickHouse 慢查询无法检查：%s；%s。" % ("；".join(reasons), bg_txt)
+    action = ("确认 ClickHouse query_log 已启用（log_queries=1、system.query_log 可读）且账号具备只读权限，"
+              "到%s验证后可复检；巡检统计窗口最多 24 小时，查看更长周期请在该页面选择 7 天。" % page)
+    return _insp_check(kind, name, "unknown", detail, action)
+
+
+def _inspection_mysql_slow_check(env, thresholds=None):
+    """MySQL 慢查询：复用平台容量分析 MySQL 慢查询（performance_schema digest / 全局状态 / processlist）。
+
+    注意：MySQL 统计为实例启动 / performance_schema 重置以来的累计值（不按巡检窗口筛选）；
+    Slow_queries 为 long_query_time 口径，页面阈值 threshold_ms 用于判定 digest SQL 模式。
+    """
+    kind, name = "web", "MySQL 慢查询"
+    thr = int(_ins_thr(thresholds, name, "threshold_ms"))
+    page = "平台容量分析 → MySQL 慢查询"
+    try:
+        res = _cap_mysql_slow_run(env, {"threshold_ms": thr})
+    except Exception as e:
+        return _insp_check(
+            kind, name, "unknown",
+            "MySQL 慢查询检查执行失败：%s。" % _res_short(str(e), 220),
+            "到%s确认分析可打开；检查开源组件监控的 MySQL 连接 / 访问方式与只读权限后复检。" % page)
+    if not isinstance(res, dict):
+        return _insp_check(kind, name, "unknown", "MySQL 慢查询未返回结果。",
+                           "到%s确认分析可打开后复检。" % page)
+    if not res.get("ok"):
+        err = _res_short(str(res.get("error") or "未获取到慢查询分析结果"), 260)
+        if res.get("configured") is False:
+            return _insp_check(
+                kind, name, "na",
+                "MySQL 慢查询未配置：%s。" % err,
+                "到开源组件监控配置 MySQL 连接与访问方式后复检；未纳管 MySQL 可忽略。")
+        return _insp_check(
+            kind, name, "unknown",
+            "MySQL 慢查询无法检查：%s。" % err,
+            "确认开源组件监控的 MySQL 连接 / 访问方式、mysql 客户端与只读权限（%s）；修复后复检。" % page)
+    summary = res.get("summary") or {}
+    meta = res.get("meta") or {}
+    patterns = res.get("patterns") or []
+    active = res.get("active") or []
+    errors = res.get("errors") or []
+    status = str(summary.get("status") or "unknown")
+    state = {"risk": "bad", "warn": "warn", "ok": "ok", "unknown": "unknown"}.get(status, "unknown")
+    degraded = bool(res.get("degraded"))
+    if state == "ok" and (degraded or errors):
+        state = "unknown"
+    notable = _insp_slow_notable(res)
+    risk_n = int(summary.get("risks") or 0)
+    warn_n = int(summary.get("warns") or 0)
+    slow_pats = sorted(
+        [p for p in patterns if p.get("is_slow")],
+        key=lambda p: (-(p.get("total_ms") or 0), p.get("digest") or ""))
+    active_slow = sorted(
+        [a for a in active if (a.get("time_s") or 0) * 1000 >= thr],
+        key=lambda a: -(a.get("time_s") or 0))
+    active_slow_n = len(active_slow)
+    longest_active = max([a.get("time_s") or 0 for a in active] or [0])
+    lqt = float(summary.get("long_query_time_s") or 0.0)
+    lqt_txt = ("%.3f" % lqt).rstrip("0").rstrip(".") or "0"
+    max_conn = int(summary.get("max_connections") or 0)
+    connected = int(summary.get("threads_connected") or 0)
+
+    bg = ["累计统计（实例运行 %s）" % _cap_slow_duration_text(summary.get("uptime_seconds")),
+          "digest 模式 %s 个 / 累计调用 %s 次" % (
+              _cap_slow_fmt_int(summary.get("digest_patterns")),
+              _cap_slow_fmt_int(summary.get("digest_calls"))),
+          "慢 SQL 模式 %s 个（累计耗时占比 %.1f%%）" % (
+              _cap_slow_fmt_int(summary.get("slow_patterns")),
+              float(summary.get("slow_pattern_time_share_pct") or 0)),
+          "Slow_queries 累计 %s 次（约 %.2f 次/小时，long_query_time=%ss）" % (
+              _cap_slow_fmt_int(summary.get("slow_queries")),
+              float(summary.get("slow_queries_per_hour") or 0), lqt_txt),
+          "当前连接 %s/%s（%.1f%%）" % (
+              _ins_cnt(connected), _ins_cnt(max_conn) if max_conn else "—",
+              float(summary.get("connection_usage_pct") or 0)),
+          "运行中查询 %s 个（慢 %s 个，最长 %ss）" % (
+              _ins_cnt(len(active)), _ins_cnt(active_slow_n), longest_active)]
+    if int(summary.get("slow_queries") or 0) > 0:
+        bg.append("Slow_queries 为实例启动以来累计值，可能包含历史慢查询；如需重新观察可由 DBA 在业务低峰重置 performance_schema digest")
+    if not meta.get("slow_query_log"):
+        bg.append("slow_query_log 未开启，无法从慢查询日志获取逐条 SQL（digest 汇总不受影响）")
+    if not summary.get("digest_available"):
+        bg.append("performance_schema digest 不可用")
+    if errors:
+        bg.append("部分查询失败：%s" % _res_short(
+            "；".join(str(e) for e in errors[:3]), 180))
+    bg_txt = "背景：" + "；".join(bg)
+
+    def _top_sql():
+        if not slow_pats:
+            return ""
+        rows = []
+        for p in slow_pats[:3]:
+            hints = []
+            flags = p.get("flags") or []
+            if "no_index" in flags:
+                hints.append("无索引")
+            if "full_scan" in flags:
+                hints.append("全表扫描")
+            if "tmp_disk" in flags or "sort_spill" in flags:
+                hints.append("临时表/排序")
+            if "lock" in flags:
+                hints.append("锁等待")
+            if "error" in flags:
+                hints.append("报错")
+            hint_txt = ("，%s" % "、".join(hints)) if hints else ""
+            rows.append("%s（调用 %s 次，平均 %s，最大 %s，占总耗时 %.1f%%%s）" % (
+                _insp_sql_brief(p.get("sql"), 100),
+                _cap_slow_fmt_int(p.get("calls")),
+                _cap_slow_fmt_ms(p.get("avg_ms")),
+                _cap_slow_fmt_ms(p.get("max_ms")),
+                float(p.get("time_share_pct") or 0), hint_txt))
+        txt = _ins_join(rows, limit=3, unit="个")
+        if len(slow_pats) > 3:
+            txt += "；另有 %s 个" % _ins_cnt(len(slow_pats) - 3)
+        return "Top 慢 SQL（共 %s 个慢模式）：%s" % (_ins_cnt(len(slow_pats)), txt)
+
+    def _active_txt():
+        if not active_slow:
+            return ""
+        rows = ["%s@%s %ss %s" % (
+            a.get("user") or "-", a.get("host") or "-",
+            a.get("time_s") or 0,
+            _insp_sql_brief(a.get("query"), 90)) for a in active_slow[:3]]
+        txt = _ins_join(rows, limit=3, unit="个")
+        if active_slow_n > 3:
+            txt += "；另有 %s 个" % _ins_cnt(active_slow_n - 3)
+        return "当前运行慢查询 %s 个（最长 %ss）：%s" % (
+            _ins_cnt(active_slow_n), longest_active, txt)
+
+    if state in ("bad", "warn"):
+        label = "异常" if state == "bad" else "提醒"
+        head = str(summary.get("headline") or "").strip()
+        if not head:
+            head = _ins_join([f.get("brief") or f.get("title") or "" for f in notable],
+                             limit=3, unit="项")
+        head = head or "发现慢查询风险"
+        parts = ["MySQL 慢查询%s（风险 %s 项 / 提醒 %s 项）：%s" % (
+            label, _ins_cnt(risk_n), _ins_cnt(warn_n), head)]
+        tsql = _top_sql()
+        if tsql:
+            parts.append(tsql)
+        atxt = _active_txt()
+        if atxt:
+            parts.append(atxt)
+        parts.append(bg_txt)
+        if slow_pats or active_slow:
+            action = ("先处理上方 Top 慢 SQL / 当前运行慢查询：优先优化高耗时 SQL（补组合索引、避免 "
+                      "SELECT * 与在索引列上套函数、减少大排序 / 临时表），处理长事务与锁等待；优化后仍高"
+                      "再评估扩容或读写分离；完整 SQL、来源与连接分析见%s。" % page)
+        else:
+            action = ("先按上方风险 / 提醒项处理（Slow_queries、慢查询日志或 performance_schema / digest "
+                      "配置）；完整分析见%s。" % page)
+        return _insp_check(kind, name, state, "；".join(parts) + "。", action)
+
+    if state == "ok":
+        detail = "MySQL 慢查询正常：%s。" % bg_txt[len("背景："):]
+        action = ("未发现明显慢查询风险；可到%s查看完整慢 SQL 模式与来源分布。" % page)
+        if not meta.get("slow_query_log"):
+            action += " 如需逐条慢查询明细，可在 MySQL 配置开启 slow_query_log（digest 汇总不受影响）。"
+        return _insp_check(kind, name, "ok", detail, action)
+
+    reasons = []
+    if not summary.get("digest_available"):
+        if not meta.get("performance_schema"):
+            reasons.append("performance_schema 未开启，无法统计 SQL 模式")
+        else:
+            reasons.append("performance_schema digest 汇总不可用")
+    if not errors and not reasons:
+        reasons.append("累计窗口内未采集到可判定的慢查询统计（可能尚无 SQL 统计或 digest 消费者未启用）")
+    if degraded or errors:
+        reasons.append("部分查询失败：%s" % _res_short(
+            "；".join(str(e) for e in errors[:3]) or "查询未全部成功", 180))
+    detail = "MySQL 慢查询无法检查：%s；%s。" % ("；".join(reasons), bg_txt)
+    action = ("确认开源组件监控的 MySQL 连接 / 访问方式与只读权限，且 performance_schema=ON、"
+              "statements_digest 消费者已启用；到%s验证后可复检。" % page)
+    return _insp_check(kind, name, "unknown", detail, action)
+
+
 def _inspection_server_queue_check(env, minutes=60, start_ts=None, end_ts=None, thresholds=None):
     kind, name = "监控", "Server 队列与查询延迟"
     pending_warn = float(_ins_thr(thresholds, "Server 队列与查询延迟", "pending_warn"))
@@ -11967,12 +12360,15 @@ def _run_platform_checks(env, minutes=60, start_ts=None, end_ts=None, thresholds
         ("流量分发策略健康", "web",
          lambda: _inspection_npb_health_check(env, minutes, start_ts, end_ts, thresholds=thr)),
         ("ClickHouse 容量与保留", "web", lambda: _inspection_clickhouse_check(env, thresholds=thr)),
+        ("ClickHouse 慢查询", "web",
+         lambda: _inspection_clickhouse_slow_check(env, minutes, thresholds=thr)),
         ("开源组件运行状态", "web", lambda: _inspection_component_check(env, thresholds=thr)),
+        ("MySQL 慢查询", "web", lambda: _inspection_mysql_slow_check(env, thresholds=thr)),
         ("Server 队列与查询延迟", "监控",
          lambda: _inspection_server_queue_check(env, minutes, start_ts, end_ts, thresholds=thr)),
     ]
     checks = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         futs = [(kind, name, pool.submit(fn)) for name, kind, fn in tasks]
         for kind, name, fut in futs:
             try:

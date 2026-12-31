@@ -1418,20 +1418,26 @@ class InspectionExpansionExternalTests(unittest.TestCase):
     def test_platform_checks_error_isolation(self):
         checks = [
             ("流量分发策略健康", "web"), ("ClickHouse 容量与保留", "web"),
-            ("开源组件运行状态", "web"), ("Server 队列与查询延迟", "监控"),
+            ("ClickHouse 慢查询", "web"), ("开源组件运行状态", "web"),
+            ("MySQL 慢查询", "web"), ("Server 队列与查询延迟", "监控"),
         ]
         with mock.patch.object(server, "_inspection_npb_health_check",
                                return_value=server._insp_check("web", "流量分发策略健康", "bad", "x")), \
                 mock.patch.object(server, "_inspection_clickhouse_check",
                                   return_value=server._insp_check("web", "ClickHouse 容量与保留", "warn", "x")), \
+                mock.patch.object(server, "_inspection_clickhouse_slow_check",
+                                  return_value=server._insp_check("web", "ClickHouse 慢查询", "ok", "x")), \
                 mock.patch.object(server, "_inspection_component_check",
                                   side_effect=RuntimeError("boom")), \
+                mock.patch.object(server, "_inspection_mysql_slow_check",
+                                  return_value=server._insp_check("web", "MySQL 慢查询", "ok", "x")), \
                 mock.patch.object(server, "_inspection_server_queue_check",
                                   return_value=server._insp_check("监控", "Server 队列与查询延迟", "ok", "x")):
             out = server._run_platform_checks(self.ENV, 60)
         self.assertEqual([x["name"] for x in out], [n for n, _ in checks])
-        self.assertEqual(out[2]["state"], "unknown")
-        self.assertIn("boom", out[2]["detail"])
+        comp = [x for x in out if x["name"] == "开源组件运行状态"][0]
+        self.assertEqual(comp["state"], "unknown")
+        self.assertIn("boom", comp["detail"])
 
     def test_removed_checks_absent_from_current_list(self):
         removed = {
@@ -1439,12 +1445,12 @@ class InspectionExpansionExternalTests(unittest.TestCase):
             "使用统计数据源", "数据输出（Exporter / 队列）",
             "eBPF 与内核版本",
         }
-        self.assertEqual(len(server.INSPECTION_CHECK_NAMES), 28)
+        self.assertEqual(len(server.INSPECTION_CHECK_NAMES), 30)
         self.assertFalse(removed & set(server.INSPECTION_CHECK_NAMES))
         self.assertEqual(
             [n for n, _ in server._INSPECTION_PLATFORM_TASK_DEFS],
-            ["流量分发策略健康", "ClickHouse 容量与保留",
-             "开源组件运行状态", "Server 队列与查询延迟"])
+            ["流量分发策略健康", "ClickHouse 容量与保留", "ClickHouse 慢查询",
+             "开源组件运行状态", "MySQL 慢查询", "Server 队列与查询延迟"])
 
     def test_manual_run_merges_platform_checks_and_sorts(self):
         base_checks = [
@@ -1454,7 +1460,9 @@ class InspectionExpansionExternalTests(unittest.TestCase):
         platform = [server._insp_check("web", "流量分发策略健康", "warn", "x"),
                     server._insp_check("系统", "资源采集覆盖", "ok", "x"),
                     server._insp_check("web", "ClickHouse 容量与保留", "ok", "x"),
+                    server._insp_check("web", "ClickHouse 慢查询", "ok", "x"),
                     server._insp_check("web", "开源组件运行状态", "ok", "x"),
+                    server._insp_check("web", "MySQL 慢查询", "ok", "x"),
                     server._insp_check("监控", "采集器监控覆盖", "ok", "x"),
                     server._insp_check("监控", "采集器异常状态", "ok", "x"),
                     server._insp_check("监控", "Server 队列与查询延迟", "ok", "x")]
@@ -1483,7 +1491,9 @@ class InspectionExpansionExternalTests(unittest.TestCase):
             run = server._run_env_inspection(env, 60, trigger="manual")
         self.assertEqual(pchk.call_count, 1)
         names = [c["name"] for c in run["checks"]]
-        self.assertEqual(len(names), 8)
+        self.assertEqual(len(names), 10)
+        self.assertIn("ClickHouse 慢查询", names)
+        self.assertIn("MySQL 慢查询", names)
         order = [n for _, n in server.INSPECTION_CHECK_ITEMS if n in set(names)]
         self.assertEqual(names, order)
         self.assertEqual(run["checks"][-1]["name"], "Server 队列与查询延迟")
@@ -1494,7 +1504,7 @@ class InspectionThresholdTests(unittest.TestCase):
         self.assertEqual(set(server.INSPECTION_THRESHOLD_DEFS),
                          set(server.INSPECTION_CHECK_NAMES))
         view = server._inspection_threshold_items_view()
-        self.assertEqual(len(view), 28)
+        self.assertEqual(len(view), 30)
         self.assertEqual([x["name"] for x in view],
                          [n for _, n in server.INSPECTION_CHECK_ITEMS])
         self.assertEqual([x["name"] for x in view if not x["fields"]],
