@@ -39,7 +39,7 @@
     </div>
   </div>
 
-  <div class="ot-sub">在一个功能内完成三类容量分析：Server 利用既有监控判断 CPU / 内存 / 队列瓶颈并给出扩容依据；ClickHouse 保持节点 / 库表 / 保存时长 / TTL / 增长分析；MySQL 通过后台只读命令查询库表数据量。</div>
+  <div class="ot-sub">在一个功能内完成三类容量分析：Server 利用既有监控判断 CPU / 内存 / 队列瓶颈并给出扩容依据；ClickHouse 保持节点 / 库表 / 保存时长 / TTL / 增长分析，并新增慢查询分析；MySQL 通过后台只读命令查询库表数据量，并新增慢查询分析。</div>
 
   <div class="ot-pane" id="pane-storage" data-pane="storage">
     <div class="cap-modes" id="capModes" role="tablist" aria-label="平台容量分析对象">
@@ -49,11 +49,11 @@
       </button>
       <button type="button" class="cap-mode-btn" id="capModeClickhouse" data-cap-mode="clickhouse" role="tab" aria-selected="false" aria-controls="capPaneClickhouse">
         <span class="cap-mode-mark">CH</span>
-        <span class="cap-mode-copy"><b>ClickHouse 容量分析</b><span>节点 / 库表 / 保存时长 / 增长趋势</span></span>
+        <span class="cap-mode-copy"><b>ClickHouse 容量分析</b><span>节点 / 库表 / 保存时长 / 慢查询分析</span></span>
       </button>
       <button type="button" class="cap-mode-btn" id="capModeMysql" data-cap-mode="mysql" role="tab" aria-selected="false" aria-controls="capPaneMysql">
         <span class="cap-mode-mark">My</span>
-        <span class="cap-mode-copy"><b>MySQL 容量分析</b><span>库表数据量 / Top 表</span></span>
+        <span class="cap-mode-copy"><b>MySQL 容量分析</b><span>库表数据量 / Top 表 / 慢查询分析</span></span>
       </button>
     </div>
 
@@ -158,13 +158,24 @@
 
     <!-- ==================== MySQL 容量分析 ==================== -->
     <div class="cap-mode-pane" id="capPaneMysql" role="tabpanel" aria-labelledby="capModeMysql" hidden>
+      <div class="df-tabbar cap-mysql-tabbar">
+        <div class="df-tabs" id="capMysqlTabs" role="tablist" aria-label="MySQL 容量分析">
+          <button type="button" class="df-tab active" id="capMysqlTabOverview" data-mysql-tab="overview" role="tab" aria-selected="true" aria-controls="capMysqlPaneOverview">容量总览</button>
+          <button type="button" class="df-tab" id="capMysqlTabSlow" data-mysql-tab="slow" role="tab" aria-selected="false" aria-controls="capMysqlPaneSlow">慢查询分析</button>
+        </div>
+        <div class="df-tab-actions cap-mysql-tab-actions">
+          <a class="ot-btn" id="capMysqlConfigLink" href="/component-monitor.html#config">MySQL 配置</a>
+        </div>
+      </div>
+
+      <!-- ==================== MySQL 容量总览 ==================== -->
+      <div class="df-pane" id="capMysqlPaneOverview" data-mysql-pane="overview" role="tabpanel" aria-labelledby="capMysqlTabOverview">
       <div class="cap-toolbar">
         <div class="cap-toolbar-title">
           <h2>MySQL 容量分析</h2>
           <span>复用「开源组件监控」的 MySQL 连接，通过后台命令只读查询库表数据量。</span>
         </div>
         <div class="cap-toolbar-actions">
-          <a class="ot-btn" id="capMysqlConfigLink" href="/component-monitor.html#config">MySQL 配置</a>
           <button type="button" class="ot-btn primary" id="capMysqlRunBtn">立即查询</button>
         </div>
       </div>
@@ -235,6 +246,142 @@
           <ul class="cap-note-list" id="capMysqlNotesBody"></ul>
         </details>
       </div>
+      </div>
+
+      <!-- ==================== MySQL 慢查询分析 ==================== -->
+      <div class="df-pane" id="capMysqlPaneSlow" data-mysql-pane="slow" role="tabpanel" aria-labelledby="capMysqlTabSlow" hidden>
+      <div class="cap-toolbar">
+        <div class="cap-toolbar-title">
+          <h2>MySQL 慢查询分析</h2>
+          <span>复用开源组件监控 MySQL 连接，只读读取 performance_schema 汇总与当前会话，定位慢 SQL、全表扫描、临时表、锁等待与连接压力。</span>
+        </div>
+        <div class="cap-toolbar-actions">
+          <label class="cap-inline-field"><span>阈值</span>
+            <select id="capMysqlSlowThreshold" class="ot-select" title="慢查询阈值">
+              <option value="200">慢查询阈值：200 ms</option>
+              <option value="500">慢查询阈值：500 ms</option>
+              <option value="1000" selected>慢查询阈值：1000 ms</option>
+              <option value="2000">慢查询阈值：2000 ms</option>
+              <option value="5000">慢查询阈值：5000 ms</option>
+              <option value="10000">慢查询阈值：10000 ms</option>
+            </select>
+          </label>
+          <button type="button" class="ot-btn primary" id="capMysqlSlowRunBtn">开始分析</button>
+        </div>
+      </div>
+      <div class="ot-hint cap-slow-range-note" id="capMysqlSlowRangeNote">performance_schema 为累计统计（实例启动 / 重置以来），无时间窗口筛选；Slow_queries 为 long_query_time 口径</div>
+      <div class="ot-note cap-slow-scope-note">「容量总览」的「立即查询」只刷新库表容量，不触发慢查询分析；慢查询分析由本页「开始分析」按需执行，结果不落盘。</div>
+      <div class="ot-hint cap-slow-hint" id="capMysqlSlowHint"></div>
+      <div class="ot-msg" id="capMysqlSlowMsg" role="status" aria-live="polite"></div>
+      <div class="ot-card ck-loading" id="capMysqlSlowLoading" hidden>
+        <div class="ot-empty">正在通过后台只读命令分析 MySQL 慢查询与当前会话…</div>
+      </div>
+      <div class="ot-card ck-empty" id="capMysqlSlowEmpty" hidden>
+        <div class="ot-empty" id="capMysqlSlowEmptyText"></div>
+        <div class="ck-empty-actions">
+          <a class="ot-btn small" id="capMysqlSlowConfigLink" href="/component-monitor.html#config">去开源组件监控配置 MySQL</a>
+        </div>
+      </div>
+      <div id="capMysqlSlowResult" hidden>
+        <div class="ot-card ck-hero-card">
+          <div class="ck-result-head">
+            <h3>MySQL 慢查询判断</h3>
+            <span class="ot-hint ck-generated" id="capMysqlSlowGenerated"></span>
+          </div>
+          <div class="ck-hero cap-slow-hero">
+            <div class="ck-hero-main">
+              <div class="ck-hero-label">性能影响判断</div>
+              <div class="cap-hero-title" id="capMysqlSlowHeroTitle">—</div>
+              <div class="ck-hero-sub" id="capMysqlSlowHeadline"></div>
+              <div class="ck-hero-value cap-slow-hero-value" id="capMysqlSlowHeroValue">—</div>
+              <div class="ck-hero-sub" id="capMysqlSlowHeroSub"></div>
+            </div>
+            <div class="ck-hero-chips" id="capMysqlSlowChips"></div>
+          </div>
+        </div>
+        <div class="cap-slow-notice" id="capMysqlSlowNotice" hidden></div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>关键指标 <span class="ck-sub">慢 SQL 模式 / 连接 / 会话 / 扫描与临时表</span></h3>
+          </div>
+          <div class="cap-slow-kpis" id="capMysqlSlowKpis"></div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>性能影响判断与优化 / 扩容建议 <span class="ck-sub" id="capMysqlSlowFindingsMeta"></span></h3>
+          </div>
+          <div class="cap-finding-list" id="capMysqlSlowFindings"></div>
+          <div class="cap-advice" id="capMysqlSlowAdvice" hidden></div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>慢 SQL 模式 <span class="ck-sub" id="capMysqlSlowPatternMeta"></span></h3>
+          </div>
+          <div class="ot-row ck-table-tools cap-slow-tools">
+            <input type="text" class="ot-input" id="capMysqlSlowSearch" placeholder="搜索 SQL / schema / 标记…" autocomplete="off">
+            <span class="ot-hint">点击数字列头排序；SQL 可展开并复制</span>
+          </div>
+          <div class="ot-table-wrap cap-slow-pattern-wrap">
+            <table class="ot-table cap-table cap-slow-pattern-table cap-mysql-slow-pattern-table" id="capMysqlSlowPatterns" data-cap-sort-table="mysqlSlowPatterns">
+              <thead><tr>
+                <th>SQL 模式</th>
+                <th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="calls" title="按调用次数排序">调用 <span class="cap-sort-ind">↕</span></button></th>
+                <th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="avg_ms" title="按平均耗时排序">平均·P95·最大 <span class="cap-sort-ind">↕</span></button></th>
+                <th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="total_ms" title="按总耗时排序">总耗时（占比） <span class="cap-sort-ind">↕</span></button></th>
+                <th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="rows_examined" title="按扫描行数排序">扫描·返回行 <span class="cap-sort-ind">↕</span></button></th>
+                <th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="no_index_used" title="按无索引扫描次数排序">索引·临时表·排序 <span class="cap-sort-ind">↕</span></button></th>
+                <th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="lock_time_ms" title="按锁耗时排序">锁·错误 <span class="cap-sort-ind">↕</span></button></th>
+                <th>最近出现</th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="ot-note" id="capMysqlSlowPatternNote">慢 SQL 模式按总耗时 Top 300、最大耗时 Top 100、扫描行数 Top 100 合并（最多 500 个）；P95/P99 仅在 MySQL 8.0.2+ 提供（已钳到最大耗时），缺失时显示 —；SQL 来自 DIGEST_TEXT（字面量归一化为 ?），已排除本次分析查询自身；点击列头排序，搜索框按 SQL / schema / 标记过滤。</div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>来源分布 <span class="ck-sub">按数据库 / 用户</span></h3>
+          </div>
+          <div class="cap-slow-dims-grid">
+            <div class="cap-slow-dim-card">
+              <h4>按数据库</h4>
+              <div class="ot-table-wrap cap-slow-dims-wrap">
+                <table class="ot-table cap-table cap-slow-dims-table" id="capMysqlSlowSchemaTable">
+                  <thead><tr><th>数据库</th><th class="num">模式 / 调用</th><th class="num">总耗时（占比）</th><th class="num">平均</th><th class="num">扫描行</th><th class="num">无索引</th><th class="num">锁·错误</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="cap-slow-dim-card">
+              <h4>按用户</h4>
+              <div class="ot-table-wrap cap-slow-dims-wrap">
+                <table class="ot-table cap-table cap-slow-dims-table" id="capMysqlSlowUserTable">
+                  <thead><tr><th>用户</th><th class="num">调用</th><th class="num">总耗时（占比）</th><th class="num">平均</th><th class="num">最大</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>当前会话 <span class="ck-sub" id="capMysqlSlowActiveMeta"></span></h3>
+          </div>
+          <div class="ot-empty cap-slow-active-empty" id="capMysqlSlowActiveEmpty" hidden>当前无运行中的查询</div>
+          <div class="ot-table-wrap cap-slow-active-wrap">
+            <table class="ot-table cap-table cap-slow-active-table cap-mysql-slow-active-table" id="capMysqlSlowActiveTable">
+              <thead><tr><th>ID</th><th>用户</th><th>主机</th><th>库</th><th>命令</th><th>状态</th><th class="num">已运行</th><th>SQL</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="ot-note" id="capMysqlSlowActiveNote">当前会话来自 information_schema.processlist：运行 ≥1 秒的非 Sleep 会话，最多 50 条；已排除 event_scheduler 等后台线程。</div>
+        </div>
+        <details class="ck-adv" id="capMysqlSlowNotes">
+          <summary>指标口径与阈值</summary>
+          <ul class="cap-note-list" id="capMysqlSlowNotesBody"></ul>
+        </details>
+      </div>
+      </div>
     </div>
 
     <div class="cap-mode-pane" id="capPaneClickhouse" role="tabpanel" aria-labelledby="capModeClickhouse" hidden>
@@ -242,6 +389,7 @@
       <div class="df-tabs" id="ckTabs" role="tablist" aria-label="ClickHouse 容量分析">
         <button type="button" class="df-tab active" id="ckTabOverview" data-ck-tab="overview" role="tab" aria-selected="true" aria-controls="ckPaneOverview">容量总览</button>
         <button type="button" class="df-tab" id="ckTabTables" data-ck-tab="tables" role="tab" aria-selected="false" aria-controls="ckPaneTables">库表排行</button>
+        <button type="button" class="df-tab" id="ckTabSlow" data-ck-tab="slow" role="tab" aria-selected="false" aria-controls="ckPaneSlow">慢查询分析</button>
         <button type="button" class="df-tab" id="ckTabConfig" data-ck-tab="config" role="tab" aria-selected="false" aria-controls="ckPaneConfig">采集配置</button>
       </div>
       <div class="df-tab-actions ck-global-actions">
@@ -353,6 +501,181 @@
           </div>
           <div class="ot-note"><b>配置保存时长</b>来自表 DDL 中 <code>TTL</code> 的删除规则（如 <code>time + toIntervalHour(168)</code> 显示为 7 天；无 TTL 显示「未配置 TTL」，仅迁移冷存单独标识，未读到 DDL 显示「TTL 未知」）。<b>实际保存时长</b> = 本次采集时间 − 最早数据时间；<b>数据跨度</b> = 最晚数据时间 − 最早数据时间，二者与预计删除时间均来自 <code>system.parts</code> active part。未配置 TTL 的表仍会显示实际保存时长；实际保存时长超出配置 2 天以上（差值 &gt; +48 小时）标记「超出保留期」并显示「较配置 +X」，短于配置 1 天以上（差值 &lt; -24 小时）显示「较配置 -X」，其余显示「与配置基本一致」。增长趋势来自平台定时 / 手动采集保存的快照；首次接入需积累至少 20 小时（7 天趋势需 6 天）才显示 24h / 7 天净增长。</div>
         </div>
+      </div>
+    </div>
+
+    <!-- ==================== 慢查询分析 ==================== -->
+    <div class="df-pane" id="ckPaneSlow" data-ck-pane="slow" role="tabpanel" aria-labelledby="ckTabSlow" hidden>
+      <div class="cap-toolbar">
+        <div class="cap-toolbar-title">
+          <h2>ClickHouse 慢查询分析</h2>
+          <span>实时只读查询 system.query_log / processes，不依赖容量快照；用于定位影响页面响应与集群性能的慢查询。</span>
+        </div>
+        <div class="cap-toolbar-actions">
+          <label class="cap-inline-field"><span>统计窗口</span>
+            <select id="ckSlowRange" class="ot-select" title="分析时间窗口">
+              <option value="60">最近 1 小时</option>
+              <option value="360">最近 6 小时</option>
+              <option value="1440" selected>最近 24 小时</option>
+              <option value="10080">最近 7 天</option>
+            </select>
+          </label>
+          <label class="cap-inline-field"><span>阈值</span>
+            <select id="ckSlowThreshold" class="ot-select" title="慢查询阈值">
+              <option value="200">慢查询阈值：200 ms</option>
+              <option value="500">慢查询阈值：500 ms</option>
+              <option value="1000" selected>慢查询阈值：1000 ms</option>
+              <option value="2000">慢查询阈值：2000 ms</option>
+              <option value="5000">慢查询阈值：5000 ms</option>
+              <option value="10000">慢查询阈值：10000 ms</option>
+            </select>
+          </label>
+          <button type="button" class="ot-btn primary" id="ckSlowRunBtn">开始分析</button>
+        </div>
+      </div>
+      <div class="ot-note cap-slow-scope-note">标签栏右侧「立即采集 / 刷新」只操作容量采集，不会触发慢查询分析；慢查询分析由本页「开始分析」按需实时查询，结果不落盘。</div>
+      <div class="ot-hint cap-slow-hint" id="ckSlowHint"></div>
+      <div class="ot-msg" id="ckSlowMsg" role="status" aria-live="polite"></div>
+      <div class="ot-card ck-loading" id="ckSlowLoading" hidden>
+        <div class="ot-empty">正在分析 ClickHouse 慢查询（system.query_log / system.processes）…</div>
+      </div>
+      <div class="ot-card ck-empty" id="ckSlowEmpty" hidden>
+        <div class="ot-empty" id="ckSlowEmptyText"></div>
+        <div class="ck-empty-actions">
+          <button type="button" class="ot-btn small" id="ckSlowGoConfig">去采集配置</button>
+        </div>
+      </div>
+      <div id="ckSlowResult" hidden>
+        <div class="ot-card ck-hero-card">
+          <div class="ck-result-head">
+            <h3>ClickHouse 慢查询判断</h3>
+            <span class="ot-hint ck-generated" id="ckSlowGenerated"></span>
+          </div>
+          <div class="ck-hero cap-slow-hero">
+            <div class="ck-hero-main">
+              <div class="ck-hero-label">性能影响判断</div>
+              <div class="cap-hero-title" id="ckSlowHeroTitle">—</div>
+              <div class="ck-hero-sub" id="ckSlowHeadline"></div>
+              <div class="ck-hero-value cap-slow-hero-value" id="ckSlowHeroValue">—</div>
+              <div class="ck-hero-sub" id="ckSlowHeroSub"></div>
+            </div>
+            <div class="ck-hero-chips" id="ckSlowChips"></div>
+          </div>
+        </div>
+        <div class="cap-slow-notice" id="ckSlowNotice" hidden></div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>关键指标 <span class="ck-sub">耗时分布 / 失败 / 当前慢查询 / 内存</span></h3>
+          </div>
+          <div class="cap-slow-kpis" id="ckSlowKpis"></div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>性能影响判断与优化 / 扩容建议 <span class="ck-sub" id="ckSlowFindingsMeta"></span></h3>
+          </div>
+          <div class="cap-finding-list" id="ckSlowFindings"></div>
+          <div class="cap-advice" id="ckSlowAdvice" hidden></div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>慢查询趋势 <span class="ck-sub" id="ckSlowTrendMeta"></span></h3>
+          </div>
+          <div class="ck-chart-wrap cap-slow-chart-wrap" id="ckSlowTrendWrap"><div class="ot-empty">暂无趋势数据</div></div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>Top SQL 模式 <span class="ck-sub" id="ckSlowPatternMeta"></span></h3>
+          </div>
+          <div class="ot-row ck-table-tools cap-slow-tools">
+            <input type="text" class="ot-input" id="ckSlowSearch" placeholder="搜索 SQL / 用户 / 表 / 标记…" autocomplete="off">
+            <span class="ot-hint">点击数字列头排序；SQL 可展开并复制</span>
+          </div>
+          <div class="ot-table-wrap cap-slow-pattern-wrap">
+            <table class="ot-table cap-table cap-slow-pattern-table" id="ckSlowPatterns" data-cap-sort-table="ckSlowPatterns">
+              <thead><tr>
+                <th>SQL 模式</th>
+                <th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="calls" title="按调用次数排序">调用次数 <span class="cap-sort-ind">↕</span></button></th>
+                <th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="avg_ms" title="按平均耗时排序">平均·P95 <span class="cap-sort-ind">↕</span></button></th>
+                <th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="max_ms" title="按最大耗时排序">最大耗时 <span class="cap-sort-ind">↕</span></button></th>
+                <th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="total_ms" title="按总耗时排序">总耗时（占比） <span class="cap-sort-ind">↕</span></button></th>
+                <th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="read_bytes" title="按读取量排序">读取·写入 <span class="cap-sort-ind">↕</span></button></th>
+                <th class="num"><button type="button" class="cap-sort-btn" data-cap-sort-key="max_memory_bytes" title="按峰值内存排序">峰值内存 <span class="cap-sort-ind">↕</span></button></th>
+                <th>用户·最近出现</th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="ot-note" id="ckSlowPatternNote">Top SQL 按总耗时取前 100 条（SQL 截断至 4000 字符）；点击数字列头排序，搜索框按 SQL / 用户 / 表 / 标记过滤；复制按钮复制完整 SQL。</div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>来源分布 <span class="ck-sub">按查询类型 / 用户 / 客户端 / 数据库 / 表</span></h3>
+          </div>
+          <div class="cap-slow-dims-grid">
+            <div class="cap-slow-dim-card">
+              <h4>按查询类型</h4>
+              <div class="ot-table-wrap cap-slow-dims-wrap">
+                <table class="ot-table cap-table cap-slow-dims-table" id="ckSlowByKindTable">
+                  <thead><tr><th>查询类型</th><th class="num">调用</th><th class="num">慢查询 / 失败</th><th class="num">总耗时（占比）</th><th class="num">平均</th><th class="num">P95</th><th class="num">最大</th><th class="num">读取</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="cap-slow-dim-card">
+              <h4>按用户</h4>
+              <div class="ot-table-wrap cap-slow-dims-wrap">
+                <table class="ot-table cap-table cap-slow-dims-table" id="ckSlowByUserTable">
+                  <thead><tr><th>用户</th><th class="num">调用</th><th class="num">慢查询 / 失败</th><th class="num">总耗时（占比）</th><th class="num">平均</th><th class="num">P95</th><th class="num">最大</th><th class="num">读取</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="cap-slow-dim-card">
+              <h4>按客户端</h4>
+              <div class="ot-table-wrap cap-slow-dims-wrap">
+                <table class="ot-table cap-table cap-slow-dims-table" id="ckSlowByClientTable">
+                  <thead><tr><th>客户端</th><th class="num">调用</th><th class="num">慢查询 / 失败</th><th class="num">总耗时（占比）</th><th class="num">平均</th><th class="num">P95</th><th class="num">最大</th><th class="num">读取</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="cap-slow-dim-card">
+              <h4>按数据库</h4>
+              <div class="ot-table-wrap cap-slow-dims-wrap">
+                <table class="ot-table cap-table cap-slow-dims-table" id="ckSlowByDbTable">
+                  <thead><tr><th>数据库</th><th class="num">调用</th><th class="num">慢查询 / 失败</th><th class="num">总耗时（占比）</th><th class="num">平均</th><th class="num">P95</th><th class="num">最大</th><th class="num">读取</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="cap-slow-dim-card cap-slow-dim-wide">
+              <h4>按表</h4>
+              <div class="ot-table-wrap cap-slow-dims-wrap">
+                <table class="ot-table cap-table cap-slow-dims-table" id="ckSlowByTableTable">
+                  <thead><tr><th>表</th><th class="num">调用</th><th class="num">慢查询 / 失败</th><th class="num">总耗时（占比）</th><th class="num">平均</th><th class="num">P95</th><th class="num">最大</th><th class="num">读取</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ot-card">
+          <div class="ck-result-head">
+            <h3>当前运行查询 <span class="ck-sub" id="ckSlowActiveMeta"></span></h3>
+          </div>
+          <div class="ot-empty cap-slow-active-empty" id="ckSlowActiveEmpty" hidden>当前无运行中的查询</div>
+          <div class="ot-table-wrap cap-slow-active-wrap">
+            <table class="ot-table cap-table cap-slow-active-table" id="ckSlowActiveTable">
+              <thead><tr><th>节点</th><th>用户</th><th>客户端</th><th class="num">已运行</th><th class="num">内存</th><th class="num">读取</th><th>查询</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="ot-note" id="ckSlowActiveNote">当前运行查询来自 system.processes：运行 ≥0.2 秒的初始查询，最多 50 条；已排除慢查询分析自身。</div>
+        </div>
+        <details class="ck-adv" id="ckSlowNotes">
+          <summary>指标口径与阈值</summary>
+          <ul class="cap-note-list" id="ckSlowNotesBody"></ul>
+        </details>
       </div>
     </div>
 

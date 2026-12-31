@@ -1,4 +1,4 @@
-"""当前平台使用统计（0.417）单元 / API / UI 静态测试。
+"""当前平台使用统计（0.417 引入；0.419 起页脚入口只显示文案、不显示数字）单元 / API / UI 静态测试。
 
 隔离约定：
 - 导入 server 之前把 DF_DATA_DIR 指到临时目录；
@@ -1641,6 +1641,7 @@ class UsageUIStaticTests(unittest.TestCase):
         self.assertIn('class="home-stats"', html)
         self.assertIn('id="homeOnline"', html)
         self.assertIn('id="homeUsage"', html)
+        self.assertEqual(html.count('id="homeUsage"'), 1, "#homeUsage 入口应唯一")
         foot = html[html.index('class="home-stats"'):]
         stats_end = foot.index("</div>", foot.index('id="homeUsage"'))
         stats_block = foot[:stats_end]
@@ -1648,15 +1649,22 @@ class UsageUIStaticTests(unittest.TestCase):
         self.assertIn('id="homeUsage"', stats_block)
         self.assertLess(stats_block.index('id="homeOnline"'), stats_block.index('id="homeUsage"'),
                         "#homeUsage 应位于 #homeOnline 右侧")
-        btn = re.search(r"<button[^>]*id=\"homeUsage\"[^>]*>", html)
+        btn = re.search(r"<button[^>]*id=\"homeUsage\"[^>]*>(.*?)</button>", html, re.S)
         self.assertIsNotNone(btn, "#homeUsage 应为 button")
-        attrs = btn.group(0)
+        attrs = html[btn.start():html.index(">", btn.start()) + 1]
         for needle in ('type="button"', 'class="home-stat home-usage"', 'aria-haspopup="dialog"',
                        'aria-controls="usageModal"', 'aria-expanded="false"',
-                       "当前平台使用统计"):
-            self.assertIn(needle, attrs + html[btn.end():btn.end() + 220], needle)
-        self.assertIn('class="js-usage-total"', html)
-        self.assertIn("<span>当前平台使用统计</span>", html)
+                       'title="查看当前平台使用统计：各模块点击量、邮件推送量、巡检次数、拨测次数等，可按今日 / 近 7 天 / 近 30 天 / 全部查看"',
+                       'aria-label="当前平台使用统计，点击查看详情"'):
+            self.assertIn(needle, attrs, needle)
+        # 0.419 起入口只显示文案；不再包含数字 / <b> / 旧数据属性 / 「今日总动作数」标题
+        self.assertNotRegex(btn.group(0), r"<b[\s>]", "入口内不应再有 <b> 数字节点")
+        for gone in ("js-usage-total", "data-today-actions", "今日总动作", "页脚数字"):
+            self.assertNotIn(gone, btn.group(0), "入口不应含 %s" % gone)
+        inner = btn.group(1).strip()
+        self.assertEqual(inner, "<span>当前平台使用统计</span>",
+                         "#homeUsage 内应只有文案 <span>当前平台使用统计</span>，不带数字前缀")
+        self.assertNotRegex(inner, r"\d", "入口文案内不应出现数字")
         self.assertEqual(html.count('class="home-stat"') + html.count('class="home-stat '), 4,
                          "首页页脚 home-stat 应为 4 项（含 #homeUsage）")
 
@@ -1692,6 +1700,22 @@ class UsageUIStaticTests(unittest.TestCase):
         self.assertIn('aria-live="polite"', html)
         self.assertIn('role="alert"', html)
         self.assertIn("当前平台使用统计", html[html.index('id="usageModal"'):])
+        # 0.419 起弹窗不再解释「页脚数字」；入口只显示文案，数据仅在打开 / 切换 / 刷新时获取
+        sub = re.search(r'<p class="usage-sub" id="usageSub">(.*?)</p>', html, re.S)
+        self.assertIsNotNone(sub, "弹窗应有 #usageSub 说明")
+        sub_text = sub.group(1)
+        self.assertIn("当前工作台全部已配置环境的模块点击、邮件推送、巡检与拨测情况", sub_text)
+        self.assertIn("可按今日 / 近 7 天 / 近 30 天 / 全部查看", sub_text)
+        for gone in ("页脚数字", "今日总动作数", "今日总动作"):
+            self.assertNotIn(gone, sub_text, "#usageSub 不应再含 %s" % gone)
+        foot_tip = re.search(r'<span class="usage-foot-tip">(.*?)</span>', html, re.S)
+        self.assertIsNotNone(foot_tip, "弹窗应有 .usage-foot-tip 提示")
+        self.assertIn("统计范围为当前工作台全部已配置环境；数据在每次打开或刷新时重新获取。",
+                      foot_tip.group(1))
+        for gone in ("页脚数字", "今日总动作数", "页脚", "同步最新值"):
+            self.assertNotIn(gone, foot_tip.group(1), ".usage-foot-tip 不应再含 %s" % gone)
+        self.assertNotIn("页脚数字", html)
+        self.assertNotIn("今日总动作数", html)
 
     def test_script_referenced_without_external_cdn(self):
         html = self.html
@@ -1712,16 +1736,24 @@ class UsageUIStaticTests(unittest.TestCase):
         for key in ("today", "7d", "30d", "all"):
             self.assertIn('"%s"' % key, js)
             self.assertIn("data-range", self.html)
-        self.assertIn("todayActions", js)
-        self.assertIn("actions_total", js)
+        # 0.419 起删除页脚数字逻辑：首页不再预请求、不再回写页脚数字
+        for gone in ("js-usage-total", "todayActions", "loadFooter", "setFooterTotal",
+                     "markFooterFailed", "updateFooter", "data-today-actions",
+                     "footerSeqApplied", "页脚数字", "今日总动作数"):
+            self.assertNotIn(gone, js, "usage-stats.js 不应再含 %s" % gone)
         self.assertIn("usageModal", js)
         self.assertIn("Escape", js)
         self.assertIn("closeUsage", js)
-        self.assertIn("loadFooter", js)
         self.assertIn("requestUsage", js)
         self.assertIn("aria-expanded", js)
+        self.assertIn('setAttribute("aria-expanded", "true")', js)
+        self.assertIn('setAttribute("aria-expanded", "false")', js)
         self.assertIn("state.lastFocus", js)
         self.assertIn("focusEl(target)", js)
+        # 关闭弹窗仍丢弃在途弹窗响应；弹窗内仍用 today 做「今日 N」对比
+        self.assertIn("state.seq += 1", js)
+        self.assertIn("todaySuffix", js)
+        self.assertIn("data.today", js)
         # 关闭方式：× / 关闭按钮 / 遮罩点击 / Esc
         self.assertIn("els.close.addEventListener", js)
         self.assertIn("els.closeBtn.addEventListener", js)
@@ -1734,6 +1766,31 @@ class UsageUIStaticTests(unittest.TestCase):
         self.assertIn("is-loading", js)
         # 范围切换时以服务端返回的 range.key 为准（坏 range 回退 today）
         self.assertIn("range.key", js)
+
+    def test_usage_stats_js_no_initial_prefetch(self):
+        """0.419：首页加载不预请求 /api/usage-stats；只有打开弹窗 / 切换范围 / 刷新 / 重试才请求。
+
+        首屏实际请求次数（0 次）与点开弹窗后 1 次由隔离服务 + Playwright 验收覆盖；
+        这里做静态结构约束，防止 init 或顶层代码重新引入预加载。
+        """
+        js = self.js
+        init_start = js.index("function init()")
+        init_end = js.index("if (document.readyState", init_start)
+        init_src = js[init_start:init_end]
+        for gone in ("requestUsage", "loadRange", "loadFooter", "fetch("):
+            self.assertNotIn(gone, init_src, "init() 不应调用 %s（首页加载不预请求）" % gone)
+        # requestUsage 只应有函数定义与 loadRange 内一处调用；不存在硬编码首屏 today 预加载
+        self.assertEqual(js.count("requestUsage("), 2,
+                         "requestUsage 应只有定义 + loadRange 内一处调用（首页加载不请求）")
+        self.assertIn("const req = requestUsage(rangeKey);", js)
+        self.assertNotIn('requestUsage("today")', js)
+        self.assertNotIn("requestUsage('today')", js)
+        # 首次请求只发生在打开弹窗时：openUsage 内 loadRange("today")，且全文件仅此一处
+        self.assertEqual(js.count('loadRange("today")'), 1)
+        open_start = js.index("function openUsage()")
+        open_end = js.index("function closeUsage()", open_start)
+        self.assertIn('loadRange("today")', js[open_start:open_end])
+        self.assertNotIn("loadRange(", js[:js.index("function loadRange(")])
 
     def test_style_css_usage_namespace_and_responsive(self):
         css = self.css
@@ -1756,6 +1813,11 @@ class UsageUIStaticTests(unittest.TestCase):
         # 暗 / 浅色主题沿用现有 CSS 变量，不写死主题色
         self.assertIn("var(--panel)", css[css.index("/* ---------------- 当前平台使用统计"):])
         self.assertIn("var(--text)", css[css.index("/* ---------------- 当前平台使用统计"):])
+        # 0.419 起入口只样式化文案 span，不再有 .js-usage-total / <b> 数字选择器
+        self.assertNotIn(".js-usage-total", css)
+        self.assertNotRegex(css, r"#homeUsage[^{}]*\bb\b",
+                            "CSS 不应再为入口数字 / <b> 写样式（0.419 起仅样式化 #homeUsage > span）")
+        self.assertRegex(css, r"#homeUsage\s*>\s*span\s*\{")
 
     def test_ops_tools_static_expects_four_home_stats(self):
         src = _read("test_ops_tools_static.py", TESTS_DIR)

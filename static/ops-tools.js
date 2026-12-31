@@ -24,9 +24,14 @@
     agentJobResultsPromise: null,
     ck: null, ckSeq: 0, ckPartition: null, ckPartitionSeq: 0, ckTab: "",
     ckDb: "", ckSearch: "", ckNodeColors: {}, ckNodeNames: {},
+    ckSlow: null, ckSlowSeq: 0, ckSlowLoading: false,
+    ckSlowRange: 1440, ckSlowThreshold: 1000, ckSlowLoadedKey: "", ckSlowSearch: "",
     capMode: "", capServer: null, capServerSeq: 0, capServerRange: 60, capServerLoading: false,
     capMysql: null, capMysqlSeq: 0, capMysqlLoading: false,
     capMysqlSearch: "", capMysqlDb: "", capMysqlSort: "total",
+    mysqlTab: "overview",
+    capMysqlSlow: null, capMysqlSlowSeq: 0, capMysqlSlowLoading: false,
+    capMysqlSlowThreshold: 1000, capMysqlSlowLoadedKey: "", capMysqlSlowSearch: "",
     capSort: {},
     installPkgs: null, installPkgSeq: 0, installPkgBusy: false, installPkgError: "",
     installUploading: false, installStarting: false, installPortTouched: false,
@@ -3722,7 +3727,7 @@
   }
 
   // ----- tabs -----
-  const CK_TABS = ["overview", "tables", "config"];
+  const CK_TABS = ["overview", "tables", "slow", "config"];
   const CK_TAB_ALIASES = { nodes: "overview", partitions: "tables" };
   function ckTabFromHash() {
     const h = (location.hash || "").replace(/^#/, "");
@@ -3751,6 +3756,11 @@
         renderCkDatabases(view);
         renderCkTables(view);
       }
+    } else if (name === "slow") {
+      // 慢查询分析独立于容量快照：打开标签时按当前条件自动加载一次（同条件不重复请求）。
+      if (state.envId) loadCkSlow(false);
+      else showCkSlowEmpty("请先在页面顶部选择 DeepFlow 环境。", false);
+      updateCkSlowHint();
     }
   }
   function selectCkTab(name, opts) {
@@ -3763,7 +3773,7 @@
       b.classList.toggle("active", on);
       b.setAttribute("aria-selected", on ? "true" : "false");
     });
-    const paneIds = { overview: "ckPaneOverview", tables: "ckPaneTables", config: "ckPaneConfig" };
+    const paneIds = { overview: "ckPaneOverview", tables: "ckPaneTables", slow: "ckPaneSlow", config: "ckPaneConfig" };
     CK_TABS.forEach((t) => {
       const p = $(paneIds[t]);
       if (p) p.hidden = t !== name;
@@ -3817,7 +3827,8 @@
     if ($("ckTablesEmpty")) $("ckTablesEmpty").hidden = false;
     if ($("ckTablesBody")) $("ckTablesBody").hidden = true;
   }
-  async function loadCk() {
+  async function loadCk(opts) {
+    const autoSlow = !!(opts && opts.autoSlow);
     const resultEl = $("ckResult");
     const emptyEl = $("ckEmpty");
     const loadingEl = $("ckLoading");
@@ -3855,6 +3866,10 @@
       if (resultEl) resultEl.hidden = true;
       if (emptyEl) { emptyEl.hidden = false; $("ckEmptyText").textContent = "加载 ClickHouse 容量配置失败：" + e.message; }
       ckNotify(e.message, "err");
+    }
+    // 慢查询分析独立请求：容量加载完成后，若慢查询标签可见且当前条件尚未加载，补触发一次。
+    if (autoSlow && state.envId && state.capMode === "clickhouse" && state.ckTab === "slow") {
+      loadCkSlow(false);
     }
   }
   function renderCk() {
@@ -4665,6 +4680,8 @@
       });
     }
     window.addEventListener("hashchange", () => {
+      // 顶层模式切换由 bindCapEvents 统一处理；仅当当前确在 ClickHouse 模式时同步页内标签。
+      if (state.capMode && state.capMode !== "clickhouse") return;
       const h = ckTabFromHash();
       if (h && h !== state.ckTab) selectCkTab(h);
     });
@@ -4684,6 +4701,28 @@
     $("ckTestBtn").addEventListener("click", testCk);
     $("ckRunBtn").addEventListener("click", runCk);
     $("ckRefreshBtn").addEventListener("click", () => loadCk());
+    if ($("ckSlowRunBtn")) $("ckSlowRunBtn").addEventListener("click", () => loadCkSlow(true));
+    if ($("ckSlowRange")) {
+      $("ckSlowRange").value = String(state.ckSlowRange || 1440);
+      $("ckSlowRange").addEventListener("change", (e) => {
+        state.ckSlowRange = Number(e.target.value) || 1440;
+        updateCkSlowHint();
+      });
+    }
+    if ($("ckSlowThreshold")) {
+      $("ckSlowThreshold").value = String(state.ckSlowThreshold || 1000);
+      $("ckSlowThreshold").addEventListener("change", (e) => {
+        state.ckSlowThreshold = Number(e.target.value) || 1000;
+        updateCkSlowHint();
+      });
+    }
+    if ($("ckSlowSearch")) {
+      $("ckSlowSearch").addEventListener("input", (e) => {
+        state.ckSlowSearch = e.target.value || "";
+        renderCkSlowPatterns();
+      });
+    }
+    if ($("ckSlowGoConfig")) $("ckSlowGoConfig").addEventListener("click", () => selectCkTab("config"));
     $("ckSearch").addEventListener("input", (e) => {
       state.ckSearch = e.target.value || "";
       renderCkTables(state.ck || {});
@@ -4794,6 +4833,8 @@
     pipeline: { key: "decoder_drop", dir: "desc" },
     mysqlDb: { key: "total", dir: "desc" },
     mysqlTable: { key: "total", dir: "desc" },
+    ckSlowPatterns: { key: "total_ms", dir: "desc" },
+    mysqlSlowPatterns: { key: "total_ms", dir: "desc" },
   };
   function capSortState(tableKey) {
     if (!state.capSort[tableKey]) {
@@ -4833,6 +4874,16 @@
       };
       return row[map[key] || key];
     }
+    if (tableKey === "ckSlowPatterns") {
+      if (key === "read_bytes") {
+        const bytes = slowNum(row.read_bytes);
+        return bytes != null ? bytes : slowNum(row.read_rows);
+      }
+      return row[key];
+    }
+    if (tableKey === "mysqlSlowPatterns") {
+      return row[key];
+    }
     return row[key];
   }
   function capSortTie(tableKey, a, b) {
@@ -4846,6 +4897,12 @@
     if (tableKey === "mysqlTable") {
       return (String(a.database || "") + "\u0000" + String(a.table || ""))
         .localeCompare(String(b.database || "") + "\u0000" + String(b.table || ""));
+    }
+    if (tableKey === "ckSlowPatterns") {
+      return String(a.hash || a.sql || "").localeCompare(String(b.hash || b.sql || ""));
+    }
+    if (tableKey === "mysqlSlowPatterns") {
+      return String(a.digest || a.sql || "").localeCompare(String(b.digest || b.sql || ""));
     }
     return 0;
   }
@@ -4881,6 +4938,10 @@
       renderCapMysqlTables();
     } else if (tableKey === "mysqlDb") {
       renderCapMysql();
+    } else if (tableKey === "ckSlowPatterns") {
+      renderCkSlowPatterns();
+    } else if (tableKey === "mysqlSlowPatterns") {
+      renderCapMysqlSlowPatterns();
     } else {
       renderCapServer();
     }
@@ -4905,9 +4966,13 @@
     });
   }
 
+  // hash 路由：顶层 #server / #clickhouse / #mysql（#mysql-overview 为旧别名）；
+  // ClickHouse 子标签 #overview / #tables / #slow / #config（兼容 #nodes / #partitions）；
+  // MySQL 子标签 #mysql（容量总览）/ #mysql-slow（慢查询分析）；清空 hash 回默认 Server。
   function capModeFromHash() {
     const h = (location.hash || "").replace(/^#/, "");
-    if (h === "server" || h === "mysql") return h;
+    if (h === "server") return "server";
+    if (h === "mysql" || h === "mysql-slow" || h === "mysql-overview") return "mysql";
     if (h === "clickhouse" || CK_TABS.includes(CK_TAB_ALIASES[h] || h)) return "clickhouse";
     return "";
   }
@@ -4938,12 +5003,25 @@
       return;
     }
     if (mode === "clickhouse") {
-      const h = ckTabFromHash();
-      if (h) state.ckTab = h;
+      if (opts.ckTab) state.ckTab = opts.ckTab;
+      else if (opts.keepHash) {
+        const h = ckTabFromHash();
+        if (h) state.ckTab = h;
+      }
       if (!state.ckTab) state.ckTab = "overview";
       capApplyMode("clickhouse");
       selectCkTab(state.ckTab, { initial: true });
       if (!opts.keepHash) capSetHash(state.ckTab);
+    } else if (mode === "mysql") {
+      if (opts.mysqlTab) state.mysqlTab = opts.mysqlTab;
+      else {
+        const mt = mysqlTabFromHash();
+        if (mt) state.mysqlTab = mt;
+      }
+      if (!MYSQL_TABS.includes(state.mysqlTab)) state.mysqlTab = "overview";
+      capApplyMode("mysql");
+      syncMysqlPanes(state.mysqlTab);
+      if (!opts.keepHash) capSetHash(state.mysqlTab === "slow" ? "mysql-slow" : "mysql");
     } else {
       capApplyMode(mode);
       if (!opts.keepHash) capSetHash(mode);
@@ -4952,6 +5030,11 @@
   }
   function initCapMode() {
     const mode = capModeFromHash() || CAP_DEFAULT_MODE;
+    const rawHash = (location.hash || "").replace(/^#/, "");
+    if (rawHash === "mysql-overview") {
+      // 兼容旧 / 手工链接：#mysql-overview 归一化为 #mysql。
+      try { history.replaceState(null, "", "#mysql"); } catch (e) {}
+    }
     capApplyMode(mode);
     if (mode === "clickhouse") {
       const h = ckTabFromHash();
@@ -4959,10 +5042,11 @@
       if (!state.ckTab) state.ckTab = "overview";
       selectCkTab(state.ckTab, { initial: true });
     }
+    initMysqlTab();
   }
   function syncCapLinks() {
     const href = "/component-monitor.html" + (state.envId ? ("?env=" + enc(state.envId)) : "") + "#config";
-    ["capMysqlConfigLink", "capMysqlConfigLink2"].forEach((id) => {
+    ["capMysqlConfigLink", "capMysqlConfigLink2", "capMysqlSlowConfigLink"].forEach((id) => {
       const a = $(id);
       if (a) a.href = href;
     });
@@ -4970,13 +5054,68 @@
   function loadCapActive(force) {
     if (!state.envId) {
       if (state.capMode === "server") showCapServerEmpty("请先在页面顶部选择 DeepFlow 环境。");
-      else if (state.capMode === "mysql") showCapMysqlEmpty("请先在页面顶部选择 DeepFlow 环境。");
-      else loadCk();
+      else if (state.capMode === "mysql") {
+        if (state.mysqlTab === "slow") showCapMysqlSlowEmpty("请先在页面顶部选择 DeepFlow 环境。", false);
+        else showCapMysqlEmpty("请先在页面顶部选择 DeepFlow 环境。");
+      } else {
+        loadCk();
+        if (state.ckTab === "slow") showCkSlowEmpty("请先在页面顶部选择 DeepFlow 环境。", false);
+      }
       return;
     }
     if (state.capMode === "server") loadCapServer(!!force);
-    else if (state.capMode === "mysql") loadCapMysql(!!force);
-    else loadCk();
+    else if (state.capMode === "mysql") {
+      if (state.mysqlTab === "slow") loadCapMysqlSlow(!!force);
+      else loadCapMysql(!!force);
+    } else {
+      loadCk({ autoSlow: true });
+      if (state.ckTab === "slow") loadCkSlow(!!force);
+    }
+  }
+
+  // ----- MySQL 二级标签（容量总览 / 慢查询分析） -----
+  const MYSQL_TABS = ["overview", "slow"];
+  function mysqlTabFromHash() {
+    const h = (location.hash || "").replace(/^#/, "");
+    if (h === "mysql-slow") return "slow";
+    if (h === "mysql" || h === "mysql-overview") return "overview";
+    return "";
+  }
+  function syncMysqlPanes(tab) {
+    const name = MYSQL_TABS.includes(tab) ? tab : (MYSQL_TABS.includes(state.mysqlTab) ? state.mysqlTab : "overview");
+    state.mysqlTab = name;
+    document.querySelectorAll("#capMysqlTabs .df-tab").forEach((b) => {
+      const on = b.dataset.mysqlTab === name;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    const panes = { overview: "capMysqlPaneOverview", slow: "capMysqlPaneSlow" };
+    MYSQL_TABS.forEach((t) => {
+      const p = $(panes[t]);
+      if (p) p.hidden = t !== name;
+    });
+  }
+  function initMysqlTab() {
+    const h = mysqlTabFromHash();
+    const tab = MYSQL_TABS.includes(h) ? h : (MYSQL_TABS.includes(state.mysqlTab) ? state.mysqlTab : "overview");
+    state.mysqlTab = tab;
+    syncMysqlPanes(tab);
+  }
+  function selectMysqlTab(name, opts) {
+    opts = opts || {};
+    if (!MYSQL_TABS.includes(name)) name = "overview";
+    state.mysqlTab = name;
+    syncMysqlPanes(name);
+    if (!opts.initial) capSetHash(name === "slow" ? "mysql-slow" : "mysql");
+    updateCapMysqlSlowHint();
+    if (opts.load === false) return;
+    if (!state.envId) {
+      if (name === "slow") showCapMysqlSlowEmpty("请先在页面顶部选择 DeepFlow 环境。", false);
+      else showCapMysqlEmpty("请先在页面顶部选择 DeepFlow 环境。");
+      return;
+    }
+    if (name === "slow") loadCapMysqlSlow(!!opts.force);
+    else loadCapMysql(!!opts.force);
   }
 
   // ----- Server 容量分析 -----
@@ -5404,6 +5543,1224 @@
     capUpdateSortHeaders();
   }
 
+  // ==================== 慢查询分析（ClickHouse / MySQL） ====================
+  const CAP_SLOW_LEVEL_LABELS = { risk: "需处理", warn: "需关注", info: "提示", ok: "正常" };
+  const CAP_SLOW_LEVEL_CHIPS = { risk: "is-bad", warn: "is-warn", info: "is-info", ok: "is-ok" };
+  const CAP_SLOW_CATEGORY_LABELS = {
+    slow: "慢查询", tail: "长尾", failure: "失败", active: "当前活动", memory: "内存",
+    top: "热点 SQL", peak: "峰值", config: "配置", conn: "连接", connection: "连接",
+    scan: "扫描", tmp: "临时表", lock: "锁等待", index: "索引", error: "错误",
+    buffer: "缓冲池", kind: "查询类型", client: "客户端", database: "数据库", table: "表",
+  };
+  const CAP_SLOW_FLAG_LABELS = {
+    slow: "慢", slow_avg: "平均慢", slow_p95: "P95 慢", slow_max: "最大慢",
+    very_slow: "长尾", extreme: "极慢", failed: "失败", failure: "失败",
+    high_freq: "高频", heavy_read: "大读取", high_memory: "高内存", high_mem: "高内存",
+    no_index: "无索引", full_scan: "全表扫描", heavy_scan: "大扫描",
+    tmp_disk: "磁盘临时表", sort_spill: "排序溢出", lock: "锁等待", error: "报错",
+  };
+  const CAP_SLOW_FLAG_BAD = ["failed", "failure", "error", "extreme"];
+  const CAP_SLOW_CK_BUCKETS = { 60: "5 分钟", 360: "15 分钟", 1440: "1 小时", 10080: "6 小时" };
+  const CAP_SLOW_CK_SORT_LABELS = {
+    calls: "按调用次数", avg_ms: "按平均耗时", max_ms: "按最大耗时",
+    total_ms: "按总耗时", read_bytes: "按读取量", max_memory_bytes: "按峰值内存",
+  };
+  const CAP_SLOW_MYSQL_SORT_LABELS = {
+    calls: "按调用次数", avg_ms: "按平均耗时", total_ms: "按总耗时",
+    rows_examined: "按扫描行数", no_index_used: "按无索引扫描", lock_time_ms: "按锁耗时",
+  };
+
+  function slowNum(v) {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(v);
+    return isFinite(n) ? n : null;
+  }
+  function slowInt(v) { const n = slowNum(v); return n == null ? "—" : fmtInt(n); }
+  function slowFixed(v, nd) { const n = slowNum(v); return n == null ? "—" : n.toFixed(nd == null ? 1 : nd); }
+  function slowPct(v, nd) { const n = slowNum(v); return n == null ? "—" : capPct(n, nd); }
+  function slowMs(v) { const n = slowNum(v); return n == null ? "—" : capMs(n); }
+  function slowBytes(v) { const n = slowNum(v); return n == null ? "—" : fmtBytes(n); }
+  function slowSec(v) {
+    const n = slowNum(v);
+    if (n == null) return "—";
+    if (n >= 3600) return capFixed(n / 3600, 2) + " h";
+    if (n >= 60) return capFixed(n / 60, 1) + " min";
+    return capFixed(n, 1) + " s";
+  }
+  function slowRatioText(v) { const n = slowNum(v); return n == null ? "—" : capFixed(n, 1); }
+  function slowClip(s, n) {
+    const text = String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+    if (!text) return "";
+    return text.length > n ? text.slice(0, n - 1) + "…" : text;
+  }
+  function slowErrText(e) {
+    if (e == null) return "";
+    if (typeof e === "string") return e;
+    if (typeof e === "object") {
+      const bits = [];
+      if (e.query || e.step || e.name) bits.push(String(e.query || e.step || e.name));
+      if (e.error || e.message) bits.push(String(e.error || e.message));
+      if (bits.length) return bits.join("：");
+      try { return JSON.stringify(e); } catch (err) { return String(e); }
+    }
+    return String(e);
+  }
+  function slowChip(text, cls) { return capChip(text, cls); }
+  function slowFlagLabel(flag) {
+    const key = String(flag == null ? "" : flag);
+    return CAP_SLOW_FLAG_LABELS[key] || "";
+  }
+  function slowFlagChip(flag) {
+    const key = String(flag == null ? "" : flag);
+    const label = slowFlagLabel(key);
+    if (!label) return "";
+    const cls = CAP_SLOW_FLAG_BAD.includes(key) ? "is-bad" : "is-warn";
+    return '<span class="ck-chip cap-slow-flag ' + cls + '" title="' + esc(key) + '">' + esc(label) + "</span>";
+  }
+  function slowFlagsHtml(row) {
+    const flags = Array.isArray(row && row.flags) ? row.flags.slice() : [];
+    if (row && row.is_slow && !flags.includes("slow")) flags.unshift("slow");
+    if (row && row.has_failure && !flags.includes("failed") && !flags.includes("failure")) flags.push("failed");
+    const chips = flags.map(slowFlagChip).filter(Boolean);
+    if (!chips.length) return "";
+    return '<div class="cap-slow-flags">' + chips.join("") + "</div>";
+  }
+  function slowStatusOf(summary, findings) {
+    const s = summary || {};
+    const raw = String(s.status || "").toLowerCase();
+    if (["risk", "warn", "info", "ok", "unknown"].includes(raw)) return raw;
+    const list = Array.isArray(findings) ? findings : [];
+    if (list.some((f) => f && f.level === "risk")) return "risk";
+    if (list.some((f) => f && f.level === "warn")) return "warn";
+    if (list.some((f) => f && f.level === "info")) return "info";
+    return list.length ? "ok" : "unknown";
+  }
+  function slowStatusCls(status) {
+    if (status === "risk") return "is-bad";
+    if (status === "warn") return "is-warn";
+    if (status === "ok" || status === "info") return "is-ok";
+    return "";
+  }
+  function slowStatusTitle(summary, findings) {
+    const s = summary || {};
+    const status = slowStatusOf(s, findings);
+    const risks = slowNum(s.risks);
+    const warns = slowNum(s.warns);
+    const infos = slowNum(s.infos);
+    if (status === "risk") return risks ? ("需处理 · 发现 " + risks + " 项") : "需处理";
+    if (status === "warn") return warns ? ("需关注 · 发现 " + warns + " 项") : "需关注";
+    if (status === "info") return infos ? ("正常 · " + infos + " 项提示") : "正常";
+    if (status === "ok") return "正常 · 未发现明显慢查询风险";
+    return "数据不足";
+  }
+  function slowErrSentence(msg, tail) {
+    let text = String(msg == null ? "" : msg).trim();
+    if (!text) text = "未知错误";
+    if (!/[。！？.!?]$/.test(text)) text += "。";
+    return text + (tail || "");
+  }
+  function slowTimeText(v) {
+    if (v == null || v === "") return "—";
+    if (typeof v === "number" || /^\d+$/.test(String(v))) return fmtTime(Number(v));
+    return String(v);
+  }
+  function slowKpiHtml(label, value, sub, cls, title) {
+    return '<div class="cap-slow-kpi' + (cls ? " " + cls : "") + '"' + (title ? ' title="' + esc(title) + '"' : "") + ">" +
+      '<div class="cap-slow-kpi-label">' + esc(label) + "</div>" +
+      '<div class="cap-slow-kpi-value">' + esc(value == null || value === "" ? "—" : value) + "</div>" +
+      (sub ? '<div class="cap-slow-kpi-sub">' + esc(sub) + "</div>" : "") +
+      "</div>";
+  }
+  function slowNoticeHtml(items) {
+    const seen = new Set();
+    const list = [];
+    (items || []).forEach((x) => {
+      const t = String(x == null ? "" : x).trim();
+      if (t && !seen.has(t)) { seen.add(t); list.push(t); }
+    });
+    if (!list.length) return { hidden: true, html: "" };
+    return {
+      hidden: false,
+      html: '<b class="cap-slow-notice-title">提示</b><ul class="cap-slow-notice-list">' +
+        list.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>",
+    };
+  }
+  function renderSlowFindings(prefix, view) {
+    const findings = Array.isArray(view && view.findings) ? view.findings : [];
+    const s = (view && view.summary) || {};
+    const counts = { risk: 0, warn: 0, info: 0, ok: 0 };
+    findings.forEach((f) => {
+      const lv = f && ["risk", "warn", "info", "ok"].includes(f.level) ? f.level : "info";
+      counts[lv] = (counts[lv] || 0) + 1;
+    });
+    const metaBits = [];
+    const risks = slowNum(s.risks);
+    const warns = slowNum(s.warns);
+    const infos = slowNum(s.infos);
+    if ((risks || 0) > 0 || counts.risk > 0) metaBits.push((risks || counts.risk) + " 项需处理");
+    if ((warns || 0) > 0 || counts.warn > 0) metaBits.push((warns || counts.warn) + " 项需关注");
+    if ((infos || 0) > 0 || counts.info > 0) metaBits.push((infos || counts.info) + " 项提示");
+    const metaEl = $(prefix + "FindingsMeta");
+    if (metaEl) metaEl.textContent = metaBits.length ? metaBits.join(" · ") : (findings.length ? "未发现需处理问题" : "暂无判断结果");
+    const listEl = $(prefix + "Findings");
+    if (listEl) {
+      listEl.innerHTML = findings.length ? findings.map((f) => {
+        const lv = f && ["risk", "warn", "info", "ok"].includes(f.level) ? f.level : "info";
+        const cat = f && f.category ? (CAP_SLOW_CATEGORY_LABELS[f.category] || f.category) : "";
+        const title = (f && f.title) || "";
+        const brief = (f && f.brief) || "";
+        const detail = (f && f.detail) || "";
+        const advice = (f && f.advice) || "";
+        return '<div class="cap-finding is-' + esc(lv) + '">' +
+          '<div class="cap-finding-head"><span class="ck-chip ' + (CAP_SLOW_LEVEL_CHIPS[lv] || "is-dim") + '">' +
+          esc(CAP_SLOW_LEVEL_LABELS[lv] || lv) + "</span><b>" + esc(title || brief || "判断项") + "</b>" +
+          (cat ? '<span class="cap-slow-cat">' + esc(cat) + "</span>" : "") + "</div>" +
+          (brief && brief !== title ? '<div class="cap-slow-finding-brief">' + esc(brief) + "</div>" : "") +
+          (detail ? '<div class="cap-finding-detail">' + esc(detail) + "</div>" : "") +
+          (advice ? '<div class="cap-slow-finding-advice"><b>建议</b>' + esc(advice) + "</div>" : "") +
+          "</div>";
+      }).join("") : '<div class="ot-empty">暂无判断结果</div>';
+    }
+    const adv = Array.isArray(view && view.advice) ? view.advice : [];
+    const advEl = $(prefix + "Advice");
+    if (advEl) {
+      if (adv.length) {
+        advEl.hidden = false;
+        advEl.innerHTML = "<h4>优化 / 扩容建议</h4><ol>" +
+          adv.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ol>";
+      } else {
+        advEl.hidden = true;
+        advEl.innerHTML = "";
+      }
+    }
+  }
+  function slowSqlCell(opts) {
+    // opts: {copyId, sql, badges, flagsHtml, tables, preview}
+    const sql = String(opts.sql == null ? "" : opts.sql);
+    const preview = slowClip(sql, opts.preview || 110);
+    const badges = opts.badges || [];
+    const tables = Array.isArray(opts.tables) ? opts.tables.filter(Boolean) : [];
+    const tablesHtml = tables.length
+      ? '<div class="cap-slow-tables" title="' + esc(tables.join(", ")) + '">表：' +
+        esc(slowClip(tables.join(", "), 120)) + "</div>"
+      : "";
+    return '<td class="cap-slow-sqlcell">' +
+      '<div class="cap-slow-sql-head">' +
+      badges.map((b) => '<span class="ck-chip ' + esc(b.cls || "is-dim") + '">' + esc(b.text) + "</span>").join("") +
+      (sql ? '<button type="button" class="ot-btn small cap-slow-copy" data-copy="' + esc(opts.copyId) + '" title="复制完整 SQL">复制</button>' : "") +
+      "</div>" +
+      (sql
+        ? '<details class="cap-slow-sql-details"><summary><span class="cap-slow-sql-preview">' +
+          esc(preview || "（SQL 为空）") + "</span></summary>" +
+          '<pre class="cap-slow-sql" id="' + esc(opts.copyId) + '">' + esc(sql) + "</pre></details>"
+        : '<div class="cap-slow-sql-empty">—</div>') +
+      (opts.flagsHtml || "") + tablesHtml + "</td>";
+  }
+  function slowEmptyRow(colspan, text) {
+    return '<tr><td colspan="' + (colspan || 8) + '" class="ot-empty">' + esc(text || "无数据") + "</td></tr>";
+  }
+  function slowActiveEmptyState(tableId, emptyId, isEmpty) {
+    const table = $(tableId);
+    const wrap = table && table.closest(".ot-table-wrap");
+    if (wrap) wrap.hidden = !!isEmpty;
+    const emptyEl = $(emptyId);
+    if (emptyEl) emptyEl.hidden = !isEmpty;
+  }
+
+  // ----- ClickHouse 慢查询分析 -----
+  function ckSlowKey() {
+    return [state.envId || "", state.ckSlowRange || 1440, state.ckSlowThreshold || 1000].join("|");
+  }
+  function ckSlowBucketLabel(minutes) {
+    return CAP_SLOW_CK_BUCKETS[Number(minutes)] || "";
+  }
+  function showCkSlowEmpty(text, showConfig) {
+    if ($("ckSlowLoading")) $("ckSlowLoading").hidden = true;
+    if ($("ckSlowResult")) $("ckSlowResult").hidden = true;
+    if ($("ckSlowEmpty")) $("ckSlowEmpty").hidden = false;
+    if ($("ckSlowEmptyText")) $("ckSlowEmptyText").textContent = text || "";
+    const go = $("ckSlowGoConfig");
+    if (go) {
+      go.hidden = showConfig === false;
+      if (go.parentElement) go.parentElement.hidden = showConfig === false;
+    }
+  }
+  function updateCkSlowHint() {
+    const el = $("ckSlowHint");
+    if (!el) return;
+    const bits = [];
+    bits.push("环境：" + (state.envName || state.envId || "未选择"));
+    if (state.ckSlowLoading) bits.push("正在分析…");
+    else if (state.ckSlow && state.ckSlow.ok) {
+      if (state.ckSlow.mode_label) bits.push("连接：" + state.ckSlow.mode_label);
+      if (state.ckSlow.target) bits.push("目标：" + state.ckSlow.target);
+      if (state.ckSlow.generated_at) bits.push("上次分析 " + fmtTime(state.ckSlow.generated_at));
+    } else if (state.envId) {
+      bits.push("点击「开始分析」实时查询");
+    }
+    bits.push("条件：" + capRangeLabel(state.ckSlowRange) + " / ≥ " + (state.ckSlowThreshold || 1000) + " ms");
+    if (state.envId && state.ckSlowLoadedKey && state.ckSlowLoadedKey !== ckSlowKey()) bits.push("条件已修改，点击「开始分析」更新");
+    el.textContent = bits.join(" · ");
+  }
+  async function loadCkSlow(force) {
+    if (!state.envId) {
+      setMsg("ckSlowMsg", "");
+      showCkSlowEmpty("请先在页面顶部选择 DeepFlow 环境。", false);
+      updateCkSlowHint();
+      return;
+    }
+    const key = ckSlowKey();
+    if (!force && state.ckSlowLoadedKey === key) {
+      if (state.ckSlow) renderCkSlow();
+      updateCkSlowHint();
+      return;
+    }
+    const seq = ++state.ckSlowSeq;
+    state.ckSlowLoading = true;
+    state.ckSlowLoadedKey = key;
+    state.ckSlow = null;
+    setMsg("ckSlowMsg", "");
+    if ($("ckSlowLoading")) $("ckSlowLoading").hidden = false;
+    if ($("ckSlowEmpty")) $("ckSlowEmpty").hidden = true;
+    if ($("ckSlowResult")) $("ckSlowResult").hidden = true;
+    updateCkSlowHint();
+    try {
+      const d = await capPost("/api/ops-tools/capacity/clickhouse/slow", {
+        env: state.envId,
+        minutes: Number(state.ckSlowRange) || 1440,
+        threshold_ms: Number(state.ckSlowThreshold) || 1000,
+      });
+      if (seq !== state.ckSlowSeq) return;
+      state.ckSlow = d || {};
+      renderCkSlow();
+    } catch (e) {
+      if (seq !== state.ckSlowSeq) return;
+      state.ckSlow = null;
+      state.ckSlowLoadedKey = key;
+      const msg = "ClickHouse 慢查询分析失败：" + e.message;
+      setMsg("ckSlowMsg", msg, "warn");
+      showCkSlowEmpty(slowErrSentence(msg, "可点击「开始分析」重试，或前往采集配置检查 ClickHouse 连接。"), !!state.envId);
+      updateCkSlowHint();
+    } finally {
+      if (seq === state.ckSlowSeq) {
+        state.ckSlowLoading = false;
+        if ($("ckSlowLoading")) $("ckSlowLoading").hidden = true;
+        updateCkSlowHint();
+      }
+    }
+  }
+  function renderCkSlow() {
+    const view = state.ckSlow;
+    if (!view) return;
+    if (view.ok === false) {
+      const msg = view.error || "ClickHouse 慢查询分析失败";
+      if ($("ckSlowLoading")) $("ckSlowLoading").hidden = true;
+      setMsg("ckSlowMsg", msg, "warn");
+      showCkSlowEmpty(slowErrSentence(msg, "可点击「开始分析」重试，或前往采集配置检查 ClickHouse 连接。"), !!state.envId);
+      updateCkSlowHint();
+      return;
+    }
+    if ($("ckSlowLoading")) $("ckSlowLoading").hidden = true;
+    if ($("ckSlowEmpty")) $("ckSlowEmpty").hidden = true;
+    if ($("ckSlowResult")) $("ckSlowResult").hidden = false;
+    const s = view.summary || {};
+    const meta = view.meta || {};
+    const win = view.window || {};
+    const source = view.source || {};
+    const findings = Array.isArray(view.findings) ? view.findings : [];
+    const available = view.available !== false;
+    const degraded = !!view.degraded || !available;
+    const status = slowStatusOf(s, findings);
+    const threshold = slowNum(view.threshold_ms) != null ? slowNum(view.threshold_ms) : (Number(state.ckSlowThreshold) || 1000);
+    const rangeMinutes = slowNum(win.minutes) != null ? slowNum(win.minutes) : (Number(state.ckSlowRange) || 1440);
+    const ratioNote = "受日志过滤影响，仅供参考";
+
+    const genEl = $("ckSlowGenerated");
+    if (genEl) {
+      const bits = ["生成于 " + (view.generated_at ? fmtTime(view.generated_at) : "—")];
+      if (view.elapsed_ms != null) bits.push("耗时 " + capElapsed(view.elapsed_ms));
+      bits.push("窗口 " + (win.label || capRangeLabel(rangeMinutes)));
+      bits.push("阈值 ≥ " + fmtInt(threshold) + " ms");
+      genEl.textContent = bits.join(" · ");
+    }
+
+    const titleEl = $("ckSlowHeroTitle");
+    if (titleEl) {
+      titleEl.textContent = slowStatusTitle(s, findings);
+      titleEl.className = "cap-hero-title" + (slowStatusCls(status) ? " " + slowStatusCls(status) : "");
+    }
+    if ($("ckSlowHeadline")) {
+      let headline = s.headline || "";
+      if (!headline) {
+        if (!available) headline = source.reason || "system.query_log 不可用，当前仅展示 system.processes 与配置检查结果。";
+        else {
+          headline = "共执行 " + slowInt(s.total_queries) + " 次查询，慢查询 " + slowInt(s.slow_queries) + " 次" +
+            (s.ratio_reliable === false ? "（占比" + ratioNote + "）" : "（占比 " + slowPct(s.slow_ratio_pct, 2) + "）");
+        }
+      }
+      $("ckSlowHeadline").textContent = headline;
+    }
+    const heroValEl = $("ckSlowHeroValue");
+    if (heroValEl) {
+      heroValEl.textContent = available
+        ? (slowNum(s.slow_queries) == null ? "—" : fmtInt(s.slow_queries) + " 次")
+        : "—";
+      heroValEl.className = "ck-hero-value cap-slow-hero-value" +
+        (status === "risk" ? " is-bad" : (status === "warn" ? " is-warn" : ""));
+    }
+    const heroSubEl = $("ckSlowHeroSub");
+    if (heroSubEl) {
+      if (!available) {
+        heroSubEl.textContent = "query_log 不可用，无法统计慢查询占比与耗时分布；当前运行查询来自 system.processes。";
+      } else {
+        heroSubEl.textContent = "慢查询占比 " + slowPct(s.slow_ratio_pct, 2) +
+          (s.ratio_reliable === false ? "（" + ratioNote + "）" : "") +
+          " · 慢查询耗时占比 " + slowPct(s.slow_duration_ratio_pct, 1) +
+          " · P95 " + slowMs(s.p95_ms) + " · 最大 " + slowMs(s.max_ms);
+      }
+    }
+    const chips = [];
+    chips.push(slowChip("窗口 " + (win.label || capRangeLabel(rangeMinutes))));
+    chips.push(slowChip("阈值 ≥ " + fmtInt(threshold) + " ms"));
+    if (available) {
+      chips.push(slowChip("总查询 " + slowInt(s.total_queries)));
+      const ratio = slowNum(s.slow_ratio_pct);
+      if (s.ratio_reliable === false) chips.push(slowChip("慢查询占比" + ratioNote, "is-warn"));
+      else chips.push(slowChip("慢查询占比 " + slowPct(s.slow_ratio_pct, 2), ratio != null && ratio >= 10 ? "is-bad" : (ratio != null && ratio > 0 ? "is-warn" : "")));
+      const failed = slowNum(s.failed_queries);
+      if (failed != null) chips.push(slowChip("失败 " + fmtInt(failed) + " 次", failed > 0 ? "is-bad" : "is-ok"));
+      const verySlow = slowNum(s.very_slow_queries);
+      if (verySlow != null && verySlow > 0) chips.push(slowChip("长尾（≥2×阈值）" + fmtInt(verySlow) + " 次", "is-warn"));
+      const extreme = slowNum(s.extreme_queries);
+      if (extreme != null && extreme > 0) chips.push(slowChip("极端慢查询（≥5×阈值）" + fmtInt(extreme) + " 次", "is-bad"));
+      const highMem = slowNum(s.high_memory_queries);
+      if (highMem != null && highMem > 0) chips.push(slowChip("高内存查询 " + fmtInt(highMem) + " 次", "is-warn"));
+    } else {
+      chips.push(slowChip("query_log 不可用", "is-warn"));
+    }
+    const activeQs = slowNum(s.active_queries);
+    if (activeQs != null) chips.push(slowChip("当前运行 " + fmtInt(activeQs) + " 个", activeQs > 0 ? "" : "is-ok"));
+    const slowActiveQs = slowNum(s.slow_active_queries);
+    if (slowActiveQs != null) chips.push(slowChip("当前慢查询 " + fmtInt(slowActiveQs) + " 个", slowActiveQs > 0 ? "is-warn" : ""));
+    if ($("ckSlowChips")) $("ckSlowChips").innerHTML = chips.join("");
+
+    // 提示条：query_log 降级 / 日志过滤 / 部分查询失败
+    const noticeItems = [];
+    if (!available) {
+      noticeItems.push("query_log 不可用：" + (source.reason || "system.query_log 未启用或不可读取") + "。");
+      noticeItems.push("启用提示：在 ClickHouse 配置中开启 log_queries（写入 system.query_log），并确认 log_queries_min_query_duration_ms / log_queries_min_type 未过滤掉慢查询。");
+      if (Array.isArray(view.notes)) view.notes.forEach((n) => {
+        if (typeof n === "string" && /启用|开启|enable|log_queries\s*[=:]/i.test(n)) noticeItems.push(n);
+      });
+    } else if (degraded || s.ratio_reliable === false || meta.logging_filtered || (slowNum(meta.log_min_duration_ms) || 0) > 0 || meta.log_queries === false) {
+      let text = "query_log 可能经过过滤";
+      if (meta.log_queries === false) text = "system.query_log 未开启（log_queries=0）";
+      else if ((slowNum(meta.log_min_duration_ms) || 0) > 0) text += "（log_queries_min_query_duration_ms=" + fmtInt(meta.log_min_duration_ms) + " ms）";
+      else if (meta.logging_filtered) text += "（log_queries_min_type / 最小耗时）";
+      text += "，慢查询占比" + ratioNote + "，请以绝对次数 / 耗时为主。";
+      noticeItems.push(text);
+    }
+    const ckErrs = Array.isArray(view.errors) ? view.errors.map(slowErrText).filter(Boolean) : [];
+    if (ckErrs.length) noticeItems.push("部分查询失败：" + ckErrs.join("；"));
+    if (view.truncated) noticeItems.push("部分查询结果被截断，统计可能不完整。");
+    const notice = slowNoticeHtml(noticeItems);
+    const noticeEl = $("ckSlowNotice");
+    if (noticeEl) {
+      noticeEl.hidden = notice.hidden;
+      noticeEl.innerHTML = notice.html;
+    }
+
+    // KPI
+    const kpis = [];
+    const slowCount = slowNum(s.slow_queries);
+    const slowRatio = slowNum(s.slow_ratio_pct);
+    kpis.push(slowKpiHtml("总查询", available ? slowInt(s.total_queries) : "—",
+      available ? ("读取 " + slowInt(s.read_rows) + " 行 · " + slowBytes(s.read_bytes) + " · 返回 " + slowInt(s.result_rows) + " 行") : "query_log 不可用",
+      "", win.label || capRangeLabel(rangeMinutes)));
+    kpis.push(slowKpiHtml("慢查询 / 占比",
+      available ? (slowCount == null ? "—" : fmtInt(slowCount) + " 次") : "—",
+      available
+        ? (s.ratio_reliable === false ? ("占比" + ratioNote) : ("占比 " + slowPct(slowRatio, 2))) +
+          " · 耗时占比 " + slowPct(s.slow_duration_ratio_pct, 1)
+        : "query_log 不可用",
+      available && slowCount > 0
+        ? (s.ratio_reliable !== false && slowRatio != null && slowRatio >= 10 ? "is-bad" : "is-warn")
+        : (available ? "is-ok" : "")));
+    kpis.push(slowKpiHtml("P95 / P99",
+      available ? (slowMs(s.p95_ms) + " / " + slowMs(s.p99_ms)) : "—",
+      available ? ("平均 " + slowMs(s.avg_ms) + " · P50 " + slowMs(s.p50_ms)) : "query_log 不可用", ""));
+    kpis.push(slowKpiHtml("最大耗时", available ? slowMs(s.max_ms) : "—",
+      available
+        ? ("长尾（≥2×阈值）" + slowInt(s.very_slow_queries) + " 次 · 极端（≥5×阈值）" + slowInt(s.extreme_queries) + " 次")
+        : "query_log 不可用",
+      available && (slowNum(s.extreme_queries) || 0) >= 3
+        ? "is-bad"
+        : (available && ((slowNum(s.extreme_queries) || 0) > 0 || (slowNum(s.very_slow_queries) || 0) > 0) ? "is-warn" : "")));
+    const failedCount = slowNum(s.failed_queries);
+    kpis.push(slowKpiHtml("失败 / 超时",
+      available ? (failedCount == null ? "—" : fmtInt(failedCount) + " 次") : "—",
+      available
+        ? "失败占比 " + slowPct(s.failed_ratio_pct, 2) + " · 超时 " + slowInt(s.timeout_queries) +
+          " / 内存 " + slowInt(s.memory_limit_queries) + " / 并发 " + slowInt(s.concurrency_limit_queries)
+        : "query_log 不可用",
+      available ? (failedCount > 0 ? "is-bad" : "is-ok") : ""));
+    const slowActive = slowNum(s.slow_active_queries);
+    kpis.push(slowKpiHtml("当前慢查询",
+      slowActive == null ? "—" : fmtInt(slowActive) + " 个",
+      "当前运行 " + slowInt(s.active_queries) + " 个 · 最长 " + slowSec(s.longest_active_seconds),
+      slowActive > 0 ? "is-warn" : ""));
+    kpis.push(slowKpiHtml("峰值内存", available ? slowBytes(s.max_memory_bytes) : "—",
+      available ? ("P95 内存 " + slowBytes(s.p95_memory_bytes) + " · 高内存 " + slowInt(s.high_memory_queries) + " 次") : "query_log 不可用",
+      available && (slowNum(s.high_memory_queries) || 0) > 0 ? "is-warn" : ""));
+    if ($("ckSlowKpis")) $("ckSlowKpis").innerHTML = kpis.join("");
+
+    renderSlowFindings("ckSlow", view);
+    renderCkSlowTrend(view);
+    if ($("ckSlowSearch")) $("ckSlowSearch").value = state.ckSlowSearch || "";
+    renderCkSlowPatterns();
+    renderCkSlowDims(view);
+    renderCkSlowActive(view);
+    renderCkSlowNotes(view);
+    setMsg("ckSlowMsg", "");
+    capUpdateSortHeaders();
+    updateCkSlowHint();
+  }
+  function ckSlowAxisNum(v) {
+    const n = Number(v);
+    if (!isFinite(n)) return "0";
+    if (Math.abs(n) >= 1000000) return (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
+    if (Math.abs(n) >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+    return String(Math.round(n));
+  }
+  function ckSlowChart(trend) {
+    const rows = (Array.isArray(trend) ? trend : []).filter((r) => r && typeof r === "object");
+    if (!rows.length) return "";
+    const w = 760, h = 230;
+    const pad = { l: 54, r: 14, t: 16, b: 34 };
+    const n = rows.length;
+    const vals = rows.map((r) => Math.max(slowNum(r.total) || 0, slowNum(r.slow) || 0));
+    const maxVal = Math.max.apply(null, vals.concat([1])) * 1.08;
+    const plotW = w - pad.l - pad.r;
+    const plotH = h - pad.t - pad.b;
+    const slot = plotW / n;
+    const bw = Math.max(4, Math.min(24, slot * 0.62));
+    let grid = "";
+    for (let i = 0; i <= 4; i++) {
+      const gy = pad.t + plotH * i / 4;
+      const val = maxVal * (1 - i / 4);
+      grid += '<line class="ck-chart-grid" x1="' + pad.l + '" y1="' + gy.toFixed(1) + '" x2="' + (w - pad.r) + '" y2="' + gy.toFixed(1) + '"/>' +
+        '<text class="ck-chart-label" x="' + (pad.l - 6) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end">' + esc(ckSlowAxisNum(val)) + "</text>";
+    }
+    let bars = "", labels = "";
+    const every = Math.max(1, Math.ceil(n / 9));
+    rows.forEach((r, i) => {
+      const cx = pad.l + slot * (i + 0.5);
+      const total = Math.max(0, slowNum(r.total) || 0);
+      const slow = Math.max(0, slowNum(r.slow) || 0);
+      const failed = Math.max(0, slowNum(r.failed) || 0);
+      const tip = [
+        r.label || "",
+        "总查询 " + fmtInt(total),
+        "慢查询 " + fmtInt(slow),
+        "失败 " + fmtInt(failed),
+        "平均 " + slowMs(r.avg_ms),
+        "P95 " + slowMs(r.p95_ms),
+        "最大 " + slowMs(r.max_ms),
+      ].filter(Boolean).join(" · ");
+      const th = total > 0 ? Math.max(2, plotH * total / maxVal) : 0;
+      if (th > 0) {
+        bars += '<rect class="cap-slow-bar-total" x="' + (cx - bw / 2).toFixed(1) + '" y="' + (pad.t + plotH - th).toFixed(1) +
+          '" width="' + bw.toFixed(1) + '" height="' + th.toFixed(1) + '" rx="1"><title>' + esc(tip) + "</title></rect>";
+      }
+      const sw = Math.max(2, bw * 0.62);
+      const sh = slow > 0 ? Math.max(2, plotH * slow / maxVal) : 0;
+      if (sh > 0) {
+        bars += '<rect class="cap-slow-bar-slow" x="' + (cx - sw / 2).toFixed(1) + '" y="' + (pad.t + plotH - sh).toFixed(1) +
+          '" width="' + sw.toFixed(1) + '" height="' + sh.toFixed(1) + '" rx="1"><title>' + esc(tip) + "</title></rect>";
+      }
+      if (failed > 0) {
+        bars += '<circle class="cap-slow-dot-failed" cx="' + cx.toFixed(1) + '" cy="' + (pad.t + 5) +
+          '" r="3"><title>' + esc((r.label || "") + " · 失败 " + fmtInt(failed)) + "</title></circle>";
+      }
+      if (i % every === 0 || i === n - 1) {
+        labels += '<text class="ck-chart-label" x="' + cx.toFixed(1) + '" y="' + (h - 10) +
+          '" text-anchor="middle">' + esc(r.label || "") + "</text>";
+      }
+    });
+    return '<svg class="ck-chart cap-slow-chart" viewBox="0 0 ' + w + " " + h + '" role="img" aria-label="慢查询趋势图">' +
+      grid + bars + labels + "</svg>";
+  }
+  function renderCkSlowTrend(view) {
+    const wrap = $("ckSlowTrendWrap");
+    const metaEl = $("ckSlowTrendMeta");
+    if (!wrap) return;
+    const win = view.window || {};
+    const available = view.available !== false;
+    const trend = Array.isArray(view.trend) ? view.trend.filter((r) => r && typeof r === "object") : [];
+    const rangeMinutes = slowNum(win.minutes) != null ? slowNum(win.minutes) : (Number(state.ckSlowRange) || 1440);
+    const bucket = ckSlowBucketLabel(rangeMinutes);
+    if (!available) {
+      if (metaEl) metaEl.textContent = "query_log 不可用，暂无趋势数据";
+      wrap.innerHTML = '<div class="ot-empty">query_log 不可用，无法生成慢查询趋势。</div>';
+      return;
+    }
+    if (!trend.length) {
+      if (metaEl) metaEl.textContent = "所选时间窗口内暂无趋势数据";
+      wrap.innerHTML = '<div class="ot-empty">所选时间窗口内暂无查询日志，无法生成趋势。</div>';
+      return;
+    }
+    let peakSlow = 0, peakLabel = "";
+    trend.forEach((r) => {
+      const v = slowNum(r.slow) || 0;
+      if (v > peakSlow) { peakSlow = v; peakLabel = r.label || ""; }
+    });
+    if (metaEl) {
+      metaEl.textContent = "窗口 " + (win.label || capRangeLabel(rangeMinutes)) +
+        (bucket ? " · " + bucket + "分桶" : "") + " · 共 " + trend.length + " 桶" +
+        (peakSlow > 0 ? " · 慢查询峰值 " + fmtInt(peakSlow) + " 次" + (peakLabel ? "（" + peakLabel + "）" : "") : " · 窗口内无慢查询");
+    }
+    wrap.innerHTML = ckSlowChart(trend) +
+      '<div class="cap-slow-trend-legend"><span><i class="cap-slow-legend-dot is-total"></i>总查询</span>' +
+      '<span><i class="cap-slow-legend-dot is-slow"></i>慢查询</span>' +
+      '<span><i class="cap-slow-legend-dot is-failed"></i>失败（顶部标记）</span></div>';
+  }
+  function renderCkSlowPatterns() {
+    const view = state.ckSlow;
+    const body = $("ckSlowPatterns") && $("ckSlowPatterns").querySelector("tbody");
+    if (!body) return;
+    if (!view || view.ok === false) {
+      body.innerHTML = slowEmptyRow(8, "暂无慢查询模式数据");
+      if ($("ckSlowPatternMeta")) $("ckSlowPatternMeta").textContent = "";
+      return;
+    }
+    const available = view.available !== false;
+    const all = Array.isArray(view.patterns) ? view.patterns.filter((p) => p && typeof p === "object") : [];
+    const q = (state.ckSlowSearch || "").trim().toLowerCase();
+    const filtered = !q ? all.slice() : all.filter((p) => {
+      const flags = Array.isArray(p.flags) ? p.flags : [];
+      const users = Array.isArray(p.users) ? p.users : [];
+      const tables = Array.isArray(p.tables) ? p.tables : [];
+      const clients = Array.isArray(p.clients) ? p.clients : [];
+      const hay = [
+        p.sql, p.hash, p.query_kind, p.database,
+        users.join(" "), tables.join(" "), clients.join(" "),
+        flags.join(" "), flags.map(slowFlagLabel).join(" "),
+      ].join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+    const rows = capSortedRows("ckSlowPatterns", filtered);
+    const st = capSortState("ckSlowPatterns");
+    if ($("ckSlowPatternMeta")) {
+      let meta = "共 " + fmtInt(all.length) + " 个模式" +
+        (q ? " · 匹配 " + fmtInt(rows.length) + " 个" : "") +
+        " · " + (CAP_SLOW_CK_SORT_LABELS[st.key] || "按总耗时") + (st.dir === "asc" ? "升序" : "降序");
+      if (!available) meta = "query_log 不可用，暂无 SQL 模式";
+      $("ckSlowPatternMeta").textContent = meta;
+    }
+    if (!rows.length) {
+      let emptyText = "没有匹配的 SQL 模式";
+      if (!all.length) emptyText = available ? "所选窗口内没有捕获到 SQL 模式" : "query_log 不可用，暂无 SQL 模式";
+      body.innerHTML = slowEmptyRow(8, emptyText);
+      capUpdateSortHeaders();
+      return;
+    }
+    const threshold = slowNum(view.threshold_ms) != null ? slowNum(view.threshold_ms) : (Number(state.ckSlowThreshold) || 1000);
+    body.innerHTML = rows.map((p, i) => {
+      const copyId = "ckSlowSql" + i;
+      const users = Array.isArray(p.users) ? p.users.filter(Boolean) : [];
+      const tables = Array.isArray(p.tables) ? p.tables.filter(Boolean) : [];
+      const calls = slowNum(p.calls);
+      const slowCalls = slowNum(p.slow_calls);
+      const failedCalls = slowNum(p.failed_calls);
+      const share = slowNum(p.time_share_pct);
+      const shareCls = share != null && share >= 30 ? "is-bad" : (share != null && share >= 10 ? "is-warn" : "");
+      const slowShare = slowCalls != null && calls ? slowCalls * 100 / calls : null;
+      const badges = [];
+      if (p.query_kind) badges.push({ text: p.query_kind, cls: "is-dim" });
+      if (p.database) badges.push({ text: p.database, cls: "is-dim" });
+      return "<tr>" +
+        slowSqlCell({
+          copyId, sql: p.sql || "", badges,
+          flagsHtml: slowFlagsHtml(p),
+          tables,
+        }) +
+        '<td class="num"><div class="cap-cell-main">' + esc(slowInt(calls)) + '</div><div class="cap-cell-sub">' +
+          (slowCalls != null ? "慢 " + fmtInt(slowCalls) : "慢 —") +
+          (failedCalls ? " · 失败 " + fmtInt(failedCalls) : "") +
+          (slowShare != null ? " · 慢占比 " + capPct(slowShare, 1) : "") + "</div></td>" +
+        '<td class="num"><div class="cap-cell-main">' + esc(slowMs(p.avg_ms)) + " / " + esc(slowMs(p.p95_ms)) + "</div>" +
+          '<div class="cap-cell-sub">平均 / P95</div></td>' +
+        '<td class="num"><div class="cap-cell-main">' + esc(slowMs(p.max_ms)) + "</div>" +
+          '<div class="cap-cell-sub">阈值 ≥ ' + esc(fmtInt(threshold)) + " ms</div></td>" +
+        '<td class="num"><div class="cap-cell-main">' + esc(slowMs(p.total_ms)) + "</div>" +
+          '<div class="cap-cell-sub">' + (share != null ? "占比 " + capPct(share, 1) : "占比 —") + "</div>" +
+          capMiniBar(share, shareCls) + "</td>" +
+        '<td class="num"><div class="cap-cell-main">读 ' + esc(slowBytes(p.read_bytes)) + "</div>" +
+          '<div class="cap-cell-sub">' + esc(slowInt(p.read_rows)) + " 行 · 写 " + esc(slowInt(p.written_rows)) + " 行</div></td>" +
+        '<td class="num"><div class="cap-cell-main">' + esc(slowBytes(p.max_memory_bytes)) + "</div>" +
+          '<div class="cap-cell-sub">' + (slowNum(p.max_memory_bytes) != null && slowNum(p.max_memory_bytes) >= 1073741824 ? "≥ 1 GiB" : "单查询峰值") + "</div></td>" +
+        '<td><div class="cap-cell-main">' + esc(users.length ? slowClip(users.join(", "), 60) : "—") + "</div>" +
+          '<div class="cap-cell-sub">最近 ' + esc(p.last_seen || "—") + (p.first_seen ? " · 首次 " + esc(p.first_seen) : "") + "</div>" +
+          (p.exception || p.exception_code ? '<div class="cap-cell-sub is-bad">异常 ' + esc(String(p.exception_code || "")) + " " + esc(slowClip(p.exception || "", 60)) + "</div>" : "") +
+        "</td></tr>";
+    }).join("");
+    capUpdateSortHeaders();
+  }
+  function renderCkSlowDims(view) {
+    function dimRows(tableId, rows) {
+      const tb = $(tableId) && $(tableId).querySelector("tbody");
+      if (!tb) return;
+      const list = Array.isArray(rows) ? rows.filter((r) => r && typeof r === "object") : [];
+      if (!list.length) {
+        tb.innerHTML = slowEmptyRow(8, "无数据");
+        return;
+      }
+      tb.innerHTML = list.map((r) => {
+        const share = slowNum(r.time_share_pct);
+        return "<tr>" +
+          '<td><div class="cap-host">' + esc(r.name || "—") + "</div></td>" +
+          '<td class="num">' + esc(slowInt(r.calls)) + "</td>" +
+          '<td class="num"><div class="cap-cell-main">' + esc(slowInt(r.slow_calls)) + '</div><div class="cap-cell-sub">失败 ' + esc(slowInt(r.failed_calls)) + "</div></td>" +
+          '<td class="num"><div class="cap-cell-main">' + esc(slowMs(r.total_ms)) + '</div><div class="cap-cell-sub">' + (share != null ? "占比 " + capPct(share, 1) : "占比 —") + "</div></td>" +
+          '<td class="num">' + esc(slowMs(r.avg_ms)) + "</td>" +
+          '<td class="num">' + esc(slowMs(r.p95_ms)) + "</td>" +
+          '<td class="num">' + esc(slowMs(r.max_ms)) + "</td>" +
+          '<td class="num">' + esc(slowBytes(r.read_bytes)) + "</td>" +
+          "</tr>";
+      }).join("");
+    }
+    dimRows("ckSlowByKindTable", view.by_kind);
+    dimRows("ckSlowByUserTable", view.by_user);
+    dimRows("ckSlowByClientTable", view.by_client);
+    dimRows("ckSlowByDbTable", view.by_database);
+    dimRows("ckSlowByTableTable", view.by_table);
+  }
+  function renderCkSlowActive(view) {
+    const s = view.summary || {};
+    const active = Array.isArray(view.active) ? view.active.filter((a) => a && typeof a === "object") : [];
+    const slowActive = slowNum(s.slow_active_queries);
+    const longest = slowNum(s.longest_active_seconds);
+    if ($("ckSlowActiveMeta")) {
+      if (!active.length) $("ckSlowActiveMeta").textContent = "当前无运行中的查询";
+      else {
+        const bits = ["当前运行 " + fmtInt(active.length) + " 个"];
+        if (slowActive != null) bits.push("慢查询 " + fmtInt(slowActive) + " 个");
+        if (longest != null) bits.push("最长已运行 " + slowSec(longest));
+        $("ckSlowActiveMeta").textContent = bits.join(" · ");
+      }
+    }
+    const body = $("ckSlowActiveTable") && $("ckSlowActiveTable").querySelector("tbody");
+    if (!body) return;
+    if (!active.length) {
+      body.innerHTML = "";
+      slowActiveEmptyState("ckSlowActiveTable", "ckSlowActiveEmpty", true);
+      return;
+    }
+    slowActiveEmptyState("ckSlowActiveTable", "ckSlowActiveEmpty", false);
+    const threshold = slowNum(view.threshold_ms) != null ? slowNum(view.threshold_ms) : (Number(state.ckSlowThreshold) || 1000);
+    body.innerHTML = active.map((a, i) => {
+      const elapsed = slowNum(a.elapsed_s);
+      const isSlow = elapsed != null && elapsed * 1000 >= threshold;
+      const copyId = "ckSlowActiveSql" + i;
+      const badges = [];
+      if (a.query_kind) badges.push({ text: a.query_kind, cls: "is-dim" });
+      if (a.query_id) badges.push({ text: "id " + slowClip(a.query_id, 18), cls: "is-dim" });
+      return "<tr>" +
+        '<td><div class="cap-host">' + esc(a.node || "—") + "</div></td>" +
+        "<td>" + esc(a.user || "—") + "</td>" +
+        '<td><div class="cap-cell-main">' + esc(a.client || "—") + "</div></td>" +
+        '<td class="num"><div class="cap-cell-main' + (isSlow ? " is-warn" : "") + '">' + esc(slowSec(elapsed)) + "</div>" +
+          '<div class="cap-cell-sub">' + (isSlow ? "≥ 阈值" : "低于阈值") + "</div></td>" +
+        '<td class="num">' + esc(slowBytes(a.memory_bytes)) + "</td>" +
+        '<td class="num"><div class="cap-cell-main">' + esc(slowBytes(a.read_bytes)) + '</div><div class="cap-cell-sub">' + esc(slowInt(a.read_rows)) + " 行</div></td>" +
+        slowSqlCell({ copyId, sql: a.query || "", badges, preview: 80 }) +
+        "</tr>";
+    }).join("");
+  }
+  function renderCkSlowNotes(view) {
+    const body = $("ckSlowNotesBody");
+    if (!body) return;
+    const s = view.summary || {};
+    const meta = view.meta || {};
+    const win = view.window || {};
+    const source = view.source || {};
+    const threshold = slowNum(view.threshold_ms) != null ? slowNum(view.threshold_ms) : 1000;
+    const rangeMinutes = slowNum(win.minutes) != null ? slowNum(win.minutes) : 1440;
+    const items = [];
+    const add = (x) => {
+      const t = String(x == null ? "" : x).trim();
+      if (t && !items.includes(t)) items.push(t);
+    };
+    add("慢查询阈值：耗时 ≥ " + fmtInt(threshold) + " ms；统计窗口：" + (win.label || capRangeLabel(rangeMinutes)) +
+      (win.from || win.to ? "（" + slowTimeText(win.from) + " ~ " + slowTimeText(win.to) + "）" : "") + "。");
+    add("长尾 / 极端慢查询口径：耗时 ≥ 2×阈值（长尾，very_slow_queries）与 ≥ 5×阈值（极端，extreme_queries）；当前阈值 " + fmtInt(threshold) + " ms。");
+    add("数据来自 system.query_log（clusterAllReplicas 读取全部副本）与 system.processes；分析查询自身通过 log_comment='df_slow_query_analysis' 排除。");
+    if (view.available === false) add("query_log 不可用：" + (source.reason || "未启用或不可读取") + "；当前仅展示 system.processes 与配置检查结果。");
+    if (s.ratio_reliable === false) add("慢查询占比受日志过滤影响，仅供参考；不要单独依据占比判断风险，请结合慢查询次数、耗时与失败数。");
+    if (meta.log_queries === false) add("system.query_log 未开启（log_queries=0）。");
+    if (meta.logging_filtered || (slowNum(meta.log_min_duration_ms) || 0) > 0) {
+      add("query_log 存在过滤：log_queries_min_query_duration_ms=" +
+        (meta.log_min_duration_ms != null ? meta.log_min_duration_ms : "?") + " ms，log_queries_min_type=" +
+        (meta.log_min_type || "?") + "；窗口内仅记录符合条件的查询。");
+    }
+    if (meta.log_cover_from || meta.log_cover_to) {
+      add("query_log 覆盖范围：" + (meta.log_cover_from || "—") + " ~ " + (meta.log_cover_to || "—") + "。");
+    }
+    add("Top SQL 按总耗时取前 100 条，SQL 截断至 4000 字符；各维度分布每类最多 20 条。");
+    add("当前运行查询来自 system.processes（运行 ≥0.2 秒的初始查询，最多 50 条），排除分析查询自身；趋势分桶：60 分钟窗口 5 分钟、6 小时窗口 15 分钟、24 小时窗口 1 小时、7 天窗口 6 小时。");
+    (Array.isArray(view.notes) ? view.notes : []).forEach(add);
+    (Array.isArray(view.errors) ? view.errors : []).forEach((e) => {
+      const t = slowErrText(e);
+      if (t) add("部分查询失败：" + t);
+    });
+    body.innerHTML = items.map((x) => "<li>" + esc(x) + "</li>").join("");
+  }
+
+  // ----- MySQL 慢查询分析 -----
+  function capMysqlSlowKey() {
+    return [state.envId || "", state.capMysqlSlowThreshold || 1000].join("|");
+  }
+  function updateCapMysqlSlowHint() {
+    const el = $("capMysqlSlowHint");
+    if (!el) return;
+    const bits = [];
+    bits.push("环境：" + (state.envName || state.envId || "未选择"));
+    if (state.capMysqlSlowLoading) bits.push("正在分析…");
+    else if (state.capMysqlSlow && state.capMysqlSlow.ok) {
+      if (state.capMysqlSlow.mode_label) bits.push("连接：" + state.capMysqlSlow.mode_label);
+      if (state.capMysqlSlow.target) bits.push("目标：" + state.capMysqlSlow.target);
+      if (state.capMysqlSlow.generated_at) bits.push("上次分析 " + fmtTime(state.capMysqlSlow.generated_at));
+    } else if (state.envId) {
+      bits.push("点击「开始分析」查询 performance_schema / processlist");
+    }
+    bits.push("阈值 ≥ " + (state.capMysqlSlowThreshold || 1000) + " ms");
+    if (state.envId && state.capMysqlSlowLoadedKey && state.capMysqlSlowLoadedKey !== capMysqlSlowKey()) bits.push("阈值已修改，点击「开始分析」更新");
+    el.textContent = bits.join(" · ");
+  }
+  function showCapMysqlSlowEmpty(text, showConfig) {
+    if ($("capMysqlSlowLoading")) $("capMysqlSlowLoading").hidden = true;
+    if ($("capMysqlSlowResult")) $("capMysqlSlowResult").hidden = true;
+    if ($("capMysqlSlowEmpty")) $("capMysqlSlowEmpty").hidden = false;
+    if ($("capMysqlSlowEmptyText")) $("capMysqlSlowEmptyText").textContent = text || "";
+    const link = $("capMysqlSlowConfigLink");
+    if (link) {
+      link.hidden = showConfig === false;
+      if (link.parentElement) link.parentElement.hidden = showConfig === false;
+    }
+  }
+  async function loadCapMysqlSlow(force) {
+    if (!state.envId) {
+      setMsg("capMysqlSlowMsg", "");
+      showCapMysqlSlowEmpty("请先在页面顶部选择 DeepFlow 环境。", false);
+      updateCapMysqlSlowHint();
+      return;
+    }
+    const key = capMysqlSlowKey();
+    if (!force && state.capMysqlSlowLoadedKey === key) {
+      if (state.capMysqlSlow) renderCapMysqlSlow();
+      updateCapMysqlSlowHint();
+      return;
+    }
+    const seq = ++state.capMysqlSlowSeq;
+    state.capMysqlSlowLoading = true;
+    state.capMysqlSlowLoadedKey = key;
+    state.capMysqlSlow = null;
+    setMsg("capMysqlSlowMsg", "");
+    if ($("capMysqlSlowLoading")) $("capMysqlSlowLoading").hidden = false;
+    if ($("capMysqlSlowEmpty")) $("capMysqlSlowEmpty").hidden = true;
+    if ($("capMysqlSlowResult")) $("capMysqlSlowResult").hidden = true;
+    updateCapMysqlSlowHint();
+    try {
+      const d = await capPost("/api/ops-tools/capacity/mysql/slow", {
+        env: state.envId,
+        threshold_ms: Number(state.capMysqlSlowThreshold) || 1000,
+      });
+      if (seq !== state.capMysqlSlowSeq) return;
+      state.capMysqlSlow = d || {};
+      renderCapMysqlSlow();
+    } catch (e) {
+      if (seq !== state.capMysqlSlowSeq) return;
+      state.capMysqlSlow = null;
+      state.capMysqlSlowLoadedKey = key;
+      const msg = "MySQL 慢查询分析失败：" + e.message;
+      setMsg("capMysqlSlowMsg", msg, "warn");
+      showCapMysqlSlowEmpty(slowErrSentence(msg, "可点击「开始分析」重试，或前往开源组件监控检查 MySQL 连接。"), !!state.envId);
+      updateCapMysqlSlowHint();
+    } finally {
+      if (seq === state.capMysqlSlowSeq) {
+        state.capMysqlSlowLoading = false;
+        if ($("capMysqlSlowLoading")) $("capMysqlSlowLoading").hidden = true;
+        updateCapMysqlSlowHint();
+      }
+    }
+  }
+  function renderCapMysqlSlow() {
+    const view = state.capMysqlSlow;
+    if (!view) return;
+    if (view.ok === false) {
+      let msg = view.error || "MySQL 慢查询分析失败";
+      if (view.configured === false && !view.error) msg = "未找到 MySQL 配置；请先在开源组件监控中配置 MySQL 连接。";
+      if ($("capMysqlSlowLoading")) $("capMysqlSlowLoading").hidden = true;
+      setMsg("capMysqlSlowMsg", msg, "warn");
+      showCapMysqlSlowEmpty(slowErrSentence(msg, "可点击「开始分析」重试，或前往开源组件监控检查 MySQL 连接。"), !!state.envId);
+      updateCapMysqlSlowHint();
+      return;
+    }
+    if ($("capMysqlSlowLoading")) $("capMysqlSlowLoading").hidden = true;
+    if ($("capMysqlSlowEmpty")) $("capMysqlSlowEmpty").hidden = true;
+    if ($("capMysqlSlowResult")) $("capMysqlSlowResult").hidden = false;
+    const s = view.summary || {};
+    const meta = view.meta || {};
+    const win = view.window || {};
+    const findings = Array.isArray(view.findings) ? view.findings : [];
+    const available = view.available !== false;
+    const digestAvailable = available && s.digest_available !== false;
+    const degraded = !!view.degraded || !available || !digestAvailable;
+    const status = slowStatusOf(s, findings);
+    const threshold = slowNum(view.threshold_ms) != null ? slowNum(view.threshold_ms) : (Number(state.capMysqlSlowThreshold) || 1000);
+    const uptimeText = win.uptime_text || (s.uptime_seconds != null ? slowSec(s.uptime_seconds) : "");
+
+    const genEl = $("capMysqlSlowGenerated");
+    if (genEl) {
+      const bits = ["生成于 " + (view.generated_at ? fmtTime(view.generated_at) : "—")];
+      if (view.elapsed_ms != null) bits.push("耗时 " + capElapsed(view.elapsed_ms));
+      bits.push("统计窗口 " + (win.label || "累计"));
+      if (uptimeText) bits.push("已运行 " + uptimeText);
+      bits.push("阈值 ≥ " + fmtInt(threshold) + " ms");
+      genEl.textContent = bits.join(" · ");
+    }
+
+    const titleEl = $("capMysqlSlowHeroTitle");
+    if (titleEl) {
+      titleEl.textContent = slowStatusTitle(s, findings);
+      titleEl.className = "cap-hero-title" + (slowStatusCls(status) ? " " + slowStatusCls(status) : "");
+    }
+    if ($("capMysqlSlowHeadline")) {
+      let headline = s.headline || "";
+      if (!headline) {
+        if (!digestAvailable) headline = "performance_schema digest 不可用，当前仅展示 Slow_queries、连接与当前会话。";
+        else headline = "慢 SQL 模式 " + slowInt(s.slow_patterns) + " 个，慢模式调用 " + slowInt(s.slow_pattern_calls) + " 次，耗时占比 " + slowPct(s.slow_pattern_time_share_pct, 1);
+      }
+      $("capMysqlSlowHeadline").textContent = headline;
+    }
+    const heroValEl = $("capMysqlSlowHeroValue");
+    if (heroValEl) {
+      let heroVal = "—";
+      if (digestAvailable) heroVal = slowNum(s.slow_patterns) == null ? "—" : fmtInt(s.slow_patterns) + " 个";
+      else heroVal = slowNum(s.slow_queries) == null ? "—" : fmtInt(s.slow_queries) + " 次";
+      heroValEl.textContent = heroVal;
+      heroValEl.className = "ck-hero-value cap-slow-hero-value" +
+        (status === "risk" ? " is-bad" : (status === "warn" ? " is-warn" : ""));
+    }
+    const heroSubEl = $("capMysqlSlowHeroSub");
+    if (heroSubEl) {
+      if (digestAvailable) {
+        heroSubEl.textContent = "慢 SQL 模式 · 调用 " + slowInt(s.slow_pattern_calls) + " 次 · 慢模式耗时占比 " +
+          slowPct(s.slow_pattern_time_share_pct, 1) + " · digest 共 " + slowInt(s.digest_patterns) + " 个模式";
+      } else {
+        heroSubEl.textContent = "Slow_queries（long_query_time " + slowFixed(s.long_query_time_s, 3) +
+          " s）· performance_schema digest 不可用，无法按 SQL 模式统计";
+      }
+    }
+    const chips = [];
+    chips.push(slowChip("阈值 ≥ " + fmtInt(threshold) + " ms"));
+    const slowQueries = slowNum(s.slow_queries);
+    chips.push(slowChip("Slow_queries " + slowInt(slowQueries) + " 次（long_query_time " + slowFixed(s.long_query_time_s, 3) + " s）", slowQueries > 0 ? "is-warn" : ""));
+    if (digestAvailable) {
+      const share = slowNum(s.slow_pattern_time_share_pct);
+      chips.push(slowChip("慢模式 " + slowInt(s.slow_patterns) + " 个", (slowNum(s.slow_patterns) || 0) > 0 ? "is-warn" : ""));
+      chips.push(slowChip("慢模式耗时占比 " + slowPct(share, 1), share != null && share >= 50 ? "is-bad" : (share != null && share >= 20 ? "is-warn" : "")));
+    } else {
+      chips.push(slowChip("performance_schema digest 不可用", "is-warn"));
+    }
+    const connUse = slowNum(s.connection_usage_pct);
+    chips.push(slowChip("连接 " + slowInt(s.threads_connected) + " / " + slowInt(s.max_connections) + "（" + slowPct(connUse, 1) + "）",
+      connUse != null && connUse >= 90 ? "is-bad" : (connUse != null && connUse >= 70 ? "is-warn" : "")));
+    chips.push(slowChip("运行中 " + slowInt(s.threads_running)));
+    const activeQs = slowNum(s.active_queries);
+    chips.push(slowChip("活动查询 " + slowInt(activeQs), (slowNum(s.slow_active_queries) || 0) > 0 ? "is-warn" : ""));
+    if ((slowNum(s.slow_active_queries) || 0) > 0) chips.push(slowChip("慢会话 " + slowInt(s.slow_active_queries) + " 个", "is-warn"));
+    if (digestAvailable) {
+      chips.push(slowChip("无索引扫描 " + slowInt(s.no_index_used), (slowNum(s.no_index_used) || 0) > 0 ? "is-warn" : ""));
+      chips.push(slowChip("全表扫描 " + slowInt(s.full_scan), (slowNum(s.full_scan) || 0) > 0 ? "is-warn" : ""));
+      chips.push(slowChip("磁盘临时表 " + slowInt(s.tmp_disk_tables), (slowNum(s.tmp_disk_tables) || 0) > 0 ? "is-warn" : ""));
+    }
+    if (s.buffer_pool_hit_pct != null) chips.push(slowChip("Buffer Pool 命中 " + slowPct(s.buffer_pool_hit_pct, 1)));
+    chips.push(slowChip("QPS " + slowFixed(s.qps, 2)));
+    if ($("capMysqlSlowChips")) $("capMysqlSlowChips").innerHTML = chips.join("");
+
+    const noticeItems = [];
+    if (!digestAvailable) {
+      let reason = "performance_schema digest 汇总（events_statements_summary_by_digest）不可用";
+      if (meta.performance_schema === false) reason = "实例 performance_schema 未开启（@@performance_schema=0）";
+      else if (view.available === false) reason = "未能读取 performance_schema.events_statements_summary_by_digest";
+      noticeItems.push(reason + "。");
+      noticeItems.push("当前仅展示 Slow_queries（long_query_time 口径）、连接与当前会话；请开启 performance_schema 并确认 statements_digest 消费者与账号 SELECT 权限。");
+      if (degraded && Array.isArray(view.notes)) view.notes.forEach((n) => {
+        if (typeof n === "string" && /启用|开启|enable|权限|无法读取|未开启/i.test(n)) noticeItems.push(n);
+      });
+    }
+    if (meta.slow_query_log === false) {
+      noticeItems.push("慢查询日志（slow_query_log）未开启，Slow_queries 可能为 0；如需按 long_query_time 统计慢查询，请在 MySQL 配置中开启 slow_query_log。");
+    }
+    const mysqlErrs = Array.isArray(view.errors) ? view.errors.map(slowErrText).filter(Boolean) : [];
+    if (mysqlErrs.length) noticeItems.push("部分查询失败：" + mysqlErrs.join("；"));
+    if (view.truncated) noticeItems.push("命令输出达到上限，部分慢查询统计可能未返回。");
+    const notice = slowNoticeHtml(noticeItems);
+    const noticeEl = $("capMysqlSlowNotice");
+    if (noticeEl) {
+      noticeEl.hidden = notice.hidden;
+      noticeEl.innerHTML = notice.html;
+    }
+
+    // KPI
+    const kpis = [];
+    kpis.push(slowKpiHtml("慢 SQL 模式",
+      digestAvailable ? (slowNum(s.slow_patterns) == null ? "—" : fmtInt(s.slow_patterns) + " 个") : "—",
+      digestAvailable ? ("慢模式调用 " + slowInt(s.slow_pattern_calls) + " 次 · 耗时占比 " + slowPct(s.slow_pattern_time_share_pct, 1)) : "digest 不可用",
+      digestAvailable ? ((slowNum(s.slow_patterns) || 0) > 0 ? "is-warn" : "is-ok") : ""));
+    kpis.push(slowKpiHtml("Slow_queries", slowQueries == null ? "—" : fmtInt(slowQueries) + " 次",
+      "long_query_time " + slowFixed(s.long_query_time_s, 3) + " s · 约 " + slowFixed(s.slow_queries_per_hour, 2) + " 次/小时",
+      slowQueries > 0 ? "is-warn" : (meta.slow_query_log === false ? "" : "is-ok")));
+    const slowActive = slowNum(s.slow_active_queries);
+    kpis.push(slowKpiHtml("当前活动会话", activeQs == null ? "—" : fmtInt(activeQs) + " 个",
+      "慢会话 " + slowInt(slowActive) + " 个 · 最长 " + slowSec(s.longest_active_seconds),
+      slowActive > 0 ? "is-warn" : ""));
+    kpis.push(slowKpiHtml("连接使用率", slowPct(connUse, 1),
+      "Threads_connected " + slowInt(s.threads_connected) + " / max_connections " + slowInt(s.max_connections) +
+      " · 峰值 " + slowInt(s.max_used_connections),
+      connUse != null && connUse >= 90 ? "is-bad" : (connUse != null && connUse >= 70 ? "is-warn" : "")));
+    kpis.push(slowKpiHtml("模式平均 / 最大耗时",
+      digestAvailable ? (slowMs(s.digest_avg_ms) + " / " + slowMs(s.digest_max_ms)) : "—",
+      digestAvailable ? ("digest 调用 " + slowInt(s.digest_calls) + " 次 · 总耗时 " + slowMs(s.digest_total_ms)) : "digest 不可用", ""));
+    const scanRatio = slowNum(s.rows_examined_per_sent);
+    kpis.push(slowKpiHtml("扫描 / 返回行",
+      digestAvailable ? (slowInt(s.rows_examined) + " / " + slowInt(s.rows_sent)) : "—",
+      digestAvailable ? ("扫描/返回比 " + slowRatioText(scanRatio)) : "digest 不可用",
+      digestAvailable && scanRatio != null && scanRatio >= 1000 ? "is-warn" : ""));
+    kpis.push(slowKpiHtml("无索引 / 全表扫描",
+      digestAvailable ? (slowInt(s.no_index_used) + " / " + slowInt(s.full_scan)) : "—",
+      digestAvailable ? ("无有效索引 " + slowInt(s.no_good_index_used) + " · 全连接 " + slowInt(s.full_join)) : "digest 不可用",
+      digestAvailable && ((slowNum(s.no_index_used) || 0) + (slowNum(s.full_scan) || 0)) > 0 ? "is-warn" : ""));
+    const tmpDisk = slowNum(s.tmp_disk_tables);
+    const sortSpill = slowNum(s.sort_merge_passes);
+    kpis.push(slowKpiHtml("临时表 / 排序 / 缓冲池",
+      digestAvailable ? (slowInt(tmpDisk) + " / " + slowInt(sortSpill)) : "—",
+      (digestAvailable ? ("临时表 " + slowInt(s.tmp_tables) + " · ") : "digest 不可用 · ") +
+      "锁等待 " + slowInt(s.innodb_row_lock_waits) + " 次（均 " + slowMs(s.innodb_row_lock_time_avg_ms) + "）· BP 命中 " + slowPct(s.buffer_pool_hit_pct, 1),
+      digestAvailable && ((tmpDisk || 0) > 0 || (sortSpill || 0) > 0) ? "is-warn" : ""));
+    if ($("capMysqlSlowKpis")) $("capMysqlSlowKpis").innerHTML = kpis.join("");
+
+    renderSlowFindings("capMysqlSlow", view);
+    if ($("capMysqlSlowSearch")) $("capMysqlSlowSearch").value = state.capMysqlSlowSearch || "";
+    renderCapMysqlSlowPatterns();
+    renderCapMysqlSlowDims(view);
+    renderCapMysqlSlowActive(view);
+    renderCapMysqlSlowNotes(view);
+    setMsg("capMysqlSlowMsg", "");
+    capUpdateSortHeaders();
+    updateCapMysqlSlowHint();
+  }
+  function renderCapMysqlSlowPatterns() {
+    const view = state.capMysqlSlow;
+    const body = $("capMysqlSlowPatterns") && $("capMysqlSlowPatterns").querySelector("tbody");
+    if (!body) return;
+    if (!view || view.ok === false) {
+      body.innerHTML = slowEmptyRow(8, "暂无慢查询 SQL 模式数据");
+      if ($("capMysqlSlowPatternMeta")) $("capMysqlSlowPatternMeta").textContent = "";
+      return;
+    }
+    const s = view.summary || {};
+    const digestAvailable = view.available !== false && s.digest_available !== false;
+    const all = Array.isArray(view.patterns) ? view.patterns.filter((p) => p && typeof p === "object") : [];
+    const q = (state.capMysqlSlowSearch || "").trim().toLowerCase();
+    const filtered = !q ? all.slice() : all.filter((p) => {
+      const flags = Array.isArray(p.flags) ? p.flags : [];
+      const hay = [p.sql, p.schema, p.digest, flags.join(" "), flags.map(slowFlagLabel).join(" ")]
+        .join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+    const rows = capSortedRows("mysqlSlowPatterns", filtered);
+    const st = capSortState("mysqlSlowPatterns");
+    if ($("capMysqlSlowPatternMeta")) {
+      let meta = "共 " + fmtInt(all.length) + " 个模式" +
+        (q ? " · 匹配 " + fmtInt(rows.length) + " 个" : "") +
+        (s.slow_patterns != null ? " · 慢模式 " + slowInt(s.slow_patterns) + " 个" : "") +
+        " · " + (CAP_SLOW_MYSQL_SORT_LABELS[st.key] || "按总耗时") + (st.dir === "asc" ? "升序" : "降序");
+      if (!digestAvailable) meta = "performance_schema digest 不可用，暂无 SQL 模式";
+      $("capMysqlSlowPatternMeta").textContent = meta;
+    }
+    if (!rows.length) {
+      let emptyText = "没有匹配的 SQL 模式";
+      if (!all.length) emptyText = digestAvailable ? "performance_schema digest 中暂无 SQL 模式" : "performance_schema digest 不可用，暂无 SQL 模式";
+      body.innerHTML = slowEmptyRow(8, emptyText);
+      capUpdateSortHeaders();
+      return;
+    }
+    const threshold = slowNum(view.threshold_ms) != null ? slowNum(view.threshold_ms) : (Number(state.capMysqlSlowThreshold) || 1000);
+    body.innerHTML = rows.map((p, i) => {
+      const copyId = "capMysqlSlowSql" + i;
+      const schema = p.schema || "";
+      const calls = slowNum(p.calls);
+      const share = slowNum(p.time_share_pct);
+      const shareCls = share != null && share >= 30 ? "is-bad" : (share != null && share >= 10 ? "is-warn" : "");
+      const ratio = slowNum(p.rows_examined_per_sent);
+      const badges = [];
+      if (schema) badges.push({ text: schema, cls: "is-dim" });
+      if (!digestAvailable) badges.push({ text: "digest 不可用", cls: "is-warn" });
+      return "<tr>" +
+        slowSqlCell({ copyId, sql: p.sql || "", badges, flagsHtml: slowFlagsHtml(p) }) +
+        '<td class="num"><div class="cap-cell-main">' + esc(slowInt(calls)) + "</div>" +
+          '<div class="cap-cell-sub">调用占比 ' + esc(slowPct(p.call_share_pct, 2)) + "</div></td>" +
+        '<td class="num"><div class="cap-cell-main">平均 ' + esc(slowMs(p.avg_ms)) + "</div>" +
+          '<div class="cap-cell-sub">P95 ' + esc(slowMs(p.p95_ms)) + " · 最大 " + esc(slowMs(p.max_ms)) + "</div></td>" +
+        '<td class="num"><div class="cap-cell-main">' + esc(slowMs(p.total_ms)) + "</div>" +
+          '<div class="cap-cell-sub">' + (share != null ? "占比 " + capPct(share, 1) : "占比 —") + "</div>" +
+          capMiniBar(share, shareCls) + "</td>" +
+        '<td class="num"><div class="cap-cell-main">扫描 ' + esc(slowInt(p.rows_examined)) + "</div>" +
+          '<div class="cap-cell-sub">返回 ' + esc(slowInt(p.rows_sent)) + " 行 · 比 " + esc(slowRatioText(ratio)) + "</div></td>" +
+        '<td class="num" title="无有效索引 ' + esc(slowInt(p.no_good_index_used)) + ' · 全连接 ' + esc(slowInt(p.full_join)) + '"><div class="cap-cell-main">无索引 ' + esc(slowInt(p.no_index_used)) + "</div>" +
+          '<div class="cap-cell-sub">全表 ' + esc(slowInt(p.full_scan)) + " · 磁盘临时表 " + esc(slowInt(p.tmp_disk_tables)) + " · 排序 " + esc(slowInt(p.sort_merge_passes)) + "</div></td>" +
+        '<td class="num"><div class="cap-cell-main">锁 ' + esc(slowMs(p.lock_time_ms)) + "</div>" +
+          '<div class="cap-cell-sub">错误 ' + esc(slowInt(p.errors)) + " · 告警 " + esc(slowInt(p.warnings)) + "</div></td>" +
+        '<td><div class="cap-cell-main">' + esc(p.last_seen || "—") + "</div>" +
+          '<div class="cap-cell-sub">首次 ' + esc(p.first_seen || "—") + "</div>" +
+          (p.is_slow ? '<div class="cap-cell-sub is-warn">阈值 ≥ ' + esc(fmtInt(threshold)) + " ms</div>" : "") +
+        "</td></tr>";
+    }).join("");
+    capUpdateSortHeaders();
+  }
+  function renderCapMysqlSlowDims(view) {
+    const schemaTb = $("capMysqlSlowSchemaTable") && $("capMysqlSlowSchemaTable").querySelector("tbody");
+    if (schemaTb) {
+      const rows = Array.isArray(view.by_schema) ? view.by_schema.filter((r) => r && typeof r === "object") : [];
+      schemaTb.innerHTML = rows.length ? rows.map((r) => {
+        const share = slowNum(r.time_share_pct);
+        return "<tr>" +
+          '<td><div class="cap-host">' + esc(r.name || "—") + "</div></td>" +
+          '<td class="num"><div class="cap-cell-main">' + esc(slowInt(r.calls)) + '</div><div class="cap-cell-sub">模式 ' + esc(slowInt(r.patterns)) + "</div></td>" +
+          '<td class="num"><div class="cap-cell-main">' + esc(slowMs(r.total_ms)) + '</div><div class="cap-cell-sub">' + (share != null ? "占比 " + capPct(share, 1) : "占比 —") + "</div></td>" +
+          '<td class="num">' + esc(slowMs(r.avg_ms)) + "</td>" +
+          '<td class="num">' + esc(slowInt(r.rows_examined)) + "</td>" +
+          '<td class="num">' + esc(slowInt(r.no_index_used)) + "</td>" +
+          '<td class="num"><div class="cap-cell-main">' + esc(slowMs(r.lock_time_ms)) + '</div><div class="cap-cell-sub">错误 ' + esc(slowInt(r.errors)) + "</div></td>" +
+          "</tr>";
+      }).join("") : slowEmptyRow(7, "无数据");
+    }
+    const userTb = $("capMysqlSlowUserTable") && $("capMysqlSlowUserTable").querySelector("tbody");
+    if (userTb) {
+      const rows = Array.isArray(view.by_user) ? view.by_user.filter((r) => r && typeof r === "object") : [];
+      userTb.innerHTML = rows.length ? rows.map((r) => {
+        const share = slowNum(r.time_share_pct);
+        return "<tr>" +
+          '<td><div class="cap-host">' + esc(r.name || "—") + "</div></td>" +
+          '<td class="num">' + esc(slowInt(r.calls)) + "</td>" +
+          '<td class="num"><div class="cap-cell-main">' + esc(slowMs(r.total_ms)) + '</div><div class="cap-cell-sub">' + (share != null ? "占比 " + capPct(share, 1) : "占比 —") + "</div></td>" +
+          '<td class="num">' + esc(slowMs(r.avg_ms)) + "</td>" +
+          '<td class="num">' + esc(slowMs(r.max_ms)) + "</td>" +
+          "</tr>";
+      }).join("") : slowEmptyRow(5, "无数据");
+    }
+  }
+  function renderCapMysqlSlowActive(view) {
+    const s = view.summary || {};
+    const active = Array.isArray(view.active) ? view.active.filter((a) => a && typeof a === "object") : [];
+    const slowActive = slowNum(s.slow_active_queries);
+    const longest = slowNum(s.longest_active_seconds);
+    if ($("capMysqlSlowActiveMeta")) {
+      if (!active.length) $("capMysqlSlowActiveMeta").textContent = "当前无运行中的查询";
+      else {
+        const bits = ["当前会话 " + fmtInt(active.length) + " 个"];
+        if (slowActive != null) bits.push("慢会话 " + fmtInt(slowActive) + " 个");
+        if (longest != null) bits.push("最长已运行 " + slowSec(longest));
+        $("capMysqlSlowActiveMeta").textContent = bits.join(" · ");
+      }
+    }
+    const body = $("capMysqlSlowActiveTable") && $("capMysqlSlowActiveTable").querySelector("tbody");
+    if (!body) return;
+    if (!active.length) {
+      body.innerHTML = "";
+      slowActiveEmptyState("capMysqlSlowActiveTable", "capMysqlSlowActiveEmpty", true);
+      return;
+    }
+    slowActiveEmptyState("capMysqlSlowActiveTable", "capMysqlSlowActiveEmpty", false);
+    const threshold = slowNum(view.threshold_ms) != null ? slowNum(view.threshold_ms) : (Number(state.capMysqlSlowThreshold) || 1000);
+    body.innerHTML = active.map((a, i) => {
+      const t = slowNum(a.time_s);
+      const isSlow = t != null && t * 1000 >= threshold;
+      const copyId = "capMysqlSlowActiveSql" + i;
+      return "<tr>" +
+        '<td class="num">' + esc(slowInt(a.id)) + "</td>" +
+        "<td>" + esc(a.user || "—") + "</td>" +
+        '<td><div class="cap-cell-main">' + esc(a.host || "—") + "</div></td>" +
+        "<td>" + esc(a.db || "—") + "</td>" +
+        "<td>" + esc(a.command || "—") + "</td>" +
+        '<td class="cap-cell-sub' + (isSlow ? " is-warn" : "") + '">' + esc(a.state || "—") + "</td>" +
+        '<td class="num"><div class="cap-cell-main' + (isSlow ? " is-warn" : "") + '">' + esc(slowSec(t)) + "</div>" +
+          '<div class="cap-cell-sub">' + (isSlow ? "≥ 阈值" : "低于阈值") + "</div></td>" +
+        slowSqlCell({ copyId, sql: a.query || "", preview: 80 }) +
+        "</tr>";
+    }).join("");
+  }
+  function renderCapMysqlSlowNotes(view) {
+    const body = $("capMysqlSlowNotesBody");
+    if (!body) return;
+    const s = view.summary || {};
+    const meta = view.meta || {};
+    const win = view.window || {};
+    const threshold = slowNum(view.threshold_ms) != null ? slowNum(view.threshold_ms) : 1000;
+    const items = [];
+    const add = (x) => {
+      const t = String(x == null ? "" : x).trim();
+      if (t && !items.includes(t)) items.push(t);
+    };
+    add("慢 SQL 模式判定：平均耗时 / P95 / 最大耗时 ≥ " + fmtInt(threshold) +
+      " ms；Slow_queries 来自 SHOW GLOBAL STATUS，为 long_query_time = " + slowFixed(s.long_query_time_s, 3) +
+      " s 口径的累计值，与页面阈值口径不同。");
+    add("performance_schema 为累计统计（实例启动 / performance_schema 重置以来），无时间窗口筛选；digest 最早 / 最晚出现：" +
+      (s.digest_from || win.from || "—") + " ~ " + (s.digest_to || win.to || "—") +
+      (win.uptime_text || s.uptime_seconds != null ? "；实例已运行 " + (win.uptime_text || slowSec(s.uptime_seconds)) : "") + "。");
+    if (s.p95_available === false) add("当前 MySQL 版本未提供 QUANTILE_95 / QUANTILE_99 分位数（需要 MySQL 8.0.2+），P95 列显示 —。");
+    else add("P95 / P99 来自 MySQL 8.0.2+ 的 QUANTILE_95 / QUANTILE_99 列（直方图估算值，已钳到最大耗时）；缺失时显示 —。");
+    add("当前会话来自 information_schema.processlist（运行 ≥1 秒的非 Sleep 会话，最多 50 条）；已排除 event_scheduler 等后台线程。");
+    if (view.available === false || s.digest_available === false || meta.performance_schema === false) {
+      add("performance_schema digest 汇总不可用；慢 SQL 模式、扫描、临时表等统计为空，因此趋势/模式按空态展示，不伪造 0。");
+    }
+    add("复用开源组件监控的 MySQL 连接，在后台只读执行；不保存密码、不写入数据库、不生成运行时文件。");
+    (Array.isArray(view.notes) ? view.notes : []).forEach(add);
+    (Array.isArray(view.errors) ? view.errors : []).forEach((e) => {
+      const t = slowErrText(e);
+      if (t) add("部分查询失败：" + t);
+    });
+    body.innerHTML = items.map((x) => "<li>" + esc(x) + "</li>").join("");
+  }
+  function resetSlowQueryStateForEnv() {
+    state.ckSlow = null;
+    state.ckSlowSeq++;
+    state.ckSlowLoading = false;
+    state.ckSlowLoadedKey = "";
+    state.ckSlowSearch = "";
+    if ($("ckSlowSearch")) $("ckSlowSearch").value = "";
+    if ($("ckSlowLoading")) $("ckSlowLoading").hidden = true;
+    if ($("ckSlowResult")) $("ckSlowResult").hidden = true;
+    if ($("ckSlowEmpty")) $("ckSlowEmpty").hidden = true;
+    setMsg("ckSlowMsg", "");
+    updateCkSlowHint();
+    state.capMysqlSlow = null;
+    state.capMysqlSlowSeq++;
+    state.capMysqlSlowLoading = false;
+    state.capMysqlSlowLoadedKey = "";
+    state.capMysqlSlowSearch = "";
+    if ($("capMysqlSlowSearch")) $("capMysqlSlowSearch").value = "";
+    if ($("capMysqlSlowLoading")) $("capMysqlSlowLoading").hidden = true;
+    if ($("capMysqlSlowResult")) $("capMysqlSlowResult").hidden = true;
+    if ($("capMysqlSlowEmpty")) $("capMysqlSlowEmpty").hidden = true;
+    setMsg("capMysqlSlowMsg", "");
+    updateCapMysqlSlowHint();
+    state.capSort.ckSlowPatterns = { key: "total_ms", dir: "desc" };
+    state.capSort.mysqlSlowPatterns = { key: "total_ms", dir: "desc" };
+  }
+
   function bindCapEvents() {
     if (!$("capModes")) return;
     document.querySelectorAll("#capModes .cap-mode-btn").forEach((b) => {
@@ -5423,6 +6780,26 @@
       tabs[n].click();
       e.preventDefault();
     });
+    // MySQL 二级标签：容量总览 / 慢查询分析（点击与 ←/→ 切换）。
+    document.querySelectorAll("#capMysqlTabs .df-tab").forEach((b) => {
+      b.addEventListener("click", () => {
+        const tab = b.dataset.mysqlTab;
+        if (!tab || tab === state.mysqlTab) return;
+        selectMysqlTab(tab, { load: true });
+      });
+    });
+    if ($("capMysqlTabs")) {
+      $("capMysqlTabs").addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+        const tabs = [...document.querySelectorAll("#capMysqlTabs .df-tab")];
+        const i = tabs.findIndex((x) => x.classList.contains("active"));
+        if (i < 0) return;
+        const n = (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+        tabs[n].focus();
+        tabs[n].click();
+        e.preventDefault();
+      });
+    }
     if ($("capServerRange")) {
       $("capServerRange").value = String(state.capServerRange || 60);
       $("capServerRange").addEventListener("change", (e) => {
@@ -5458,6 +6835,22 @@
         capUpdateSortHeaders();
       });
     }
+    if ($("capMysqlSlowRunBtn")) {
+      $("capMysqlSlowRunBtn").addEventListener("click", () => loadCapMysqlSlow(true));
+    }
+    if ($("capMysqlSlowThreshold")) {
+      $("capMysqlSlowThreshold").value = String(state.capMysqlSlowThreshold || 1000);
+      $("capMysqlSlowThreshold").addEventListener("change", (e) => {
+        state.capMysqlSlowThreshold = Number(e.target.value) || 1000;
+        updateCapMysqlSlowHint();
+      });
+    }
+    if ($("capMysqlSlowSearch")) {
+      $("capMysqlSlowSearch").addEventListener("input", (e) => {
+        state.capMysqlSlowSearch = e.target.value || "";
+        renderCapMysqlSlowPatterns();
+      });
+    }
     // 列头排序：按钮是原生 button，Enter / 空格会触发 click；不重新请求接口。
     document.addEventListener("click", (e) => {
       const btn = e.target.closest("#pane-storage .cap-sort-btn");
@@ -5468,9 +6861,25 @@
       capSortToggle(table.dataset.capSortTable, btn.dataset.capSortKey);
     });
     window.addEventListener("hashchange", () => {
-      const raw = (location.hash || "").replace(/^#/, "");
-      if (raw === "server" || raw === "mysql") {
-        if (state.capMode !== raw) capSelectMode(raw, { keepHash: true, load: true });
+      let raw = (location.hash || "").replace(/^#/, "");
+      if (CK_TAB_ALIASES[raw]) {
+        raw = CK_TAB_ALIASES[raw];
+        try { history.replaceState(null, "", "#" + raw); } catch (e) {}
+      }
+      if (raw === "server") {
+        if (state.capMode !== "server") capSelectMode("server", { keepHash: true, load: true });
+        return;
+      }
+      if (raw === "mysql" || raw === "mysql-slow" || raw === "mysql-overview") {
+        if (raw === "mysql-overview") {
+          try { history.replaceState(null, "", "#mysql"); } catch (e) {}
+        }
+        const wantTab = raw === "mysql-slow" ? "slow" : "overview";
+        if (state.capMode === "mysql" && state.mysqlTab === wantTab) {
+          syncMysqlPanes(wantTab);
+          return;
+        }
+        capSelectMode("mysql", { keepHash: true, load: true, mysqlTab: wantTab });
         return;
       }
       if (!raw) {
@@ -5481,17 +6890,21 @@
       }
       if (raw === "clickhouse") {
         if (state.capMode === "clickhouse") {
-          if (state.ckTab !== "overview") selectCkTab("overview");
+          if (state.ckTab !== "overview") selectCkTab("overview", { initial: true });
           return;
         }
         state.ckTab = "overview";
-        capSelectMode("clickhouse", { keepHash: true, load: true });
+        capSelectMode("clickhouse", { keepHash: true, load: true, ckTab: "overview" });
         return;
       }
       const ck = ckTabFromHash();
-      if (ck && state.capMode !== "clickhouse") {
+      if (ck) {
+        if (state.capMode === "clickhouse") {
+          if (state.ckTab !== ck) selectCkTab(ck, { initial: true });
+          return;
+        }
         state.ckTab = ck;
-        capSelectMode("clickhouse", { keepHash: true, load: true });
+        capSelectMode("clickhouse", { keepHash: true, load: true, ckTab: ck });
       }
     });
     syncCapLinks();
@@ -5895,6 +7308,7 @@
       state.capMysqlSort = "total";
       state.capSort.mysqlTable = { key: "total", dir: "desc" };
       if ($("capMysqlSearch")) $("capMysqlSearch").value = "";
+      resetSlowQueryStateForEnv();
       syncCapLinks();
       syncNpbLinks();
       if ($("ckTestResult")) { $("ckTestResult").hidden = true; $("ckTestResult").innerHTML = ""; }

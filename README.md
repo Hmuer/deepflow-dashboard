@@ -3,10 +3,10 @@
 > **给接手的 Agent / 开发者**：先读 [`skills/SKILL.md`](skills/SKILL.md) —— 项目全景、页面与 API 清单、数据口径、UI 设计规范、代码约定、踩过的坑、测试与部署方法。  
 > Linux 安装见 [`install.sh`](install.sh) + [`install_README.md`](install_README.md)；0.346 起 `install.sh` 支持非 root 普通用户**免 sudo 安装**（默认 `$HOME/DeepFlow-dashboard`，用户级 systemd / 后台运行，见 `install_README.md` §2.1）。\
 > Windows 安装说明见 [`windows/INSTALL_WINDOWS.md`](windows/INSTALL_WINDOWS.md)，安装器与便携版可在 Windows 原生用 `windows/build_windows.ps1` 或在 Linux/WSL2 用 `windows/build_windows.sh` 构建（构建产物不进 Git，发布时作为 Release 附件）；Windows 版含桌面图标、托盘助手和页面内服务管理。
-> 下面这份 README 是早期版本的正文，部分内容已过时（项目后来新增了登录、功能首页、业务全景状态、服务墙、平台使用统计、当前平台使用统计（0.417 起：首页「当前访问（人）」右侧入口与弹窗，展示 16 个模块点击、邮件推送、巡检与拨测；数据存 `usage_stats.json`）、平台运行状态、资源资产清单、平台运维工具六个独立功能页（分发策略、云资源、采集器升级 / 安装、ClickHouse 容量分析、密钥解密）、开源组件监控、帮助手册、邮件推送/报表推送等）。当前功能清单、接口与口径以 [`skills/SKILL.md`](skills/SKILL.md) 与 [`static/help-content.html`](static/help-content.html) 为准。
+> 下面这份 README 是早期版本的正文，部分内容已过时（项目后来新增了登录、功能首页、业务全景状态、服务墙、平台使用统计、当前平台使用统计（0.417 起：首页「当前访问（人）」右侧入口与弹窗，展示 16 个模块点击、邮件推送、巡检与拨测；0.419 起入口只显示文案、不显示数字；数据存 `usage_stats.json`）、平台运行状态、资源资产清单、平台运维工具六个独立功能页（分发策略、云资源、采集器升级 / 安装、平台容量分析（Server / ClickHouse / MySQL 容量与慢查询分析）、密钥解密）、开源组件监控、帮助手册、邮件推送/报表推送等）。当前功能清单、接口与口径以 [`skills/SKILL.md`](skills/SKILL.md) 与 [`static/help-content.html`](static/help-content.html) 为准。
 > **安装 / 升级 / 回滚 / 备份 / 安全**见 [`install_README.md`](install_README.md)：Linux 安装脚本自 0.344 起默认只监听 `127.0.0.1:18573`（内网直接访问须显式 `HOST=0.0.0.0`，推荐 nginx 反代 + HTTPS + 防火墙）；安装脚本不再打印默认明文口令，默认账号 `admin`（初始密码见 `install_README.md` §4.1），**首次登录后请立即修改**；升级前必须备份运行时数据（含 0.417 起的 `usage_stats.json`）与旧安装包、保留 / 核对 systemd unit，不要直接无准备重跑 `install.sh`。
 > 可访问本系统的 Linux 节点可在产品介绍页「部署与下载」或功能首页「下载安装包」菜单复制在线安装 / 升级命令：`curl -fsSL http://<本系统地址>/install.sh | sudo bash`（普通用户去掉 `sudo`）。首次执行调用安装包内 `install.sh`；已安装时自动停服务、备份运行时数据 / 旧代码 / unit、只替换代码后重启，不改写 unit / nginx / 防火墙。详见 `install_README.md` §2.2。
-> 版本号见根目录 `VERSION`（当前 0.417，格式 0.<序号>；每次修改末尾 +1 并重新打包上传，详见 `skills/SKILL.md` §0）。
+> 版本号见根目录 `VERSION`（当前 0.420，格式 0.<序号>；每次修改末尾 +1 并重新打包上传，详见 `skills/SKILL.md` §0）。
 
 ## 开发与构建（从仓库克隆）
 

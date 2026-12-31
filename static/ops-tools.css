@@ -695,3 +695,100 @@
   .cap-sort-ind { font-family: var(--mono); font-size: 9px; color: var(--dim); }
   th[aria-sort="ascending"] .cap-sort-btn, th[aria-sort="descending"] .cap-sort-btn { color: var(--accent); }
   th[aria-sort="ascending"] .cap-sort-ind, th[aria-sort="descending"] .cap-sort-ind { color: var(--accent); }
+
+  /* ---- 慢查询分析（ClickHouse / MySQL） ---- */
+  .cap-mysql-tabbar { margin-top: 2px; }
+  .cap-slow-range-note { display: block; margin: 0 0 4px; line-height: 1.65; }
+  .cap-slow-scope-note { margin: 0 0 6px; }
+  .cap-slow-hint { display: block; margin: 0 0 6px; min-height: 1em; overflow-wrap: anywhere; }
+  .cap-slow-hint:empty { display: none; }
+  .cap-slow-tools { align-items: center; }
+  .cap-slow-tools .ot-input { max-width: 320px; }
+  .cap-slow-tools .ot-hint { flex: 1 1 180px; min-width: 0; }
+  .cap-slow-hero { grid-template-columns: minmax(0, 1fr) minmax(0, 56%); align-items: start; }
+  .cap-slow-hero .ck-hero-main { min-width: 0; }
+  .cap-slow-hero .ck-hero-chips { min-width: 0; max-width: 100%; justify-content: flex-end; }
+  .cap-slow-hero .cap-hero-title, .cap-slow-hero .ck-hero-sub, .cap-slow-hero .cap-slow-hero-value { overflow-wrap: anywhere; }
+  .cap-slow-hero-value { font-size: 34px; margin-top: 4px; }
+  .cap-slow-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
+  .cap-slow-kpi { border: 1px solid var(--line); border-left: 2px solid var(--line2); background: var(--panel2); padding: 8px 10px; min-width: 0; }
+  .cap-slow-kpi.is-ok { border-left-color: var(--green); }
+  .cap-slow-kpi.is-warn { border-left-color: var(--amber); }
+  .cap-slow-kpi.is-bad { border-left-color: var(--red); }
+  .cap-slow-kpi-label { font-family: var(--mono); font-size: 9.5px; color: var(--dim); line-height: 1.5; overflow-wrap: anywhere; }
+  .cap-slow-kpi-value { margin-top: 3px; font-size: 17px; font-weight: 700; line-height: 1.25; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .cap-slow-kpi.is-warn .cap-slow-kpi-value { color: var(--amber); }
+  .cap-slow-kpi.is-bad .cap-slow-kpi-value { color: var(--red); }
+  .cap-slow-kpi-sub { margin-top: 3px; font-family: var(--mono); font-size: 9.5px; color: var(--dim); line-height: 1.55; overflow-wrap: anywhere; }
+  .cap-slow-notice { border: 1px solid var(--amber); background: rgba(255, 180, 92, 0.07); padding: 8px 11px; margin: 10px 0 12px; overflow-wrap: anywhere; }
+  .cap-slow-notice-title { display: block; font-family: var(--mono); font-size: 10px; color: var(--amber); margin-bottom: 3px; letter-spacing: .04em; }
+  .cap-slow-notice-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; }
+  .cap-slow-notice-list li { font-family: var(--mono); font-size: 10.5px; color: var(--muted); line-height: 1.65; overflow-wrap: anywhere; }
+  .cap-slow-cat { font-family: var(--mono); font-size: 9px; color: var(--dim); border: 1px solid var(--line2); padding: 1px 5px; white-space: nowrap; }
+  .cap-slow-finding-brief { margin-top: 4px; font-family: var(--mono); font-size: 10.5px; color: var(--text); line-height: 1.6; overflow-wrap: anywhere; }
+  .cap-slow-finding-advice { margin-top: 5px; padding: 5px 7px; border-left: 2px solid var(--accent); background: var(--soft-fill); font-family: var(--mono); font-size: 10px; color: var(--muted); line-height: 1.65; overflow-wrap: anywhere; }
+  .cap-slow-finding-advice b { color: var(--accent); font-weight: 600; margin-right: 6px; }
+  .cap-slow-pattern-wrap { max-height: 620px; }
+  .cap-slow-pattern-table { min-width: 1300px; }
+  .cap-mysql-slow-pattern-table { min-width: 1320px; }
+  .cap-slow-pattern-table td { vertical-align: top; }
+  .cap-slow-pattern-table td.num, .cap-slow-pattern-table th.num { white-space: nowrap; }
+  .cap-slow-pattern-table .cap-cell-main, .cap-slow-pattern-table .cap-cell-sub { white-space: normal; }
+  .cap-slow-sqlcell { width: 340px; min-width: 280px; max-width: 460px; }
+  .cap-slow-active-table .cap-slow-sqlcell { width: 340px; min-width: 260px; }
+  .cap-slow-sql-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+  .cap-slow-sql-head .ck-chip { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+  .cap-slow-copy { flex: none; min-height: 22px; padding: 0 7px; font-size: 9.5px; margin-left: auto; }
+  .cap-slow-sql-details { margin-top: 4px; min-width: 0; }
+  .cap-slow-sql-details > summary { cursor: pointer; font-family: var(--mono); font-size: 9.5px; color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; list-style-position: inside; }
+  .cap-slow-sql-details > summary:hover { color: var(--accent); }
+  .cap-slow-sql-details[open] > summary { color: var(--accent); }
+  .cap-slow-sql-preview { color: inherit; }
+  .cap-slow-sql { margin: 5px 0 0; padding: 7px 8px; border: 1px solid var(--line2); background: var(--panel2); color: var(--text); font-family: var(--mono); font-size: 10px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; max-height: 240px; overflow: auto; }
+  .cap-slow-sql-empty { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .cap-slow-flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+  .cap-slow-flags .ck-chip { font-size: 9px; padding: 1px 5px; }
+  .cap-slow-tables { margin-top: 4px; font-family: var(--mono); font-size: 9px; color: var(--dim); line-height: 1.5; overflow-wrap: anywhere; }
+  .cap-slow-chart-wrap { overflow-x: auto; overflow-y: hidden; }
+  .cap-slow-chart { min-width: 640px; }
+  .cap-slow-bar-total { fill: var(--accent); opacity: .32; }
+  .cap-slow-bar-total:hover { opacity: .5; }
+  .cap-slow-bar-slow { fill: var(--red); opacity: .85; }
+  .cap-slow-bar-slow:hover { opacity: 1; }
+  .cap-slow-dot-failed { fill: var(--amber); }
+  .cap-slow-trend-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 6px; font-family: var(--mono); font-size: 9.5px; color: var(--muted); }
+  .cap-slow-trend-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .cap-slow-legend-dot { display: inline-block; width: 8px; height: 8px; flex: none; }
+  .cap-slow-legend-dot.is-total { background: var(--accent); opacity: .55; }
+  .cap-slow-legend-dot.is-slow { background: var(--red); }
+  .cap-slow-legend-dot.is-failed { background: var(--amber); border-radius: 50%; }
+  .cap-slow-dims-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 8px; }
+  .cap-slow-dim-card { min-width: 0; }
+  .cap-slow-dim-card h4 { margin: 0 0 4px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); font-weight: 500; }
+  .cap-slow-dim-wide { grid-column: 1 / -1; }
+  .cap-slow-dims-wrap { max-height: 320px; margin-top: 0; }
+  .cap-slow-dims-table { min-width: 560px; }
+  .cap-slow-dims-table th, .cap-slow-dims-table td { padding: 4px 6px; font-size: 10px; }
+  .cap-slow-dims-table td.num, .cap-slow-dims-table th.num { white-space: nowrap; }
+  .cap-slow-active-wrap { max-height: 420px; }
+  .cap-slow-active-table { min-width: 1020px; }
+  .cap-mysql-slow-active-table { min-width: 1180px; }
+  .cap-slow-active-empty { padding: 12px 0; }
+  .cap-slow-active-table .cap-cell-main.is-warn { color: var(--amber); }
+  .cap-slow-active-table td.num, .cap-slow-active-table th.num { white-space: nowrap; }
+  @media (max-width: 1000px) {
+    .cap-slow-dims-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 760px) {
+    .cap-slow-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cap-slow-hero { grid-template-columns: 1fr; }
+    .cap-slow-hero .ck-hero-chips { justify-content: flex-start; max-width: 100%; }
+    .cap-slow-hero-value { font-size: 30px; }
+    .cap-slow-tools .ot-input { max-width: none; width: 100%; }
+    .cap-slow-tools .ot-hint { flex: 1 1 100%; }
+    .cap-slow-sqlcell { width: auto; min-width: 260px; }
+    .cap-slow-chart { min-width: 560px; }
+  }
+  @media (max-width: 420px) {
+    .cap-slow-kpis { grid-template-columns: 1fr; }
+  }

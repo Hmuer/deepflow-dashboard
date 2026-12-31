@@ -1,5 +1,5 @@
-// 当前平台使用统计弹窗（0.417）
-// - 首页页脚 #homeUsage 的 .js-usage-total 显示 payload.today.actions_total（今日总动作数）
+// 当前平台使用统计弹窗（0.417；0.419 起入口不显示数字）
+// - 首页页脚 #homeUsage 仅作为入口（只显示「当前平台使用统计」文案，不预请求、不显示数字）
 // - 点击打开 #usageModal，按范围请求 GET /api/usage-stats?range=today|7d|30d|all
 // - 原生 JS、无外部依赖；失败显示错误 + 重试；全 0 如实显示 0 并保留口径说明
 // - 关闭方式：× / 点击遮罩 / Esc；关闭后焦点回到入口；不干扰 #homeModal 与 help.js 的 #helpModal
@@ -23,7 +23,6 @@
     open: false,
     range: "today",
     seq: 0,
-    footerSeqApplied: 0,
     status: "idle",
     hasData: false,
     lastFocus: null,
@@ -105,54 +104,6 @@
     return !!(help && !help.hidden);
   }
 
-  // --------------------------------------------------------------- footer
-  function todayActions(data) {
-    if (!data || typeof data !== "object") return null;
-    const t = data.today;
-    if (t && typeof t === "object") {
-      if (t.actions_total != null && t.actions_total !== "" && isFinite(Number(t.actions_total))) {
-        return Math.max(0, Math.round(Number(t.actions_total)));
-      }
-      const keys = ["module_clicks", "mail_pushes", "inspections", "probes"];
-      if (keys.some((k) => t[k] != null)) return keys.reduce((sum, k) => sum + toCount(t[k]), 0);
-    }
-    if (data.range && data.range.key === "today" && data.totals && typeof data.totals === "object") {
-      if (data.totals.actions_total != null && data.totals.actions_total !== "" && isFinite(Number(data.totals.actions_total))) {
-        return Math.max(0, Math.round(Number(data.totals.actions_total)));
-      }
-      return ["module_clicks", "mail_pushes", "inspections", "probes"].reduce((sum, k) => sum + toCount(data.totals[k]), 0);
-    }
-    return null;
-  }
-
-  function setFooterTotal(total) {
-    const raw = String(total);
-    document.querySelectorAll(".js-usage-total").forEach((el) => {
-      el.textContent = raw;
-      el.setAttribute("data-value", raw);
-    });
-    if (!els.usageBtn) return;
-    const pretty = fmtInt(total);
-    els.usageBtn.title = "当前平台使用统计：今日总动作 " + pretty + " 次（模块点击 / 邮件推送 / 巡检 / 拨测）；点击查看今日 / 近 7 天 / 近 30 天 / 全部明细";
-    els.usageBtn.setAttribute("aria-label", "当前平台使用统计：今日总动作 " + pretty + " 次，点击查看详情");
-    els.usageBtn.setAttribute("data-today-actions", raw);
-  }
-
-  function markFooterFailed() {
-    if (!els.usageBtn) return;
-    if (els.usageBtn.getAttribute("data-today-actions") != null) return;
-    els.usageBtn.title = "当前平台使用统计：今日总动作加载失败，点击打开弹窗重试";
-    els.usageBtn.setAttribute("aria-label", "当前平台使用统计：今日总动作暂不可用，点击打开弹窗重试");
-  }
-
-  function updateFooter(data, reqId) {
-    const total = todayActions(data);
-    if (total == null) return;
-    if (reqId < state.footerSeqApplied) return;
-    state.footerSeqApplied = reqId;
-    setFooterTotal(total);
-  }
-
   // --------------------------------------------------------------- request
   function parseJsonSafe(text) {
     if (!text) return null;
@@ -193,11 +144,7 @@
         throw err;
       }
       return data;
-    })).then((data) => {
-      // 任何范围响应都带回 today，可同步刷新页脚；旧请求不覆盖更新值
-      updateFooter(data, reqId);
-      return data;
-    });
+    }));
     return { reqId, promise };
   }
 
@@ -678,7 +625,7 @@
   function closeUsage() {
     if (!state.open) return;
     state.open = false;
-    state.seq += 1; // 使进行中的弹窗响应失效（仍可更新页脚）
+    state.seq += 1; // 使进行中的弹窗响应失效
     state.status = "idle";
     els.modal.hidden = true;
     els.loading.hidden = true;
@@ -808,19 +755,10 @@
     if (!els.usageBtn) return;
     if (!els.modal || !els.dialog || !els.body || !els.loading || !els.error || !els.ranges ||
         !els.status || !els.refresh || !els.close || !els.closeBtn || !els.retry || !els.notes) {
-      // 首页标记不完整时仍尽量刷新页脚数字，不阻塞其他功能
-      loadFooter();
+      // 首页标记不完整时直接返回，不阻塞其他功能
       return;
     }
     bindEvents();
-    loadFooter();
-  }
-
-  function loadFooter() {
-    const req = requestUsage("today");
-    req.promise.catch(() => {
-      if (req.reqId >= state.footerSeqApplied) markFooterFailed();
-    });
   }
 
   if (document.readyState === "loading") {

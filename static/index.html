@@ -225,11 +225,11 @@
           </div>
           <span class="home-tile-cta" aria-hidden="true">→</span>
         </a>
-        <a class="home-tile" href="/ops-storage.html" title="平台容量分析：分析 Server 资源与队列瓶颈并给出扩容依据，查询 DeepFlow ClickHouse 节点库表容量、配置 / 实际保存时长、TTL 与增长趋势，以及 MySQL 库表数据量。">
+        <a class="home-tile" href="/ops-storage.html" title="平台容量分析：分析 Server 资源与队列瓶颈并给出扩容依据，查询 DeepFlow ClickHouse 节点库表容量、配置 / 实际保存时长、TTL 与增长趋势，以及 MySQL 库表数据量；支持慢查询分析（ClickHouse / MySQL），定位慢 SQL、全表扫描与连接压力并给出优化建议。">
           <span class="home-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5"/><path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/></svg></span>
           <div class="home-tile-body">
             <h4>平台容量分析</h4>
-            <p>平台容量分析：基于现有监控判断 Server CPU / 内存 / 队列瓶颈并给出扩容依据；查询 ClickHouse 多节点库表容量、配置 / 实际保存时长与增长；后台只读查询 MySQL 库表数据量。</p>
+            <p>平台容量分析：基于现有监控判断 Server CPU / 内存 / 队列瓶颈并给出扩容依据；查询 ClickHouse 多节点库表容量、配置 / 实际保存时长与增长；后台只读查询 MySQL 库表数据量；支持慢查询分析（ClickHouse / MySQL）：ClickHouse 只读 system.query_log / processes，MySQL 只读 performance_schema，定位慢 SQL、全表扫描、临时表与连接压力。</p>
             <div class="home-tile-meta"><span class="home-tag">Server 扩容</span><span class="home-tag">ClickHouse</span><span class="home-tag">MySQL</span></div>
           </div>
           <span class="home-tile-cta" aria-hidden="true">→</span>
@@ -346,8 +346,8 @@
       <div class="home-stat home-online" id="homeOnline" title="最近 5 分钟内活跃的访客数：按浏览器匿名 Cookie 去重，同一浏览器多标签算 1 个；不同浏览器 / 设备分别计数，未登录浏览介绍页也计入。">
         <b class="js-online-count">—</b><span><i class="home-online-dot"></i>当前访问（人）</span>
       </div>
-      <button type="button" class="home-stat home-usage" id="homeUsage" aria-haspopup="dialog" aria-controls="usageModal" aria-expanded="false" title="当前平台使用统计：查看今日 / 近 7 天 / 近 30 天 / 全部的模块点击、邮件推送、巡检与拨测；页脚数字为今日总动作数" aria-label="当前平台使用统计：今日总动作数加载中，点击查看详情">
-        <b class="js-usage-total">—</b><span>当前平台使用统计</span>
+      <button type="button" class="home-stat home-usage" id="homeUsage" aria-haspopup="dialog" aria-controls="usageModal" aria-expanded="false" title="查看当前平台使用统计：各模块点击量、邮件推送量、巡检次数、拨测次数等，可按今日 / 近 7 天 / 近 30 天 / 全部查看" aria-label="当前平台使用统计，点击查看详情">
+        <span>当前平台使用统计</span>
       </button>
     </div>
   </div>
@@ -728,7 +728,7 @@
     <div class="modal-head usage-head">
       <div class="usage-title-wrap">
         <h2 id="usageTitle">当前平台使用统计</h2>
-        <p class="usage-sub" id="usageSub">当前工作台全部已配置环境的模块点击、邮件推送、巡检与拨测情况；页脚数字为今日总动作数。</p>
+        <p class="usage-sub" id="usageSub">当前工作台全部已配置环境的模块点击、邮件推送、巡检与拨测情况，可按今日 / 近 7 天 / 近 30 天 / 全部查看。</p>
       </div>
       <button type="button" class="x usage-close" id="usageClose" aria-label="关闭当前平台使用统计" title="关闭 (Esc)">×</button>
     </div>
@@ -828,7 +828,7 @@
     </div>
 
     <div class="usage-foot">
-      <span class="usage-foot-tip">页脚数字 = 今日总动作数（4 项合计）；切换范围或刷新后同步最新值。</span>
+      <span class="usage-foot-tip">统计范围为当前工作台全部已配置环境；数据在每次打开或刷新时重新获取。</span>
       <button type="button" class="usage-close-btn" id="usageCloseBtn">关闭</button>
     </div>
   </div>

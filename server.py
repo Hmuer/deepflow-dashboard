@@ -33251,6 +33251,1173 @@ def _cap_mysql_run(env):
         return out
 
 
+# ---- 平台容量分析：慢查询分析（ClickHouse / MySQL） ----
+# 统一的口径：慢查询 = 耗时 >= threshold_ms（默认 1000ms）。
+# ClickHouse 实时只读 system.query_log / system.processes；MySQL 只读
+# performance_schema digest 汇总 + 全局状态 + 当前 processlist。结果不落盘。
+_CAP_SLOW_DEFAULT_THRESHOLD_MS = 1000
+_CAP_SLOW_MIN_THRESHOLD_MS = 100
+_CAP_SLOW_MAX_THRESHOLD_MS = 60000
+_CAP_SLOW_WINDOW_DEFAULT = 1440
+_CAP_SLOW_WINDOWS = (60, 360, 1440, 10080)
+_CAP_SLOW_MEMORY_HIGH_BYTES = 1024 * 1024 * 1024
+_CAP_SLOW_SQL_TEXT_LIMIT = 4000
+_CAP_SLOW_PATTERN_LIMIT = 100
+_CAP_SLOW_DIM_LIMIT = 20
+_CAP_SLOW_ACTIVE_LIMIT = 50
+_CAP_SLOW_CK_LOG_COMMENT = "df_slow_query_analysis"
+
+
+def _cap_slow_threshold(raw):
+    try:
+        n = int(float(raw))
+    except (TypeError, ValueError, OverflowError):
+        return _CAP_SLOW_DEFAULT_THRESHOLD_MS
+    if n < _CAP_SLOW_MIN_THRESHOLD_MS or n > _CAP_SLOW_MAX_THRESHOLD_MS:
+        return _CAP_SLOW_DEFAULT_THRESHOLD_MS
+    return n
+
+
+def _cap_slow_window(raw):
+    try:
+        n = int(float(raw))
+    except (TypeError, ValueError, OverflowError):
+        return _CAP_SLOW_WINDOW_DEFAULT
+    return n if n in _CAP_SLOW_WINDOWS else _CAP_SLOW_WINDOW_DEFAULT
+
+
+def _cap_slow_window_label(minutes):
+    labels = {60: "最近 1 小时", 360: "最近 6 小时",
+              1440: "最近 24 小时", 10080: "最近 7 天"}
+    return labels.get(int(minutes or 0), "最近 %s 分钟" % minutes)
+
+
+def _cap_slow_fmt_ms(ms):
+    v = _cap_num(ms)
+    if v is None:
+        return "—"
+    if v >= 1000:
+        return "%.2f s" % (v / 1000.0)
+    return "%.1f ms" % v
+
+
+def _cap_slow_fmt_bytes(n):
+    v = _cap_num(n)
+    if v is None or v < 0:
+        return "—"
+    units = ("B", "KB", "MB", "GB", "TB", "PB")
+    i = 0
+    while v >= 1024 and i < len(units) - 1:
+        v /= 1024.0
+        i += 1
+    if i == 0:
+        return "%d %s" % (int(round(v)), units[i])
+    return "%.*f %s" % (1 if v >= 100 else 2, v, units[i])
+
+
+def _cap_slow_fmt_int(n):
+    v = _cap_num(n)
+    if v is None:
+        return "—"
+    return "{:,}".format(int(round(v)))
+
+
+def _cap_slow_fmt_pct(v):
+    n = _cap_num(v)
+    return "—" if n is None else "%.1f%%" % n
+
+
+def _cap_slow_sql_text(raw, limit=None):
+    text = str(raw if raw is not None else "").replace("\x00", " ")
+    text = re.sub(r"\s+", " ", text).strip()
+    cap = int(limit or _CAP_SLOW_SQL_TEXT_LIMIT)
+    if len(text) > cap:
+        text = text[:cap - 1] + "…"
+    return text
+
+
+def _cap_slow_error_text(raw, limit=500):
+    text = re.sub(r"\s+", " ", str(raw if raw is not None else "")).strip()
+    return text[:limit]
+
+
+def _cap_slow_duration_text(seconds):
+    try:
+        sec = max(0, int(float(seconds or 0)))
+    except (TypeError, ValueError):
+        sec = 0
+    if sec <= 0:
+        return "0 秒"
+    days, rem = divmod(sec, 86400)
+    hours, rem = divmod(rem, 3600)
+    mins, _ = divmod(rem, 60)
+    parts = []
+    if days:
+        parts.append("%d 天" % days)
+    if hours:
+        parts.append("%d 小时" % hours)
+    if mins and not days:
+        parts.append("%d 分钟" % mins)
+    if not parts:
+        parts.append("%d 秒" % sec)
+    return " ".join(parts[:2])
+
+
+def _cap_slow_finding(level, category, title, detail, brief, advice=""):
+    return {
+        "level": level, "category": category, "title": title,
+        "detail": detail, "brief": brief, "advice": advice,
+    }
+
+
+def _cap_slow_pack_findings(findings, fallback_advice, force_status=None):
+    """按 risk -> warn -> info -> ok 排序，生成状态 / 摘要 / 去重建议。"""
+    order = {"risk": 0, "warn": 1, "info": 2, "ok": 3}
+    items = [f for f in (findings or []) if isinstance(f, dict)]
+    items.sort(key=lambda f: (order.get(f.get("level"), 9),
+                              f.get("category") or "", f.get("title") or ""))
+    risks = len([f for f in items if f.get("level") == "risk"])
+    warns = len([f for f in items if f.get("level") == "warn"])
+    infos = len([f for f in items if f.get("level") == "info"])
+    if risks:
+        status = "risk"
+    elif warns:
+        status = "warn"
+    elif force_status:
+        status = force_status
+    else:
+        status = "ok" if items else "unknown"
+    notable = [f for f in items if f.get("level") in ("risk", "warn", "info")]
+    briefs = [f.get("brief") or f.get("title") or "" for f in notable[:3]]
+    if briefs:
+        headline = "；".join([b for b in briefs if b])
+        if len(notable) > 3:
+            headline += " 等"
+    else:
+        headline = "未发现明显慢查询风险"
+    advice = []
+    for f in items:
+        if f.get("level") in ("risk", "warn", "info") and f.get("advice"):
+            if f["advice"] not in advice:
+                advice.append(f["advice"])
+    if not advice:
+        if fallback_advice:
+            advice.append(fallback_advice)
+    return {
+        "status": status,
+        "headline": headline,
+        "risks": risks, "warns": warns, "infos": infos,
+        "findings": items,
+        "advice": advice,
+    }
+
+
+def _cap_mysql_unescape_batch(s):
+    """还原 mysql -N -B 输出中的转义（\\n / \\t / \\\\ 等）。"""
+    text = str(s if s is not None else "")
+    if "\\" not in text:
+        return text
+    mapping = {"n": "\n", "t": "\t", "r": "\r", "0": "\x00", "\\": "\\"}
+    out = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\" and i + 1 < len(text) and text[i + 1] in mapping:
+            out.append(mapping[text[i + 1]])
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+_CAP_MYSQL_SLOW_STATUS_VARS = (
+    "Uptime", "Questions", "Slow_queries", "Threads_connected", "Threads_running",
+    "Max_used_connections", "Aborted_clients", "Aborted_connects",
+    "Created_tmp_disk_tables", "Created_tmp_tables", "Select_full_join", "Select_scan",
+    "Sort_merge_passes", "Innodb_row_lock_waits", "Innodb_row_lock_time",
+    "Innodb_row_lock_time_avg", "Table_locks_waited",
+    "Innodb_buffer_pool_read_requests", "Innodb_buffer_pool_reads",
+    "Innodb_buffer_pool_pages_total", "Innodb_buffer_pool_pages_free",
+    "Connection_errors_max_connections",
+)
+_CAP_MYSQL_SLOW_SELF_SQL = (
+    "df_slow_analysis",
+    "events_statements_summary_by_digest",
+    "events_statements_summary_by_user_by_event_name",
+    "setup_consumers",
+    "information_schema`.`processlist",
+    "information_schema.processlist",
+    "version_comment",
+    "show global status",
+    "@@`performance_schema`",
+    "@@performance_schema",
+)
+
+
+def _cap_mysql_slow_queries():
+    """慢查询分析各 section 的只读 SQL；以 @@CM_SECTION 分段返回。"""
+    self_filter = (
+        " AND COALESCE(DIGEST_TEXT,'') NOT LIKE '%df_slow_analysis%'"
+        " AND COALESCE(DIGEST_TEXT,'') NOT LIKE '%events_statements_summary_by_digest%'"
+        " AND COALESCE(DIGEST_TEXT,'') NOT LIKE '%events_statements_summary_by_user_by_event_name%'"
+        " AND COALESCE(DIGEST_TEXT,'') NOT LIKE '%setup_consumers%'"
+        " AND COALESCE(DIGEST_TEXT,'') NOT LIKE '%processlist%'"
+        " AND COALESCE(DIGEST_TEXT,'') NOT LIKE '%version_comment%'"
+        " AND COALESCE(DIGEST_TEXT,'') NOT LIKE 'SHOW GLOBAL STATUS%'"
+        " AND COALESCE(DIGEST_TEXT,'') NOT LIKE '%@@%performance_schema%'"
+    )
+    digest_cols = (
+        "COALESCE(SCHEMA_NAME,'') AS df_slow_analysis_schema, "
+        "COALESCE(DIGEST,''), COALESCE(DIGEST_TEXT,''), "
+        "COUNT_STAR, ROUND(SUM_TIMER_WAIT/1000000000,3), "
+        "ROUND(AVG_TIMER_WAIT/1000000000,3), ROUND(MAX_TIMER_WAIT/1000000000,3), "
+        "SUM_ROWS_EXAMINED, SUM_ROWS_SENT, SUM_ROWS_AFFECTED, "
+        "SUM_NO_INDEX_USED, SUM_NO_GOOD_INDEX_USED, "
+        "SUM_CREATED_TMP_DISK_TABLES, SUM_CREATED_TMP_TABLES, "
+        "SUM_SELECT_SCAN, SUM_SELECT_FULL_JOIN, SUM_SORT_MERGE_PASSES, "
+        "ROUND(SUM_LOCK_TIME/1000000000,3), SUM_ERRORS, SUM_WARNINGS, "
+        "COALESCE(DATE_FORMAT(FIRST_SEEN,'%Y-%m-%d %H:%i:%s'),''), "
+        "COALESCE(DATE_FORMAT(LAST_SEEN,'%Y-%m-%d %H:%i:%s'),'')"
+    )
+    digest_from = (
+        " FROM performance_schema.events_statements_summary_by_digest"
+        " WHERE DIGEST IS NOT NULL" + self_filter
+    )
+    q = OrderedDict()
+    q["meta"] = (
+        "SELECT VERSION(), @@hostname, @@port, @@performance_schema, "
+        "@@slow_query_log, @@long_query_time, @@log_output, @@max_connections, "
+        "@@innodb_buffer_pool_size"
+    )
+    q["consumers"] = (
+        "SELECT NAME, ENABLED FROM performance_schema.setup_consumers "
+        "WHERE NAME IN ('statements_digest','statements_history_long','events_statements_current')"
+    )
+    q["status"] = (
+        "SHOW GLOBAL STATUS WHERE Variable_name IN ('" +
+        "','".join(_CAP_MYSQL_SLOW_STATUS_VARS) + "')"
+    )
+    q["digest_summary"] = (
+        "SELECT COUNT(*) AS df_slow_analysis_count, COALESCE(SUM(COUNT_STAR),0), "
+        "ROUND(COALESCE(SUM(SUM_TIMER_WAIT),0)/1000000000,3), "
+        "ROUND(COALESCE(MAX(MAX_TIMER_WAIT),0)/1000000000,3), "
+        "COALESCE(SUM(SUM_ROWS_EXAMINED),0), COALESCE(SUM(SUM_ROWS_SENT),0), "
+        "COALESCE(SUM(SUM_NO_INDEX_USED),0), COALESCE(SUM(SUM_NO_GOOD_INDEX_USED),0), "
+        "COALESCE(SUM(SUM_SELECT_SCAN),0), COALESCE(SUM(SUM_SELECT_FULL_JOIN),0), "
+        "COALESCE(SUM(SUM_CREATED_TMP_DISK_TABLES),0), "
+        "COALESCE(SUM(SUM_CREATED_TMP_TABLES),0), "
+        "COALESCE(SUM(SUM_SORT_MERGE_PASSES),0), "
+        "ROUND(COALESCE(SUM(SUM_LOCK_TIME),0)/1000000000,3), "
+        "COALESCE(SUM(SUM_ERRORS),0), COALESCE(SUM(SUM_WARNINGS),0), "
+        "COALESCE(DATE_FORMAT(MIN(FIRST_SEEN),'%Y-%m-%d %H:%i:%s'),''), "
+        "COALESCE(DATE_FORMAT(MAX(LAST_SEEN),'%Y-%m-%d %H:%i:%s'),'')" + digest_from
+    )
+    q["digest"] = (
+        "SELECT " + digest_cols + digest_from +
+        " ORDER BY SUM_TIMER_WAIT DESC LIMIT 300"
+    )
+    q["digest_max"] = (
+        "SELECT " + digest_cols + digest_from +
+        " ORDER BY MAX_TIMER_WAIT DESC LIMIT 100"
+    )
+    q["digest_scan"] = (
+        "SELECT " + digest_cols + digest_from +
+        " ORDER BY SUM_ROWS_EXAMINED DESC LIMIT 100"
+    )
+    q["digest_q"] = (
+        "SELECT COALESCE(SCHEMA_NAME,'') AS df_slow_analysis_schema, "
+        "COALESCE(DIGEST,''), ROUND(QUANTILE_95/1000000000,3), "
+        "ROUND(QUANTILE_99/1000000000,3)" + digest_from +
+        " ORDER BY SUM_TIMER_WAIT DESC LIMIT 500"
+    )
+    q["by_schema"] = (
+        "SELECT COALESCE(SCHEMA_NAME,'') AS df_slow_analysis_schema, "
+        "COUNT(*), COALESCE(SUM(COUNT_STAR),0), "
+        "ROUND(COALESCE(SUM(SUM_TIMER_WAIT),0)/1000000000,3), "
+        "COALESCE(SUM(SUM_ROWS_EXAMINED),0), COALESCE(SUM(SUM_NO_INDEX_USED),0), "
+        "ROUND(COALESCE(SUM(SUM_LOCK_TIME),0)/1000000000,3), "
+        "COALESCE(SUM(SUM_ERRORS),0)" + digest_from +
+        " GROUP BY SCHEMA_NAME ORDER BY SUM(SUM_TIMER_WAIT) DESC LIMIT 20"
+    )
+    q["by_user"] = (
+        "SELECT COALESCE(USER,''), COALESCE(SUM(COUNT_STAR),0), "
+        "ROUND(COALESCE(SUM(SUM_TIMER_WAIT),0)/1000000000,3), "
+        "ROUND(COALESCE(MAX(MAX_TIMER_WAIT),0)/1000000000,3) "
+        "FROM performance_schema.events_statements_summary_by_user_by_event_name "
+        "WHERE EVENT_NAME LIKE 'statement/sql/%' AND EVENT_NAME <> 'statement/sql/error' "
+        "AND USER IS NOT NULL GROUP BY USER HAVING SUM(COUNT_STAR) > 0 "
+        "ORDER BY SUM(SUM_TIMER_WAIT) DESC LIMIT 20"
+    )
+    q["processlist"] = (
+        "SELECT ID, COALESCE(USER,''), COALESCE(HOST,''), COALESCE(DB,''), "
+        "COALESCE(COMMAND,''), TIME, COALESCE(STATE,''), COALESCE(INFO,'') "
+        "FROM information_schema.processlist "
+        "WHERE COMMAND IN ('Query','Execute','Prepare','Fetch') "
+        "AND USER <> 'event_scheduler' AND INFO IS NOT NULL AND INFO <> '' "
+        "AND TIME >= 1 ORDER BY TIME DESC LIMIT 50"
+    )
+    return q
+
+
+def _cap_mysql_slow_cmd():
+    q = _cap_mysql_slow_queries()
+    parts = [
+        "MYSQL_PWD={password}; export MYSQL_PWD; "
+        "df_mysql() { mysql --host={host} --port={port} --user={user} "
+        "--default-character-set=utf8mb4 --connect-timeout=8 -N -B -e \"$1\"; }; "
+    ]
+    for name, sql in q.items():
+        parts.append("echo '@@CM_SECTION:%s'; df_mysql \"%s\" 2>&1 || true; "
+                     % (name, sql))
+    parts.append("echo '@@CM_SECTION:done'")
+    return "".join(parts)
+
+
+_CAP_MYSQL_SLOW_CMD = _cap_mysql_slow_cmd()
+
+
+def _cap_mysql_slow_sections(stdout):
+    raw = _cm_parse_sections(stdout or "")
+    data = OrderedDict()
+    errors = OrderedDict()
+    for name, text in raw.items():
+        rows = []
+        errs = []
+        for line in str(text or "").splitlines():
+            s = line.rstrip("\r")
+            st = s.strip()
+            if not st:
+                continue
+            if re.match(r"^(ERROR\s+\d+|ERROR:|mysql:\s*\[ERROR\])", st, re.I):
+                errs.append(st[:500])
+                continue
+            if re.match(r"^mysql:\s*\[Warning\]", st, re.I):
+                continue
+            rows.append(s)
+        data[name] = rows
+        errors[name] = errs
+    return raw, data, errors
+
+
+def _cap_mysql_slow_meta_error(raw, errors):
+    if errors.get("meta"):
+        return "；".join(errors["meta"])[:800]
+    text = re.sub(r"\s+", " ", str(raw.get("meta") or "")).strip()
+    if text:
+        return "无法解析 MySQL 基础信息：" + text[:500]
+    return "无法读取 MySQL 基础信息（连接失败或输出为空）"
+
+
+def _cap_mysql_slow_digest_rows(lines):
+    rows = []
+    for raw in lines or []:
+        p = raw.split("\t")
+        if len(p) < 22:
+            continue
+        digest = p[1].strip()
+        if not digest:
+            continue
+        sql = _cap_slow_sql_text(_cap_mysql_unescape_batch(p[2]))
+        low = sql.lower()
+        if any(marker.lower() in low for marker in _CAP_MYSQL_SLOW_SELF_SQL):
+            continue
+        rows.append({
+            "digest": digest,
+            "schema": _cap_mysql_unescape_batch(p[0].strip()),
+            "sql": sql,
+            "calls": _cap_int(p[3]),
+            "total_ms": _cap_num(p[4]) or 0.0,
+            "avg_ms": _cap_num(p[5]) or 0.0,
+            "max_ms": _cap_num(p[6]) or 0.0,
+            "rows_examined": _cap_int(p[7]),
+            "rows_sent": _cap_int(p[8]),
+            "rows_affected": _cap_int(p[9]),
+            "no_index_used": _cap_int(p[10]),
+            "no_good_index_used": _cap_int(p[11]),
+            "tmp_disk_tables": _cap_int(p[12]),
+            "tmp_tables": _cap_int(p[13]),
+            "full_scan": _cap_int(p[14]),
+            "full_join": _cap_int(p[15]),
+            "sort_merge_passes": _cap_int(p[16]),
+            "lock_time_ms": _cap_num(p[17]) or 0.0,
+            "errors": _cap_int(p[18]),
+            "warnings": _cap_int(p[19]),
+            "first_seen": _cap_mysql_unescape_batch(p[20].strip()),
+            "last_seen": _cap_mysql_unescape_batch(p[21].strip()),
+        })
+    return rows
+
+
+def _cap_mysql_slow_parse(stdout, threshold_ms=1000):
+    raw, data, errors = _cap_mysql_slow_sections(stdout)
+    out = {
+        "meta": {}, "meta_error": "", "status": {}, "consumers": {},
+        "digest_available": False, "digest_error": "",
+        "digest_summary": {
+            "patterns": 0, "calls": 0, "total_ms": 0.0, "max_ms": 0.0,
+            "rows_examined": 0, "rows_sent": 0, "no_index_used": 0,
+            "no_good_index_used": 0, "full_scan": 0, "full_join": 0,
+            "tmp_disk_tables": 0, "tmp_tables": 0, "sort_merge_passes": 0,
+            "lock_time_ms": 0.0, "errors": 0, "warnings": 0,
+            "from": "", "to": "",
+        },
+        "patterns": [], "by_schema": [], "by_user": [], "active": [],
+        "p95_available": False, "errors": [], "notes": [], "raw": raw,
+    }
+    meta_rows = data.get("meta") or []
+    if meta_rows:
+        p = meta_rows[0].split("\t")
+        if len(p) >= 9:
+            out["meta"] = {
+                "version": p[0].strip(),
+                "hostname": p[1].strip(),
+                "port": p[2].strip(),
+                "performance_schema": _cap_int(p[3]) != 0,
+                "slow_query_log": _cap_int(p[4]) != 0,
+                "long_query_time_s": _cap_num(p[5]) or 0.0,
+                "log_output": p[6].strip(),
+                "max_connections": _cap_int(p[7]),
+                "innodb_buffer_pool_bytes": _cap_int(p[8]),
+            }
+    if not out["meta"]:
+        out["meta_error"] = _cap_mysql_slow_meta_error(raw, errors)
+        return out
+    for line in data.get("status") or []:
+        p = line.split("\t")
+        if len(p) < 2:
+            continue
+        key = p[0].strip()
+        val = p[1].strip()
+        num = _cap_num(val)
+        out["status"][key] = num if num is not None else val
+    for line in data.get("consumers") or []:
+        p = line.split("\t")
+        if len(p) >= 2:
+            out["consumers"][p[0].strip()] = p[1].strip().upper()
+    ds_rows = data.get("digest_summary") or []
+    ds_errs = errors.get("digest_summary") or []
+    if ds_rows:
+        p = ds_rows[0].split("\t")
+        if len(p) >= 18:
+            out["digest_available"] = True
+            out["digest_summary"] = {
+                "patterns": _cap_int(p[0]), "calls": _cap_int(p[1]),
+                "total_ms": _cap_num(p[2]) or 0.0,
+                "max_ms": _cap_num(p[3]) or 0.0,
+                "rows_examined": _cap_int(p[4]), "rows_sent": _cap_int(p[5]),
+                "no_index_used": _cap_int(p[6]),
+                "no_good_index_used": _cap_int(p[7]),
+                "full_scan": _cap_int(p[8]), "full_join": _cap_int(p[9]),
+                "tmp_disk_tables": _cap_int(p[10]), "tmp_tables": _cap_int(p[11]),
+                "sort_merge_passes": _cap_int(p[12]),
+                "lock_time_ms": _cap_num(p[13]) or 0.0,
+                "errors": _cap_int(p[14]), "warnings": _cap_int(p[15]),
+                "from": _cap_mysql_unescape_batch(p[16].strip()),
+                "to": _cap_mysql_unescape_batch(p[17].strip()),
+            }
+        else:
+            ds_errs = list(ds_errs) + ["digest_summary 输出列数不足（%d/18）" % len(p)]
+    if not out["meta"].get("performance_schema"):
+        # 8.4 在 performance_schema=OFF 时仍保留空表，digest_summary 会返回全 0 行；
+        # 此时不能把 digest 视为可用，统一走降级路径。
+        out["digest_available"] = False
+        if not ds_errs:
+            ds_errs = ["performance_schema=OFF，digest 汇总不可用"]
+    if not out["digest_available"]:
+        out["digest_error"] = ("；".join(ds_errs) if ds_errs else
+                               "未读取到 performance_schema digest 汇总")
+    qmap = {}
+    q_errs = errors.get("digest_q") or []
+    for line in data.get("digest_q") or []:
+        p = line.split("\t")
+        if len(p) < 4:
+            continue
+        q_schema = _cap_mysql_unescape_batch(p[0].strip())
+        digest = p[1].strip()
+        if not digest:
+            continue
+        p95 = _cap_num(p[2])
+        p99 = _cap_num(p[3])
+        qmap[(q_schema, digest)] = {"p95_ms": p95, "p99_ms": p99}
+        if p95 is not None:
+            out["p95_available"] = True
+    merged = OrderedDict()
+    for section in ("digest", "digest_max", "digest_scan"):
+        for row in _cap_mysql_slow_digest_rows(data.get(section) or []):
+            key = (row["schema"], row["digest"])
+            if key not in merged:
+                merged[key] = row
+    ds = out["digest_summary"]
+    total_calls = ds["calls"] or 0
+    total_ms = ds["total_ms"] or 0.0
+    patterns = []
+    for key, row in merged.items():
+        digest = row["digest"]
+        q = qmap.get((row["schema"], digest)) or {}
+        p95 = q.get("p95_ms")
+        p99 = q.get("p99_ms")
+        calls = row["calls"]
+        avg_ms = row["avg_ms"]
+        max_ms = row["max_ms"]
+        # QUANTILE_95/99 基于直方图，可能略高于 MAX_TIMER_WAIT；展示与判定前钳到 max。
+        if p95 is not None:
+            p95 = min(p95, max_ms)
+        if p99 is not None:
+            p99 = min(p99, max_ms)
+        total = row["total_ms"]
+        call_share = round(calls * 100.0 / total_calls, 2) if total_calls else 0.0
+        time_share = round(total * 100.0 / total_ms, 2) if total_ms else 0.0
+        ratio = (round(row["rows_examined"] * 1.0 / row["rows_sent"], 2)
+                 if row["rows_sent"] > 0 else None)
+        rows_per_call = round(row["rows_examined"] * 1.0 / calls, 2) if calls else 0.0
+        is_slow = (avg_ms >= threshold_ms or max_ms >= threshold_ms or
+                   (p95 is not None and calls >= 5 and p95 >= threshold_ms))
+        flags = []
+        if is_slow:
+            flags.append("slow")
+        if avg_ms >= threshold_ms:
+            flags.append("slow_avg")
+        if p95 is not None and calls >= 5 and p95 >= threshold_ms:
+            flags.append("slow_p95")
+        if max_ms >= threshold_ms:
+            flags.append("slow_max")
+        if row["no_index_used"] > 0 or row["no_good_index_used"] > 0:
+            flags.append("no_index")
+        if row["full_scan"] > 0 or (ratio is not None and ratio >= 100):
+            flags.append("full_scan")
+        if rows_per_call >= 10000:
+            flags.append("heavy_scan")
+        if row["tmp_disk_tables"] > 0:
+            flags.append("tmp_disk")
+        if row["sort_merge_passes"] > 0:
+            flags.append("sort_spill")
+        if (row["lock_time_ms"] >= 1000 or
+                (calls and row["lock_time_ms"] / calls >= 10)):
+            flags.append("lock")
+        if row["errors"] > 0:
+            flags.append("error")
+        if calls >= 1000 or (calls >= 100 and call_share >= 5):
+            flags.append("high_freq")
+        patterns.append({
+            "digest": digest, "schema": row["schema"], "sql": row["sql"],
+            "calls": calls, "avg_ms": round(avg_ms, 2),
+            "p95_ms": round(p95, 2) if p95 is not None else None,
+            "p99_ms": round(p99, 2) if p99 is not None else None,
+            "max_ms": round(max_ms, 2),
+            "total_ms": round(total, 2),
+            "time_share_pct": time_share, "call_share_pct": call_share,
+            "rows_examined": row["rows_examined"], "rows_sent": row["rows_sent"],
+            "rows_affected": row["rows_affected"],
+            "rows_per_call": rows_per_call, "rows_examined_per_sent": ratio,
+            "no_index_used": row["no_index_used"],
+            "no_good_index_used": row["no_good_index_used"],
+            "full_scan": row["full_scan"], "full_join": row["full_join"],
+            "tmp_disk_tables": row["tmp_disk_tables"],
+            "tmp_tables": row["tmp_tables"],
+            "sort_merge_passes": row["sort_merge_passes"],
+            "lock_time_ms": round(row["lock_time_ms"], 2),
+            "errors": row["errors"], "warnings": row["warnings"],
+            "first_seen": row["first_seen"], "last_seen": row["last_seen"],
+            "is_slow": is_slow, "flags": flags,
+        })
+    patterns.sort(key=lambda x: (-x["total_ms"], x["digest"]))
+    out["patterns"] = patterns[:500]
+    for line in data.get("by_schema") or []:
+        p = line.split("\t")
+        if len(p) < 8:
+            continue
+        calls = _cap_int(p[2])
+        total = _cap_num(p[3]) or 0.0
+        out["by_schema"].append({
+            "name": _cap_mysql_unescape_batch(p[0].strip()) or "（未知库）",
+            "patterns": _cap_int(p[1]), "calls": calls,
+            "total_ms": round(total, 2),
+            "avg_ms": round(total / calls, 2) if calls else 0.0,
+            "rows_examined": _cap_int(p[4]),
+            "no_index_used": _cap_int(p[5]),
+            "lock_time_ms": round(_cap_num(p[6]) or 0.0, 2),
+            "errors": _cap_int(p[7]),
+            "time_share_pct": round(total * 100.0 / total_ms, 2) if total_ms else 0.0,
+        })
+    out["by_schema"].sort(key=lambda x: (-x["total_ms"], x["name"]))
+    out["by_schema"] = out["by_schema"][:_CAP_SLOW_DIM_LIMIT]
+    for line in data.get("by_user") or []:
+        p = line.split("\t")
+        if len(p) < 4:
+            continue
+        calls = _cap_int(p[1])
+        total = _cap_num(p[2]) or 0.0
+        out["by_user"].append({
+            "name": _cap_mysql_unescape_batch(p[0].strip()) or "（未知用户）",
+            "calls": calls, "total_ms": round(total, 2),
+            "avg_ms": round(total / calls, 2) if calls else 0.0,
+            "max_ms": round(_cap_num(p[3]) or 0.0, 2),
+            "time_share_pct": min(100.0, round(total * 100.0 / total_ms, 2)) if total_ms else 0.0,
+        })
+    out["by_user"].sort(key=lambda x: (-x["total_ms"], x["name"]))
+    out["by_user"] = out["by_user"][:_CAP_SLOW_DIM_LIMIT]
+    for line in data.get("processlist") or []:
+        p = line.split("\t")
+        if len(p) < 8:
+            continue
+        query = _cap_slow_sql_text(_cap_mysql_unescape_batch(p[7]), 2000)
+        user = _cap_mysql_unescape_batch(p[1].strip())
+        command = _cap_mysql_unescape_batch(p[4].strip())
+        if not query or user == "event_scheduler" or command.lower() == "sleep":
+            continue
+        out["active"].append({
+            "id": _cap_int(p[0]),
+            "user": user,
+            "host": _cap_mysql_unescape_batch(p[2].strip()),
+            "db": _cap_mysql_unescape_batch(p[3].strip()),
+            "command": command,
+            "time_s": _cap_int(p[5]),
+            "state": _cap_mysql_unescape_batch(p[6].strip()),
+            "query": query,
+        })
+    out["active"].sort(key=lambda x: -x["time_s"])
+    out["active"] = out["active"][:_CAP_SLOW_ACTIVE_LIMIT]
+    # 可选 section 的失败不阻断主流程；performance_schema 关闭 / digest 不可用时，
+    # 依赖 digest 的 section 失败属于预期，只在 findings 中给出一次明确指引。
+    digest_dep_sections = (
+        "consumers", "digest_summary", "digest", "digest_max", "digest_scan",
+        "digest_q", "by_schema", "by_user",
+    )
+    p95_note = "当前 MySQL 版本不支持 QUANTILE_95/99 分位数，P95/P99 未展示（需要 MySQL 8.0.2+）。"
+    ps_on = bool(out["meta"].get("performance_schema"))
+    q_err_text = " ".join(q_errs or [])
+    q_is_version = ("QUANTILE" in q_err_text.upper() or
+                    "unknown column" in q_err_text.lower())
+    if ps_on and out["digest_available"] and q_errs and not out["p95_available"] and q_is_version:
+        out["notes"].append(p95_note)
+    for section, rows in errors.items():
+        if not rows:
+            continue
+        if section == "meta":
+            continue
+        if section in digest_dep_sections and not out["digest_available"]:
+            continue
+        if section == "digest_q":
+            if (ps_on and out["digest_available"] and q_is_version and
+                    p95_note not in out["notes"]):
+                out["notes"].append(p95_note)
+            elif ps_on and out["digest_available"] and not q_is_version:
+                out["errors"].append("digest_q：%s" % "；".join(rows)[:300])
+            continue
+        out["errors"].append("%s：%s" % (section, "；".join(rows)[:300]))
+    if errors.get("digest_summary"):
+        out["digest_error"] = "；".join(errors["digest_summary"])[:500]
+    return out
+
+
+def _cap_mysql_slow_summary(parsed, threshold_ms):
+    meta = parsed.get("meta") or {}
+    status = parsed.get("status") or {}
+    ds = parsed.get("digest_summary") or {}
+    patterns = parsed.get("patterns") or []
+    active = parsed.get("active") or []
+    def si(name):
+        v = status.get(name)
+        try:
+            return int(float(v))
+        except (TypeError, ValueError):
+            return 0
+    uptime = si("Uptime")
+    questions = si("Questions")
+    slow_queries = si("Slow_queries")
+    connected = si("Threads_connected")
+    running = si("Threads_running")
+    max_conn = _cap_int(meta.get("max_connections"))
+    slow_patterns = [p for p in patterns if p.get("is_slow")]
+    slow_pattern_calls = sum(p.get("calls") or 0 for p in slow_patterns)
+    slow_pattern_time = sum(p.get("total_ms") or 0.0 for p in slow_patterns)
+    total_ms = float(ds.get("total_ms") or 0.0)
+    total_calls = int(ds.get("calls") or 0)
+    slow_active = [a for a in active if (a.get("time_s") or 0) * 1000 >= threshold_ms]
+    longest_active = max([a.get("time_s") or 0 for a in active] or [0])
+    rows_examined = int(ds.get("rows_examined") or 0)
+    rows_sent = int(ds.get("rows_sent") or 0)
+    read_req = si("Innodb_buffer_pool_read_requests")
+    read_phys = si("Innodb_buffer_pool_reads")
+    hit_pct = (round((1.0 - read_phys * 1.0 / read_req) * 100.0, 2)
+               if read_req > 0 else None)
+    if hit_pct is not None:
+        hit_pct = max(0.0, min(100.0, hit_pct))
+    summary = {
+        "status": "unknown", "headline": "",
+        "risks": 0, "warns": 0, "infos": 0,
+        "digest_available": bool(parsed.get("digest_available")),
+        "digest_patterns": int(ds.get("patterns") or 0),
+        "digest_calls": total_calls,
+        "digest_total_ms": round(total_ms, 2),
+        "digest_avg_ms": round(total_ms / total_calls, 2) if total_calls else 0.0,
+        "digest_max_ms": round(_cap_num(ds.get("max_ms")) or 0.0, 2),
+        "slow_patterns": len(slow_patterns),
+        "slow_pattern_calls": slow_pattern_calls,
+        "slow_pattern_time_ms": round(slow_pattern_time, 2),
+        "slow_pattern_time_share_pct": (round(slow_pattern_time * 100.0 / total_ms, 2)
+                                        if total_ms else 0.0),
+        "slow_queries": slow_queries,
+        "slow_queries_per_hour": round(slow_queries * 3600.0 / uptime, 2) if uptime else 0.0,
+        "long_query_time_s": float(meta.get("long_query_time_s") or 0.0),
+        "slow_query_log": bool(meta.get("slow_query_log")),
+        "performance_schema": bool(meta.get("performance_schema")),
+        "p95_available": bool(parsed.get("p95_available")),
+        "qps": round(questions * 1.0 / uptime, 2) if uptime else 0.0,
+        "uptime_seconds": uptime,
+        "threads_connected": connected,
+        "threads_running": running,
+        "max_connections": max_conn,
+        "connection_usage_pct": (round(connected * 100.0 / max_conn, 2)
+                                 if max_conn > 0 else 0.0),
+        "max_used_connections": si("Max_used_connections"),
+        "active_queries": len(active),
+        "slow_active_queries": len(slow_active),
+        "longest_active_seconds": round(float(longest_active), 2),
+        "rows_examined": rows_examined, "rows_sent": rows_sent,
+        "rows_examined_per_sent": (round(rows_examined * 1.0 / rows_sent, 2)
+                                   if rows_sent > 0 else None),
+        "no_index_used": int(ds.get("no_index_used") or 0),
+        "no_good_index_used": int(ds.get("no_good_index_used") or 0),
+        "full_scan": int(ds.get("full_scan") or 0),
+        "full_join": int(ds.get("full_join") or 0),
+        "tmp_disk_tables": int(ds.get("tmp_disk_tables") or 0),
+        "tmp_tables": int(ds.get("tmp_tables") or 0),
+        "sort_merge_passes": int(ds.get("sort_merge_passes") or 0),
+        "lock_time_ms": round(_cap_num(ds.get("lock_time_ms")) or 0.0, 2),
+        "innodb_row_lock_waits": si("Innodb_row_lock_waits"),
+        "innodb_row_lock_time_avg_ms": round(_cap_num(status.get("Innodb_row_lock_time_avg")) or 0.0, 2),
+        "errors_total": int(ds.get("errors") or 0),
+        "warnings_total": int(ds.get("warnings") or 0),
+        "buffer_pool_read_requests": read_req,
+        "buffer_pool_reads": read_phys,
+        "buffer_pool_hit_pct": hit_pct,
+        "digest_from": ds.get("from") or "",
+        "digest_to": ds.get("to") or "",
+        "aborted_clients": si("Aborted_clients"),
+        "aborted_connects": si("Aborted_connects"),
+    }
+    return summary
+
+
+def _cap_mysql_slow_findings(parsed, summary, threshold_ms):
+    meta = parsed.get("meta") or {}
+    consumers = parsed.get("consumers") or {}
+    patterns = parsed.get("patterns") or []
+    s = summary
+    T = threshold_ms
+    out = []
+
+    def add(level, category, title, detail, brief, advice=""):
+        out.append(_cap_slow_finding(level, category, title, detail, brief, advice))
+
+    # 1) performance_schema / digest 可用性
+    if not meta.get("performance_schema"):
+        add("warn", "config", "performance_schema 未开启，无法统计 SQL 模式",
+            "实例 @@performance_schema=0；当前只能读取 Slow_queries、连接与当前会话。",
+            "performance_schema 未开启",
+            "在 MySQL 配置中启用 performance_schema=ON 并重启实例（先按 DBA 规范评估开销）；"
+            "启用后本页可汇总慢 SQL 模式、扫描行、临时表与锁等待。")
+    elif not parsed.get("digest_available"):
+        add("warn", "config", "未能读取 performance_schema digest 汇总",
+            (parsed.get("digest_error") or "digest 查询失败")[:500],
+            "digest 汇总不可用",
+            "确认执行账号对 performance_schema 有 SELECT 权限、MySQL 版本 ≥5.6，并检查 "
+            "performance_schema.setup_consumers 中 statements_digest 是否启用。")
+    elif consumers.get("statements_digest") not in (None, "YES"):
+        add("warn", "config", "statements_digest 消费者未启用",
+            "performance_schema.setup_consumers 中 statements_digest=%s，digest 表可能为空。"
+            % consumers.get("statements_digest"),
+            "digest 消费者未启用",
+            "执行 UPDATE performance_schema.setup_consumers SET ENABLED='YES' "
+            "WHERE NAME='statements_digest';（或写入 my.cnf 的 performance_schema_consumers）"
+            "，等待新查询产生后再分析。")
+
+    # 2) Slow_queries（long_query_time 口径）
+    if s["slow_queries"] > 0:
+        level = "risk" if ((s["slow_queries"] >= 50 and s["slow_queries_per_hour"] >= 1) or
+                           s["slow_queries_per_hour"] >= 10) else "warn"
+        add(level, "slow", "Slow_queries 累计 %d 次（long_query_time=%s s）" % (
+            s["slow_queries"], ("%.3f" % s["long_query_time_s"]).rstrip("0").rstrip(".")),
+            "实例运行 %s，Slow_queries=%d，折合约 %.2f 次/小时；long_query_time=%.3f s。"
+            "该计数是 long_query_time 口径的累计值，与页面阈值 %s 口径不同。" % (
+                _cap_slow_duration_text(s["uptime_seconds"]), s["slow_queries"],
+                s["slow_queries_per_hour"], s["long_query_time_s"], _cap_slow_fmt_ms(T)),
+            "慢查询 %d 次（约 %.2f 次/小时）" % (s["slow_queries"], s["slow_queries_per_hour"]),
+            "结合下方 digest 慢 SQL 模式定位具体语句；如需逐条明细，确认 slow_query_log 已开启并"
+            "用 slow log / pt-query-digest 分析；优先优化 Top SQL，再评估扩容。")
+    elif meta.get("slow_query_log"):
+        add("ok", "slow", "Slow_queries 为 0（long_query_time=%.3f s）" % s["long_query_time_s"],
+            "实例运行 %s 内没有查询超过 long_query_time。" % _cap_slow_duration_text(s["uptime_seconds"]),
+            "无 long_query_time 慢查询")
+    if not meta.get("slow_query_log"):
+        add("info", "config", "慢查询日志未开启",
+            "当前 slow_query_log=OFF；performance_schema digest 汇总不受影响，但无法从慢查询日志"
+            "获取逐条慢 SQL。",
+            "慢查询日志未开启",
+            "如需逐条慢查询明细，可在 MySQL 配置开启 slow_query_log、设置合理的 long_query_time "
+            "并指定 log_output / slow_query_log_file；本页 digest 汇总不依赖慢查询日志。")
+
+    # 3) digest 慢 SQL 模式
+    if parsed.get("digest_available"):
+        if patterns:
+            slow_patterns = [p for p in patterns if p.get("is_slow")]
+            if slow_patterns:
+                share = s["slow_pattern_time_share_pct"]
+                calls = s["slow_pattern_calls"]
+                level = "warn"
+                if len(slow_patterns) >= 5 and share >= 30:
+                    level = "risk"
+                elif len(slow_patterns) >= 3 and share >= 50:
+                    level = "risk"
+                top = slow_patterns[0]
+                top_flags = top.get("flags") or []
+                top_hint = ""
+                if "no_index" in top_flags or "full_scan" in top_flags:
+                    top_hint = "优先为扫描/无索引模式补索引或改写查询；"
+                if "tmp_disk" in top_flags or "sort_spill" in top_flags:
+                    top_hint += "减少大排序/临时表；"
+                if "lock" in top_flags:
+                    top_hint += "排查长事务与锁等待；"
+                if "error" in top_flags:
+                    top_hint += "检查报错 SQL；"
+                add(level, "slow", "慢 SQL 模式 %d 个（覆盖 %d 次调用）" % (
+                    len(slow_patterns), calls),
+                    "已采集 %d 个 SQL 模式、累计调用 %s 次、执行耗时 %s；其中 %d 个模式平均或最大耗时"
+                    " ≥ %s，覆盖调用 %s 次（占 %.1f%%），累计耗时 %s（占总执行时间 %.1f%%）。"
+                    "Top 慢模式：%s（调用 %s 次，平均 %s，最大 %s，总耗时 %s）。" % (
+                        s["digest_patterns"], _cap_slow_fmt_int(s["digest_calls"]),
+                        _cap_slow_fmt_ms(s["digest_total_ms"]), len(slow_patterns),
+                        _cap_slow_fmt_ms(T), _cap_slow_fmt_int(calls),
+                        round(calls * 100.0 / s["digest_calls"], 1) if s["digest_calls"] else 0.0,
+                        _cap_slow_fmt_ms(s["slow_pattern_time_ms"]), share,
+                        top.get("sql", "")[:120], _cap_slow_fmt_int(top.get("calls")),
+                        _cap_slow_fmt_ms(top.get("avg_ms")), _cap_slow_fmt_ms(top.get("max_ms")),
+                        _cap_slow_fmt_ms(top.get("total_ms"))),
+                    "慢 SQL 模式 %d 个（占累计执行耗时 %.1f%%）" % (len(slow_patterns), share),
+                    top_hint + "对高频但单次不慢的 SQL 合并/缓存查询；若优化后耗时仍高，再扩容 MySQL "
+                    "CPU/内存或增加只读副本分摊查询。")
+            else:
+                add("ok", "slow", "未发现 ≥ %s 的慢 SQL 模式" % _cap_slow_fmt_ms(T),
+                    "已采集 %d 个 SQL 模式、累计调用 %s 次；平均与最大耗时均低于页面阈值。"
+                    % (s["digest_patterns"], _cap_slow_fmt_int(s["digest_calls"])),
+                    "未发现慢 SQL 模式")
+        else:
+            add("info", "slow", "未采集到 SQL digest 明细",
+                "digest 汇总为空（pattern 数=%d）；可能 statements_digest 消费者未启用、"
+                "实例刚启动或查询未产生统计。" % s["digest_patterns"],
+                "SQL digest 明细为空",
+                "确认 performance_schema.setup_consumers 中 statements_digest=YES 与 "
+                "setup_instruments 中 statement/sql/% 已启用；等待业务查询执行后重试。")
+    # 4) 全表扫描 / 无索引
+    if parsed.get("digest_available"):
+        ratio = s["rows_examined_per_sent"]
+        if s["no_index_used"] > 0 or s["full_scan"] > 0 or (ratio is not None and ratio >= 100):
+            level = "warn"
+            if ((s["no_index_used"] >= 10 and s["rows_examined"] >= 10000) or
+                    (ratio is not None and ratio >= 500 and s["rows_examined"] >= 10000) or
+                    (s["full_scan"] >= 50 and s["rows_examined"] >= 100000)):
+                level = "risk"
+            add(level, "scan", "存在全表扫描 / 无索引查询",
+                "累计扫描 %s 行、返回 %s 行（扫描/返回比 %s）；无索引使用 %s 次、全表扫描 %s 次、"
+                "全连接 %s 次；慢 SQL 模式中 %d 个带全表/无索引标记。" % (
+                    _cap_slow_fmt_int(s["rows_examined"]), _cap_slow_fmt_int(s["rows_sent"]),
+                    ("%.1f" % ratio) if ratio is not None else "—",
+                    _cap_slow_fmt_int(s["no_index_used"]), _cap_slow_fmt_int(s["full_scan"]),
+                    _cap_slow_fmt_int(s["full_join"]),
+                    len([p for p in patterns if "no_index" in (p.get("flags") or []) or
+                         "full_scan" in (p.get("flags") or [])])),
+                "无索引 %s 次 / 全表扫描 %s 次" % (
+                    _cap_slow_fmt_int(s["no_index_used"]), _cap_slow_fmt_int(s["full_scan"])),
+                "用 EXPLAIN 检查无索引/全表扫描 Top SQL 的 WHERE / JOIN 条件，补齐组合索引、避免 "
+                "SELECT * 与在索引列上套函数；数据量增长时先做索引与 SQL 优化，再评估扩容或读写分离。")
+        else:
+            add("ok", "scan", "未发现全表扫描 / 无索引压力",
+                "扫描/返回比 %s，无索引使用 0 次；累计扫描 %s 行。" % (
+                    ("%.1f" % ratio) if ratio is not None else "—",
+                    _cap_slow_fmt_int(s["rows_examined"])),
+                "无全表扫描压力")
+    # 5) 临时表 / 排序
+    if parsed.get("digest_available"):
+        if s["tmp_disk_tables"] > 0 or s["sort_merge_passes"] > 0:
+            level = "warn"
+            if s["tmp_disk_tables"] >= 10 or s["sort_merge_passes"] >= 20:
+                level = "risk"
+            add(level, "tmp", "存在磁盘临时表或排序溢出",
+                "磁盘临时表 %s 次（临时表共 %s 次）、排序归并 %s 次；慢 SQL 模式中 %d 个带临时表/排序标记。"
+                % (_cap_slow_fmt_int(s["tmp_disk_tables"]), _cap_slow_fmt_int(s["tmp_tables"]),
+                   _cap_slow_fmt_int(s["sort_merge_passes"]),
+                   len([p for p in patterns if "tmp_disk" in (p.get("flags") or []) or
+                        "sort_spill" in (p.get("flags") or [])])),
+                "磁盘临时表 %s / 排序归并 %s" % (
+                    _cap_slow_fmt_int(s["tmp_disk_tables"]), _cap_slow_fmt_int(s["sort_merge_passes"])),
+                "优化大排序/分组：为 ORDER BY / GROUP BY 补覆盖索引、减少 SELECT 列、拆分大查询；"
+                "必要时评估 tmp_table_size / max_heap_table_size / sort_buffer_size（先小步验证），"
+                "高并发排序压力大时再评估内存扩容。")
+        else:
+            add("ok", "tmp", "无磁盘临时表 / 排序溢出",
+                "磁盘临时表 0 次、排序归并 0 次。", "无临时表 / 排序溢出")
+    # 6) 锁等待
+    active_locks = [a for a in (parsed.get("active") or [])
+                    if "lock" in (a.get("state") or "").lower()]
+    if (s["lock_time_ms"] >= 100 or s["innodb_row_lock_waits"] >= 5 or active_locks):
+        level = "risk" if (s["innodb_row_lock_waits"] >= 50 or s["lock_time_ms"] >= 5000) else "warn"
+        add(level, "lock", "存在锁等待 / 锁耗时",
+            "SQL 锁耗时累计 %s，InnoDB 行锁等待 %s 次、平均 %s；当前会话等待锁 %d 个。" % (
+                _cap_slow_fmt_ms(s["lock_time_ms"]), _cap_slow_fmt_int(s["innodb_row_lock_waits"]),
+                _cap_slow_fmt_ms(s["innodb_row_lock_time_avg_ms"]),
+                len(active_locks)),
+            ("行锁等待 %s 次" % _cap_slow_fmt_int(s["innodb_row_lock_waits"]))
+            if s["innodb_row_lock_waits"] else ("锁耗时 %s" % _cap_slow_fmt_ms(s["lock_time_ms"])),
+            "检查长事务、批量更新与缺索引导致的锁范围扩大；缩短事务、按主键小批量更新、补齐索引；"
+            "锁冲突频繁时评估读写分离或扩容。")
+    # 7) 连接压力
+    if s["max_connections"] > 0:
+        usage = s["connection_usage_pct"]
+        hist = s["max_used_connections"] * 100.0 / s["max_connections"] if s["max_connections"] else 0.0
+        if usage >= 90:
+            level = "risk"
+            title = "连接数接近 max_connections 上限"
+        elif usage >= 75 or hist >= 80 or hist >= 90:
+            level = "warn"
+            title = "连接使用率偏高"
+        else:
+            level = "ok"
+            title = "连接数处于安全范围"
+        add(level, "conn", title,
+            "当前连接 %s / %s（%.1f%%），运行线程 %s，历史最大连接 %s（%.1f%%）；QPS 约 %.2f；"
+            "Aborted_clients=%s、Aborted_connects=%s。" % (
+                _cap_slow_fmt_int(s["threads_connected"]), _cap_slow_fmt_int(s["max_connections"]),
+                usage, _cap_slow_fmt_int(s["threads_running"]),
+                _cap_slow_fmt_int(s["max_used_connections"]), hist, s["qps"],
+                _cap_slow_fmt_int(s["aborted_clients"]), _cap_slow_fmt_int(s["aborted_connects"])),
+            "连接 %s / %s（%.1f%%）" % (
+                _cap_slow_fmt_int(s["threads_connected"]), _cap_slow_fmt_int(s["max_connections"]), usage),
+            "检查连接池上限、连接泄漏与长事务占用；先优化慢查询与连接复用，若连接数持续接近上限再评估"
+            "调大 max_connections 或扩容/读写分离（max_connections 不是越高越好，需同步评估内存）。")
+    # 8) Buffer Pool 命中率
+    if (s["buffer_pool_read_requests"] >= 10000 and
+            s["buffer_pool_hit_pct"] is not None):
+        hit = s["buffer_pool_hit_pct"]
+        if hit < 95:
+            level = "risk" if hit < 85 else "warn"
+            add(level, "memory", "InnoDB Buffer Pool 命中率偏低",
+                "物理读 %s / 逻辑读 %s，命中率 %.2f%%。" % (
+                    _cap_slow_fmt_int(s["buffer_pool_reads"]),
+                    _cap_slow_fmt_int(s["buffer_pool_read_requests"]), hit),
+                "Buffer Pool 命中率 %.2f%%" % hit,
+                "检查 innodb_buffer_pool_size 是否小于热数据量、是否存在全表扫描导致缓存失效；"
+                "先优化索引与 SQL，再评估升配内存或扩容只读副本。")
+        else:
+            add("ok", "memory", "InnoDB Buffer Pool 命中率正常",
+                "命中率 %.2f%%（物理读 %s / 逻辑读 %s）。" % (
+                    hit, _cap_slow_fmt_int(s["buffer_pool_reads"]),
+                    _cap_slow_fmt_int(s["buffer_pool_read_requests"])),
+                "Buffer Pool 命中率 %.2f%%" % hit)
+    # 9) 当前会话
+    if s["slow_active_queries"] > 0:
+        level = "risk" if (s["slow_active_queries"] >= 3 or s["longest_active_seconds"] >= 30) else "warn"
+        longest = max((parsed.get("active") or []), key=lambda a: a.get("time_s") or 0)
+        add(level, "active", "当前有 %d 个会话运行超过阈值" % s["slow_active_queries"],
+            "当前非 Sleep 会话 %d 个（≥1 秒），其中 %d 个已运行 ≥ %s，最长 %s；最长会话："
+            "%s@%s（%s，库 %s）。" % (
+                s["active_queries"], s["slow_active_queries"], _cap_slow_fmt_ms(T),
+                _cap_slow_duration_text(s["longest_active_seconds"]),
+                longest.get("user") or "", longest.get("host") or "",
+                (longest.get("query") or "")[:100], longest.get("db") or "—"),
+            "当前慢会话 %d 个，最长 %s" % (
+                s["slow_active_queries"], _cap_slow_duration_text(s["longest_active_seconds"])),
+            "确认是否为正常业务查询或备份/报表任务；异常长查询可先 KILL 或限流，避免阻塞其他会话；"
+            "若高频出现，优化 SQL 或扩容，并检查连接池与超时设置。")
+    else:
+        add("ok", "active", "当前无运行超过阈值的会话",
+            "当前非 Sleep 会话 %d 个，最长 %s（processlist 时间粒度 1 秒）。" % (
+                s["active_queries"], _cap_slow_duration_text(s["longest_active_seconds"])),
+            "无当前慢会话")
+    # 10) 错误
+    if s["errors_total"] > 0:
+        add("risk" if s["errors_total"] >= 10 else "warn", "error", "SQL 执行存在错误",
+            "digest 累计错误 %s 次、告警 %s 次；错误会直接表现为接口失败或重试。" % (
+                _cap_slow_fmt_int(s["errors_total"]), _cap_slow_fmt_int(s["warnings_total"])),
+            "SQL 错误 %s 次" % _cap_slow_fmt_int(s["errors_total"]),
+            "排查应用日志与报错 SQL（死锁、超时、语法/权限、唯一键冲突等）；修复重试风暴源，"
+            "必要时增加重试退避与超时控制。")
+    # 11) Top SQL 集中度
+    if parsed.get("digest_available") and patterns and s["digest_total_ms"] > 0:
+        top = patterns[0]
+        top1 = top.get("time_share_pct") or 0.0
+        top3 = sum((p.get("time_share_pct") or 0.0) for p in patterns[:3])
+        if top1 >= 25 or top3 >= 50:
+            add("info", "top", "执行耗时集中在少数 SQL 模式",
+                "总耗时最高的模式占累计执行时间 %.1f%%，Top3 合计 %.1f%%：%s（调用 %s 次）。" % (
+                    top1, top3, (top.get("sql") or "")[:120],
+                    _cap_slow_fmt_int(top.get("calls"))),
+                "Top1 SQL 占总耗时 %.1f%%" % top1,
+                "优先优化该 SQL（索引、拆分、缓存、限制返回列/行数）；单条 SQL 优化通常比直接扩容"
+                "更快见效；若优化后仍为瓶颈，再按 A/B 数据评估扩容。")
+    # 12) 部分查询失败
+    if parsed.get("errors"):
+        add("warn", "query", "部分慢查询统计查询失败",
+            "；".join(parsed["errors"])[:600],
+            "部分统计查询失败",
+            "检查 MySQL 账号对 performance_schema / information_schema 的权限与版本差异；"
+            "可重试或改用具备 PROCESS / SELECT 权限的只读账号。")
+    return out
+
+
+def _cap_mysql_slow_run(env, body=None):
+    body = body if isinstance(body, dict) else {}
+    threshold_ms = _cap_slow_threshold(body.get("threshold_ms"))
+    env_id = str(env.get("id") or "")
+    generated = _opt_now_ms()
+    base = {
+        "engine": "mysql",
+        "generated_at": generated,
+        "environment": {"id": env_id, "name": env.get("name") or env_id},
+        "configured": False,
+        "threshold_ms": threshold_ms,
+    }
+    try:
+        dep_snap, _ = build_env_dependencies(env)
+        rec = _cm_env_record(env_id)
+        stored = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+        access = _cm_access_view(env)
+        configs = _cm_component_configs(env, dep_snap, stored, access)
+        matched = None
+        for key, dep, cfg in configs:
+            if key == "mysql":
+                matched = (key, dep, cfg)
+                break
+        if not matched:
+            out = dict(base)
+            out.update({
+                "ok": False,
+                "error": "未找到 MySQL 组件配置；请先在「开源组件监控」中配置 MySQL 连接与访问方式。",
+                "notes": ["MySQL 慢查询分析复用开源组件监控的 MySQL 配置，不在本页单独保存连接参数。"],
+            })
+            return out
+        _key, dep, cfg = matched
+        raw_stored = stored.get("mysql") if isinstance(stored.get("mysql"), dict) else {}
+        conn = _cm_conn_values(raw_stored, "mysql")
+        mode = cfg.get("mode") or "ssh"
+        resolved = _cm_resolve_command("mysql", mode, _CAP_MYSQL_SLOW_CMD, conn)
+        cap_cfg = dict(cfg)
+        cap_cfg["exec_command"] = resolved
+        cap_cfg["command"] = _CAP_MYSQL_SLOW_CMD
+        cap_cfg["command_display"] = _cm_mask_command(resolved, conn)
+        res = _cm_execute(
+            env, "mysql", dep, cap_cfg, access, "mysql-slow-query",
+            max_stdout=8 * 1024 * 1024, output_limit=8 * 1024 * 1024)
+        base.update({
+            "configured": True,
+            "mode": mode,
+            "mode_label": _CM_MODE_LABELS.get(mode, mode),
+            "target": res.get("target") or "",
+            "elapsed_ms": res.get("elapsed_ms") or 0,
+            "connection": {
+                "host": conn.get("host") or "",
+                "port": conn.get("port") or "",
+                "user": conn.get("user") or "",
+                "db": conn.get("db") or "",
+            },
+        })
+        if not res.get("ok"):
+            out = dict(base)
+            out.update({
+                "ok": False,
+                "error": (res.get("error") or "MySQL 慢查询分析查询失败")[:1000],
+                "exit_code": res.get("exit_code"),
+                "truncated": bool(res.get("truncated")),
+                "notes": ["通过开源组件监控的 MySQL 访问方式在后台只读执行慢查询统计。"],
+            })
+            return out
+        parsed = _cap_mysql_slow_parse(res.get("stdout"), threshold_ms)
+        if parsed.get("meta_error"):
+            out = dict(base)
+            out.update({
+                "ok": False,
+                "error": parsed["meta_error"][:1000],
+                "exit_code": res.get("exit_code"),
+                "truncated": bool(res.get("truncated")),
+                "errors": parsed.get("errors") or [],
+                "notes": [
+                    "慢查询分析复用开源组件监控的 MySQL 连接；请确认连接地址 / 账号权限与 MySQL 客户端可用。",
+                ],
+            })
+            return out
+        summary = _cap_mysql_slow_summary(parsed, threshold_ms)
+        findings = _cap_mysql_slow_findings(parsed, summary, threshold_ms)
+        pack = _cap_slow_pack_findings(
+            findings,
+            "未发现明显慢查询风险；建议持续观察慢 SQL 与连接压力，并保持合理的索引与慢查询日志配置。",
+            force_status=("ok" if parsed.get("digest_available") else "unknown"))
+        summary.update({
+            "status": pack["status"], "headline": pack["headline"],
+            "risks": pack["risks"], "warns": pack["warns"], "infos": pack["infos"],
+        })
+        ds = parsed.get("digest_summary") or {}
+        window = {
+            "mode": "cumulative",
+            "label": "实例启动 / performance_schema 重置以来",
+            "from": ds.get("from") or "",
+            "to": ds.get("to") or "",
+            "uptime_seconds": summary["uptime_seconds"],
+            "uptime_text": _cap_slow_duration_text(summary["uptime_seconds"]),
+        }
+        notes = [
+            "复用开源组件监控的 MySQL 连接，在后台只读执行；不保存密码、不写入数据库、不生成运行时文件。",
+            "performance_schema.events_statements_summary_by_digest 是实例启动（或重置）以来的累计统计，"
+            "本页不做时间窗口筛选；Slow_queries 为 long_query_time=%s s 口径的累计值，页面阈值 %s 用于判定"
+            " SQL 模式平均/最大耗时，两者口径不同。" % (
+                ("%.3f" % summary["long_query_time_s"]).rstrip("0").rstrip("."),
+                _cap_slow_fmt_ms(threshold_ms)),
+            "digest 计时从皮秒换算为毫秒；SQL 来自 DIGEST_TEXT（字面量已归一化为 ?）；扫描行、索引使用、"
+            "临时表、排序、锁耗时与错误数来自 performance_schema 汇总。",
+            "慢 SQL 模式按总耗时 Top 300、最大耗时 Top 100、扫描行数 Top 100 合并（最多 500 个模式）；"
+            "已排除本次慢查询分析查询自身产生的 digest 记录。",
+            "P95/P99 仅在 MySQL 8.0.2+ 且存在 QUANTILE_95/99 列时展示（直方图估算值已钳到最大耗时）；当前版本%s。" % (
+                "支持" if parsed.get("p95_available") else "未提供分位数，仅展示平均与最大耗时"),
+            "当前会话来自 information_schema.processlist（Query/Execute/Prepare/Fetch，运行 ≥1 秒，最多 50 条）；"
+            "TIME 粒度为秒；event_scheduler 等后台线程已排除。",
+            "累计统计受实例运行时长影响；如需从新周期开始观察，可由 DBA 在业务低峰执行 "
+            "TRUNCATE performance_schema.events_statements_summary_by_digest（本页不会自动执行）。",
+            "按用户汇总来自 performance_schema 用户级事件表，会包含本分析查询自身调用，"
+            "与已排除分析查询的 digest 口径不完全一致，仅作来源参考。",
+        ]
+        notes.extend(parsed.get("notes") or [])
+        if res.get("truncated"):
+            notes.append("命令输出达到上限，部分慢查询统计可能未返回。")
+        out = dict(base)
+        out.update({
+            "ok": True,
+            "available": bool(parsed.get("digest_available")),
+            "degraded": bool(not parsed.get("digest_available") or parsed.get("errors")),
+            "window": window,
+            "meta": parsed.get("meta") or {},
+            "consumers": parsed.get("consumers") or {},
+            "summary": summary,
+            "findings": pack["findings"],
+            "advice": pack["advice"],
+            "patterns": parsed.get("patterns") or [],
+            "by_schema": parsed.get("by_schema") or [],
+            "by_user": parsed.get("by_user") or [],
+            "active": parsed.get("active") or [],
+            "notes": notes,
+            "errors": parsed.get("errors") or [],
+            "truncated": bool(res.get("truncated")),
+        })
+        return out
+    except ApiError as e:
+        out = dict(base)
+        out.update({"ok": False, "error": str(e)[:1000]})
+        return out
+    except Exception as e:
+        out = dict(base)
+        out.update({"ok": False, "error": ("MySQL 慢查询分析失败：" + str(e))[:1000]})
+        return out
+
+
 def _cap_server_specs():
     """Server 平台容量分析的监控查询清单；首列 metric 别名必须为 c（Top 排序键）。"""
     return [
@@ -36606,6 +37773,994 @@ def _opt_ck_partitions(env, database, table):
     }
 
 
+# ---- ClickHouse 慢查询分析 ----
+# 实时只读 system.query_log（clusterAllReplicas 读取所有副本，仅统计
+# is_initial_query=1）与 system.processes；不依赖容量快照，不落盘。
+_CK_SLOW_REQUIRED_COLS = (
+    "event_date", "event_time", "type", "query_duration_ms",
+    "is_initial_query", "normalized_query_hash", "query",
+)
+_CK_SLOW_TREND_STEPS = {60: 5, 360: 15, 1440: 60, 10080: 360}
+
+
+def _cap_slow_num(v, default=None):
+    n = _cap_num(v)
+    if n is None or n != n or n in (float("inf"), float("-inf")):
+        return default
+    return n
+
+
+def _ck_slow_meta_run(ctx, sql, max_seconds=8):
+    """慢查询分析的元信息 / 当前会话查询：同样带 log_comment 标记，避免自身污染统计。"""
+    tagged = (str(sql).rstrip() +
+              " SETTINGS log_comment = '%s', max_execution_time = %d FORMAT JSON"
+              % (_CAP_SLOW_CK_LOG_COMMENT, int(max_seconds)))
+    try:
+        return _ck_cluster_run(ctx, tagged)
+    except ApiError as e:
+        # 只读 profile（readonly=1）不允许 SETTINGS，降级为不带 SETTINGS 的只读查询。
+        low = str(e).lower()
+        if ("readonly" in low or "code: 164" in low or
+                "cannot modify" in low or "not allowed to modify" in low):
+            return _ck_cluster_run(ctx, str(sql).rstrip() + " FORMAT JSON")
+        raise
+
+
+def _ck_slow_settings(ctx):
+    vals = {}
+    try:
+        j = _ck_slow_meta_run(
+            ctx,
+            "SELECT name, value FROM system.settings WHERE name IN "
+            "('log_queries','log_queries_min_query_duration_ms','log_queries_min_type')")
+        for r in j.get("data") or []:
+            vals[str(r.get("name") or "")] = str(r.get("value") or "")
+    except Exception:
+        pass
+    raw_lq = str(vals.get("log_queries", "1")).strip().lower()
+    log_queries = raw_lq not in ("0", "false", "off", "no", "")
+    min_ms = _cap_int(vals.get("log_queries_min_query_duration_ms") or 0)
+    min_type = (str(vals.get("log_queries_min_type") or "QUERY_START")).strip().upper()
+    return {
+        "log_queries": log_queries,
+        "log_min_duration_ms": max(0, min_ms),
+        "log_min_type": min_type or "QUERY_START",
+    }
+
+
+def _ck_slow_version(ctx):
+    try:
+        j = _ck_slow_meta_run(ctx, "SELECT version() AS version")
+        rows = j.get("data") or []
+        return str(rows[0].get("version") or "") if rows else ""
+    except Exception:
+        return ""
+
+
+def _ck_slow_table_columns(ctx, table):
+    try:
+        j = _ck_slow_meta_run(
+            ctx,
+            "SELECT name FROM system.columns WHERE database = 'system' AND table = %s"
+            % _ck_sql_literal(table))
+        return set(str(r.get("name") or "") for r in (j.get("data") or []))
+    except Exception:
+        return set()
+
+
+def _ck_slow_query_log_columns(ctx):
+    cols = _ck_slow_table_columns(ctx, "query_log")
+    if cols:
+        return cols
+    # 部分集群的 system.query_log 会延迟创建：做一次极轻量查询确认是否可用。
+    try:
+        _ck_slow_meta_run(ctx, "SELECT count() AS n FROM system.query_log WHERE 0")
+        return _ck_slow_table_columns(ctx, "query_log")
+    except Exception:
+        return set()
+
+
+def _ck_slow_query(ctx, sql, cols, max_seconds=12):
+    settings = ["max_execution_time = %d" % int(max_seconds)]
+    if "log_comment" in (cols or set()):
+        settings.append("log_comment = '%s'" % _CAP_SLOW_CK_LOG_COMMENT)
+    tagged = str(sql).rstrip() + " SETTINGS " + ", ".join(settings) + " FORMAT JSON"
+    try:
+        return _ck_cluster_run(ctx, tagged)
+    except ApiError as e:
+        low = str(e).lower()
+        if ("readonly" in low or "code: 164" in low or
+                "cannot modify" in low or "not allowed to modify" in low):
+            return _ck_cluster_run(ctx, str(sql).rstrip() + " FORMAT JSON")
+        raise
+
+
+def _ck_slow_where(cols, minutes, threshold_ms):
+    n = int(minutes)
+    parts = [
+        "event_date >= toDate(now() - INTERVAL %d MINUTE)" % n,
+        "event_time >= now() - INTERVAL %d MINUTE" % n,
+        "is_initial_query = 1",
+        "toString(type) IN ('QueryFinish','ExceptionWhileProcessing','ExceptionBeforeStart')",
+    ]
+    if "log_comment" in (cols or set()):
+        parts.append("log_comment NOT LIKE '%s%%'" % _CAP_SLOW_CK_LOG_COMMENT)
+    return " AND ".join(parts)
+
+
+def _ck_slow_cluster_from(cluster, table):
+    return "clusterAllReplicas(%s, system.%s)" % (_ck_sql_literal(cluster), table)
+
+
+def _ck_slow_split_list(raw, limit=5):
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    out = []
+    for item in text.split(","):
+        item = item.strip()
+        if item and item not in out:
+            out.append(item)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _ck_slow_summary_sql(cols, cluster, where, threshold):
+    T = int(threshold)
+    exprs = [
+        "count() AS total_queries",
+        "countIf(query_duration_ms >= %d) AS slow_queries" % T,
+        "countIf(query_duration_ms >= %d) AS very_slow_queries" % (2 * T),
+        "countIf(query_duration_ms >= %d) AS extreme_queries" % (5 * T),
+        "countIf(toString(type) != 'QueryFinish') AS failed_queries",
+        "sum(query_duration_ms) AS total_duration_ms",
+        "sumIf(query_duration_ms, query_duration_ms >= %d) AS slow_duration_ms" % T,
+        "avg(query_duration_ms) AS avg_duration_ms",
+        "quantile(0.5)(query_duration_ms) AS p50_ms",
+        "quantile(0.95)(query_duration_ms) AS p95_ms",
+        "quantile(0.99)(query_duration_ms) AS p99_ms",
+        "max(query_duration_ms) AS max_duration_ms",
+    ]
+    if "exception_code" in cols:
+        exprs += [
+            "countIf(exception_code = 159) AS timeout_queries",
+            "countIf(exception_code = 241) AS memory_limit_queries",
+            "countIf(exception_code = 202) AS concurrency_limit_queries",
+        ]
+    else:
+        exprs += ["0 AS timeout_queries", "0 AS memory_limit_queries",
+                  "0 AS concurrency_limit_queries"]
+    for col, alias in (("read_rows", "read_rows"), ("read_bytes", "read_bytes"),
+                       ("written_rows", "written_rows"), ("written_bytes", "written_bytes"),
+                       ("result_rows", "result_rows")):
+        exprs.append(("sum(%s)" % col if col in cols else "0") + " AS " + alias)
+    if "memory_usage" in cols:
+        exprs += [
+            "max(memory_usage) AS max_memory_bytes",
+            "quantile(0.95)(memory_usage) AS p95_memory_bytes",
+            "countIf(memory_usage >= %d) AS high_memory_queries" % _CAP_SLOW_MEMORY_HIGH_BYTES,
+        ]
+    else:
+        exprs += ["0 AS max_memory_bytes", "0 AS p95_memory_bytes", "0 AS high_memory_queries"]
+    exprs.append(("uniqExact(user) AS users" if "user" in cols else "0 AS users"))
+    exprs.append(("uniqExact(client_name) AS clients" if "client_name" in cols else "0 AS clients"))
+    exprs += [
+        "min(event_time) AS log_from",
+        "max(event_time) AS log_to",
+    ]
+    return ("SELECT " + ", ".join(exprs) + " FROM " +
+            _ck_slow_cluster_from(cluster, "query_log") + " WHERE " + where)
+
+
+def _ck_slow_patterns_sql(cols, cluster, where, threshold, limit=100):
+    T = int(threshold)
+    exprs = [
+        "toString(normalized_query_hash) AS hash",
+        "count() AS calls",
+        "countIf(query_duration_ms >= %d) AS slow_calls" % T,
+        "countIf(toString(type) != 'QueryFinish') AS failed_calls",
+        "sum(query_duration_ms) AS total_ms",
+        "avg(query_duration_ms) AS avg_ms",
+        "quantile(0.95)(query_duration_ms) AS p95_ms",
+        "max(query_duration_ms) AS max_ms",
+        "min(event_time) AS first_seen",
+        "max(event_time) AS last_seen",
+        "substringUTF8(any(query), 1, 4000) AS sample_query",
+        ("any(ifNull(query_kind, '')) AS query_kind" if "query_kind" in cols
+         else "'' AS query_kind"),
+        ("any(ifNull(current_database, '')) AS database" if "current_database" in cols
+         else "'' AS database"),
+    ]
+    for col, alias in (("read_rows", "read_rows"), ("read_bytes", "read_bytes"),
+                       ("written_rows", "written_rows"), ("written_bytes", "written_bytes"),
+                       ("result_rows", "result_rows")):
+        exprs.append(("sum(%s)" % col if col in cols else "0") + " AS " + alias)
+    exprs.append(("max(memory_usage) AS max_memory_bytes" if "memory_usage" in cols
+                  else "0 AS max_memory_bytes"))
+    if "exception_code" in cols:
+        exprs.append("anyIf(exception_code, exception_code != 0) AS exc_code")
+    else:
+        exprs.append("0 AS exc_code")
+    if "exception" in cols and "exception_code" in cols:
+        exprs.append("anyIf(exception, exception_code != 0) AS exc_text")
+    else:
+        exprs.append("'' AS exc_text")
+    exprs.append(("arrayStringConcat(groupUniqArray(5)(user), ', ') AS users"
+                  if "user" in cols else "'' AS users"))
+    exprs.append(("arrayStringConcat(groupUniqArray(5)(client_name), ', ') AS clients"
+                  if "client_name" in cols else "'' AS clients"))
+    exprs.append(("arrayStringConcat(arraySlice(arrayDistinct(arrayFlatten("
+                  "groupArray(tables))), 1, 10), ', ') AS tables"
+                  if "tables" in cols else "'' AS tables"))
+    return ("SELECT " + ", ".join(exprs) + " FROM " +
+            _ck_slow_cluster_from(cluster, "query_log") + " WHERE " + where +
+            " GROUP BY normalized_query_hash ORDER BY total_ms DESC LIMIT %d" % int(limit))
+
+
+def _ck_slow_dims_sql(cols, cluster, where, threshold, limit=20):
+    T = int(threshold)
+    specs = []
+    if "query_kind" in cols:
+        specs.append(("kind", "toString(ifNull(query_kind, ''))"))
+    if "user" in cols:
+        specs.append(("user", "toString(user)"))
+    if "client_name" in cols:
+        specs.append(("client", "toString(client_name)"))
+    if "current_database" in cols:
+        specs.append(("database", "toString(current_database)"))
+    if "tables" in cols:
+        specs.append(("table", "toString(arrayJoin(tables))"))
+    if not specs:
+        return ""
+    read_expr = "sum(read_bytes)" if "read_bytes" in cols else "0"
+    mem_expr = "max(memory_usage)" if "memory_usage" in cols else "0"
+    branches = []
+    for dim, name_expr in specs:
+        branch = (
+            "SELECT %s AS dim, %s AS name, count() AS calls, "
+            "countIf(query_duration_ms >= %d) AS slow_calls, "
+            "countIf(toString(type) != 'QueryFinish') AS failed_calls, "
+            "sum(query_duration_ms) AS total_ms, avg(query_duration_ms) AS avg_ms, "
+            "quantile(0.95)(query_duration_ms) AS p95_ms, max(query_duration_ms) AS max_ms, "
+            "%s AS read_bytes, %s AS max_memory_bytes FROM %s WHERE %s "
+            "GROUP BY name ORDER BY total_ms DESC LIMIT %d" % (
+                _ck_sql_literal(dim), name_expr, T, read_expr, mem_expr,
+                _ck_slow_cluster_from(cluster, "query_log"), where, int(limit)))
+        branches.append("(" + branch + ")")
+    return "SELECT * FROM (" + " UNION ALL ".join(branches) + ")"
+
+
+def _ck_slow_trend_sql(cols, cluster, where, threshold, step_minutes):
+    T = int(threshold)
+    step = int(step_minutes)
+    exprs = [
+        "toStartOfInterval(event_time, INTERVAL %d MINUTE) AS bucket" % step,
+        "toUnixTimestamp(bucket) AS bucket_ts",
+        "count() AS total",
+        "countIf(query_duration_ms >= %d) AS slow" % T,
+        "countIf(toString(type) != 'QueryFinish') AS failed",
+        "sum(query_duration_ms) AS total_ms",
+        "avg(query_duration_ms) AS avg_ms",
+        "quantile(0.95)(query_duration_ms) AS p95_ms",
+        "max(query_duration_ms) AS max_ms",
+    ]
+    return ("SELECT " + ", ".join(exprs) + " FROM " +
+            _ck_slow_cluster_from(cluster, "query_log") + " WHERE " + where +
+            " GROUP BY bucket ORDER BY bucket")
+
+
+def _ck_slow_active_sql(pcols, cluster, limit=50):
+    def expr(col, default, alias=None):
+        a = alias or col
+        return ("%s AS %s" % (col, a)) if col in pcols else ("%s AS %s" % (default, a))
+    exprs = [
+        "hostName() AS node",
+        expr("query_id", "''", "query_id"),
+        ("toString(ifNull(user, '')) AS user" if "user" in pcols else "'' AS user"),
+        expr("client_name", "''", "client"),
+        expr("query_kind", "''", "query_kind"),
+        "round(elapsed, 2) AS elapsed_s",
+        ("read_rows AS read_rows" if "read_rows" in pcols else "0 AS read_rows"),
+        ("read_bytes AS read_bytes" if "read_bytes" in pcols else "0 AS read_bytes"),
+        ("memory_usage AS memory_bytes" if "memory_usage" in pcols else "0 AS memory_bytes"),
+        "substringUTF8(query, 1, 800) AS query",
+    ]
+    where = ["elapsed >= 0.2", "query NOT LIKE '%system.processes%'",
+             "query NOT LIKE '%system.query_log%'"]
+    if "is_initial_query" in (pcols or set()):
+        where.append("is_initial_query = 1")
+    return ("SELECT " + ", ".join(exprs) + " FROM " +
+            _ck_slow_cluster_from(cluster, "processes") +
+            " WHERE " + " AND ".join(where) +
+            " ORDER BY elapsed DESC LIMIT " + str(int(limit)))
+
+
+def _ck_slow_summary_from_row(row, threshold):
+    r = row if isinstance(row, dict) else {}
+    total = _cap_int(r.get("total_queries"))
+    slow = _cap_int(r.get("slow_queries"))
+    failed = _cap_int(r.get("failed_queries"))
+    slow_ms = _cap_slow_num(r.get("slow_duration_ms"), 0.0) or 0.0
+    total_ms = _cap_slow_num(r.get("total_duration_ms"), 0.0) or 0.0
+    def q(name):
+        if total <= 0:
+            return 0.0
+        v = _cap_slow_num(r.get(name), None)
+        return round(v, 2) if v is not None else 0.0
+    return {
+        "total_queries": total,
+        "slow_queries": slow,
+        "slow_ratio_pct": round(slow * 100.0 / total, 2) if total else 0.0,
+        "very_slow_queries": _cap_int(r.get("very_slow_queries")),
+        "extreme_queries": _cap_int(r.get("extreme_queries")),
+        "failed_queries": failed,
+        "failed_ratio_pct": round(failed * 100.0 / total, 2) if total else 0.0,
+        "timeout_queries": _cap_int(r.get("timeout_queries")),
+        "memory_limit_queries": _cap_int(r.get("memory_limit_queries")),
+        "concurrency_limit_queries": _cap_int(r.get("concurrency_limit_queries")),
+        "total_duration_ms": round(total_ms, 2),
+        "slow_duration_ms": round(slow_ms, 2),
+        "slow_duration_ratio_pct": (round(slow_ms * 100.0 / total_ms, 2)
+                                    if total_ms else 0.0),
+        "avg_ms": round(_cap_slow_num(r.get("avg_duration_ms"), 0.0) or 0.0, 2) if total else 0.0,
+        "p50_ms": q("p50_ms"), "p95_ms": q("p95_ms"), "p99_ms": q("p99_ms"),
+        "max_ms": round(_cap_slow_num(r.get("max_duration_ms"), 0.0) or 0.0, 2) if total else 0.0,
+        "read_rows": _cap_int(r.get("read_rows")),
+        "read_bytes": _cap_int(r.get("read_bytes")),
+        "written_rows": _cap_int(r.get("written_rows")),
+        "written_bytes": _cap_int(r.get("written_bytes")),
+        "result_rows": _cap_int(r.get("result_rows")),
+        "max_memory_bytes": _cap_int(r.get("max_memory_bytes")),
+        "p95_memory_bytes": _cap_int(r.get("p95_memory_bytes")),
+        "high_memory_queries": _cap_int(r.get("high_memory_queries")),
+        "users": _cap_int(r.get("users")),
+        "clients": _cap_int(r.get("clients")),
+        "log_from": (str(r.get("log_from") or "").strip() if total > 0 else ""),
+        "log_to": (str(r.get("log_to") or "").strip() if total > 0 else ""),
+    }
+
+
+def _ck_slow_parse_patterns(j, summary, threshold):
+    rows = [r for r in ((j or {}).get("data") or []) if isinstance(r, dict)]
+    total_ms = float(summary.get("total_duration_ms") or 0.0)
+    total_queries = int(summary.get("total_queries") or 0)
+    if not total_ms:
+        total_ms = sum(_cap_slow_num(r.get("total_ms"), 0.0) or 0.0 for r in rows)
+    if not total_queries:
+        total_queries = sum(_cap_int(r.get("calls")) for r in rows)
+    out = []
+    for r in rows:
+        calls = _cap_int(r.get("calls"))
+        slow_calls = _cap_int(r.get("slow_calls"))
+        failed_calls = _cap_int(r.get("failed_calls"))
+        total = _cap_slow_num(r.get("total_ms"), 0.0) or 0.0
+        avg_ms = _cap_slow_num(r.get("avg_ms"), 0.0) or 0.0
+        p95_ms = _cap_slow_num(r.get("p95_ms"), 0.0) or 0.0
+        max_ms = _cap_slow_num(r.get("max_ms"), 0.0) or 0.0
+        read_rows = _cap_int(r.get("read_rows"))
+        read_bytes = _cap_int(r.get("read_bytes"))
+        written_rows = _cap_int(r.get("written_rows"))
+        written_bytes = _cap_int(r.get("written_bytes"))
+        max_mem = _cap_int(r.get("max_memory_bytes"))
+        time_share = round(total * 100.0 / total_ms, 2) if total_ms else 0.0
+        call_share = round(calls * 100.0 / total_queries, 2) if total_queries else 0.0
+        flags = []
+        if slow_calls > 0:
+            flags.append("slow")
+        if avg_ms >= threshold:
+            flags.append("slow_avg")
+        if p95_ms >= threshold:
+            flags.append("slow_p95")
+        if max_ms >= 2 * threshold:
+            flags.append("very_slow")
+        if max_ms >= 5 * threshold:
+            flags.append("extreme")
+        if failed_calls > 0:
+            flags.append("failed")
+        if calls >= 1000 or (calls >= 100 and call_share >= 5):
+            flags.append("high_freq")
+        if read_bytes >= _CAP_SLOW_MEMORY_HIGH_BYTES or read_rows >= 10000000:
+            flags.append("heavy_read")
+        if max_mem >= _CAP_SLOW_MEMORY_HIGH_BYTES:
+            flags.append("high_memory")
+        out.append({
+            "hash": str(r.get("hash") or ""),
+            "query_kind": str(r.get("query_kind") or ""),
+            "database": str(r.get("database") or ""),
+            "sql": _cap_slow_sql_text(r.get("sample_query")),
+            "calls": calls, "slow_calls": slow_calls, "failed_calls": failed_calls,
+            "avg_ms": round(avg_ms, 2), "p95_ms": round(p95_ms, 2),
+            "max_ms": round(max_ms, 2), "total_ms": round(total, 2),
+            "time_share_pct": time_share, "call_share_pct": call_share,
+            "read_rows": read_rows, "read_bytes": read_bytes,
+            "written_rows": written_rows, "written_bytes": written_bytes,
+            "result_rows": _cap_int(r.get("result_rows")),
+            "rows_per_call": round(read_rows * 1.0 / calls, 2) if calls else 0.0,
+            "bytes_per_call": round(read_bytes * 1.0 / calls, 2) if calls else 0.0,
+            "max_memory_bytes": max_mem,
+            "users": _ck_slow_split_list(r.get("users"), 5),
+            "clients": _ck_slow_split_list(r.get("clients"), 5),
+            "tables": _ck_slow_split_list(r.get("tables"), 10),
+            "first_seen": str(r.get("first_seen") or ""),
+            "last_seen": str(r.get("last_seen") or ""),
+            "exception_code": _cap_int(r.get("exc_code")),
+            "exception": _cap_slow_error_text(r.get("exc_text"), 500),
+            "is_slow": slow_calls > 0,
+            "has_failure": failed_calls > 0,
+            "flags": flags,
+        })
+    out.sort(key=lambda x: (-x["total_ms"], x["hash"]))
+    return out[:_CAP_SLOW_PATTERN_LIMIT]
+
+
+def _ck_slow_parse_dims(j, summary):
+    rows = [r for r in ((j or {}).get("data") or []) if isinstance(r, dict)]
+    total_ms = float(summary.get("total_duration_ms") or 0.0)
+    out = {"kind": [], "user": [], "client": [], "database": [], "table": []}
+    for r in rows:
+        dim = str(r.get("dim") or "")
+        if dim not in out:
+            continue
+        name = str(r.get("name") or "").strip()
+        if not name:
+            if dim == "table":
+                continue
+            name = {"kind": "（未知）", "user": "（未知）",
+                    "client": "（未识别）", "database": "（未指定）"}.get(dim, "（未知）")
+        total = _cap_slow_num(r.get("total_ms"), 0.0) or 0.0
+        out[dim].append({
+            "name": name,
+            "calls": _cap_int(r.get("calls")),
+            "slow_calls": _cap_int(r.get("slow_calls")),
+            "failed_calls": _cap_int(r.get("failed_calls")),
+            "total_ms": round(total, 2),
+            "avg_ms": round(_cap_slow_num(r.get("avg_ms"), 0.0) or 0.0, 2),
+            "p95_ms": round(_cap_slow_num(r.get("p95_ms"), 0.0) or 0.0, 2),
+            "max_ms": round(_cap_slow_num(r.get("max_ms"), 0.0) or 0.0, 2),
+            "read_bytes": _cap_int(r.get("read_bytes")),
+            "max_memory_bytes": _cap_int(r.get("max_memory_bytes")),
+            "time_share_pct": min(100.0, round(total * 100.0 / total_ms, 2)) if total_ms else 0.0,
+        })
+    for key in out:
+        out[key].sort(key=lambda x: (-x["total_ms"], x["name"]))
+        out[key] = out[key][:_CAP_SLOW_DIM_LIMIT]
+    return out
+
+
+def _ck_slow_parse_trend(j, step_minutes):
+    rows = []
+    for r in ((j or {}).get("data") or []):
+        if not isinstance(r, dict):
+            continue
+        ts = _cap_int(r.get("bucket_ts")) * 1000
+        if ts <= 0:
+            continue
+        rows.append({
+            "ts": ts,
+            "label": time.strftime("%m-%d %H:%M", time.localtime(ts / 1000.0)),
+            "total": _cap_int(r.get("total")),
+            "slow": _cap_int(r.get("slow")),
+            "failed": _cap_int(r.get("failed")),
+            "avg_ms": round(_cap_slow_num(r.get("avg_ms"), 0.0) or 0.0, 2),
+            "p95_ms": round(_cap_slow_num(r.get("p95_ms"), 0.0) or 0.0, 2),
+            "max_ms": round(_cap_slow_num(r.get("max_ms"), 0.0) or 0.0, 2),
+            "total_ms": round(_cap_slow_num(r.get("total_ms"), 0.0) or 0.0, 2),
+        })
+    rows.sort(key=lambda x: x["ts"])
+    if not rows:
+        return []
+    step_ms = int(step_minutes) * 60 * 1000
+    mapped = dict((x["ts"], x) for x in rows)
+    out = []
+    t = rows[0]["ts"]
+    end = rows[-1]["ts"]
+    guard = 0
+    while t <= end and guard < 400:
+        item = mapped.get(t)
+        if item:
+            out.append(item)
+        else:
+            out.append({
+                "ts": t,
+                "label": time.strftime("%m-%d %H:%M", time.localtime(t / 1000.0)),
+                "total": 0, "slow": 0, "failed": 0,
+                "avg_ms": 0.0, "p95_ms": 0.0, "max_ms": 0.0, "total_ms": 0.0,
+            })
+        t += step_ms
+        guard += 1
+    return out
+
+
+def _ck_slow_parse_active(j, threshold):
+    rows = []
+    for r in ((j or {}).get("data") or []):
+        if not isinstance(r, dict):
+            continue
+        q = _cap_slow_sql_text(r.get("query"), 2000)
+        if not q:
+            continue
+        rows.append({
+            "node": str(r.get("node") or ""),
+            "query_id": str(r.get("query_id") or ""),
+            "user": str(r.get("user") or ""),
+            "client": str(r.get("client") or ""),
+            "query_kind": str(r.get("query_kind") or ""),
+            "elapsed_s": round(_cap_slow_num(r.get("elapsed_s"), 0.0) or 0.0, 2),
+            "read_rows": _cap_int(r.get("read_rows")),
+            "read_bytes": _cap_int(r.get("read_bytes")),
+            "memory_bytes": _cap_int(r.get("memory_bytes")),
+            "query": q,
+        })
+    rows.sort(key=lambda x: -x["elapsed_s"])
+    return rows[:_CAP_SLOW_ACTIVE_LIMIT]
+
+
+def _cap_ck_slow_findings(summary, patterns, dims, trend, active, meta, source,
+                          threshold_ms, errors, summary_failed=False):
+    s = summary
+    T = int(threshold_ms)
+    out = []
+
+    def add(level, category, title, detail, brief, advice=""):
+        out.append(_cap_slow_finding(level, category, title, detail, brief, advice))
+
+    # 1) query_log 配置 / 可用性
+    if not source.get("available"):
+        add("warn", "config", "system.query_log 不可用，无法统计历史慢查询",
+            source.get("reason") or "未读取到 system.query_log。",
+            "query_log 不可用",
+            "确认 ClickHouse 已配置 query_log 表并开启 log_queries=1，且执行账号具备 "
+            "system.query_log 的 SELECT 权限；启用后重新分析。当前页面仅展示运行中查询。")
+    else:
+        if not meta.get("log_queries"):
+            add("warn", "config", "log_queries 当前未开启",
+                "当前查询上下文的 log_queries=0，新执行的查询可能不会写入 query_log；"
+                "本次统计仅基于日志中已有记录。",
+                "log_queries 未开启",
+                "在 ClickHouse 用户 profile / users.xml 或配置中启用 log_queries=1 并配置 "
+                "query_log 表（注意日志体积与 TTL）；开启后重新分析。")
+        if meta.get("logging_filtered"):
+            add("warn", "config", "query_log 仅记录 ≥ %s 的查询，占比会失真" % (
+                _cap_slow_fmt_ms(meta.get("log_min_duration_ms"))),
+                "log_queries_min_query_duration_ms=%s；低于该耗时的查询不会进入 query_log，"
+                "因此总查询数、慢查询占比与 P50 偏低，仅适合观察慢查询与长尾。" % (
+                    _cap_slow_fmt_int(meta.get("log_min_duration_ms"))),
+                "query_log 有最小耗时过滤",
+                "如需完整统计总查询数与慢查询占比，将 log_queries_min_query_duration_ms 设为 0；"
+                "若为控制日志量保留过滤，请以慢查询绝对次数、P95/P99 与 Top SQL 为准。")
+        if meta.get("log_min_type") and meta.get("log_min_type") not in (
+                "QUERY_START", "QUERY_FINISH"):
+            add("warn", "config", "query_log 的 log_queries_min_type 过滤了正常查询",
+                "当前 log_queries_min_type=%s，可能只记录部分类型查询，总查询数与占比不代表全量。"
+                % meta.get("log_min_type"),
+                "query_log 类型过滤",
+                "将 log_queries_min_type 调整为 QUERY_START（或 QUERY_FINISH）后重新分析。")
+
+    # 2) 慢查询规模
+    if source.get("available"):
+        if summary_failed and s.get("total_queries", 0) == 0:
+            add("warn", "slow", "慢查询汇总查询失败",
+                "无法读取窗口内查询日志汇总；其余明细可能可用，请查看部分查询失败提示。",
+                "慢查询汇总失败",
+                "检查 ClickHouse 版本与权限；可缩短统计窗口后重试。")
+        elif s.get("total_queries", 0) == 0:
+            add("info", "slow", "所选窗口内没有查询日志",
+                "窗口（%s）内 query_log 无记录；可能当前无查询、窗口过短，或日志尚未异步落盘（通常数秒）。"
+                % _cap_slow_window_label(meta.get("minutes") or 0),
+                "窗口内无查询记录",
+                "确认业务是否有查询；若刚执行过查询，等待几秒后重试，或扩大到 6 / 24 小时窗口。")
+        elif s.get("slow_queries", 0) == 0:
+            add("ok", "slow", "未发现耗时 ≥ %s 的慢查询" % _cap_slow_fmt_ms(T),
+                "窗口内共 %s 次查询，平均 %s，P95 %s，最大 %s，均低于阈值。" % (
+                    _cap_slow_fmt_int(s.get("total_queries")), _cap_slow_fmt_ms(s.get("avg_ms")),
+                    _cap_slow_fmt_ms(s.get("p95_ms")), _cap_slow_fmt_ms(s.get("max_ms"))),
+                "未发现超阈值慢查询")
+        else:
+            slow = s.get("slow_queries", 0)
+            ratio = s.get("slow_ratio_pct", 0.0)
+            reliable = bool(s.get("ratio_reliable"))
+            level = "warn"
+            if (reliable and ratio >= 10 and slow >= 10) or s.get("extreme_queries", 0) >= 3:
+                level = "risk"
+            elif not reliable and slow >= 50:
+                level = "risk"
+            ratio_text = ("占已记录查询 %.1f%%" % ratio) if reliable else "占比受日志过滤影响，仅供参考"
+            add(level, "slow", "慢查询 %d 次（%s）" % (slow, ratio_text),
+                "窗口内共 %s 次查询，慢查询（≥ %s）%s 次（%s），累计耗时 %s（占查询总耗时 %.1f%%）；"
+                "平均 %s，P95 %s，P99 %s，最大 %s；≥2×阈值 %s 次、≥5×阈值 %s 次。" % (
+                    _cap_slow_fmt_int(s.get("total_queries")), _cap_slow_fmt_ms(T),
+                    _cap_slow_fmt_int(slow), ratio_text,
+                    _cap_slow_fmt_ms(s.get("slow_duration_ms")),
+                    s.get("slow_duration_ratio_pct", 0.0),
+                    _cap_slow_fmt_ms(s.get("avg_ms")), _cap_slow_fmt_ms(s.get("p95_ms")),
+                    _cap_slow_fmt_ms(s.get("p99_ms")), _cap_slow_fmt_ms(s.get("max_ms")),
+                    _cap_slow_fmt_int(s.get("very_slow_queries")),
+                    _cap_slow_fmt_int(s.get("extreme_queries"))),
+                "慢查询 %s 次（%s）" % (_cap_slow_fmt_int(slow), ratio_text),
+                "先按 Top SQL 模式归因，优先优化高耗时/高频 SQL（分区裁剪、PREWHERE、排序键、"
+                "物化视图、LIMIT）；若慢查询由并发或扫描量增长引起，再评估扩容 ClickHouse "
+                "节点/副本或升配 CPU、内存、磁盘；扩容前应先优化 SQL 与并发限制。")
+
+    # 3) 长尾耗时
+    if source.get("available") and s.get("total_queries", 0) > 0:
+        p95 = s.get("p95_ms", 0.0)
+        mx = s.get("max_ms", 0.0)
+        if p95 >= max(5 * T, 5000) or mx >= max(20 * T, 30000):
+            level = "risk"
+            title = "长尾查询耗时过高"
+        elif p95 >= max(2 * T, 2000) or mx >= max(10 * T, 10000):
+            level = "warn"
+            title = "长尾查询耗时偏高"
+        else:
+            level = "ok"
+            title = "查询耗时分布正常"
+        add(level, "tail", title,
+            "P50 %s、P95 %s、P99 %s、最大 %s；阈值 %s，P95 为阈值的 %.1f 倍。" % (
+                _cap_slow_fmt_ms(s.get("p50_ms")), _cap_slow_fmt_ms(p95),
+                _cap_slow_fmt_ms(s.get("p99_ms")), _cap_slow_fmt_ms(mx),
+                _cap_slow_fmt_ms(T), (p95 / T) if T else 0.0),
+            "P95 %s / 最大 %s" % (_cap_slow_fmt_ms(p95), _cap_slow_fmt_ms(mx)),
+            "长尾查询会直接拖慢页面与 API 响应；为 Top 慢 SQL 增加时间范围 / 分区裁剪 / LIMIT，"
+            "检查是否超时重试；若扫描量来自业务增长，评估扩容 querier 与 ClickHouse 计算资源。"
+            if level != "ok" else "")
+
+    # 4) 失败 / 超时
+    if source.get("available") and s.get("total_queries", 0) > 0:
+        failed = s.get("failed_queries", 0)
+        if failed > 0:
+            level = "warn"
+            if (failed >= 10 and s.get("failed_ratio_pct", 0.0) >= 5) or s.get("timeout_queries", 0) >= 3:
+                level = "risk"
+            extra = []
+            if s.get("timeout_queries", 0):
+                extra.append("超时（错误码 159）%s 次" % _cap_slow_fmt_int(s.get("timeout_queries")))
+            if s.get("memory_limit_queries", 0):
+                extra.append("内存超限（241）%s 次" % _cap_slow_fmt_int(s.get("memory_limit_queries")))
+            if s.get("concurrency_limit_queries", 0):
+                extra.append("并发超限（202）%s 次" % _cap_slow_fmt_int(s.get("concurrency_limit_queries")))
+            tips = []
+            if s.get("timeout_queries", 0):
+                tips.append("超时优先缩小查询时间范围 / 减少扫描量，检查是否缺少分区裁剪或 LIMIT")
+            if s.get("memory_limit_queries", 0):
+                tips.append("内存超限需拆分 JOIN / 聚合、减少 GROUP BY 基数或升配内存")
+            if s.get("concurrency_limit_queries", 0):
+                tips.append("并发超限需限制并发 / 错峰，必要时扩容 querier / ClickHouse 副本")
+            if not tips:
+                tips.append("查看失败 SQL 的异常信息与错误码，先修复 SQL / 权限 / 表结构问题")
+            add(level, "failure", "查询失败 / 超时影响用户请求",
+                "失败查询 %s 次（占 %.2f%%）；%s。" % (
+                    _cap_slow_fmt_int(failed), s.get("failed_ratio_pct", 0.0),
+                    "；".join(extra) if extra else "无超时/内存/并发错误码细分"),
+                "失败 %s 次（%.2f%%）" % (_cap_slow_fmt_int(failed), s.get("failed_ratio_pct", 0.0)),
+                "；".join(tips) + "；失败查询常伴随重试放大，先止血再评估扩容。")
+        else:
+            add("ok", "failure", "未发现失败查询",
+                "窗口内无异常查询记录。", "无失败查询")
+
+    # 5) 当前运行查询
+    if active:
+        slow_active = [a for a in active if (a.get("elapsed_s") or 0) * 1000 >= T]
+        longest = max((a.get("elapsed_s") or 0) for a in active)
+        if slow_active:
+            level = "risk" if (len(slow_active) >= 3 or longest >= 30) else "warn"
+            top = sorted(slow_active, key=lambda a: -a.get("elapsed_s", 0))[:3]
+            add(level, "active", "当前有 %d 个查询运行超过阈值" % len(slow_active),
+                "system.processes 中运行 ≥0.2 秒的查询 %d 个，其中 ≥ %s 的 %d 个，最长 %.1f 秒；"
+                "Top：%s。" % (
+                    len(active), _cap_slow_fmt_ms(T), len(slow_active), longest,
+                    "；".join("%s@%s %.1fs %s" % (
+                        a.get("user") or "", a.get("node") or "", a.get("elapsed_s") or 0.0,
+                        (a.get("query") or "")[:60]) for a in top)),
+                "当前慢查询 %d 个，最长 %.1fs" % (len(slow_active), longest),
+                "确认是否为正常业务查询或报表/巡检任务；异常长查询可先 KILL QUERY 或限制资源；"
+                "若频繁出现，优化 SQL、限制并发或扩容 ClickHouse / querier。")
+        else:
+            add("ok", "active", "当前无运行超过阈值的查询",
+                "system.processes 中运行 ≥0.2 秒的查询 %d 个，最长 %.1f 秒，均低于阈值。" % (
+                    len(active), longest),
+                "无当前慢查询")
+    else:
+        add("ok", "active", "当前无运行中的慢查询",
+            "system.processes 中无运行超过 0.2 秒的查询。", "当前无慢查询")
+
+    # 6) 内存
+    if source.get("available") and s.get("total_queries", 0) > 0:
+        high_mem = s.get("high_memory_queries", 0)
+        max_mem = s.get("max_memory_bytes", 0)
+        if high_mem > 0 or max_mem >= _CAP_SLOW_MEMORY_HIGH_BYTES:
+            level = "warn"
+            if max_mem >= 4 * _CAP_SLOW_MEMORY_HIGH_BYTES or high_mem >= 3:
+                level = "risk"
+            add(level, "memory", "单查询内存占用偏高",
+                "≥1 GiB 的高内存查询 %s 次；峰值 %s，P95 %s。" % (
+                    _cap_slow_fmt_int(high_mem), _cap_slow_fmt_bytes(max_mem),
+                    _cap_slow_fmt_bytes(s.get("p95_memory_bytes"))),
+                "高内存查询 %s 次，峰值 %s" % (
+                    _cap_slow_fmt_int(high_mem), _cap_slow_fmt_bytes(max_mem)),
+                "检查高内存 SQL 的大 JOIN / 排序 / 聚合 / 大 IN；减少扫描列与分组基数，必要时拆分"
+                "查询或升配 ClickHouse 内存；内存峰值过高还可能触发 OOM / 查询失败。")
+
+    # 7) Top SQL 集中度
+    if patterns and s.get("total_queries", 0) > 0:
+        top = patterns[0]
+        top1 = top.get("time_share_pct") or 0.0
+        top3 = sum((p.get("time_share_pct") or 0.0) for p in patterns[:3])
+        if top1 >= 25 or top3 >= 50:
+            level = "warn" if (top1 >= 50 or top3 >= 75) else "info"
+            flags = top.get("flags") or []
+            tips = []
+            if "slow_avg" in flags or "very_slow" in flags:
+                tips.append("该模式平均/最大耗时高，优先优化 SQL（分区裁剪、PREWHERE、排序键、减少扫描列）")
+            if "high_freq" in flags:
+                tips.append("调用次数高，考虑缓存 / 合并查询 / 降采样 / 降低刷新频率")
+            if "heavy_read" in flags:
+                tips.append("读取数据量大，检查是否缺少时间范围过滤或命中分区，必要时物化视图 / 冷热分层")
+            if "high_memory" in flags:
+                tips.append("内存占用高，拆分大聚合 / 大 JOIN")
+            if "failed" in flags:
+                tips.append("存在失败调用，先查看异常信息")
+            if not tips:
+                tips.append("优先优化该模式，减少调用或缩短耗时")
+            add(level, "top", "耗时集中在少数 SQL 模式",
+                "总耗时最高的模式占查询总耗时 %.1f%%、Top3 合计 %.1f%%：%s（调用 %s 次，慢查询 %s 次，"
+                "平均 %s，最大 %s）。" % (
+                    top1, top3, (top.get("sql") or "")[:120],
+                    _cap_slow_fmt_int(top.get("calls")), _cap_slow_fmt_int(top.get("slow_calls")),
+                    _cap_slow_fmt_ms(top.get("avg_ms")), _cap_slow_fmt_ms(top.get("max_ms"))),
+                "Top1 SQL 占总耗时 %.1f%%" % top1,
+                "；".join(tips) + "；单条 SQL 优化通常比直接扩容更快见效，优化后再按 A/B 数据评估扩容。")
+
+    # 8) 慢查询峰值时段
+    if trend and s.get("slow_queries", 0) > 0:
+        peak = max(trend, key=lambda x: (x.get("slow") or 0, x.get("max_ms") or 0))
+        peak_slow = peak.get("slow") or 0
+        if peak_slow >= max(3, s.get("slow_queries", 0) * 0.3):
+            add("info", "peak", "慢查询集中在 %s 前后" % (peak.get("label") or "峰值时段"),
+                "该时间桶慢查询 %s 次（占窗口慢查询 %.1f%%），共 %s 次查询，P95 %s，最大 %s；"
+                "建议对照业务高峰、报表 / 巡检 / 批量查询任务。" % (
+                    _cap_slow_fmt_int(peak_slow),
+                    peak_slow * 100.0 / max(1, s.get("slow_queries", 0)),
+                    _cap_slow_fmt_int(peak.get("total")), _cap_slow_fmt_ms(peak.get("p95_ms")),
+                    _cap_slow_fmt_ms(peak.get("max_ms"))),
+                "慢查询集中在 %s（%s 次）" % (peak.get("label") or "峰值时段", _cap_slow_fmt_int(peak_slow)),
+                "将报表、巡检、批量分析等重查询错峰到低峰期；高峰期前预留资源；若峰值持续放大，"
+                "评估扩容 ClickHouse / querier 或限制峰值并发。")
+
+    # 9) 部分查询失败
+    if errors:
+        add("warn", "query", "部分慢查询统计查询失败",
+            "；".join(errors)[:700],
+            "部分统计查询失败",
+            "检查 ClickHouse 版本、权限与 system.query_log / processes 字段差异；可缩短统计窗口后重试。")
+    return out
+
+
+def _cap_ck_slow_run(env, body=None):
+    body = body if isinstance(body, dict) else {}
+    t0 = time.time()
+    minutes = _cap_slow_window(body.get("minutes"))
+    threshold_ms = _cap_slow_threshold(body.get("threshold_ms"))
+    env_id = str(env.get("id") or "")
+    generated = _opt_now_ms()
+    window = {
+        "minutes": minutes,
+        "from": generated - minutes * 60 * 1000,
+        "to": generated,
+        "label": _cap_slow_window_label(minutes),
+    }
+    source_view = _ck_component_source_view(env)
+    base = {
+        "engine": "clickhouse",
+        "generated_at": generated,
+        "environment": {"id": env_id, "name": env.get("name") or env_id},
+        "configured": bool(source_view.get("configured")),
+        "threshold_ms": threshold_ms,
+        "window": window,
+        "mode": "", "mode_label": "", "target": "",
+        "elapsed_ms": 0,
+    }
+    try:
+        ctx = _ck_cluster_context(env)
+    except ApiError as e:
+        out = dict(base)
+        out.update({
+            "ok": False, "available": False, "degraded": True,
+            "elapsed_ms": int((time.time() - t0) * 1000),
+            "error": str(e)[:1000],
+            "notes": ["ClickHouse 慢查询分析复用开源组件监控的 ClickHouse 连接，通过 "
+                      "clickhouse-client 只读查询 system.query_log / system.processes。"],
+        })
+        return out
+    try:
+        cmeta = _ck_cluster_meta(ctx)
+    except Exception as e:
+        out = dict(base)
+        out.update({
+            "ok": False, "available": False, "degraded": True,
+            "elapsed_ms": int((time.time() - t0) * 1000),
+            "error": ("读取 ClickHouse 集群信息失败：" + str(e))[:1000],
+            "notes": ["请确认 system.clusters 可读且集群配置正确。"],
+        })
+        return out
+    cluster = cmeta["cluster"]
+    cfg = ctx.get("cfg") or {}
+    mode = ctx.get("mode") or ""
+    target = "本机"
+    if mode == "kubectl_exec":
+        target = "%s/%s @ %s" % (cfg.get("namespace") or "", cfg.get("pod") or cfg.get("pod_auto") or "",
+                                 cfg.get("ssh_host") or "本机")
+    elif mode == "ssh":
+        target = "SSH %s" % cfg.get("ssh_host") if cfg.get("ssh_host") else "本机"
+    base.update({
+        "mode": mode,
+        "mode_label": _CM_MODE_LABELS.get(mode, mode),
+        "target": target,
+    })
+    settings = _ck_slow_settings(ctx)
+    version = _ck_slow_version(ctx)
+    qcols = _ck_slow_query_log_columns(ctx)
+    pcols = _ck_slow_table_columns(ctx, "processes")
+    missing = [c for c in _CK_SLOW_REQUIRED_COLS if c not in qcols]
+    available = bool(qcols) and not missing
+    if not qcols:
+        reason = "未发现 system.query_log 表；可能未启用 query_log、尚未产生日志或当前账号无 SELECT 权限"
+    elif missing:
+        reason = "system.query_log 缺少必要字段：%s" % "、".join(missing)
+    else:
+        reason = ""
+    where = _ck_slow_where(qcols, minutes, threshold_ms) if available else ""
+    errors = []
+    active = []
+    try:
+        if pcols:
+            active = _ck_slow_parse_active(
+                _ck_slow_meta_run(ctx, _ck_slow_active_sql(pcols, cluster), max_seconds=8),
+                threshold_ms)
+        else:
+            errors.append("processes：system.processes 字段不可用，未读取当前查询")
+    except Exception as e:
+        errors.append("processes：" + _cap_slow_error_text(e, 300))
+    summary = _ck_slow_summary_from_row({}, threshold_ms)
+    summary.update({"active_queries": len(active), "slow_active_queries": 0,
+                    "longest_active_seconds": 0.0})
+    if active:
+        slow_active = [a for a in active if (a.get("elapsed_s") or 0) * 1000 >= threshold_ms]
+        summary["slow_active_queries"] = len(slow_active)
+        summary["longest_active_seconds"] = round(
+            max((a.get("elapsed_s") or 0.0) for a in active), 2)
+    patterns = []
+    dims = {"kind": [], "user": [], "client": [], "database": [], "table": []}
+    trend = []
+    summary_failed = False
+    if available:
+        try:
+            summary_row = (_ck_slow_query(
+                ctx, _ck_slow_summary_sql(qcols, cluster, where, threshold_ms),
+                qcols, max_seconds=12).get("data") or [{}])[0]
+            summary = _ck_slow_summary_from_row(summary_row, threshold_ms)
+            summary.update({
+                "active_queries": len(active),
+                "slow_active_queries": 0,
+                "longest_active_seconds": 0.0,
+            })
+            if active:
+                slow_active = [a for a in active
+                               if (a.get("elapsed_s") or 0) * 1000 >= threshold_ms]
+                summary["slow_active_queries"] = len(slow_active)
+                summary["longest_active_seconds"] = round(
+                    max((a.get("elapsed_s") or 0.0) for a in active), 2)
+        except Exception as e:
+            summary_failed = True
+            errors.append("summary：" + _cap_slow_error_text(e, 300))
+        try:
+            pj = _ck_slow_query(
+                ctx, _ck_slow_patterns_sql(qcols, cluster, where, threshold_ms),
+                qcols, max_seconds=12)
+            patterns = _ck_slow_parse_patterns(pj, summary, threshold_ms)
+        except Exception as e:
+            errors.append("patterns：" + _cap_slow_error_text(e, 300))
+        try:
+            dim_sql = _ck_slow_dims_sql(qcols, cluster, where, threshold_ms)
+            if dim_sql:
+                dims = _ck_slow_parse_dims(
+                    _ck_slow_query(ctx, dim_sql, qcols, max_seconds=12), summary)
+        except Exception as e:
+            errors.append("dimensions：" + _cap_slow_error_text(e, 300))
+        try:
+            step = _CK_SLOW_TREND_STEPS.get(minutes, 60)
+            trend = _ck_slow_parse_trend(
+                _ck_slow_query(
+                    ctx, _ck_slow_trend_sql(qcols, cluster, where, threshold_ms, step),
+                    qcols, max_seconds=12),
+                step)
+        except Exception as e:
+            errors.append("trend：" + _cap_slow_error_text(e, 300))
+    logging_filtered = bool(settings.get("log_min_duration_ms", 0))
+    min_type = settings.get("log_min_type") or "QUERY_START"
+    ratio_reliable = bool(settings.get("log_queries")) and not logging_filtered and min_type in (
+        "QUERY_START", "QUERY_FINISH")
+    meta = {
+        "cluster": cluster,
+        "shards": len(cmeta.get("shards") or []),
+        "version": version,
+        "log_queries": bool(settings.get("log_queries")),
+        "log_min_duration_ms": int(settings.get("log_min_duration_ms") or 0),
+        "log_min_type": min_type,
+        "logging_filtered": logging_filtered,
+        "log_cover_from": summary.get("log_from") or "",
+        "log_cover_to": summary.get("log_to") or "",
+        "minutes": minutes,
+    }
+    summary.update({
+        "ratio_reliable": ratio_reliable,
+        "log_from": summary.get("log_from") or "",
+        "log_to": summary.get("log_to") or "",
+    })
+    source = {"primary": "system.query_log", "available": available, "reason": reason}
+    findings = _cap_ck_slow_findings(
+        summary, patterns, dims, trend, active, meta, source, threshold_ms,
+        errors, summary_failed=summary_failed)
+    fallback = ("未发现明显慢查询风险；建议持续观察 P95/P99 与 Top SQL，"
+                "保留合理 query_log 保留期，并在业务增长时按 A/B 数据评估扩容。")
+    pack = _cap_slow_pack_findings(
+        findings, fallback,
+        force_status=("unknown" if source.get("available") and summary.get("total_queries", 0) == 0
+                      and not summary_failed and not errors else None))
+    summary.update({
+        "status": pack["status"], "headline": pack["headline"],
+        "risks": pack["risks"], "warns": pack["warns"], "infos": pack["infos"],
+    })
+    notes = [
+        "实时只读查询 ClickHouse system.query_log（clusterAllReplicas 读取全部副本，仅统计 "
+        "is_initial_query=1，避免分布式子查询重复计数）与 system.processes；不写入数据库、不生成运行时文件。",
+        "慢查询 = query_duration_ms ≥ 阈值；失败查询 = type 为 ExceptionWhileProcessing / "
+        "ExceptionBeforeStart；超时 / 内存 / 并发异常按 ClickHouse 错误码 159 / 241 / 202 统计。",
+        "query_log 默认异步落盘（通常约数秒），最近查询可能尚未出现；若 log_queries_min_query_duration_ms "
+        "> 0，总查询数与慢查询占比会失真。",
+        "分析查询使用 log_comment=%s 标记并在统计中排除，避免自身污染；当前运行查询来自 "
+        "system.processes（运行 ≥0.2 秒，最多 50 条），排除了分析查询自身。" % _CAP_SLOW_CK_LOG_COMMENT,
+        "读取量 = read_rows / read_bytes；高内存阈值 1 GiB；P50/P95/P99 使用 ClickHouse "
+        "quantile 计算，样本较小时仅供参考。",
+        "趋势按统计窗口分桶（1 小时→5 分钟、6 小时→15 分钟、24 小时→1 小时、7 天→6 小时），"
+        "缺失时间桶补 0；仅展示有日志覆盖的时间范围。",
+        "Top SQL 按 normalized_query_hash 聚合，最多 100 个模式；来源分布每类最多 20 条；"
+        "按表统计中一条 SQL 涉及多表时会分别计入。",
+    ]
+    if meta.get("log_cover_from") or meta.get("log_cover_to"):
+        notes.append("query_log 覆盖时间：%s ~ %s（服务端时间）。" % (
+            meta.get("log_cover_from") or "—", meta.get("log_cover_to") or "—"))
+    if not available:
+        notes.append("当前无法读取 system.query_log，仅展示 system.processes 中的运行查询；"
+                     "启用 query_log 并重新分析后可查看历史慢查询与 Top SQL。")
+    out = dict(base)
+    out.update({
+        "ok": True,
+        "elapsed_ms": int((time.time() - t0) * 1000),
+        "available": available,
+        "degraded": bool(not available or errors),
+        "mode": mode,
+        "mode_label": _CM_MODE_LABELS.get(mode, mode),
+        "target": target,
+        "meta": meta,
+        "source": source,
+        "summary": summary,
+        "findings": pack["findings"],
+        "advice": pack["advice"],
+        "patterns": patterns,
+        "by_kind": dims.get("kind") or [],
+        "by_user": dims.get("user") or [],
+        "by_client": dims.get("client") or [],
+        "by_database": dims.get("database") or [],
+        "by_table": dims.get("table") or [],
+        "trend": trend,
+        "active": active,
+        "notes": notes,
+        "errors": errors,
+    })
+    return out
+
+
 def _ck_schedule_due(cfg, last_attempt, now):
     """判断当前时间是否到达该 ClickHouse 配置的下一次采集时间。"""
     mode = str(cfg.get("schedule_mode") or "interval").strip().lower()
@@ -38961,6 +41116,34 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 self._send(200, json.dumps(_cap_mysql_run(env), ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/capacity/mysql/slow":
+            req_env = str((body or {}).get("env") or "").strip()
+            env = find_env(req_env)
+            if not env or (req_env and str(env.get("id")) != req_env):
+                self._send(400, json.dumps({"ok": False, "error": "环境不存在或已删除"}, ensure_ascii=False))
+                return
+            try:
+                self._send(200, json.dumps(_cap_mysql_slow_run(env, body), ensure_ascii=False))
+            except ApiError as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+            return
+
+        if path == "/api/ops-tools/capacity/clickhouse/slow":
+            req_env = str((body or {}).get("env") or "").strip()
+            env = find_env(req_env)
+            if not env or (req_env and str(env.get("id")) != req_env):
+                self._send(400, json.dumps({"ok": False, "error": "环境不存在或已删除"}, ensure_ascii=False))
+                return
+            try:
+                self._send(200, json.dumps(_cap_ck_slow_run(env, body), ensure_ascii=False))
             except ApiError as e:
                 self._send(400, json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             except Exception as e:
