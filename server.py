@@ -6052,7 +6052,7 @@ def _report_mail_send(trigger="manual"):
     from email.message import EmailMessage
     import smtplib
     label = "最近 %d 分钟" % mins
-    subject = "[DeepFlow 运营报表] %s · %s" % (env.get("name", env.get("id")), time.strftime("%Y-%m-%d %H:%M"))
+    subject = "%s 运营报表 %s · %s" % (_mail_subject_prefix(sm), env.get("name", env.get("id")), time.strftime("%Y-%m-%d %H:%M"))
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = sm.get("from")
@@ -6329,7 +6329,7 @@ def _inspection_mail_send_run(run, trigger="manual"):
     except Exception:
         ts_ms = 0
     at_txt = time.strftime("%Y-%m-%d %H:%M", time.localtime(ts_ms / 1000.0 if ts_ms else time.time()))
-    subject = "[DeepFlow 自动巡检] %s · %s · %s" % (env_name, line, at_txt)
+    subject = "%s 自动巡检 %s · %s · %s" % (_mail_subject_prefix(sm), env_name, line, at_txt)
     text_body = (
         "DeepFlow 自动定时巡检结果\n"
         "环境：%s\n"
@@ -6409,11 +6409,25 @@ def _inspection_mail_after_run(run, background=True):
 
 
 # ---------------------------------------------------- 邮件推送配置 (SMTP + 接收人)
+DEFAULT_MAIL_SUBJECT_PREFIX = "[DeepFlow 工作台]"
+LEGACY_MAIL_SUBJECT_PREFIXES = ("[DeepFlow 告警]",)
+
+
+def _mail_subject_prefix(sm):
+    """邮件主题前缀：取当前 SMTP 配置；空值 / 旧默认回退到新默认。"""
+    sp = str((sm or {}).get("subjectPrefix") or "").strip()
+    return sp or DEFAULT_MAIL_SUBJECT_PREFIX
+
+
 def _alert_push_config():
     cfg = SETTINGS.get("alert_push") or {}
     sm = {"host": "", "port": 465, "security": "ssl", "username": "", "password": "",
-          "from": "", "fromName": "", "subjectPrefix": "[DeepFlow 告警]"}
+          "from": "", "fromName": "", "subjectPrefix": DEFAULT_MAIL_SUBJECT_PREFIX}
     sm.update(cfg.get("smtp") or {})
+    sp = str(sm.get("subjectPrefix") or "").strip()
+    if not sp or sp in LEGACY_MAIL_SUBJECT_PREFIXES:
+        sp = DEFAULT_MAIL_SUBJECT_PREFIX
+    sm["subjectPrefix"] = sp
     return {"smtp": sm, "recipients": cfg.get("recipients") or []}
 
 
@@ -6429,7 +6443,7 @@ def _alert_push_test(payload):
     from email.message import EmailMessage
     import smtplib
     msg = EmailMessage()
-    msg["Subject"] = "[DeepFlow] SMTP 测试邮件"
+    msg["Subject"] = "%s SMTP 测试邮件" % _mail_subject_prefix(sm)
     msg["From"] = sm.get("from")
     msg["To"] = to
     msg.set_content("这是 DeepFlow 系统发出的一封 SMTP 测试邮件；如果你收到它，说明发件服务器配置可用。")
